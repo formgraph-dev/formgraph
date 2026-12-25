@@ -103,6 +103,7 @@ interface StoreState {
     computedBaseline: Record<string, unknown>;
     rows: Record<DataPath, readonly RowKey[]>;
     baselineRows: Record<DataPath, BaselineRowKeys>;
+    loadedBaselineRows: Record<DataPath, BaselineRowKeys>;
     stash: Record<string, unknown>;
     derived: Record<string, unknown>;
     asyncState: Record<string, unknown>;
@@ -143,6 +144,17 @@ function assertIntegerIndex(index: number, path: DataPath): void {
     }
 }
 
+function logHookError(err: unknown): void {
+    const logger = (
+        globalThis as {
+            console?: {
+                error?: (...args: unknown[]) => void;
+            };
+        }
+    ).console;
+    logger?.error?.(err);
+}
+
 function cloneState(state: StoreState): StoreState {
     return {
         defaultLayer: state.defaultLayer,
@@ -155,6 +167,7 @@ function cloneState(state: StoreState): StoreState {
         computedBaseline: state.computedBaseline,
         rows: { ...state.rows },
         baselineRows: { ...state.baselineRows },
+        loadedBaselineRows: { ...state.loadedBaselineRows },
         stash: copyDict(state.stash),
         derived: { ...state.derived },
         asyncState: { ...state.asyncState },
@@ -219,6 +232,7 @@ export class FormStore {
             computedBaseline: {},
             rows: {} as Record<DataPath, readonly RowKey[]>,
             baselineRows: {} as Record<DataPath, BaselineRowKeys>,
+            loadedBaselineRows: {} as Record<DataPath, BaselineRowKeys>,
             stash: createNullDict(),
             derived: {},
             asyncState: {},
@@ -502,24 +516,21 @@ export class FormStore {
                         hook.onAfterCommit(tx.entries, origin);
                     } catch (err) {
                         // 03 §2.5: post-commit hook exceptions are logged and must not affect other hooks.
-                        const logger = (
-                            globalThis as {
-                                console?: {
-                                    error?: (...args: unknown[]) => void;
-                                };
-                            }
-                        ).console;
-                        logger?.error?.(err);
+                        logHookError(err);
                     }
                 }
             }
             this.#notifySubscribers(tx.changedPaths);
         } finally {
             this.#notifying = false;
-            // Drain queued writes from listeners / hooks in FIFO order.
+            // Drain queued writes from listeners / hooks in FIFO order, isolating failures.
             while (this.#pendingQueue.length > 0) {
                 const next = this.#pendingQueue.shift()!;
-                next();
+                try {
+                    next();
+                } catch (err) {
+                    logHookError(err);
+                }
             }
         }
 
@@ -559,6 +570,14 @@ export class FormStore {
                     value,
                 ) as Record<string, unknown>;
                 this.#recordEntry(slice, path, prev, value, origin, true);
+                if (policy.updatesBaseline) {
+                    this.#replaceAcknowledgedForExternalWrite(
+                        path,
+                        segments,
+                        value,
+                        origin,
+                    );
+                }
             } else {
                 this.#state.defaultLayer = setAtPath(
                     this.#state.defaultLayer,
@@ -566,6 +585,14 @@ export class FormStore {
                     value,
                 ) as Record<string, unknown>;
                 this.#recordEntry(slice, path, prev, value, origin, true);
+                if (policy.updatesBaseline) {
+                    this.#replaceAcknowledgedForExternalWrite(
+                        path,
+                        segments,
+                        value,
+                        origin,
+                    );
+                }
             }
 
             if (policy.setsComputedOverride) {
@@ -615,6 +642,13 @@ export class FormStore {
 
             const next = this.getValue(path);
             this.#recordEntry(slice, path, prev, next, origin, true);
+            if (policy.updatesBaseline) {
+                this.#clearAcknowledgedForExternalDelete(
+                    path,
+                    segments,
+                    origin,
+                );
+            }
 
             // If deleting an array element (e.g. `items[0]`), reconcile from the enclosing array path.
             const isArrayElementDelete =
@@ -627,6 +661,8 @@ export class FormStore {
                 this.#activeTx?.dirtyCandidatePaths.add(reconcilePath);
                 this.#activeTx?.changedPaths.add(reconcilePath);
             }
+            const affectsBaseline =
+                policy.updatesBaseline || policy.targetLayer === "default";
             if (
                 isArrayElementDelete &&
                 !this.#isArrayShadowedByHigherLayer(
@@ -649,42 +685,50 @@ export class FormStore {
                         nextArr,
                         origin,
                     );
-                    const affectsBaseline =
-                        policy.updatesBaseline ||
-                        policy.targetLayer === "default";
                     if (
                         affectsBaseline &&
-                        !this.#isArrayShadowedInBaseline(
+                        !this.#isArrayShadowedInLoadedBaseline(
                             reconcilePath,
                             policy.targetLayer,
                         )
                     ) {
-                        const nextBaseline: Record<DataPath, BaselineRowKeys> =
-                            {} as Record<DataPath, BaselineRowKeys>;
-                        for (const key of Object.keys(
-                            this.#state.baselineRows,
-                        ) as DataPath[]) {
-                            if (!isAncestorOrSelf(reconcilePath, key)) {
-                                nextBaseline[key] =
-                                    this.#state.baselineRows[key]!;
-                            }
-                        }
-                        for (const key of Object.keys(
-                            this.#state.rows,
-                        ) as DataPath[]) {
-                            if (isAncestorOrSelf(reconcilePath, key)) {
-                                nextBaseline[key] = {
-                                    keys: [...this.#state.rows[key]!],
-                                };
-                            }
-                        }
-                        this.#state.baselineRows = nextBaseline;
+                        this.#copyActiveRowsToBaselineMap(
+                            reconcilePath,
+                            "loadedBaselineRows",
+                        );
+                    }
+                    if (
+                        policy.updatesBaseline ||
+                        (affectsBaseline &&
+                            !this.#isArrayShadowedInBaseline(
+                                reconcilePath,
+                                policy.targetLayer,
+                            ))
+                    ) {
+                        this.#copyActiveRowsToBaselineMap(
+                            reconcilePath,
+                            "baselineRows",
+                        );
                     }
                     return;
                 }
             }
-            if (policy.updatesBaseline || policy.targetLayer === "default") {
-                this.#pruneBaselineRowsUnder(reconcilePath);
+            if (isArrayElementDelete && affectsBaseline) {
+                const delIndex = segments[segments.length - 1] as number;
+                this.#handleShadowedBaselineArrayElementDelete(
+                    reconcilePath,
+                    delIndex,
+                    policy.targetLayer,
+                    policy.updatesBaseline,
+                );
+                return;
+            }
+            if (affectsBaseline) {
+                this.#pruneBaselineRowsUnder(
+                    reconcilePath,
+                    policy.targetLayer,
+                    policy.updatesBaseline,
+                );
             }
             this.#reconcileSubtreeRowsFromBaseline(
                 reconcilePath,
@@ -860,6 +904,7 @@ export class FormStore {
             }
 
             this.#state.baselineRows = nextBaselineRows;
+            this.#state.loadedBaselineRows = { ...nextBaselineRows };
             this.#state.rows = nextRows;
             if (!deepEqual(prevRows, this.#state.rows)) {
                 this.#recordEntry(
@@ -1233,6 +1278,7 @@ export class FormStore {
         const readArrayForLayer = (
             targetLayer: "current" | "loaded" | "default",
         ): unknown[] => {
+            this.#assertValidIndexedTarget(path, segments, targetLayer);
             const layers =
                 targetLayer === "current"
                     ? [
@@ -1268,7 +1314,7 @@ export class FormStore {
                 }
                 return this.#rowKeys.allocate(len);
             }
-            const existingBase = this.#state.baselineRows[path];
+            const existingBase = this.#state.loadedBaselineRows[path];
             if (
                 existingBase &&
                 !existingBase.unresolved &&
@@ -1434,7 +1480,8 @@ export class FormStore {
                     const prevKeys =
                         policy.targetLayer === "current"
                             ? (this.#state.rows[path] ?? [])
-                            : (this.#state.baselineRows[path]?.keys ?? []);
+                            : (this.#state.loadedBaselineRows[path]?.keys ??
+                              []);
                     this.#commitArrayMutation(
                         path,
                         arr,
@@ -1465,6 +1512,7 @@ export class FormStore {
             (fn) => this.#subscribePath(path, fn),
             () => (this.#activeTx !== null ? -1 : this.#version),
             equals,
+            () => this.#withCommittedState(() => selector(this.snapshot())),
         );
     }
 
@@ -1480,7 +1528,29 @@ export class FormStore {
             (fn) => this.#subscribeForm(fn),
             () => (this.#activeTx !== null ? -1 : this.#version),
             equals,
+            () => this.#withCommittedState(() => selector(this.snapshot())),
         );
+    }
+
+    #withCommittedState<T>(fn: () => T): T {
+        const tx = this.#activeTx;
+        if (!tx) {
+            return fn();
+        }
+        const liveState = this.#state;
+        const liveSnapshot = this.#cachedSnapshot;
+        const committedDirty = liveState.dirty.committedView();
+        this.#state =
+            committedDirty === tx.backup.dirty
+                ? tx.backup
+                : { ...tx.backup, dirty: committedDirty };
+        this.#cachedSnapshot = null;
+        try {
+            return fn();
+        } finally {
+            this.#state = liveState;
+            this.#cachedSnapshot = liveSnapshot;
+        }
     }
 
     valueReadable(path: DataPath): Readable<unknown> {
@@ -1633,6 +1703,14 @@ export class FormStore {
         }
 
         this.#recordEntry(slice, path, prevArr, nextArr, origin, true);
+        if (updatesBaseline) {
+            this.#replaceAcknowledgedForExternalWrite(
+                path,
+                segments,
+                nextArr,
+                origin,
+            );
+        }
 
         const shadowed = this.#isArrayShadowedByHigherLayer(path, targetLayer);
         if (!shadowed) {
@@ -1646,45 +1724,28 @@ export class FormStore {
         }
 
         const affectsBaseline = updatesBaseline || targetLayer === "default";
-        if (
-            affectsBaseline &&
-            !this.#isArrayShadowedInBaseline(path, targetLayer)
-        ) {
-            const nextBaseline: Record<DataPath, BaselineRowKeys> =
-                {} as Record<DataPath, BaselineRowKeys>;
-            for (const key of Object.keys(
-                this.#state.baselineRows,
-            ) as DataPath[]) {
-                if (!isAncestorOrSelf(path, key)) {
-                    nextBaseline[key] = this.#state.baselineRows[key]!;
-                }
+        if (affectsBaseline) {
+            if (!this.#isArrayShadowedInLoadedBaseline(path, targetLayer)) {
+                this.#updateBaselineMapAfterArrayMutation(
+                    "loadedBaselineRows",
+                    path,
+                    nextArr,
+                    nextKeys,
+                    shadowed,
+                );
             }
-            if (shadowed) {
-                nextBaseline[path] = { keys: [...nextKeys], unresolved: true };
-                const nestedArrays = new Map<DataPath, number>();
-                for (let i = 0; i < nextArr.length; i++) {
-                    this.#collectArrayPaths(
-                        nextArr[i],
-                        asDataPath(`${path}[${String(i)}]`),
-                        nestedArrays,
-                    );
-                }
-                for (const [nestedPath, len] of nestedArrays) {
-                    nextBaseline[nestedPath] = {
-                        keys: this.#rowKeys.allocate(len),
-                        unresolved: true,
-                    };
-                }
-            } else {
-                for (const key of Object.keys(this.#state.rows) as DataPath[]) {
-                    if (isAncestorOrSelf(path, key)) {
-                        nextBaseline[key] = {
-                            keys: [...this.#state.rows[key]!],
-                        };
-                    }
-                }
+            if (
+                updatesBaseline ||
+                !this.#isArrayShadowedInBaseline(path, targetLayer)
+            ) {
+                this.#updateBaselineMapAfterArrayMutation(
+                    "baselineRows",
+                    path,
+                    nextArr,
+                    nextKeys,
+                    shadowed,
+                );
             }
-            this.#state.baselineRows = nextBaseline;
         }
     }
 
@@ -1801,7 +1862,7 @@ export class FormStore {
         const prevCell = this.getValue(fullPath);
 
         // Walk every enclosing array boundary in `fullPath` to translate current
-        // row indices into baseline indices via `rows` -> `baselineRows`.
+        // row indices into loaded/default baseline indices via `rows` -> `loadedBaselineRows`.
         const allSegments = [...arraySegments, rowIndex, ...cellSegments];
         const curPrefix: DataSegment[] = [];
         const basePrefix: DataSegment[] = [];
@@ -1813,7 +1874,7 @@ export class FormStore {
                 const curArrPath = formatDataPath(curPrefix);
                 const baseArrPath = formatDataPath(basePrefix);
                 const rowKey = this.#state.rows[curArrPath]?.[seg];
-                const baseEntry = this.#state.baselineRows[baseArrPath];
+                const baseEntry = this.#state.loadedBaselineRows[baseArrPath];
                 if (baseEntry?.unresolved) {
                     throw new EngineDiagnosticError(
                         "E_ROW_BASELINE_UNKNOWN",
@@ -1839,12 +1900,7 @@ export class FormStore {
         let baselineCell: unknown;
         if (matchedBaseline) {
             const resolved = resolveLayers(
-                [
-                    this.#state.acknowledged,
-                    this.#state.computedBaseline,
-                    this.#state.loadedLayer,
-                    this.#state.defaultLayer,
-                ],
+                [this.#state.loadedLayer, this.#state.defaultLayer],
                 basePrefix,
             );
             baselineFound = resolved.present;
@@ -1914,12 +1970,15 @@ export class FormStore {
                 true,
             );
         }
-        // Restore rows from baselineRows for all arrays in baseline.
+        // Restore rows from loadedBaselineRows while preserving acknowledged baselineRows.
         const prevRows = { ...this.#state.rows };
         const nextRows: Record<DataPath, readonly RowKey[]> = {} as Record<
             DataPath,
             readonly RowKey[]
         >;
+        const nextLoadedBaselineRows: Record<DataPath, BaselineRowKeys> = {
+            ...this.#state.loadedBaselineRows,
+        };
         const nextBaselineRows: Record<DataPath, BaselineRowKeys> = {
             ...this.#state.baselineRows,
         };
@@ -1928,9 +1987,11 @@ export class FormStore {
             resolved,
             ROOT_DATA_PATH,
             nextRows,
+            nextLoadedBaselineRows,
             nextBaselineRows,
         );
         this.#state.rows = nextRows;
+        this.#state.loadedBaselineRows = nextLoadedBaselineRows;
         this.#state.baselineRows = nextBaselineRows;
         if (!deepEqual(prevRows, nextRows)) {
             this.#recordEntry(
@@ -1949,20 +2010,31 @@ export class FormStore {
         value: unknown,
         prefix: DataPath,
         out: Record<DataPath, readonly RowKey[]>,
+        outLoadedBaseline: Record<DataPath, BaselineRowKeys>,
         outBaseline: Record<DataPath, BaselineRowKeys>,
     ): void {
         if (Array.isArray(value)) {
-            const baseline = this.#state.baselineRows[prefix];
+            const loadedBase = this.#state.loadedBaselineRows[prefix];
             if (
-                baseline &&
-                !baseline.unresolved &&
-                baseline.keys.length === value.length
+                loadedBase &&
+                !loadedBase.unresolved &&
+                loadedBase.keys.length === value.length
             ) {
-                out[prefix] = [...baseline.keys];
+                out[prefix] = [...loadedBase.keys];
             } else {
                 const fresh = this.#rowKeys.allocate(value.length);
                 out[prefix] = fresh;
-                if (!baseline || baseline.unresolved) {
+                if (!loadedBase || loadedBase.unresolved) {
+                    outLoadedBaseline[prefix] = { keys: [...fresh] };
+                }
+                const ackBase = this.#state.baselineRows[prefix];
+                if (
+                    !hasAtPath(
+                        this.#state.acknowledged,
+                        parseDataPath(prefix),
+                    ) &&
+                    (!ackBase || ackBase.unresolved)
+                ) {
                     outBaseline[prefix] = { keys: [...fresh] };
                 }
             }
@@ -1971,6 +2043,7 @@ export class FormStore {
                     value[i],
                     asDataPath(`${prefix}[${String(i)}]`),
                     out,
+                    outLoadedBaseline,
                     outBaseline,
                 );
             }
@@ -1986,6 +2059,7 @@ export class FormStore {
                     value[key],
                     child,
                     out,
+                    outLoadedBaseline,
                     outBaseline,
                 );
             }
@@ -2002,6 +2076,7 @@ export class FormStore {
             this.#state.rows[prefix] = keys;
             if (recordBaseline) {
                 this.#state.baselineRows[prefix] = { keys: [...keys] };
+                this.#state.loadedBaselineRows[prefix] = { keys: [...keys] };
             }
             for (let i = 0; i < value.length; i++) {
                 this.#initRowsForSubtree(
@@ -2135,27 +2210,510 @@ export class FormStore {
         }
     }
 
-    #pruneBaselineRowsUnder(prefix: DataPath): void {
+    #isArrayShadowedInLoadedBaseline(
+        arrayPath: DataPath,
+        targetLayer: "current" | "loaded" | "default",
+    ): boolean {
+        if (targetLayer !== "default") {
+            return false;
+        }
+        const segs = parseDataPath(arrayPath);
+        let cur: unknown = this.#state.loadedLayer;
+        for (let i = 0; i < segs.length; i++) {
+            const seg = segs[i]!;
+            if (typeof seg === "number") {
+                if (!Array.isArray(cur) || seg < 0 || seg >= cur.length) {
+                    return false;
+                }
+                cur = cur[seg];
+            } else if (isPlainObject(cur) && Object.hasOwn(cur, seg)) {
+                cur = cur[seg];
+                if (!isPlainObject(cur) && i < segs.length - 1) {
+                    return true;
+                }
+            } else {
+                return false;
+            }
+        }
+        return !isPlainObject(cur);
+    }
+
+    #copyActiveRowsToBaselineMap(
+        reconcilePath: DataPath,
+        field: "baselineRows" | "loadedBaselineRows",
+    ): void {
+        const currentMap = this.#state[field];
         const nextBaseline: Record<DataPath, BaselineRowKeys> = {} as Record<
             DataPath,
             BaselineRowKeys
         >;
-        for (const key of Object.keys(this.#state.baselineRows) as DataPath[]) {
-            if (!isAncestorOrSelf(prefix, key)) {
-                nextBaseline[key] = this.#state.baselineRows[key]!;
+        for (const key of Object.keys(currentMap) as DataPath[]) {
+            if (!isAncestorOrSelf(reconcilePath, key)) {
+                nextBaseline[key] = currentMap[key]!;
             }
         }
-        const resolvedBase = this.getBaselineValue(prefix);
+        for (const key of Object.keys(this.#state.rows) as DataPath[]) {
+            if (isAncestorOrSelf(reconcilePath, key)) {
+                nextBaseline[key] = { keys: [...this.#state.rows[key]!] };
+            }
+        }
+        this.#state[field] = nextBaseline;
+    }
+
+    #updateBaselineMapAfterArrayMutation(
+        field: "baselineRows" | "loadedBaselineRows",
+        path: DataPath,
+        nextArr: readonly unknown[],
+        nextKeys: readonly RowKey[],
+        shadowed: boolean,
+    ): void {
+        const currentMap = this.#state[field];
+        const nextBaseline: Record<DataPath, BaselineRowKeys> = {} as Record<
+            DataPath,
+            BaselineRowKeys
+        >;
+        for (const key of Object.keys(currentMap) as DataPath[]) {
+            if (!isAncestorOrSelf(path, key)) {
+                nextBaseline[key] = currentMap[key]!;
+            }
+        }
+        if (shadowed) {
+            nextBaseline[path] = { keys: [...nextKeys], unresolved: true };
+            const nestedArrays = new Map<DataPath, number>();
+            for (let i = 0; i < nextArr.length; i++) {
+                this.#collectArrayPaths(
+                    nextArr[i],
+                    asDataPath(`${path}[${String(i)}]`),
+                    nestedArrays,
+                );
+            }
+            for (const [nestedPath, len] of nestedArrays) {
+                nextBaseline[nestedPath] = {
+                    keys: this.#rowKeys.allocate(len),
+                    unresolved: true,
+                };
+            }
+        } else {
+            for (const key of Object.keys(this.#state.rows) as DataPath[]) {
+                if (isAncestorOrSelf(path, key)) {
+                    nextBaseline[key] = {
+                        keys: [...this.#state.rows[key]!],
+                    };
+                }
+            }
+        }
+        this.#state[field] = nextBaseline;
+    }
+
+    #handleShadowedBaselineArrayElementDelete(
+        reconcilePath: DataPath,
+        delIndex: number,
+        targetLayer: "current" | "loaded" | "default",
+        updatesBaseline: boolean,
+    ): void {
+        const updateMap = (
+            field: "baselineRows" | "loadedBaselineRows",
+            resolvedArr: unknown,
+        ): void => {
+            if (!Array.isArray(resolvedArr)) {
+                return;
+            }
+            const currentMap = this.#state[field];
+            const prev = currentMap[reconcilePath];
+            const survivingKeys =
+                prev &&
+                prev.keys.length === resolvedArr.length + 1 &&
+                delIndex >= 0 &&
+                delIndex < prev.keys.length
+                    ? prev.keys.filter((_, i) => i !== delIndex)
+                    : field === "baselineRows" &&
+                        this.#state.loadedBaselineRows[reconcilePath]?.keys
+                            .length === resolvedArr.length
+                      ? [...this.#state.loadedBaselineRows[reconcilePath]!.keys]
+                      : this.#rowKeys.allocate(resolvedArr.length);
+            const nextMap: Record<DataPath, BaselineRowKeys> = {} as Record<
+                DataPath,
+                BaselineRowKeys
+            >;
+            for (const key of Object.keys(currentMap) as DataPath[]) {
+                if (!isAncestorOrSelf(reconcilePath, key)) {
+                    nextMap[key] = currentMap[key]!;
+                }
+            }
+            nextMap[reconcilePath] = {
+                keys: survivingKeys,
+                unresolved: true,
+            };
+            const nestedArrays = new Map<DataPath, number>();
+            for (let i = 0; i < resolvedArr.length; i++) {
+                this.#collectArrayPaths(
+                    resolvedArr[i],
+                    asDataPath(`${reconcilePath}[${String(i)}]`),
+                    nestedArrays,
+                );
+            }
+            for (const [nestedPath, len] of nestedArrays) {
+                nextMap[nestedPath] = {
+                    keys: this.#rowKeys.allocate(len),
+                    unresolved: true,
+                };
+            }
+            this.#state[field] = nextMap;
+        };
+
+        if (
+            !this.#isArrayShadowedInLoadedBaseline(reconcilePath, targetLayer)
+        ) {
+            const loadedResolved = resolveLayers(
+                [this.#state.loadedLayer, this.#state.defaultLayer],
+                parseDataPath(reconcilePath),
+            ).value;
+            updateMap("loadedBaselineRows", loadedResolved);
+        }
+        if (
+            updatesBaseline ||
+            !this.#isArrayShadowedInBaseline(reconcilePath, targetLayer)
+        ) {
+            updateMap("baselineRows", this.getBaselineValue(reconcilePath));
+        }
+    }
+
+    #replaceAcknowledgedForExternalWrite(
+        path: DataPath,
+        segments: readonly DataSegment[],
+        value: unknown,
+        origin: WriteOrigin,
+    ): void {
+        if (Object.keys(this.#state.acknowledged).length === 0) {
+            return;
+        }
+        const prevAck = this.#state.acknowledged;
+        const commitAck = (
+            nextAck: Record<string, unknown>,
+            affectedPath: DataPath = path,
+        ): void => {
+            this.#state.acknowledged = nextAck;
+            this.#recordEntry(
+                "meta.acknowledged",
+                affectedPath,
+                prevAck,
+                this.#state.acknowledged,
+                origin,
+                true,
+            );
+            if (affectedPath !== path) {
+                this.#syncBaselineRowsUnder(affectedPath, "loaded");
+            }
+        };
+        const replaceOrDelete = (
+            targetSegs: readonly DataSegment[],
+            insideAckArray: boolean,
+        ): void => {
+            const affectedPath = formatDataPath(targetSegs);
+            if (!insideAckArray) {
+                const res = deleteAtPath(this.#state.acknowledged, targetSegs);
+                if (res.deleted) {
+                    commitAck(
+                        res.root as Record<string, unknown>,
+                        affectedPath,
+                    );
+                }
+                return;
+            }
+            const resolved = resolveLayers(
+                [this.#state.loadedLayer, this.#state.defaultLayer],
+                targetSegs,
+            );
+            if (resolved.present) {
+                commitAck(
+                    setAtPath(
+                        this.#state.acknowledged,
+                        targetSegs,
+                        resolved.value,
+                    ) as Record<string, unknown>,
+                    affectedPath,
+                );
+            } else {
+                const res = deleteAtPath(this.#state.acknowledged, targetSegs);
+                if (res.deleted) {
+                    commitAck(
+                        res.root as Record<string, unknown>,
+                        affectedPath,
+                    );
+                }
+            }
+        };
+
+        let cur: unknown = this.#state.acknowledged;
+        let hasInBoundsArray = false;
+        for (let i = 0; i < segments.length; i++) {
+            const seg = segments[i]!;
+            if (typeof seg === "number") {
+                if (!Array.isArray(cur) || seg < 0 || seg >= cur.length) {
+                    replaceOrDelete(segments.slice(0, i), hasInBoundsArray);
+                    return;
+                }
+                hasInBoundsArray = true;
+                cur = cur[seg];
+                continue;
+            }
+            if (!isPlainObject(cur)) {
+                replaceOrDelete(segments.slice(0, i), hasInBoundsArray);
+                return;
+            }
+            if (!Object.hasOwn(cur, seg)) {
+                if (hasInBoundsArray) {
+                    const hasRemainingIndex = segments
+                        .slice(i + 1)
+                        .some((s) => typeof s === "number");
+                    if (hasRemainingIndex) {
+                        replaceOrDelete(segments.slice(0, i + 1), true);
+                    } else {
+                        commitAck(
+                            setAtPath(
+                                this.#state.acknowledged,
+                                segments,
+                                value,
+                            ) as Record<string, unknown>,
+                        );
+                    }
+                }
+                return;
+            }
+            cur = cur[seg];
+        }
+
+        if (hasInBoundsArray) {
+            commitAck(
+                setAtPath(this.#state.acknowledged, segments, value) as Record<
+                    string,
+                    unknown
+                >,
+            );
+            return;
+        }
+
+        const res = deleteAtPath(this.#state.acknowledged, segments);
+        if (res.deleted) {
+            commitAck(res.root as Record<string, unknown>);
+        }
+    }
+
+    #findIncompatibleAckAncestor(
+        segments: readonly DataSegment[],
+    ): readonly DataSegment[] | null {
+        let cur: unknown = this.#state.acknowledged;
+        for (let i = 0; i < segments.length - 1; i++) {
+            const seg = segments[i]!;
+            if (typeof seg === "number") {
+                if (!Array.isArray(cur) || seg < 0 || seg >= cur.length) {
+                    return null;
+                }
+                cur = cur[seg];
+            } else {
+                if (!isPlainObject(cur) || !Object.hasOwn(cur, seg)) {
+                    return null;
+                }
+                cur = cur[seg];
+            }
+            const nextSeg = segments[i + 1]!;
+            const compatible =
+                typeof nextSeg === "number"
+                    ? Array.isArray(cur)
+                    : isPlainObject(cur);
+            if (!compatible) {
+                return segments.slice(0, i + 1);
+            }
+        }
+        return null;
+    }
+
+    #clearAcknowledgedForExternalDelete(
+        path: DataPath,
+        segments: readonly DataSegment[],
+        origin: WriteOrigin,
+    ): void {
+        if (Object.keys(this.#state.acknowledged).length === 0) {
+            return;
+        }
+        const prevAck = this.#state.acknowledged;
+        const shadowAncestor = this.#findIncompatibleAckAncestor(segments);
+        if (shadowAncestor !== null) {
+            const affectedPath = formatDataPath(shadowAncestor);
+            if (shadowAncestor.some((s) => typeof s === "number")) {
+                const resolved = resolveLayers(
+                    [this.#state.loadedLayer, this.#state.defaultLayer],
+                    shadowAncestor,
+                );
+                if (resolved.present) {
+                    this.#replaceAcknowledgedForExternalWrite(
+                        affectedPath,
+                        shadowAncestor,
+                        resolved.value,
+                        origin,
+                    );
+                    this.#syncBaselineRowsUnder(affectedPath, "loaded");
+                    return;
+                }
+            }
+            const res = deleteAtPath(this.#state.acknowledged, shadowAncestor);
+            if (res.deleted) {
+                this.#state.acknowledged = res.root as Record<string, unknown>;
+                this.#recordEntry(
+                    "meta.acknowledged",
+                    affectedPath,
+                    prevAck,
+                    this.#state.acknowledged,
+                    origin,
+                    true,
+                );
+                this.#syncBaselineRowsUnder(affectedPath, "loaded");
+            }
+            return;
+        }
+
+        const isArrayElementDelete =
+            segments.length > 0 &&
+            typeof segments[segments.length - 1] === "number";
+        const parentSegments = isArrayElementDelete
+            ? segments.slice(0, -1)
+            : segments;
+        const hasOuterArrayAncestor =
+            isArrayElementDelete &&
+            parentSegments.some((s) => typeof s === "number");
+        if (isArrayElementDelete && hasOuterArrayAncestor) {
+            const resolvedParent = resolveLayers(
+                [this.#state.loadedLayer, this.#state.defaultLayer],
+                parentSegments,
+            ).value;
+            this.#replaceAcknowledgedForExternalWrite(
+                formatDataPath(parentSegments),
+                parentSegments,
+                resolvedParent,
+                origin,
+            );
+            return;
+        }
+        // For top-level / object-nested array element deletes (e.g. `items[0]`),
+        // clear the enclosing acknowledged array so baseline falls through to
+        // `loadedLayer` and `baselineRows` stays synchronized.
+        const targetSegs = isArrayElementDelete ? parentSegments : segments;
+        const res = deleteAtPath(this.#state.acknowledged, targetSegs);
+        if (res.deleted) {
+            this.#state.acknowledged = res.root as Record<string, unknown>;
+            this.#recordEntry(
+                "meta.acknowledged",
+                path,
+                prevAck,
+                this.#state.acknowledged,
+                origin,
+                true,
+            );
+        }
+    }
+
+    #syncBaselineRowsUnder(
+        prefix: DataPath,
+        targetLayer: "current" | "loaded" | "default",
+    ): void {
+        const currentMap = this.#state.baselineRows;
+        const nextBaseline: Record<DataPath, BaselineRowKeys> = {} as Record<
+            DataPath,
+            BaselineRowKeys
+        >;
+        for (const key of Object.keys(currentMap) as DataPath[]) {
+            if (!isAncestorOrSelf(prefix, key)) {
+                nextBaseline[key] = currentMap[key]!;
+            }
+        }
         const baseArrays = new Map<DataPath, number>();
-        this.#collectArrayPaths(resolvedBase, prefix, baseArrays);
+        this.#collectArrayPaths(
+            this.getBaselineValue(prefix),
+            prefix,
+            baseArrays,
+        );
         for (const [arrPath, len] of baseArrays) {
-            const prev = this.#state.baselineRows[arrPath];
-            nextBaseline[arrPath] =
-                prev && !prev.unresolved && prev.keys.length === len
-                    ? prev
+            const prev = currentMap[arrPath];
+            const loaded = this.#state.loadedBaselineRows[arrPath];
+            if (prev && !prev.unresolved && prev.keys.length === len) {
+                nextBaseline[arrPath] = prev;
+            } else if (
+                loaded &&
+                !loaded.unresolved &&
+                loaded.keys.length === len
+            ) {
+                const shadowed = this.#isArrayShadowedByHigherLayer(
+                    arrPath,
+                    targetLayer,
+                );
+                nextBaseline[arrPath] = shadowed
+                    ? { keys: [...loaded.keys], unresolved: true }
+                    : { keys: [...loaded.keys] };
+            } else {
+                const shadowed = this.#isArrayShadowedByHigherLayer(
+                    arrPath,
+                    targetLayer,
+                );
+                nextBaseline[arrPath] = shadowed
+                    ? { keys: this.#rowKeys.allocate(len), unresolved: true }
                     : { keys: this.#rowKeys.allocate(len) };
+            }
         }
         this.#state.baselineRows = nextBaseline;
+    }
+
+    #pruneBaselineRowsUnder(
+        prefix: DataPath,
+        targetLayer: "current" | "loaded" | "default",
+        updatesBaseline = false,
+    ): void {
+        const pruneMap = (
+            field: "baselineRows" | "loadedBaselineRows",
+            resolvedVal: unknown,
+        ): void => {
+            const currentMap = this.#state[field];
+            const nextBaseline: Record<DataPath, BaselineRowKeys> =
+                {} as Record<DataPath, BaselineRowKeys>;
+            for (const key of Object.keys(currentMap) as DataPath[]) {
+                if (!isAncestorOrSelf(prefix, key)) {
+                    nextBaseline[key] = currentMap[key]!;
+                }
+            }
+            const baseArrays = new Map<DataPath, number>();
+            this.#collectArrayPaths(resolvedVal, prefix, baseArrays);
+            for (const [arrPath, len] of baseArrays) {
+                const prev = currentMap[arrPath];
+                if (prev && !prev.unresolved && prev.keys.length === len) {
+                    nextBaseline[arrPath] = prev;
+                } else {
+                    const shadowed = this.#isArrayShadowedByHigherLayer(
+                        arrPath,
+                        targetLayer,
+                    );
+                    nextBaseline[arrPath] = shadowed
+                        ? {
+                              keys: this.#rowKeys.allocate(len),
+                              unresolved: true,
+                          }
+                        : { keys: this.#rowKeys.allocate(len) };
+                }
+            }
+            this.#state[field] = nextBaseline;
+        };
+
+        if (!this.#isArrayShadowedInLoadedBaseline(prefix, targetLayer)) {
+            const loadedResolved = resolveLayers(
+                [this.#state.loadedLayer, this.#state.defaultLayer],
+                parseDataPath(prefix),
+            ).value;
+            pruneMap("loadedBaselineRows", loadedResolved);
+        }
+        if (
+            updatesBaseline ||
+            !this.#isArrayShadowedInBaseline(prefix, targetLayer)
+        ) {
+            pruneMap("baselineRows", this.getBaselineValue(prefix));
+        }
     }
 
     #reconcileSubtreeRowsFromBaseline(
@@ -2171,6 +2729,8 @@ export class FormStore {
         const prevRows = this.#state.rows;
         const nextRows: Record<DataPath, readonly RowKey[]> = { ...prevRows };
         let rowsChanged = false;
+        let nextLoadedBaselineRows: Record<DataPath, BaselineRowKeys> | null =
+            null;
         let nextBaselineRows: Record<DataPath, BaselineRowKeys> | null = null;
 
         for (const existingKey of Object.keys(prevRows) as DataPath[]) {
@@ -2198,28 +2758,45 @@ export class FormStore {
                             `${baselinePrefix}${arrPath.slice(path.length)}`,
                         )
                       : arrPath;
-            const baseline =
+            const loadedBase =
                 lookupPath !== undefined
-                    ? this.#state.baselineRows[lookupPath]
+                    ? this.#state.loadedBaselineRows[lookupPath]
                     : undefined;
             let restored: readonly RowKey[];
             if (
-                baseline &&
-                !baseline.unresolved &&
-                baseline.keys.length === len
+                loadedBase &&
+                !loadedBase.unresolved &&
+                loadedBase.keys.length === len
             ) {
-                restored = [...baseline.keys];
+                restored = [...loadedBase.keys];
             } else {
                 restored = this.#rowKeys.allocate(len);
                 if (
                     resolveUnresolvedBaseline &&
                     lookupPath !== undefined &&
-                    (!baseline || baseline.unresolved)
+                    (!loadedBase || loadedBase.unresolved)
                 ) {
-                    if (nextBaselineRows === null) {
-                        nextBaselineRows = { ...this.#state.baselineRows };
+                    if (nextLoadedBaselineRows === null) {
+                        nextLoadedBaselineRows = {
+                            ...this.#state.loadedBaselineRows,
+                        };
                     }
-                    nextBaselineRows[lookupPath] = { keys: [...restored] };
+                    nextLoadedBaselineRows[lookupPath] = {
+                        keys: [...restored],
+                    };
+                    const ackBase = this.#state.baselineRows[lookupPath];
+                    if (
+                        !hasAtPath(
+                            this.#state.acknowledged,
+                            parseDataPath(lookupPath),
+                        ) &&
+                        (!ackBase || ackBase.unresolved)
+                    ) {
+                        if (nextBaselineRows === null) {
+                            nextBaselineRows = { ...this.#state.baselineRows };
+                        }
+                        nextBaselineRows[lookupPath] = { keys: [...restored] };
+                    }
                 }
             }
             if (!deepEqual(nextRows[arrPath], restored)) {
@@ -2228,6 +2805,9 @@ export class FormStore {
             }
         }
 
+        if (nextLoadedBaselineRows !== null) {
+            this.#state.loadedBaselineRows = nextLoadedBaselineRows;
+        }
         if (nextBaselineRows !== null) {
             this.#state.baselineRows = nextBaselineRows;
         }
@@ -2294,45 +2874,92 @@ export class FormStore {
             if (shadowed && Object.hasOwn(nextRows, arrPath)) {
                 // Higher layer owns this array: keep active rows, mark baseline unresolved if applicable.
                 const baseLen = baselineArrays.get(arrPath);
-                if (
-                    baseLen !== undefined &&
-                    !this.#isArrayShadowedInBaseline(arrPath, targetLayer)
-                ) {
+                if (baseLen !== undefined) {
                     const baseKeys = this.#rowKeys.allocate(baseLen);
-                    this.#state.baselineRows = {
-                        ...this.#state.baselineRows,
-                        [arrPath]: { keys: baseKeys, unresolved: true },
-                    };
+                    if (
+                        !this.#isArrayShadowedInLoadedBaseline(
+                            arrPath,
+                            targetLayer,
+                        )
+                    ) {
+                        this.#state.loadedBaselineRows = {
+                            ...this.#state.loadedBaselineRows,
+                            [arrPath]: {
+                                keys: [...baseKeys],
+                                unresolved: true,
+                            },
+                        };
+                    }
+                    if (
+                        updateBaseline ||
+                        !this.#isArrayShadowedInBaseline(arrPath, targetLayer)
+                    ) {
+                        this.#state.baselineRows = {
+                            ...this.#state.baselineRows,
+                            [arrPath]: {
+                                keys: [...baseKeys],
+                                unresolved: true,
+                            },
+                        };
+                    }
                 }
                 continue;
             }
             const freshKeys = this.#rowKeys.allocate(len);
             nextRows[arrPath] = freshKeys;
             rowsChanged = true;
-            if (
-                affectsBaseline &&
-                baselineArrays.has(arrPath) &&
-                !this.#isArrayShadowedInBaseline(arrPath, targetLayer)
-            ) {
-                this.#state.baselineRows = {
-                    ...this.#state.baselineRows,
-                    [arrPath]: { keys: [...freshKeys] },
-                };
+            if (affectsBaseline && baselineArrays.has(arrPath)) {
+                if (
+                    !this.#isArrayShadowedInLoadedBaseline(arrPath, targetLayer)
+                ) {
+                    this.#state.loadedBaselineRows = {
+                        ...this.#state.loadedBaselineRows,
+                        [arrPath]: { keys: [...freshKeys] },
+                    };
+                }
+                if (
+                    updateBaseline ||
+                    !this.#isArrayShadowedInBaseline(arrPath, targetLayer)
+                ) {
+                    this.#state.baselineRows = {
+                        ...this.#state.baselineRows,
+                        [arrPath]: { keys: [...freshKeys] },
+                    };
+                }
             }
         }
 
         // Update baselineRows for any written arrays that were completely shadowed (e.g. replaced by null in current).
         if (affectsBaseline) {
             for (const [arrPath, baseLen] of baselineArrays) {
-                if (
-                    !resolvedArrays.has(arrPath) &&
-                    !this.#isArrayShadowedInBaseline(arrPath, targetLayer)
-                ) {
+                if (!resolvedArrays.has(arrPath)) {
                     const baseKeys = this.#rowKeys.allocate(baseLen);
-                    this.#state.baselineRows = {
-                        ...this.#state.baselineRows,
-                        [arrPath]: { keys: baseKeys, unresolved: true },
-                    };
+                    if (
+                        !this.#isArrayShadowedInLoadedBaseline(
+                            arrPath,
+                            targetLayer,
+                        )
+                    ) {
+                        this.#state.loadedBaselineRows = {
+                            ...this.#state.loadedBaselineRows,
+                            [arrPath]: {
+                                keys: [...baseKeys],
+                                unresolved: true,
+                            },
+                        };
+                    }
+                    if (
+                        updateBaseline ||
+                        !this.#isArrayShadowedInBaseline(arrPath, targetLayer)
+                    ) {
+                        this.#state.baselineRows = {
+                            ...this.#state.baselineRows,
+                            [arrPath]: {
+                                keys: [...baseKeys],
+                                unresolved: true,
+                            },
+                        };
+                    }
                 }
             }
         }

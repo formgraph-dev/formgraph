@@ -87,6 +87,7 @@ export function createMemoReadable<T>(
     subscribeSource: (fn: () => void) => () => void,
     getVersion: () => number,
     equals: (a: T, b: T) => boolean = Object.is,
+    computeCommitted?: () => T,
 ): Readable<T> {
     let hasCached = false;
     let cachedVersion = -1;
@@ -119,9 +120,9 @@ export function createMemoReadable<T>(
         hasNotified = true;
         if (changed) {
             // Snapshot listeners so unsubscribe during notification is safe.
-            for (const fn of Array.from(listeners)) {
-                if (listeners.has(fn)) {
-                    fn();
+            for (const entry of Array.from(listeners)) {
+                if (listeners.has(entry)) {
+                    entry();
                 }
             }
         }
@@ -134,22 +135,28 @@ export function createMemoReadable<T>(
         },
         subscribe(fn: () => void): () => void {
             if (listeners.size === 0) {
-                // Prime baseline only from committed state so rolled-back transactional
-                // writes never suppress future notifications.
+                // Prime baseline from committed state so rolled-back writes never
+                // suppress notifications and equal committed writes do not spuriously fire.
                 if (getVersion() >= 0) {
                     lastNotifiedValue = readCached();
+                    hasNotified = true;
+                } else if (computeCommitted) {
+                    lastNotifiedValue = computeCommitted();
                     hasNotified = true;
                 }
                 unsubscribeSource = subscribeSource(handleSourceChange);
             }
-            listeners.add(fn);
+            const entry = (): void => {
+                fn();
+            };
+            listeners.add(entry);
             let active = true;
             return () => {
                 if (!active) {
                     return;
                 }
                 active = false;
-                listeners.delete(fn);
+                listeners.delete(entry);
                 if (listeners.size === 0 && unsubscribeSource) {
                     const unsub = unsubscribeSource;
                     unsubscribeSource = null;

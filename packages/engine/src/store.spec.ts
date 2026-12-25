@@ -742,4 +742,273 @@ describe("FormStore", () => {
         shrinkStore.revert(oobPath);
         expect(shrinkStore.isOverridden(oobPath)).toBe(false);
     });
+
+    it("isolates throwing queued writes so later queued writes still drain in FIFO order", () => {
+        const g = globalThis as {
+            console?: { error?: (...args: unknown[]) => void };
+        };
+        const errorSpy = g.console?.error
+            ? vi
+                  .spyOn(
+                      g.console as { error: (...args: unknown[]) => void },
+                      "error",
+                  )
+                  .mockImplementation(() => undefined)
+            : undefined;
+
+        const store = new FormStore({ defaultValues: { a: 0, b: 0 } });
+        const a$ = store.valueReadable(asDataPath("a"));
+
+        a$.subscribe(() => {
+            store.transact("host", () => {
+                throw new Error("queued failure");
+            });
+        });
+        a$.subscribe(() => {
+            store.setValue(asDataPath("b"), 2, "host");
+        });
+
+        expect(() => store.setValue(asDataPath("a"), 1, "user")).not.toThrow();
+        expect(store.getValue(asDataPath("a"))).toBe(1);
+        expect(store.getValue(asDataPath("b"))).toBe(2);
+        errorSpy?.mockRestore();
+    });
+
+    it("replaces affected acknowledgements on external baseline writes, deletions, and array mutations while keeping unrelated acknowledgements", () => {
+        const store = new FormStore({
+            loadedValues: {
+                a: 0,
+                b: 0,
+                items: [{ name: "a" }, { name: "b" }],
+            },
+        });
+        store.setValue(asDataPath("a"), 1, "user");
+        store.setValue(asDataPath("b"), 1, "user");
+        store.setValue(asDataPath("items[0].name"), "a1", "user");
+        store.acknowledge();
+
+        expect(store.isDirty(asDataPath("a"))).toBe(false);
+        expect(store.isDirty(asDataPath("b"))).toBe(false);
+
+        // External write to `a` replaces its acknowledgement without disturbing `b`.
+        store.setValue(asDataPath("a"), 2, "external");
+        expect(store.getBaselineValue(asDataPath("a"))).toBe(2);
+        expect(store.isDirty(asDataPath("a"))).toBe(true);
+        expect(store.getBaselineValue(asDataPath("b"))).toBe(1);
+        expect(store.isDirty(asDataPath("b"))).toBe(false);
+
+        // External array mutation replaces acknowledged array baseline.
+        store.array(asDataPath("items")).insert(0, { name: "ext" }, "external");
+        expect(store.getBaselineValue(asDataPath("items"))).toEqual([
+            { name: "ext" },
+            { name: "a" },
+            { name: "b" },
+        ]);
+        expect(store.isDirty(asDataPath("items"))).toBe(true);
+        expect(store.isDirty(asDataPath("b"))).toBe(false);
+
+        // External delete replaces acknowledged scalar.
+        store.acknowledge([asDataPath("b")]);
+        store.deleteValue(asDataPath("b"), "external");
+        expect(store.getBaselineValue(asDataPath("b"))).toBeUndefined();
+        expect(store.isDirty(asDataPath("b"))).toBe(true);
+
+        // External ArrayHandle mutation on nested array inside acknowledged outer array updates baseline in place.
+        const nestedStore = new FormStore({
+            loadedValues: {
+                groups: [
+                    { name: "g0", tags: ["t0"] },
+                    { name: "g1", tags: ["t1"] },
+                ],
+            },
+        });
+        nestedStore.acknowledge();
+        nestedStore
+            .array(asDataPath("groups[0].tags"))
+            .insert(0, "ext", "external");
+        expect(
+            nestedStore.getBaselineValue(asDataPath("groups[0].tags")),
+        ).toEqual(["ext", "t0"]);
+        expect(
+            nestedStore.getBaselineValue(asDataPath("groups[1].tags")),
+        ).toEqual(["t1"]);
+
+        // External write beneath a null/scalar acknowledged ancestor clears the shadowing ancestor.
+        const scalarAncStore = new FormStore({
+            loadedValues: { user: { name: "a", age: 1 } },
+        });
+        scalarAncStore.setValue(asDataPath("user"), null, "user");
+        scalarAncStore.acknowledge();
+        scalarAncStore.setValue(asDataPath("user.name"), "b", "external");
+        expect(scalarAncStore.getBaselineValue(asDataPath("user.name"))).toBe(
+            "b",
+        );
+        expect(scalarAncStore.isDirty(asDataPath("user.age"))).toBe(true);
+
+        // External array-element delete keeps baselineRows synchronized with baseline array length.
+        const delStore = new FormStore({
+            loadedValues: { items: [{ name: "a" }, { name: "b" }] },
+        });
+        delStore.array(asDataPath("items")).insert(0, { name: "x" }, "user");
+        delStore.acknowledge();
+        delStore.deleteValue(asDataPath("items[0]"), "external");
+        const baseItems = delStore.getBaselineValue(asDataPath("items"));
+        expect(Array.isArray(baseItems)).toBe(true);
+        expect(delStore.getBaselineRows(asDataPath("items"))?.keys.length).toBe(
+            (baseItems as unknown[]).length,
+        );
+
+        // External setValue / deleteValue on nested array inside acknowledged outer array keeps baselineRows in sync.
+        const nestedSetStore = new FormStore({
+            loadedValues: { groups: [{ name: "g0", tags: ["t0"] }] },
+        });
+        nestedSetStore.acknowledge();
+        nestedSetStore.setValue(
+            asDataPath("groups[0].tags"),
+            ["a", "b", "c"],
+            "external",
+        );
+        expect(
+            nestedSetStore.getBaselineRows(asDataPath("groups[0].tags"))?.keys
+                .length,
+        ).toBe(3);
+        nestedSetStore.deleteValue(asDataPath("groups[0].tags"), "external");
+        expect(
+            nestedSetStore.getBaselineValue(asDataPath("groups[0].tags")),
+        ).toBeUndefined();
+        expect(
+            nestedSetStore.getBaselineRows(asDataPath("groups[0].tags")),
+        ).toBeUndefined();
+
+        // Out-of-range external write clears shorter acknowledged array and avoids sparse nested arrays.
+        const shortAckStore = new FormStore({
+            loadedValues: {
+                groups: [
+                    { name: "g0", tags: ["t0", "t1", "t2"] },
+                    { name: "g1", tags: [] },
+                ],
+            },
+        });
+        shortAckStore.array(asDataPath("groups")).remove(1, "user");
+        shortAckStore.acknowledge();
+        shortAckStore.setValue(
+            asDataPath("groups[1].name"),
+            "g1-ext",
+            "external",
+        );
+        expect(
+            shortAckStore.getBaselineValue(asDataPath("groups[1].name")),
+        ).toBe("g1-ext");
+        expect(
+            shortAckStore.getBaselineRows(asDataPath("groups"))?.keys.length,
+        ).toBe(2);
+
+        const shortNestedStore = new FormStore({
+            loadedValues: {
+                groups: [{ name: "g0", tags: ["t0", "t1", "t2"] }],
+            },
+        });
+        shortNestedStore.setValue(asDataPath("groups[0].tags"), ["t0"], "user");
+        shortNestedStore.acknowledge();
+        shortNestedStore.setValue(
+            asDataPath("groups[0].tags[2]"),
+            "t2-ext",
+            "external",
+        );
+        const baseTags = shortNestedStore.getBaselineValue(
+            asDataPath("groups[0].tags"),
+        ) as unknown[];
+        expect(baseTags).toEqual(["t0", "t1", "t2-ext"]);
+        expect(1 in baseTags).toBe(true);
+        expect(
+            shortNestedStore.getBaselineRows(asDataPath("groups[0].tags"))?.keys
+                .length,
+        ).toBe(3);
+        expect(shortNestedStore.isDirty(asDataPath("groups[0].tags[1]"))).toBe(
+            true,
+        );
+
+        // External element delete on nested array inside acknowledged outer array keeps baseline and baselineRows synchronized.
+        const nestedDelStore = new FormStore({
+            loadedValues: { groups: [{ name: "g0", tags: ["t0", "t1"] }] },
+        });
+        nestedDelStore
+            .array(asDataPath("groups[0].tags"))
+            .insert(0, "x", "user");
+        nestedDelStore.acknowledge();
+        nestedDelStore.revert(asDataPath("groups"));
+        nestedDelStore.deleteValue(asDataPath("groups[0].tags[0]"), "external");
+        const nestedBase = nestedDelStore.getBaselineValue(
+            asDataPath("groups[0].tags"),
+        ) as unknown[];
+        expect(nestedBase).toEqual(["t1"]);
+        expect(
+            nestedDelStore.getBaselineRows(asDataPath("groups[0].tags"))?.keys
+                .length,
+        ).toBe(nestedBase.length);
+
+        // Mismatched container types (array vs object vs null) in acknowledged never leave sparse arrays or stale shadows.
+        const missingPropStore = new FormStore({
+            loadedValues: {
+                groups: [{ name: "g0", tags: ["t0", "t1", "t2"] }],
+            },
+        });
+        missingPropStore.setValue(
+            asDataPath("groups[0]"),
+            { name: "g0" },
+            "user",
+        );
+        missingPropStore.acknowledge();
+        missingPropStore.setValue(
+            asDataPath("groups[0].tags[2]"),
+            "t2-ext",
+            "external",
+        );
+        const denseTags = missingPropStore.getBaselineValue(
+            asDataPath("groups[0].tags"),
+        ) as unknown[];
+        expect(denseTags).toEqual(["t0", "t1", "t2-ext"]);
+        expect(0 in denseTags && 1 in denseTags).toBe(true);
+
+        const objForArrStore = new FormStore({
+            loadedValues: { tags: ["t0", "t1", "t2"] },
+        });
+        objForArrStore.setValue(asDataPath("tags"), {}, "user");
+        objForArrStore.acknowledge();
+        objForArrStore.setValue(asDataPath("tags[2]"), "t2-ext", "external");
+        expect(objForArrStore.getBaselineValue(asDataPath("tags[2]"))).toBe(
+            "t2-ext",
+        );
+        expect(
+            objForArrStore.getBaselineRows(asDataPath("tags"))?.keys.length,
+        ).toBe(3);
+
+        const nullNestedDelStore = new FormStore({
+            loadedValues: { groups: [{ meta: { a: 1, b: 2 } }] },
+        });
+        nullNestedDelStore.setValue(asDataPath("groups[0].meta"), null, "user");
+        nullNestedDelStore.acknowledge();
+        nullNestedDelStore.deleteValue(
+            asDataPath("groups[0].meta.a"),
+            "external",
+        );
+        expect(
+            nullNestedDelStore.getBaselineValue(asDataPath("groups[0].meta")),
+        ).toEqual({ b: 2 });
+
+        const arrForObjDelStore = new FormStore({
+            loadedValues: { user: { name: "a", age: 1 } },
+        });
+        arrForObjDelStore.setValue(asDataPath("user"), [], "user");
+        arrForObjDelStore.acknowledge();
+        arrForObjDelStore.deleteValue(asDataPath("user.name"), "external");
+        expect(arrForObjDelStore.getBaselineValue(asDataPath("user"))).toEqual({
+            age: 1,
+        });
+        expect(arrForObjDelStore.isDirty(asDataPath("user"))).toBe(true);
+        expect(arrForObjDelStore.isDirty(asDataPath("user.age"))).toBe(true);
+        expect(
+            arrForObjDelStore.getBaselineRows(asDataPath("user")),
+        ).toBeUndefined();
+    });
 });

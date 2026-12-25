@@ -156,4 +156,82 @@ describe("Readable, observeReads, and untracked", () => {
         store.setValue(asDataPath("a"), 1);
         expect(listener).toHaveBeenCalledTimes(1);
     });
+
+    it("keeps duplicate callback subscriptions independent across unsubscribes", () => {
+        const store = new FormStore({ defaultValues: { a: 0 } });
+        const a$ = store.valueReadable(asDataPath("a"));
+        const listener = vi.fn<() => void>();
+
+        const unsub1 = a$.subscribe(listener);
+        const unsub2 = a$.subscribe(listener);
+
+        unsub1();
+        store.setValue(asDataPath("a"), 1);
+        expect(listener).toHaveBeenCalledTimes(1);
+
+        unsub2();
+        store.setValue(asDataPath("a"), 2);
+        expect(listener).toHaveBeenCalledTimes(1);
+    });
+
+    it("primes committed baseline when subscribed inside an active transaction so equal writes do not spuriously notify", () => {
+        const store = new FormStore({ defaultValues: { a: 0 } });
+        const a$ = store.valueReadable(asDataPath("a"));
+        const listener = vi.fn<() => void>();
+
+        store.transact("user", () => {
+            a$.subscribe(listener);
+            store.setValue(asDataPath("a"), 0);
+        });
+
+        expect(listener).not.toHaveBeenCalled();
+
+        store.setValue(asDataPath("a"), 1);
+        expect(listener).toHaveBeenCalledTimes(1);
+    });
+
+    it("primes dirtyReadable from committed dirty state when subscribed inside onBeforeCommit", () => {
+        const store = new FormStore({ loadedValues: { a: 0 } });
+        const dirty$ = store.dirtyReadable(asDataPath("a"));
+        const commitListener = vi.fn<() => void>();
+        let subscribed = false;
+
+        store.addCommitHook({
+            onBeforeCommit: () => {
+                if (!subscribed) {
+                    subscribed = true;
+                    dirty$.subscribe(commitListener);
+                }
+            },
+        });
+
+        store.setValue(asDataPath("a"), 1, "user");
+        expect(store.isDirty(asDataPath("a"))).toBe(true);
+        expect(commitListener).toHaveBeenCalledTimes(1);
+
+        // Also verify abort inside onBeforeCommit does not poison the baseline.
+        const abortStore = new FormStore({ loadedValues: { a: 0 } });
+        const abortDirty$ = abortStore.dirtyReadable(asDataPath("a"));
+        const abortListener = vi.fn<() => void>();
+        let abortOnce = true;
+
+        abortStore.addCommitHook({
+            onBeforeCommit: () => {
+                if (abortOnce) {
+                    abortOnce = false;
+                    abortDirty$.subscribe(abortListener);
+                    return "abort";
+                }
+                return undefined;
+            },
+        });
+
+        abortStore.setValue(asDataPath("a"), 1, "user");
+        expect(abortStore.isDirty(asDataPath("a"))).toBe(false);
+        expect(abortListener).not.toHaveBeenCalled();
+
+        abortStore.setValue(asDataPath("a"), 1, "user");
+        expect(abortStore.isDirty(asDataPath("a"))).toBe(true);
+        expect(abortListener).toHaveBeenCalledTimes(1);
+    });
 });

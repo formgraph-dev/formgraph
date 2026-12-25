@@ -321,4 +321,86 @@ describe("ArrayHandle and atomic array row keys", () => {
         s2.revert(asDataPath("groups[0].items[0]"));
         expect(s2.getValue(asDataPath("groups[0].items[0]"))).toBe("x");
     });
+
+    it("validates enclosing row indices before ArrayHandle writes while allowing missing nested arrays in existing rows", () => {
+        const store = new FormStore({
+            loadedValues: { groups: [{ name: "g0" }, { name: "g1" }] },
+        });
+        expect(() =>
+            store.array(asDataPath("groups[3].tags")).insert(0, "x", "user"),
+        ).toThrow(/out of bounds/i);
+        expect(() =>
+            store.array(asDataPath("groups[3].tags")).replace(["x"], "user"),
+        ).toThrow(/out of bounds/i);
+        expect(store.getRows(asDataPath("groups"))).toHaveLength(2);
+
+        // Creating a missing nested array inside an existing row still works.
+        store.array(asDataPath("groups[0].tags")).insert(0, "x", "user");
+        expect(store.getValue(asDataPath("groups[0].tags"))).toEqual(["x"]);
+    });
+
+    it("reverts array cells to loaded values (not acknowledged values) and preserves loaded-row provenance after acknowledged-array reverts", () => {
+        const store = new FormStore({
+            loadedValues: { items: [{ name: "a" }, { name: "b" }] },
+        });
+        store.setValue(asDataPath("items[0].name"), "b-ack", "user");
+        store.acknowledge([asDataPath("items[0].name")]);
+        store.setValue(asDataPath("items[0].name"), "c-cur", "user");
+
+        // Descendant revert restores loaded "a", keeping acknowledged "b-ack" dirty baseline.
+        store.revert(asDataPath("items[0].name"));
+        expect(store.getValue(asDataPath("items[0].name"))).toBe("a");
+        expect(store.getBaselineValue(asDataPath("items[0].name"))).toBe(
+            "b-ack",
+        );
+        expect(store.isDirty(asDataPath("items[0].name"))).toBe(true);
+
+        // Inserting a row, acknowledging, reverting the whole array, then editing and reverting a cell restores loaded "a".
+        const s2 = new FormStore({
+            loadedValues: { items: [{ name: "a" }, { name: "b" }] },
+        });
+        s2.array(asDataPath("items")).insert(0, { name: "x" }, "user");
+        s2.acknowledge();
+        const ackKeys = s2.getBaselineRows(asDataPath("items"))?.keys;
+        expect(ackKeys).toHaveLength(3);
+
+        s2.revert(asDataPath("items"));
+        expect(s2.getValue(asDataPath("items"))).toEqual([
+            { name: "a" },
+            { name: "b" },
+        ]);
+        expect(s2.getBaselineRows(asDataPath("items"))?.keys).toEqual(ackKeys);
+
+        s2.setValue(asDataPath("items[0].name"), "edited", "user");
+        s2.revert(asDataPath("items[0].name"));
+        expect(s2.getValue(asDataPath("items[0].name"))).toBe("a");
+    });
+
+    it("retains unresolved provenance after shadowed external or default baseline array element deletions", () => {
+        const store = new FormStore({
+            loadedValues: { items: [{ name: "a" }, { name: "b" }] },
+        });
+        store.setValue(asDataPath("items[0].name"), "a-edit", "user");
+        store.deleteValue(asDataPath("items[0]"), "external");
+
+        expect(store.getBaselineRows(asDataPath("items"))?.unresolved).toBe(
+            true,
+        );
+        expect(() => store.revert(asDataPath("items[0].name"))).toThrow(
+            /unresolved/i,
+        );
+
+        const defStore = new FormStore({
+            defaultValues: { items: [{ name: "a" }, { name: "b" }] },
+        });
+        defStore.setValue(asDataPath("items[0].name"), "a-edit", "user");
+        defStore.deleteValue(asDataPath("items[0]"), "default");
+
+        expect(defStore.getBaselineRows(asDataPath("items"))?.unresolved).toBe(
+            true,
+        );
+        expect(() => defStore.revert(asDataPath("items[0].name"))).toThrow(
+            /unresolved/i,
+        );
+    });
 });

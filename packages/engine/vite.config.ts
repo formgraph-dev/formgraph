@@ -14,7 +14,7 @@ export default createConfig({
                     core: "src/core.ts",
                     interop: "src/interop.ts",
                 },
-                formats: ["es"],
+                formats: ["es", "cjs"],
                 fileName: (format, entryName) =>
                     `${entryName || "engine"}.${format === "cjs" ? "cjs" : "mjs"}`,
                 name: "Engine",

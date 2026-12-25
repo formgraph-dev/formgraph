@@ -599,6 +599,40 @@ export class DirtyTracker {
         return copy;
     }
 
+    /**
+     * Returns a DirtyTracker reflecting the committed (pre-transaction) state.
+     * O(1) with zero allocation when no dirty mutations occurred in the active transaction.
+     */
+    committedView(): DirtyTracker {
+        const journal = this.#journal;
+        if (
+            journal === null ||
+            (journal.fullBackup === null && journal.entries.size === 0)
+        ) {
+            return this;
+        }
+        const copy = new DirtyTracker();
+        if (journal.fullBackup !== null) {
+            copy.#leafDirty = new Set(journal.fullBackup.leafDirty);
+            copy.#counts = new Map(journal.fullBackup.counts);
+            for (const [anc, leaves] of journal.fullBackup.byAncestor) {
+                copy.#byAncestor.set(anc, new Set(leaves));
+            }
+            copy.#snapshot = journal.fullBackup.snapshot;
+        } else {
+            copy.#leafDirty = new Set(this.#leafDirty);
+            copy.#counts = new Map(this.#counts);
+            for (const [anc, leaves] of this.#byAncestor) {
+                copy.#byAncestor.set(anc, new Set(leaves));
+            }
+            copy.#snapshot = this.#snapshot;
+        }
+        for (const [leaf, originalDirty] of journal.entries) {
+            copy.setLeafDirty(leaf, originalDirty);
+        }
+        return copy;
+    }
+
     #adjustCount(path: DataPath, delta: number): void {
         const next = (this.#counts.get(path) ?? 0) + delta;
         if (next <= 0) {
