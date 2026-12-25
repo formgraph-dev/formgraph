@@ -217,7 +217,7 @@ const renderers = defineRenderers({
   group: { step: WizardStep, section: Section, card: Card, tabs: Tabs, none: Fragment },
   array: { stack: StackArray, table: TableArray },
   'dynamic-group': { none: Fragment },   // optional; otherwise the group entries are used
-  content: { heading: Heading, text: Paragraph, divider: Divider },   // key: ui.variant (01 §3.6)
+  content: { heading: Heading, text: Paragraph, callout: Callout, divider: Divider },   // key: ui.variant (01 §3.6)
   fallback: { field: UnknownField, group: Fragment },
 });
 ```

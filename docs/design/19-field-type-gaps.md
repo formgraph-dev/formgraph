@@ -14,7 +14,7 @@ The eight core types (`text`, `number`, `boolean`, `date-time`, `choice`, `multi
 
 | Gap | Decision | Where |
 |-----|----------|-------|
-| G1. Display-only node | New node kind `content` (heading / text / divider / `x-` variants): no value or data path, `conditions.visible` only, own renderer kind and `ContentController`, plain-text built-in fallback | 01 §3.6, 11 §2, §4.2 |
+| G1. Display-only node | New node kind `content` (heading / text / callout / divider / `x-` variants): no value or data path, `conditions.visible` only, own renderer kind and `ContentController`, plain-text built-in fallback | 01 §3.6, 11 §2, §4.2 |
 | G2. Hidden or constant values | No core change: the `variable` macro (hidden computed field, `whenHidden: 'exclude'`) or a `text` field with `visible: false` and `whenHidden: 'keep'` | 15 §7, 16 §2 |
 | G3. `date-time` min/max | `DateTimeConfig.min` / `max` (ISO string or Expression, `$context.now` for "now"), implied `min`/`max` rules; offsets compare as instants. Literal bounds export only with compatible formats/comparators; otherwise annotated as unexported | 01 §3.3.1, 09 §6 |
 | G4. `text.minLength` | Added; implies `min-length`; an empty string passes | 01 §3.3.1 |
