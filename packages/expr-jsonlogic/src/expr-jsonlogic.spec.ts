@@ -581,5 +581,12 @@ describe("FunctionRegistry & createFnEvaluator", () => {
         });
         expect(evaluator.compile({ var: "./qty" })(nestedScope)).toBe(2);
         expect(evaluator.compile({ var: "$row.qty" })(nestedScope)).toBe(99);
+
+        const nullRowScope = makeScope({
+            values: { items: [{ details: { qty: 2 } }] },
+            scopePath: asDataPath("items[0].details"),
+            row: null,
+        });
+        expect(evaluator.compile({ var: "$row.qty" })(nullRowScope)).toBeNull();
     });
 });

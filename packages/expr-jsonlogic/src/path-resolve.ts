@@ -154,7 +154,9 @@ export function resolveParsedVar(
             return walk(
                 hasIterContext
                     ? iterContext
-                    : (scope.row ?? readScopeBase(scope)),
+                    : scope.row === undefined
+                      ? readScopeBase(scope)
+                      : scope.row,
             );
         case "self":
             return hasIterContext ? iterContext : readScopeBase(scope);
