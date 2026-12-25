@@ -720,4 +720,26 @@ describe("FormStore", () => {
         expect(storeWithNull.isDirty(asDataPath("items[1]"))).toBe(false);
         expect(storeWithNull.isDirty(asDataPath("items"))).toBe(false);
     });
+
+    it("clears overridden markers when reverting an array cell absent from both current and baseline", () => {
+        const store = new FormStore({ defaultValues: { items: [{}] } });
+        const path = asDataPath("items[0].name");
+
+        store.setValue(path, "edited");
+        store.deleteValue(path);
+        expect(store.isOverridden(path)).toBe(true);
+
+        store.revert(path);
+        expect(store.isOverridden(path)).toBe(false);
+
+        // Out-of-bounds array descendant after shrinking the array also clears stale markers.
+        const shrinkStore = new FormStore({
+            defaultValues: { items: [{ name: "a" }, { name: "b" }] },
+        });
+        const oobPath = asDataPath("items[1].name");
+        shrinkStore.setValue(oobPath, "edited");
+        shrinkStore.setValue(asDataPath("items"), [{ name: "a" }]);
+        shrinkStore.revert(oobPath);
+        expect(shrinkStore.isOverridden(oobPath)).toBe(false);
+    });
 });

@@ -1795,6 +1795,7 @@ export class FormStore {
             rowIndex < 0 ||
             rowIndex >= currentArr.length
         ) {
+            this.#clearOverriddenUnder(fullPath, "reset");
             return;
         }
         const prevCell = this.getValue(fullPath);
@@ -1864,10 +1865,12 @@ export class FormStore {
         } else if (cellSegments.length > 0) {
             const deleted = deleteAtPath(nextArr[rowIndex], cellSegments);
             if (!deleted.deleted) {
+                this.#clearOverriddenUnder(fullPath, "reset");
                 return;
             }
             nextArr[rowIndex] = deleted.root;
         } else {
+            this.#clearOverriddenUnder(fullPath, "reset");
             return;
         }
 
