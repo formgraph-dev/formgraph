@@ -36,7 +36,7 @@ interface ParsedVarSpec {
     readonly rawPath: string;
     readonly parsed: ParsedPathRef;
     readonly hasDefault: boolean;
-    readonly defaultExpr?: Json;
+    readonly defaultExpr: Json | undefined;
 }
 
 interface ParsedMissingEntry {
@@ -44,41 +44,54 @@ interface ParsedMissingEntry {
     readonly parsed: ParsedPathRef;
 }
 
-function parseMissingPaths(raw: unknown): ParsedMissingEntry[] {
+function parseMissingPaths(
+    raw: unknown,
+    cache?: Map<string, ParsedPathRef>,
+): ParsedMissingEntry[] {
     const list = Array.isArray(raw) ? raw : [raw];
     return list.map((item) => {
         if (typeof item !== "string") {
-            throw new DynamicPathError(
-                `'missing' paths must be literal PathRef strings.`,
-            );
+            throw new DynamicPathError(`'missing' path must be a string.`);
         }
-        return { rawPath: item, parsed: parseVarPath(item) };
+        return { rawPath: item, parsed: cachedParsePath(item, cache) };
     });
 }
 
-function parseVarArg(raw: unknown): ParsedVarSpec {
-    if (typeof raw === "string") {
-        return {
-            rawPath: raw,
-            parsed: parseVarPath(raw),
-            hasDefault: false,
-        };
+function cachedParsePath(
+    rawPath: string,
+    cache?: Map<string, ParsedPathRef>,
+): ParsedPathRef {
+    const hit = cache?.get(rawPath);
+    if (hit) {
+        return hit;
     }
-    if (Array.isArray(raw) && raw.length >= 1 && raw.length <= 2) {
-        const first = raw[0];
-        if (typeof first !== "string") {
-            throw new DynamicPathError(`'var' path must be a literal string.`);
-        }
-        return {
-            rawPath: first,
-            parsed: parseVarPath(first),
-            hasDefault: raw.length === 2,
-            ...(raw.length === 2 ? { defaultExpr: raw[1] as Json } : {}),
-        };
+    const parsed = parseVarPath(rawPath);
+    cache?.set(rawPath, parsed);
+    return parsed;
+}
+
+function parseVarArg(
+    raw: unknown,
+    cache?: Map<string, ParsedPathRef>,
+): ParsedVarSpec {
+    const isArr = Array.isArray(raw);
+    const first = isArr
+        ? raw.length >= 1 && raw.length <= 2
+            ? raw[0]
+            : null
+        : raw;
+    if (typeof first !== "string") {
+        throw new DynamicPathError(
+            `'var' expects PathRef or [PathRef, default].`,
+        );
     }
-    throw new DynamicPathError(
-        `'var' expects a PathRef string or [PathRef, default].`,
-    );
+    const hasDefault = isArr && raw.length === 2;
+    return {
+        rawPath: first,
+        parsed: cachedParsePath(first, cache),
+        hasDefault,
+        defaultExpr: hasDefault ? (raw[1] as Json) : undefined,
+    };
 }
 
 function evalAggregateInput(
@@ -87,24 +100,38 @@ function evalAggregateInput(
     above: unknown[],
     engine: BudgetedLogicEngine,
 ): unknown[] {
-    if (Array.isArray(raw)) {
-        const v = raw.map((item) => engine.run(item, context, { above }));
-        return v.length === 1 && Array.isArray(v[0]) ? (v[0] as unknown[]) : v;
+    const isArr = Array.isArray(raw);
+    const v = isArr
+        ? raw.map((item) => engine.run(item, context, { above }))
+        : engine.run(raw, context, { above });
+    if (Array.isArray(v)) {
+        return isArr && v.length === 1 && Array.isArray(v[0])
+            ? (v[0] as unknown[])
+            : v;
     }
-    const v = engine.run(raw, context, { above });
-    return Array.isArray(v) ? v : v === null || v === undefined ? [] : [v];
+    return v == null ? [] : [v];
 }
+
+const ITER_OPS = new Set([
+    "map",
+    "filter",
+    "reduce",
+    "all",
+    "some",
+    "none",
+    "every",
+]);
 
 class BudgetedLogicEngine extends LogicEngine {
     private steps = 0;
+    private depth = 0;
     private readonly budget: number;
     private activeScope: EvalScope | undefined;
 
     constructor(
         budget: number,
         functions?: FunctionRegistry,
-        parsedVars?: ReadonlyMap<unknown, ParsedVarSpec>,
-        parsedMissing?: ReadonlyMap<unknown, ParsedMissingEntry[]>,
+        pathCache?: Map<string, ParsedPathRef>,
     ) {
         super(undefined, {
             disableInline: true,
@@ -154,7 +181,7 @@ class BudgetedLogicEngine extends LogicEngine {
         addLazy(
             "var",
             (raw, context, above, engine) => {
-                const spec = parsedVars?.get(raw) ?? parseVarArg(raw);
+                const spec = parseVarArg(raw, pathCache);
                 const value = resolveParsedVar(
                     spec.parsed,
                     this.getScope(),
@@ -170,7 +197,7 @@ class BudgetedLogicEngine extends LogicEngine {
         );
 
         const checkMissing = (
-            entries: readonly ParsedMissingEntry[],
+            raw: unknown,
             context: unknown,
             above: unknown[],
         ): [string[], number] => {
@@ -178,7 +205,7 @@ class BudgetedLogicEngine extends LogicEngine {
             const inIter = above.length > 0;
             const missing: string[] = [];
             let present = 0;
-            for (const entry of entries) {
+            for (const entry of parseMissingPaths(raw, pathCache)) {
                 const val = resolveParsedVar(
                     entry.parsed,
                     scope,
@@ -196,12 +223,7 @@ class BudgetedLogicEngine extends LogicEngine {
 
         addLazy(
             "missing",
-            (raw, context, above) =>
-                checkMissing(
-                    parsedMissing?.get(raw) ?? parseMissingPaths(raw),
-                    context,
-                    above,
-                )[0],
+            (raw, context, above) => checkMissing(raw, context, above)[0],
             false,
         );
 
@@ -214,11 +236,7 @@ class BudgetedLogicEngine extends LogicEngine {
                 const minRequired = Number(
                     engine.run(raw[0], context, { above }),
                 );
-                const [missing, present] = checkMissing(
-                    parsedMissing?.get(raw[1]) ?? parseMissingPaths(raw[1]),
-                    context,
-                    above,
-                );
+                const [missing, present] = checkMissing(raw[1], context, above);
                 return present >= minRequired ? [] : missing;
             },
             false,
@@ -267,30 +285,35 @@ class BudgetedLogicEngine extends LogicEngine {
             });
         }
 
-        // Wrap array iterators so each iteration charges a step even when the
-        // inner expression is a literal (05 §4).
-        for (const iterOp of [
-            "map",
-            "filter",
-            "reduce",
-            "all",
-            "some",
-            "none",
-            "every",
-        ] as const) {
+        // Internal wrapper used by short-circuit iterators so each executed
+        // iteration charges a step via `_parse` even when the predicate is a literal.
+        addLazy("\0step", (raw, context, above, engine) =>
+            engine.run(raw, context, { above }),
+        );
+
+        // Wrap full-traversal iterators to charge `arr.length` steps, and
+        // short-circuit predicates to charge only executed iterations (05 §4).
+        for (const iterOp of ITER_OPS) {
             const orig = this.methods[iterOp];
             if (!orig) {
                 continue;
             }
             const origMethod = typeof orig === "function" ? orig : orig.method;
+            const full =
+                iterOp === "map" || iterOp === "filter" || iterOp === "reduce";
             addLazy(iterOp, (raw, context, above, engine) => {
-                if (Array.isArray(raw) && raw.length >= 1) {
+                if (Array.isArray(raw) && raw.length >= (full ? 1 : 2)) {
                     const arr = engine.run(raw[0], context, { above });
-                    if (Array.isArray(arr) || typeof arr === "string") {
-                        this.consumeSteps(arr.length);
+                    const rest = raw.slice(1);
+                    if (full) {
+                        if (Array.isArray(arr) || typeof arr === "string") {
+                            this.consumeSteps(arr.length);
+                        }
+                    } else {
+                        rest[0] = { "\0step": rest[0] };
                     }
                     return origMethod(
-                        [{ preserve: arr }, ...raw.slice(1)],
+                        [{ preserve: arr }, ...rest],
                         context,
                         above,
                         engine,
@@ -326,25 +349,23 @@ class BudgetedLogicEngine extends LogicEngine {
 
     private getScope(): EvalScope {
         if (!this.activeScope) {
-            throw new Error(
-                "Missing EvalScope in JSON Logic evaluation context.",
-            );
+            throw new Error("Missing EvalScope.");
         }
         return this.activeScope;
     }
 
     runWithScope(expr: unknown, scope: EvalScope): unknown {
         const prev = this.activeScope;
+        if (this.depth++ === 0) {
+            this.steps = 0;
+        }
         this.activeScope = scope;
         try {
             return this.run(expr, null, { above: [] });
         } finally {
+            this.depth--;
             this.activeScope = prev;
         }
-    }
-
-    resetSteps(): void {
-        this.steps = 0;
     }
 
     consumeSteps(count: number): void {
@@ -369,17 +390,84 @@ class BudgetedLogicEngine extends LogicEngine {
     }
 }
 
+type IterBinding = readonly [boolean, string | null]; // [isReduce, basePath]
+
+function formatPathSuffix(
+    leadingWildcards: number,
+    segments: ParsedPathRef["segments"],
+): string {
+    return (
+        "[*]".repeat(leadingWildcards) +
+        segments.map((s) => `.${s.key}${"[*]".repeat(s.wildcards)}`).join("")
+    );
+}
+
+function resolveDepPath(
+    parsed: ParsedPathRef,
+    rawPath: string,
+    iter: IterBinding | null,
+): string | null {
+    if (
+        !iter ||
+        (parsed.kind !== "self" &&
+            parsed.kind !== "row" &&
+            !(parsed.kind === "relative" && parsed.upLevels === 0))
+    ) {
+        return rawPath;
+    }
+    const [isReduce, base] = iter;
+    if (base === null) {
+        return null;
+    }
+    if (!isReduce) {
+        return (
+            base + formatPathSuffix(parsed.leadingWildcards, parsed.segments)
+        );
+    }
+    const head = parsed.segments[0];
+    if (!head) {
+        return base + "[*]".repeat(parsed.leadingWildcards);
+    }
+    return head.key === "current"
+        ? base +
+              "[*]".repeat(head.wildcards) +
+              formatPathSuffix(0, parsed.segments.slice(1))
+        : null;
+}
+
+function inferIterSourceBase(
+    node: unknown,
+    iter: IterBinding | null,
+): string | null {
+    if (!node || typeof node !== "object" || Array.isArray(node)) {
+        return null;
+    }
+    const keys = Object.keys(node);
+    if (keys.length !== 1) {
+        return null;
+    }
+    const op = keys[0]!;
+    const arg = (node as Record<string, unknown>)[op];
+    if (op === "var") {
+        const spec = parseVarArg(arg);
+        const resolved = resolveDepPath(spec.parsed, spec.rawPath, iter);
+        return resolved === null ? null : `${resolved}[*]`;
+    }
+    return op === "filter" && Array.isArray(arg) && arg.length >= 1
+        ? inferIterSourceBase(arg[0], iter)
+        : null;
+}
+
 function analyzeExpression(
     expr: Json,
     functions: FunctionRegistry | undefined,
     depsOut: Set<string>,
-    parsedVarsOut?: Map<unknown, ParsedVarSpec>,
-    parsedMissingOut?: Map<unknown, ParsedMissingEntry[]>,
+    pathCache?: Map<string, ParsedPathRef>,
 ): void {
-    const walk = (node: unknown): void => {
+    const walk = (node: unknown, iterBinding: IterBinding | null): void => {
         if (Array.isArray(node)) {
             for (const item of node) {
-                walk(item);
+                walk(item, iterBinding);
             }
             return;
         }
@@ -392,9 +480,7 @@ function analyzeExpression(
             return;
         }
         if (keys.length > 1) {
-            throw new Error(
-                `Multiple operator keys (${keys.join(", ")}); wrap literal objects in 'preserve'.`,
-            );
+            throw new Error(`Multiple operator keys: ${keys.join(", ")}.`);
         }
         const op = keys[0]!;
         const arg = record[op];
@@ -404,11 +490,13 @@ function analyzeExpression(
         }
 
         if (op === "var") {
-            const spec = parseVarArg(arg);
-            depsOut.add(spec.rawPath);
-            parsedVarsOut?.set(arg, spec);
+            const spec = parseVarArg(arg, pathCache);
+            const dep = resolveDepPath(spec.parsed, spec.rawPath, iterBinding);
+            if (dep !== null) {
+                depsOut.add(dep);
+            }
             if (spec.hasDefault) {
-                walk(spec.defaultExpr);
+                walk(spec.defaultExpr, iterBinding);
             }
             return;
         }
@@ -421,19 +509,36 @@ function analyzeExpression(
                         `'missing_some' requires [min, paths].`,
                     );
                 }
-                walk(arg[0]);
+                walk(arg[0], iterBinding);
                 pathsRaw = arg[1];
             }
-            const entries = parseMissingPaths(pathsRaw);
-            for (const entry of entries) {
-                depsOut.add(entry.rawPath);
+            for (const entry of parseMissingPaths(pathsRaw, pathCache)) {
+                const dep = resolveDepPath(
+                    entry.parsed,
+                    entry.rawPath,
+                    iterBinding,
+                );
+                if (dep !== null) {
+                    depsOut.add(dep);
+                }
             }
-            parsedMissingOut?.set(pathsRaw, entries);
+            return;
+        }
+
+        if (ITER_OPS.has(op) && Array.isArray(arg) && arg.length >= 2) {
+            walk(arg[0], iterBinding);
+            walk(arg[1], [
+                op === "reduce",
+                inferIterSourceBase(arg[0], iterBinding),
+            ]);
+            for (let i = 2; i < arg.length; i++) {
+                walk(arg[i], iterBinding);
+            }
             return;
         }
 
         if (RESERVED_OPERATOR_NAMES.has(op)) {
-            walk(arg);
+            walk(arg, iterBinding);
             return;
         }
 
@@ -442,14 +547,14 @@ function analyzeExpression(
             for (const dep of fnEntry.deps) {
                 depsOut.add(dep);
             }
-            walk(arg);
+            walk(arg, iterBinding);
             return;
         }
 
-        throw new Error(`Unknown JSON Logic operator '${op}'.`);
+        throw new Error(`Unknown operator '${op}'.`);
     };
 
-    walk(expr);
+    walk(expr, null);
 }
 
 /**
@@ -472,23 +577,15 @@ export function createJsonLogicEvaluator(
             return [...deps];
         },
         compile(expr: Json): CompiledExpr {
-            const deps = new Set<string>();
-            const parsedVars = new Map<unknown, ParsedVarSpec>();
-            const parsedMissing = new Map<unknown, ParsedMissingEntry[]>();
-            analyzeExpression(expr, functions, deps, parsedVars, parsedMissing);
-
+            const pathCache = new Map<string, ParsedPathRef>();
+            analyzeExpression(expr, functions, new Set(), pathCache);
             const engine = new BudgetedLogicEngine(
                 budget,
                 functions,
-                parsedVars,
-                parsedMissing,
+                pathCache,
             );
-
-            return (scope: EvalScope): Json => {
-                engine.resetSteps();
-                const result = engine.runWithScope(expr, scope);
-                return (result === undefined ? null : result) as Json;
-            };
+            return (scope: EvalScope): Json =>
+                (engine.runWithScope(expr, scope) ?? null) as Json;
         },
     };
 }

@@ -449,4 +449,137 @@ describe("FunctionRegistry & createFnEvaluator", () => {
         expect(res).toBe(true);
         expect(observedIsAdmin).toBeUndefined();
     });
+
+    it("observes rejected promises before throwing W_FUNCTION_THREW", async () => {
+        const functions = createFunctionRegistry();
+        let observedRejection = false;
+        functions.register("rejects", () => {
+            const rejected = Promise.reject(new Error("async boom"));
+            const origThen = rejected.then.bind(rejected);
+            rejected.then = ((onFulfilled?: unknown, onRejected?: unknown) => {
+                if (typeof onRejected === "function") {
+                    observedRejection = true;
+                }
+                return origThen(
+                    onFulfilled as Parameters<typeof origThen>[0],
+                    onRejected as Parameters<typeof origThen>[1],
+                );
+            }) as typeof rejected.then;
+            return rejected as unknown as Json;
+        });
+
+        const jl = createJsonLogicEvaluator({ functions });
+        const err = captureError(() =>
+            jl.compile({ rejects: [] })(makeScope()),
+        );
+        expect(err).toBeInstanceOf(FunctionRuntimeError);
+        expect((err as FunctionRuntimeError).code).toBe("W_FUNCTION_THREW");
+        expect(observedRejection).toBe(true);
+        await Promise.resolve();
+    });
+
+    it("charges short-circuit iterators only for executed iterations", () => {
+        const evaluator = createJsonLogicEvaluator({ evalSteps: 5 });
+        const scope = makeScope({
+            values: { items: Array.from({ length: 10 }, (_, i) => i) },
+        });
+
+        expect(
+            evaluator.compile({ some: [{ var: "/items" }, true] })(scope),
+        ).toBe(true);
+        expect(
+            evaluator.compile({ none: [{ var: "/items" }, true] })(scope),
+        ).toBe(false);
+        expect(
+            evaluator.compile({ all: [{ var: "/items" }, false] })(scope),
+        ).toBe(false);
+    });
+
+    it("resolves iterator-local var/missing/missing_some dependencies against iterator source", () => {
+        const evaluator = createJsonLogicEvaluator();
+
+        expect(
+            evaluator.collectDeps({
+                map: [{ var: "/items" }, { var: "./qty" }],
+            }),
+        ).toEqual(["/items", "/items[*].qty"]);
+
+        expect(
+            evaluator.collectDeps({
+                map: [{ var: "/items" }, { missing: ["./qty", "/country"] }],
+            }),
+        ).toEqual(["/items", "/items[*].qty", "/country"]);
+
+        expect(
+            evaluator.collectDeps({
+                map: [
+                    { var: "/matrix" },
+                    {
+                        map: [
+                            { var: "." },
+                            { "*": [{ var: "." }, { var: "$context.mult" }] },
+                        ],
+                    },
+                ],
+            }),
+        ).toEqual(["/matrix", "/matrix[*]", "/matrix[*][*]", "$context.mult"]);
+
+        expect(
+            evaluator.collectDeps({
+                reduce: [
+                    { var: "/items" },
+                    {
+                        "+": [
+                            { var: "./accumulator" },
+                            { var: "./current.qty" },
+                        ],
+                    },
+                    0,
+                ],
+            }),
+        ).toEqual(["/items", "/items[*].qty"]);
+    });
+
+    it("preserves outer evalSteps budget across re-entrant calls to compiled closure", () => {
+        const functions = createFunctionRegistry();
+        let compiled: ((s: EvalScope) => Json) | undefined;
+        let called = false;
+        functions.register("reenter", () => {
+            if (!called && compiled) {
+                called = true;
+                return compiled(makeScope());
+            }
+            return 1;
+        });
+
+        const evaluator = createJsonLogicEvaluator({
+            functions,
+            evalSteps: 6,
+        });
+        compiled = evaluator.compile({
+            "+": [{ reenter: [] }, { "+": [1, { "+": [1, { "+": [1, 1] }] }] }],
+        });
+
+        expect(() => compiled?.(makeScope())).toThrow(EvalBudgetError);
+    });
+
+    it("expands large wildcard arrays without call stack overflow and resolves '.' from current scopePath", () => {
+        const evaluator = createJsonLogicEvaluator({ evalSteps: 500_000 });
+        const large = Array.from({ length: 150_000 }, () => 1);
+        const largeScope = makeScope({ values: { items: large } });
+        expect(
+            evaluator.compile({ count: { var: "/items[*]" } })(largeScope),
+        ).toBe(150_000);
+
+        const nestedScope = makeScope({
+            values: { items: [{ qty: 99, details: { qty: 2 } }] },
+            scopePath: asDataPath("items[0].details"),
+            row: { qty: 99, details: { qty: 2 } },
+        });
+        expect(evaluator.compile({ var: "." })(nestedScope)).toEqual({
+            qty: 2,
+        });
+        expect(evaluator.compile({ var: "./qty" })(nestedScope)).toBe(2);
+        expect(evaluator.compile({ var: "$row.qty" })(nestedScope)).toBe(99);
+    });
 });

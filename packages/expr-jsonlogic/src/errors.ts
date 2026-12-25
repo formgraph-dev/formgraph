@@ -11,12 +11,9 @@ export class ExpressionError extends Error {
         message: string,
         options?: { readonly cause?: unknown },
     ) {
-        super(message);
+        super(message, options);
         this.name = "ExpressionError";
         this.code = code;
-        if (options?.cause !== undefined) {
-            (this as { cause?: unknown }).cause = options.cause;
-        }
     }
 }
 
@@ -31,10 +28,7 @@ export class EvalBudgetError extends ExpressionError {
     readonly limit: number;
 
     constructor(limit: number) {
-        super(
-            "W_EVAL_BUDGET",
-            `Expression evaluation exceeded step budget (${String(limit)}).`,
-        );
+        super("W_EVAL_BUDGET", `Eval budget exceeded (${String(limit)}).`);
         this.name = "EvalBudgetError";
         this.limit = limit;
     }

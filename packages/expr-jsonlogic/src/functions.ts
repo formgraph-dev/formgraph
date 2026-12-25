@@ -52,7 +52,7 @@ function isAsyncFunction(fn: unknown): boolean {
     );
 }
 
-function isThenable(value: unknown): boolean {
+function isThenable(value: unknown): value is PromiseLike<unknown> {
     return (
         value !== null &&
         (typeof value === "object" || typeof value === "function") &&
@@ -118,7 +118,7 @@ class FunctionRegistryImpl implements FunctionRegistry {
             throw new FunctionRegistryError(
                 "E_ASYNC_FUNCTION",
                 name,
-                `Async function '${name}' is not allowed.`,
+                `Async function '${name}' disallowed.`,
             );
         }
         if (this.own.has(name)) {
@@ -132,9 +132,7 @@ class FunctionRegistryImpl implements FunctionRegistry {
             name,
             fn,
             pure: opts?.pure ?? false,
-            deps: opts?.deps
-                ? Object.freeze([...opts.deps])
-                : Object.freeze([]),
+            deps: Object.freeze([...(opts?.deps ?? [])]),
         });
         return this;
     }
@@ -148,10 +146,7 @@ class FunctionRegistryImpl implements FunctionRegistry {
     }
 
     names(): ReadonlySet<string> {
-        return new Set([
-            ...(this.parent ? this.parent.names() : []),
-            ...this.own.keys(),
-        ]);
+        return new Set([...(this.parent?.names() ?? []), ...this.own.keys()]);
     }
 
     extend(): FunctionRegistry {
@@ -187,14 +182,21 @@ export function invokeRegisteredFunction(
         }
         throw new FunctionRuntimeError(
             entry.name,
-            `Registered function '${entry.name}' threw: ${err instanceof Error ? err.message : String(err)}`,
+            `Function '${entry.name}' threw: ${err instanceof Error ? err.message : String(err)}`,
             { cause: err },
         );
     }
     if (isThenable(result)) {
+        try {
+            result.then(undefined, () => {
+                // Observe rejections so returned rejected promises do not trigger unhandledRejection.
+            });
+        } catch {
+            // Ignore synchronous throws from hostile thenable `.then` implementations.
+        }
         throw new FunctionRuntimeError(
             entry.name,
-            `Function '${entry.name}' returned a Promise/thenable.`,
+            `Function '${entry.name}' returned a thenable.`,
         );
     }
     return (result === undefined ? null : result) as Json;

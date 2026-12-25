@@ -20,14 +20,14 @@ function readOwnProp(obj: unknown, key: string): unknown {
     ) {
         return undefined;
     }
-    return Object.prototype.hasOwnProperty.call(obj, key)
+    return Object.hasOwn(obj, key)
         ? (obj as Record<string, unknown>)[key]
         : undefined;
 }
 
 interface DataPathToken {
     readonly key: string;
-    readonly indices: readonly number[];
+    readonly indices: number[];
 }
 
 function parseDataPathTokens(dataPath: string): DataPathToken[] {
@@ -41,19 +41,6 @@ function parseDataPathTokens(dataPath: string): DataPathToken[] {
             .filter((n) => Number.isInteger(n) && n >= 0);
         return { key, indices };
     });
-}
-
-function popScopeLevel(tokens: readonly DataPathToken[]): DataPathToken[] {
-    const last = tokens[tokens.length - 1];
-    if (!last) {
-        return [];
-    }
-    return last.indices.length > 1
-        ? [
-              ...tokens.slice(0, -1),
-              { key: last.key, indices: last.indices.slice(0, -1) },
-          ]
-        : tokens.slice(0, -1);
 }
 
 function readDataTokens(
@@ -81,7 +68,9 @@ function expandWildcards(cur: unknown, count: number): unknown[] {
         const next: unknown[] = [];
         for (const item of list) {
             if (Array.isArray(item)) {
-                next.push(...item);
+                for (let i = 0; i < item.length; i++) {
+                    next.push(item[i]);
+                }
             }
         }
         list = next;
@@ -105,7 +94,10 @@ function walkSegments(
         for (const item of cur) {
             const prop = readOwnProp(item, seg.key);
             if (seg.wildcards > 0) {
-                next.push(...expandWildcards(prop, seg.wildcards));
+                const expanded = expandWildcards(prop, seg.wildcards);
+                for (let i = 0; i < expanded.length; i++) {
+                    next.push(expanded[i]);
+                }
             } else {
                 next.push(prop);
             }
@@ -128,9 +120,14 @@ export function parseVarPath(rawPath: string): ParsedPathRef {
 }
 
 function readScopeBase(scope: EvalScope, upLevels = 0): unknown {
-    let tokens = parseDataPathTokens(scope.scopePath);
-    for (let i = 0; i < upLevels; i++) {
-        tokens = popScopeLevel(tokens);
+    const tokens = parseDataPathTokens(scope.scopePath);
+    for (let i = 0; i < upLevels && tokens.length > 0; i++) {
+        const last = tokens[tokens.length - 1]!;
+        if (last.indices.length > 1) {
+            last.indices.pop();
+        } else {
+            tokens.pop();
+        }
     }
     return readDataTokens(scope.values, tokens);
 }
@@ -157,16 +154,10 @@ export function resolveParsedVar(
             return walk(
                 hasIterContext
                     ? iterContext
-                    : scope.row !== undefined
-                      ? scope.row
-                      : readScopeBase(scope),
+                    : (scope.row ?? readScopeBase(scope)),
             );
         case "self":
-            return hasIterContext
-                ? iterContext
-                : scope.row !== undefined
-                  ? scope.row
-                  : readScopeBase(scope);
+            return hasIterContext ? iterContext : readScopeBase(scope);
         case "absolute":
             return walk(scope.values);
         case "relative":
