@@ -85,21 +85,15 @@ function walkSegments(
 ): unknown {
     const hasWild =
         leadingWildcards > 0 || segments.some((s) => s.wildcards > 0);
-    let cur: unknown[] =
-        leadingWildcards > 0
-            ? expandWildcards(start, leadingWildcards)
-            : [start];
+    let cur = expandWildcards(start, leadingWildcards);
     for (const seg of segments) {
         const next: unknown[] = [];
         for (const item of cur) {
-            const prop = readOwnProp(item, seg.key);
-            if (seg.wildcards > 0) {
-                const expanded = expandWildcards(prop, seg.wildcards);
-                for (let i = 0; i < expanded.length; i++) {
-                    next.push(expanded[i]);
-                }
-            } else {
-                next.push(prop);
+            for (const v of expandWildcards(
+                readOwnProp(item, seg.key),
+                seg.wildcards,
+            )) {
+                next.push(v);
             }
         }
         cur = next;
@@ -138,35 +132,37 @@ export function resolveParsedVar(
     hasIterContext = false,
     iterContext?: unknown,
 ): unknown {
-    const walk = (base: unknown): unknown =>
-        walkSegments(base, parsed.leadingWildcards, parsed.segments);
-
+    let base: unknown;
     switch (parsed.kind) {
         case "index":
             return scope.index;
-        case "context":
-            return walk(scope.context);
-        case "option":
-            return walk(scope.option);
-        case "selected":
-            return walk(scope.selected);
-        case "row":
-            return walk(
-                hasIterContext
-                    ? iterContext
-                    : scope.row === undefined
-                      ? readScopeBase(scope)
-                      : scope.row,
-            );
         case "self":
             return hasIterContext ? iterContext : readScopeBase(scope);
+        case "context":
+            base = scope.context;
+            break;
+        case "option":
+            base = scope.option;
+            break;
+        case "selected":
+            base = scope.selected;
+            break;
+        case "row":
+            base = hasIterContext
+                ? iterContext
+                : scope.row === undefined
+                  ? readScopeBase(scope)
+                  : scope.row;
+            break;
         case "absolute":
-            return walk(scope.values);
+            base = scope.values;
+            break;
         case "relative":
-            return walk(
+            base =
                 hasIterContext && parsed.upLevels === 0
                     ? iterContext
-                    : readScopeBase(scope, parsed.upLevels),
-            );
+                    : readScopeBase(scope, parsed.upLevels);
+            break;
     }
+    return walkSegments(base, parsed.leadingWildcards, parsed.segments);
 }

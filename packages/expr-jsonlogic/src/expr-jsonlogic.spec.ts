@@ -538,6 +538,30 @@ describe("FunctionRegistry & createFnEvaluator", () => {
                 ],
             }),
         ).toEqual(["/items", "/items[*].qty"]);
+
+        expect(
+            evaluator.collectDeps({
+                map: [
+                    {
+                        if: [
+                            { var: "/flag" },
+                            { var: "/items" },
+                            { var: "/alt" },
+                        ],
+                    },
+                    { var: "./qty" },
+                ],
+            }),
+        ).toEqual(["/flag", "/items", "/alt", "/items[*].qty", "/alt[*].qty"]);
+
+        const functions = createFunctionRegistry();
+        functions.register("dynamicItems", () => []);
+        const fnEvaluator = createJsonLogicEvaluator({ functions });
+        expect(() =>
+            fnEvaluator.collectDeps({
+                map: [{ dynamicItems: [] }, { var: "./qty" }],
+            }),
+        ).toThrow(DynamicPathError);
     });
 
     it("preserves outer evalSteps budget across re-entrant calls to compiled closure", () => {

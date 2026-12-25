@@ -46,10 +46,7 @@ export interface FunctionRegistry {
 }
 
 function isAsyncFunction(fn: unknown): boolean {
-    return (
-        typeof fn === "function" &&
-        Object.prototype.toString.call(fn) === "[object AsyncFunction]"
-    );
+    return Object.prototype.toString.call(fn) === "[object AsyncFunction]";
 }
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
@@ -67,16 +64,12 @@ function cloneAndFreeze<T>(value: T): T {
     if (Array.isArray(value)) {
         return Object.freeze(value.map(cloneAndFreeze)) as unknown as T;
     }
-    const copy: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>)) {
-        Object.defineProperty(copy, key, {
-            value: cloneAndFreeze((value as Record<string, unknown>)[key]),
-            enumerable: true,
-            writable: true,
-            configurable: true,
-        });
-    }
-    return Object.freeze(copy) as T;
+    const rec = value as Record<string, unknown>;
+    return Object.freeze(
+        Object.fromEntries(
+            Object.keys(rec).map((key) => [key, cloneAndFreeze(rec[key])]),
+        ),
+    ) as T;
 }
 
 function freezeEvalScope(scope: EvalScope): EvalScope {

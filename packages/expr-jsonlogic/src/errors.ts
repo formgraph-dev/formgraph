@@ -28,7 +28,7 @@ export class EvalBudgetError extends ExpressionError {
     readonly limit: number;
 
     constructor(limit: number) {
-        super("W_EVAL_BUDGET", `Eval budget exceeded (${String(limit)}).`);
+        super("W_EVAL_BUDGET", `Eval budget exceeded (${limit}).`);
         this.name = "EvalBudgetError";
         this.limit = limit;
     }

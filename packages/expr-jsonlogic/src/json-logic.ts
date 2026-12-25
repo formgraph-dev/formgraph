@@ -39,21 +39,13 @@ interface ParsedVarSpec {
     readonly defaultExpr: Json | undefined;
 }
 
-interface ParsedMissingEntry {
-    readonly rawPath: string;
-    readonly parsed: ParsedPathRef;
-}
-
-function parseMissingPaths(
-    raw: unknown,
-    cache?: Map<string, ParsedPathRef>,
-): ParsedMissingEntry[] {
+function parseMissingPaths(raw: unknown): string[] {
     const list = Array.isArray(raw) ? raw : [raw];
     return list.map((item) => {
         if (typeof item !== "string") {
             throw new DynamicPathError(`'missing' path must be a string.`);
         }
-        return { rawPath: item, parsed: cachedParsePath(item, cache) };
+        return item;
     });
 }
 
@@ -61,12 +53,11 @@ function cachedParsePath(
     rawPath: string,
     cache?: Map<string, ParsedPathRef>,
 ): ParsedPathRef {
-    const hit = cache?.get(rawPath);
-    if (hit) {
-        return hit;
+    let parsed = cache?.get(rawPath);
+    if (!parsed) {
+        parsed = parseVarPath(rawPath);
+        cache?.set(rawPath, parsed);
     }
-    const parsed = parseVarPath(rawPath);
-    cache?.set(rawPath, parsed);
     return parsed;
 }
 
@@ -112,15 +103,8 @@ function evalAggregateInput(
     return v == null ? [] : [v];
 }
 
-const ITER_OPS = new Set([
-    "map",
-    "filter",
-    "reduce",
-    "all",
-    "some",
-    "none",
-    "every",
-]);
+const FULL_ITER_OPS = new Set(["map", "filter", "reduce"]);
+const ITER_OPS = new Set([...FULL_ITER_OPS, "all", "some", "none", "every"]);
 
 class BudgetedLogicEngine extends LogicEngine {
     private steps = 0;
@@ -184,7 +168,7 @@ class BudgetedLogicEngine extends LogicEngine {
                 const spec = parseVarArg(raw, pathCache);
                 const value = resolveParsedVar(
                     spec.parsed,
-                    this.getScope(),
+                    this.activeScope!,
                     above.length > 0,
                     context,
                 );
@@ -201,19 +185,19 @@ class BudgetedLogicEngine extends LogicEngine {
             context: unknown,
             above: unknown[],
         ): [string[], number] => {
-            const scope = this.getScope();
+            const scope = this.activeScope!;
             const inIter = above.length > 0;
             const missing: string[] = [];
             let present = 0;
-            for (const entry of parseMissingPaths(raw, pathCache)) {
+            for (const rawPath of parseMissingPaths(raw)) {
                 const val = resolveParsedVar(
-                    entry.parsed,
+                    cachedParsePath(rawPath, pathCache),
                     scope,
                     inIter,
                     context,
                 );
                 if (val === undefined || val === null || val === "") {
-                    missing.push(entry.rawPath);
+                    missing.push(rawPath);
                 } else {
                     present += 1;
                 }
@@ -257,31 +241,21 @@ class BudgetedLogicEngine extends LogicEngine {
             );
         };
 
-        addAgg("sum", (items) => {
-            let total = 0;
-            for (const item of items) {
-                if (typeof item === "number" && !Number.isNaN(item)) {
-                    total += item;
-                }
-            }
-            return total;
-        });
+        const toNums = (items: unknown[]): number[] =>
+            items.filter(
+                (x): x is number => typeof x === "number" && !Number.isNaN(x),
+            );
 
+        addAgg("sum", (items) => toNums(items).reduce((a, b) => a + b, 0));
         addAgg("count", (items) => items.length);
-
         for (const isMax of [false, true]) {
             addAgg(isMax ? "max" : "min", (items) => {
-                let best: number | null = null;
-                for (const item of items) {
-                    if (
-                        typeof item === "number" &&
-                        !Number.isNaN(item) &&
-                        (best === null || (isMax ? item > best : item < best))
-                    ) {
-                        best = item;
-                    }
-                }
-                return best;
+                const nums = toNums(items);
+                return nums.length
+                    ? nums.reduce((a, b) =>
+                          isMax ? (b > a ? b : a) : b < a ? b : a,
+                      )
+                    : null;
             });
         }
 
@@ -299,8 +273,7 @@ class BudgetedLogicEngine extends LogicEngine {
                 continue;
             }
             const origMethod = typeof orig === "function" ? orig : orig.method;
-            const full =
-                iterOp === "map" || iterOp === "filter" || iterOp === "reduce";
+            const full = FULL_ITER_OPS.has(iterOp);
             addLazy(iterOp, (raw, context, above, engine) => {
                 if (Array.isArray(raw) && raw.length >= (full ? 1 : 2)) {
                     const arr = engine.run(raw[0], context, { above });
@@ -338,20 +311,13 @@ class BudgetedLogicEngine extends LogicEngine {
                         return invokeRegisteredFunction(
                             entry,
                             argList,
-                            this.getScope(),
+                            this.activeScope!,
                         );
                     },
                     { deterministic: entry.pure },
                 );
             }
         }
-    }
-
-    private getScope(): EvalScope {
-        if (!this.activeScope) {
-            throw new Error("Missing EvalScope.");
-        }
-        return this.activeScope;
     }
 
     runWithScope(expr: unknown, scope: EvalScope): unknown {
@@ -390,57 +356,48 @@ class BudgetedLogicEngine extends LogicEngine {
     }
 }
 
-type IterBinding = readonly [boolean, string | null]; // [isReduce, basePath]
+type IterBinding = readonly [boolean, readonly string[] | null];
 
-function formatPathSuffix(
-    leadingWildcards: number,
-    segments: ParsedPathRef["segments"],
-): string {
-    return (
-        "[*]".repeat(leadingWildcards) +
-        segments.map((s) => `.${s.key}${"[*]".repeat(s.wildcards)}`).join("")
-    );
-}
-
-function resolveDepPath(
+function resolveDepPaths(
     parsed: ParsedPathRef,
     rawPath: string,
     iter: IterBinding | null,
-): string | null {
+): readonly string[] {
     if (
         !iter ||
         (parsed.kind !== "self" &&
             parsed.kind !== "row" &&
             !(parsed.kind === "relative" && parsed.upLevels === 0))
     ) {
-        return rawPath;
+        return [rawPath];
     }
-    const [isReduce, base] = iter;
-    if (base === null) {
-        return null;
-    }
-    if (!isReduce) {
-        return (
-            base + formatPathSuffix(parsed.leadingWildcards, parsed.segments)
-        );
-    }
+    const [isReduce, bases] = iter;
     const head = parsed.segments[0];
-    if (!head) {
-        return base + "[*]".repeat(parsed.leadingWildcards);
+    if (isReduce && head && head.key !== "current") {
+        return [];
     }
-    return head.key === "current"
-        ? base +
-              "[*]".repeat(head.wildcards) +
-              formatPathSuffix(0, parsed.segments.slice(1))
-        : null;
+    if (bases === null) {
+        throw new DynamicPathError(`Unresolved iterator path '${rawPath}'.`);
+    }
+    const lead = isReduce && head ? head.wildcards : parsed.leadingWildcards;
+    const segs = isReduce && head ? parsed.segments.slice(1) : parsed.segments;
+    const suffix =
+        "[*]".repeat(lead) +
+        segs.map((s) => `.${s.key}${"[*]".repeat(s.wildcards)}`).join("");
+    return bases.map((base) => base + suffix);
 }
 
-function inferIterSourceBase(
+function inferIterSourceBases(
     node: unknown,
     iter: IterBinding | null,
-): string | null {
-    if (!node || typeof node !== "object" || Array.isArray(node)) {
-        return null;
+): readonly string[] | null {
+    if (node === null || typeof node !== "object") {
+        return [];
+    }
+    if (Array.isArray(node)) {
+        return node.every((item) => item === null || typeof item !== "object")
+            ? []
+            : null;
     }
     const keys = Object.keys(node);
     if (keys.length !== 1) {
@@ -450,12 +407,27 @@ function inferIterSourceBase(
     const arg = (node as Record<string, unknown>)[op];
     if (op === "var") {
         const spec = parseVarArg(arg);
-        const resolved = resolveDepPath(spec.parsed, spec.rawPath, iter);
-        return resolved === null ? null : `${resolved}[*]`;
+        return resolveDepPaths(spec.parsed, spec.rawPath, iter).map(
+            (p) => `${p}[*]`,
+        );
     }
-    return op === "filter" && Array.isArray(arg) && arg.length >= 1
-        ? inferIterSourceBase(arg[0], iter)
-        : null;
+    if (op === "filter" && Array.isArray(arg) && arg.length >= 1) {
+        return inferIterSourceBases(arg[0], iter);
+    }
+    if ((op === "if" || op === "?:") && Array.isArray(arg) && arg.length >= 2) {
+        const out: string[] = [];
+        for (const branch of arg.filter(
+            (_, i) => i % 2 === 1 || i === arg.length - 1,
+        )) {
+            const sub = inferIterSourceBases(branch, iter);
+            if (sub === null) {
+                return null;
+            }
+            out.push(...sub);
+        }
+        return out;
+    }
+    return null;
 }
 
 function analyzeExpression(
@@ -464,6 +436,15 @@ function analyzeExpression(
     depsOut: Set<string>,
     pathCache?: Map<string, ParsedPathRef>,
 ): void {
+    const addDeps = (
+        parsed: ParsedPathRef,
+        rawPath: string,
+        iter: IterBinding | null,
+    ): void => {
+        for (const dep of resolveDepPaths(parsed, rawPath, iter)) {
+            depsOut.add(dep);
+        }
+    };
     const walk = (node: unknown, iterBinding: IterBinding | null): void => {
         if (Array.isArray(node)) {
             for (const item of node) {
@@ -491,10 +472,7 @@ function analyzeExpression(
 
         if (op === "var") {
             const spec = parseVarArg(arg, pathCache);
-            const dep = resolveDepPath(spec.parsed, spec.rawPath, iterBinding);
-            if (dep !== null) {
-                depsOut.add(dep);
-            }
+            addDeps(spec.parsed, spec.rawPath, iterBinding);
             if (spec.hasDefault) {
                 walk(spec.defaultExpr, iterBinding);
             }
@@ -512,15 +490,12 @@ function analyzeExpression(
                 walk(arg[0], iterBinding);
                 pathsRaw = arg[1];
             }
-            for (const entry of parseMissingPaths(pathsRaw, pathCache)) {
-                const dep = resolveDepPath(
-                    entry.parsed,
-                    entry.rawPath,
+            for (const rawPath of parseMissingPaths(pathsRaw)) {
+                addDeps(
+                    cachedParsePath(rawPath, pathCache),
+                    rawPath,
                     iterBinding,
                 );
-                if (dep !== null) {
-                    depsOut.add(dep);
-                }
             }
             return;
         }
@@ -529,7 +504,7 @@ function analyzeExpression(
             walk(arg[0], iterBinding);
             walk(arg[1], [
                 op === "reduce",
-                inferIterSourceBase(arg[0], iterBinding),
+                inferIterSourceBases(arg[0], iterBinding),
             ]);
             for (let i = 2; i < arg.length; i++) {
                 walk(arg[i], iterBinding);
