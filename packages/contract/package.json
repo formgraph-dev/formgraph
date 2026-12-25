@@ -26,7 +26,9 @@
     "publishConfig": {
         "access": "public"
     },
-    "dependencies": {},
+    "dependencies": {
+        "@standard-schema/spec": "catalog:"
+    },
     "devDependencies": {
         "@formgraph/oxlint-config": "workspace:^",
         "@formgraph/tsconfig": "workspace:^",

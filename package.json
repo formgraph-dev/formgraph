@@ -50,6 +50,7 @@
         "eslint-plugin-solid": "^0.20.1",
         "@hatsu-js/cli": "^0.9.0",
         "@hatsu-js/config": "^0.9.0",
-        "@hatsu-js/presets": "^0.9.0"
+        "@hatsu-js/presets": "^0.9.0",
+        "@standard-schema/spec": "^1.1.0"
     }
 }
