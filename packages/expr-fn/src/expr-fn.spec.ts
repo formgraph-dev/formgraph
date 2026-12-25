@@ -1,4 +1,9 @@
-import { asDataPath, type EvalScope, type Json } from "@formgraph/contract";
+import {
+    asDataPath,
+    type EvalScope,
+    type Evaluator,
+    type Json,
+} from "@formgraph/contract";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -147,5 +152,69 @@ describe("createFnEvaluator", () => {
                 args: [{ sum: { var: "/nums[*]" } }],
             })(scope),
         ).toThrow(EvalBudgetError);
+    });
+
+    it("supports a custom argEvaluator while preserving deps, frozen args, and W_FUNCTION_THREW", () => {
+        const functions = createFunctionRegistry();
+        functions.register(
+            "greet",
+            (name, suffix) =>
+                `${typeof name === "string" ? name : ""}${typeof suffix === "string" ? suffix : ""}`,
+            {
+                pure: true,
+                deps: ["$context.locale"],
+            },
+        );
+        functions.register("mutate", (obj) => {
+            (obj as Record<string, unknown>)["city"] = "Hacked";
+            return "ok";
+        });
+
+        const customArgEvaluator: Evaluator = {
+            id: "custom-arg",
+            collectDeps(expr: Json): string[] {
+                if (typeof expr === "string" && expr.startsWith("/")) {
+                    return [expr];
+                }
+                return [];
+            },
+            compile(expr: Json) {
+                if (expr === "/country") {
+                    return (scope: EvalScope) =>
+                        (scope.values as Record<string, Json>)["country"] ??
+                        null;
+                }
+                if (expr === "/billing") {
+                    return (scope: EvalScope) =>
+                        (scope.values as Record<string, Json>)["billing"] ??
+                        null;
+                }
+                return () => expr;
+            },
+        };
+
+        const fnEval = createFnEvaluator({
+            functions,
+            argEvaluator: customArgEvaluator,
+        });
+        const scope = makeScope();
+
+        const expr: Json = { name: "greet", args: ["/country", "!"] };
+        expect(fnEval.collectDeps(expr)).toEqual([
+            "$context.locale",
+            "/country",
+        ]);
+        expect(fnEval.compile(expr)(scope)).toBe("DE!");
+
+        const mutateErr = captureError(() =>
+            fnEval.compile({ name: "mutate", args: ["/billing"] })(scope),
+        );
+        expect(mutateErr).toBeInstanceOf(FunctionRuntimeError);
+        expect((mutateErr as FunctionRuntimeError).code).toBe(
+            "W_FUNCTION_THREW",
+        );
+        expect(
+            (scope.values as { billing: { city: string } }).billing.city,
+        ).toBe("Berlin");
     });
 });
