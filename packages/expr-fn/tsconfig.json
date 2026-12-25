@@ -1,4 +1,4 @@
 {
-    "extends": ["@formgraph/tsconfig/es2020.json", "./tsconfig.project.json"],
+    "extends": ["@formgraph/tsconfig/esnext.json", "./tsconfig.project.json"],
     "compilerOptions": {}
 }

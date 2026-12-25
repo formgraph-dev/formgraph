@@ -203,7 +203,7 @@ export function checkFile(filePath: string, sourceText: string): Violation[] {
     const sf = ts.createSourceFile(
         filePath,
         sourceText,
-        ts.ScriptTarget.ES2020,
+        ts.ScriptTarget.ESNext,
         true,
         ts.ScriptKind.JS,
     );
