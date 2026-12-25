@@ -48,7 +48,7 @@ Links: [01 §7.1](./01-schema-contract.md#71-contract-load-pipeline), [`Limits`]
 ```ts
 function createFormEngine<const R extends Registry, C = unknown, const O extends PluginOptionsOf<R> | undefined = undefined>(
   options: FormEngineOptions<R, C, O>,
-): FormEngineWith<R, ValuesOf<C>, O, PayloadOf<C>>;           // sync; retain value + payload inference; default entry adds built-ins before O
+): FormEngineWith<R, ValuesOf<C>, O, PayloadOf<C>, PatchPayloadOf<C>>;   // sync; retain value + payload inference; default entry adds built-ins before O
 function createFormEngineFrom<const R extends Registry, const O extends PluginOptionsOf<R> | undefined = undefined>(
   input: string | Json,
   opts: Omit<FormEngineOptions<R, unknown, O>, 'contract'> & { contractSchema?: StandardSchemaV1<unknown, FormContractInput>; textFormat?: TextFormat },
@@ -79,7 +79,7 @@ Links: [01 §7](./01-schema-contract.md#7-versioning-and-load-time-validation), 
 ## 3. `FormEngine` (core)
 
 ```ts
-interface FormEngine<V = Json, Paths extends string = string, Payload = Json> {   // ValuesOf<C>, PathsOf<V>, PayloadOf<C> for typed contracts (21 §3)
+interface FormEngine<V = Json, Paths extends string = string, Payload = Json, PatchPayload = PatchOf<Payload>> {   // ValuesOf<C>, PathsOf<V>, PayloadOf<C>, PatchPayloadOf<C> for typed contracts (21 §3)
   // lifecycle
   ready: Promise<void>;                                         // loads, sub-schemas, setup option fetches (09 §9)
   dispose(): void;                                              // aborts async work, drops subscriptions; later writes are no-ops
@@ -116,8 +116,8 @@ interface FormEngine<V = Json, Paths extends string = string, Payload = Json> { 
   reload(opts?: { entity?: Json; policy?: ReloadPolicy }): Promise<void>;   // rejects E_SUPERSEDED when superseded (09 §3)
   validate(opts?: { trigger?: 'submit'; paths?: PathRef[] }): Promise<{ ok: boolean; notices: Array<Notice & { path: DataPath }> }>;   // 09 §4
   serialize(opts?: { mode?: 'full'; validate?: boolean }): Payload;   // throws E_INVALID with validate (09 §4)
-  serialize(opts: { mode: 'patch'; validate?: boolean }): PatchOf<Payload>;   // optional object paths, whole arrays
-  serialize(opts: { mode: 'full' | 'patch'; validate?: boolean }): Payload | PatchOf<Payload>;
+  serialize(opts: { mode: 'patch'; validate?: boolean }): PatchPayload;   // PatchOf<Payload> by default; transformer output O when submission.transformerId is set (21 §3)
+  serialize(opts: { mode: 'full' | 'patch'; validate?: boolean }): Payload | PatchPayload;
   submit(opts?: { confirm?: string[]; signal?: AbortSignal; timeoutMs?: number }): Promise<SubmitResult>;  // 09 §4; first call's controls govern the shared promise
   cancelSubmit(): void;                                        // cancels even non-cooperative work; no-op when idle (09 §4)
   reconcileSubmit(reconciliationId: string, opts?: { entity?: Json; acknowledgedPaths?: DataPath[]; signal?: AbortSignal; timeoutMs?: number }): Promise<SubmitReconciliation>;   // saved response/coverage retry; rejects on failure, retains id; never calls target (09 §4.2)
@@ -203,6 +203,7 @@ interface FieldController<V = Json> {                           // 11 §2
 
 interface ArrayController extends FieldController<Json[]>, ArrayHandle {
   canAdd: Readable<boolean>; canRemove: Readable<boolean>;
+  addLabel: Readable<string | undefined>; emptyText: Readable<string | undefined>;   // resolved ArrayUi text (01 §5, 11 §2)
   row(key: RowKey): ScopeController;
 }
 
@@ -246,8 +247,8 @@ type EnabledPluginNames<R extends Registry, O> = Exclude<PluginName<R>, Disabled
 type PluginMap<R extends Registry, O = undefined> =
   { [N in EnabledPluginNames<R, O>]: MembersOf<R, N> } &
   { [N in MaybeDisabledPluginNames<R, O>]?: MembersOf<R, N> };
-type FormEngineWith<R extends Registry, V = Json, O = undefined, Payload = Json> =
-  Omit<FormEngine<V, PathsOf<V>, Payload>, 'plugins'> & PluginMembers<R, O> & { plugins: PluginMap<R, O> };
+type FormEngineWith<R extends Registry, V = Json, O = undefined, Payload = Json, PatchPayload = PatchOf<Payload>> =
+  Omit<FormEngine<V, PathsOf<V>, Payload, PatchPayload>, 'plugins'> & PluginMembers<R, O> & { plugins: PluginMap<R, O> };
 ```
 
 `PluginMembers<R, O>` intersects the built-in top-level member objects for `EnabledPluginNames<R, O>` and the `Partial` member objects for `MaybeDisabledPluginNames<R, O>`; disabled and third-party plugins add no top-level members. `PluginName<R>` and `MembersOf<R, N>` read the factories recorded in `R`. This filtering applies after the default entry adds its built-in factories; it never adds a disabled built-in back. Controller extensions use the same enabled/optional filtering.

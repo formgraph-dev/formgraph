@@ -180,23 +180,26 @@ interface MultiAssetConfig  extends AssetConfig { maxFiles?: number }
 **UI** is never read by the engine. It can't change values, validity, or submission:
 
 ```ts
-interface TextUi     { variant?: 'input' | 'textarea' | `x-${string}`; rows?: number; inputMode?: 'text' | 'email' | 'tel' | 'url' | 'numeric'; mask?: string; autocomplete?: string }
-interface NumberUi   { variant?: 'input' | 'slider' | `x-${string}`; format?: 'plain' | 'currency' | 'percent'; currency?: string; stepper?: boolean }
-interface BooleanUi  { variant?: 'checkbox' | 'switch' | `x-${string}` }
-interface DateTimeUi { variant?: 'calendar' | 'input' | `x-${string}`; displayFormat?: string }
-interface ChoiceUi   { variant?: 'select' | 'radio' | 'buttons' | 'combobox' | `x-${string}`; columns?: number }
-interface AssetUi    { variant?: 'dropzone' | 'button' | `x-${string}`; showPreview?: boolean }
+export interface UiBase extends Extensible {
+  textFormat?: string;                         // registered text formatter id for opt-in rich text (08 §1, 10)
+}
+interface TextUi     extends UiBase { variant?: 'input' | 'textarea' | 'password' | `x-${string}`; rows?: number; inputMode?: 'text' | 'email' | 'tel' | 'url' | 'numeric'; mask?: string; autocomplete?: string; prefix?: Text; suffix?: Text }
+interface NumberUi   extends UiBase { variant?: 'input' | 'slider' | `x-${string}`; format?: 'plain' | 'currency' | 'percent'; currency?: string; stepper?: boolean; prefix?: Text; suffix?: Text }
+interface BooleanUi  extends UiBase { variant?: 'checkbox' | 'switch' | `x-${string}` }
+interface DateTimeUi extends UiBase { variant?: 'calendar' | 'input' | `x-${string}`; displayFormat?: string }
+interface ChoiceUi   extends UiBase { variant?: 'select' | 'radio' | 'buttons' | 'combobox' | `x-${string}`; columns?: number; clearable?: boolean }
+interface AssetUi    extends UiBase { variant?: 'dropzone' | 'button' | `x-${string}`; showPreview?: boolean }
 ```
 
-Every `ui` type (fields, groups, arrays) also accepts `textFormat?: string`: the id of a registered text formatter for opt-in rich text in labels and descriptions ([08 §1](./08-async-data-and-registries.md#1-registries), [10](./10-localization.md)). Without it, text is plain.
+Every `ui` type (fields, groups, arrays, content) extends `UiBase`: `textFormat?: string` selects a registered text formatter for opt-in rich text in labels and descriptions ([08 §1](./08-async-data-and-registries.md#1-registries), [10](./10-localization.md)), and `Extensible` allows `x-` keys without prior `extendUi`. Built-in `Text` slots inside `ui` (`prefix`, `suffix`, `ArrayUi.addLabel`, `ArrayUi.emptyText`) are normalized and resolved through the same localization pipeline as `label`/`description`, so `setLocale` updates them; renderers read the resolved, subscribable values via `FieldState.prefix`/`suffix` and `ArrayController.addLabel`/`emptyText` ([11 §2](./11-rendering-and-adapters.md#2-headless-field-api)).
 
 | `fieldType` | Value | Config (flat) | `ui` |
 |-------------|-------|---------------|------|
-| `text` | `string` | `minLength`, `maxLength` | `variant`, `rows`, `inputMode`, `mask`, `autocomplete` |
-| `number` | `number \| null` | `min`, `max`, `step`, `precision` | `variant`, `format`, `currency`, `stepper` |
+| `text` | `string` | `minLength`, `maxLength` | `variant`, `rows`, `inputMode`, `mask`, `autocomplete`, `prefix`, `suffix` |
+| `number` | `number \| null` | `min`, `max`, `step`, `precision` | `variant`, `format`, `currency`, `stepper`, `prefix`, `suffix` |
 | `boolean` | `boolean` | | `variant` |
 | `date-time` | `string` (ISO 8601) | `granularity`, `timezone`, `min`, `max` | `variant`, `displayFormat` |
-| `choice` | `Scalar \| null` | `options`, `cascade`, `autoSelectSingle`, `onSelect`, … ([13](./13-option-sources-and-cascading.md)) | `variant`, `columns` |
+| `choice` | `Scalar \| null` | `options`, `cascade`, `autoSelectSingle`, `onSelect`, … ([13](./13-option-sources-and-cascading.md)) | `variant`, `columns`, `clearable` |
 | `multi-choice` | `Scalar[]` | same as `choice`, plus `minSelected`, `maxSelected` | same as `choice` |
 | `asset` | `AssetRef \| null` | `accept`, `maxBytes`, `storeId`, `concurrency` | `variant`, `showPreview` |
 | `multi-asset` | `AssetRef[]` | same as `asset`, plus `maxFiles` | same as `asset` |
@@ -332,23 +335,25 @@ type FieldFallback = {
 
 ### 3.6 Content nodes
 
-A `content` node is display-only: a heading, a paragraph of help text or a divider inside a form. It holds no value.
+A `content` node is display-only: a heading, a paragraph of help text, a callout or a divider inside a form. It holds no value.
 
 ```ts
 export interface Content extends Extensible {          // not a NodeBase: no field policies (whenHidden, validate*, …)
   kind: 'content';
   id: string;                                          // layout and renderer key only; no data path
-  label?: Text;                                        // heading text, or an optional caption
-  description?: Text;                                  // paragraph text
+  label?: Text;                                        // heading text, callout title, or an optional caption
+  description?: Text;                                  // paragraph or callout body text
   layout?: LayoutHints;
   conditions?: { visible?: Condition };                // the only condition: others are E_UNKNOWN_PROPERTY
   ui?: ContentUi;
 }
-export interface ContentUi {
-  variant?: 'heading' | 'text' | 'divider' | `x-${string}`;   // default 'text'
-  level?: 1 | 2 | 3 | 4 | 5 | 6;                       // heading level, an accessibility hint
-  textFormat?: string;                                 // opt-in rich text, as on every ui (§3.3)
-}
+export interface ContentUiBase extends UiBase {}       // mergeable base for content-only ui extensions
+export type ContentUi =
+  | (ContentUiBase & { variant?: 'text' })             // default 'text'
+  | (ContentUiBase & { variant: 'heading'; level?: 1 | 2 | 3 | 4 | 5 | 6 })
+  | (ContentUiBase & { variant: 'callout'; tone?: 'info' | 'warning' | 'error' | 'success' })   // default tone 'info'
+  | (ContentUiBase & { variant: 'divider' })
+  | (ContentUiBase & { variant: `x-${string}` });
 ```
 
 ```json
@@ -358,9 +363,9 @@ export interface ContentUi {
 ```
 
 - **No data.** A content node has no data path ([04 §3](./04-paths-and-dependency-graph.md#3-data-keys-and-scoping)): it is absent from values, the payload and `toPayloadSchema`, from notices, dirty and touched tracking, and from `counts`. Validation, gates, `firstInvalid` and `submit()` ignore it. Nothing can reference it in a `PathRef` (`E_UNKNOWN_PATH`), though its `id` must be unique like any node id.
-- **Visibility.** `conditions.visible` is evaluated in the enclosing scope, so `./field` works inside array rows. It's a subscriber in the dependency graph, never a dependency.
+- **Visibility & reactivity.** `conditions.visible` and any `Expression` entries in `label`/`description` `Text.params` ([10 §1](./10-localization.md#1-contract)) are evaluated in the enclosing scope, so `./field` works inside array rows. Both are subscribers in the dependency graph, never dependencies.
 - **Where.** A child of the root, a group, a wizard step, a dynamic group's sub-schema or an array item's group. It can't be an array's `item` (an array of content has no values); that is `E_SCHEMA`.
-- **Text** is localized like any node text ([10](./10-localization.md)). `heading` shows `label`, `text` shows `description`, `divider` shows no text (a `label` is an optional caption). Markdown or HTML is only available through `ui.textFormat` or an `x-` variant, so the core stays small (D13).
+- **Text** is localized like any node text ([10](./10-localization.md)). `heading` shows `label`, `text` shows `description`, `callout` shows `label` (optional title) and `description` styled by `ui.tone` (default `'info'`), and `divider` shows no text (a `label` is an optional caption). Markdown or HTML is only available through `ui.textFormat` or an `x-` variant, so the core stays small (D13).
 - **Rendering.** Renderer kind `content`, looked up by `ui.variant` like other kinds ([11 §4](./11-rendering-and-adapters.md#4-renderer-registry)); its controller is a `ContentController` ([11 §2](./11-rendering-and-adapters.md#2-headless-field-api)). With no renderer, the built-in fallback prints the text ([11 §4.2](./11-rendering-and-adapters.md#42-missing-renderers)).
 - **Version.** A new node kind is a minor change of the contract format ([§7](#7-versioning-and-load-time-validation)); an engine without it rejects the unknown `kind` like any unknown kind. Macros may output content nodes; `fromJsonSchema` doesn't produce them.
 
@@ -430,11 +435,11 @@ export interface DynamicGroup extends NodeBase {
 }
 
 /** Renderer-only hints for containers. Mergeable like field ui (§3.4). */
-export interface GroupUi {
+export interface GroupUi extends UiBase {
   variant?: 'section' | 'card' | 'fieldset' | 'tabs' | 'none' | `x-${string}`;
   collapsible?: boolean; defaultCollapsed?: boolean; columns?: number;
 }
-export interface ArrayUi {
+export interface ArrayUi extends UiBase {
   variant?: 'stack' | 'table' | 'accordion' | 'carousel' | `x-${string}`;
   addLabel?: Text; removeConfirm?: boolean; emptyText?: Text;
 }
