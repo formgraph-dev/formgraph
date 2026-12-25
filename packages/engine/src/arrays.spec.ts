@@ -428,4 +428,45 @@ describe("ArrayHandle and atomic array row keys", () => {
             ).toBeUndefined();
         }
     });
+
+    it("invalidates cached snapshots and notifies readables when revert only clears baselineRows.unresolved", () => {
+        for (const revertTarget of [asDataPath("items"), asDataPath("")]) {
+            const store = new FormStore({
+                loadedValues: { items: [{ name: "a" }, { name: "b" }] },
+            });
+            const loadedKeys = store.getRows(asDataPath("items"));
+            store.array(asDataPath("items")).remove(1, "user");
+            store.acknowledge();
+            store.setValue(asDataPath("items[1].name"), "b-ext", "external");
+            // Delete the current override without resolving baselineRows so active row keys already match loaded rows.
+            store.deleteValue(asDataPath("items"), "host");
+
+            // Warm snapshot cache and subscribe to baselineRows.
+            expect(
+                store.snapshot().meta.baselineRows[asDataPath("items")]
+                    ?.unresolved,
+            ).toBe(true);
+            const baselineReadable = store.selectForm(
+                (s) => s.meta.baselineRows,
+            );
+            let notifications = 0;
+            const unsub = baselineReadable.subscribe(() => {
+                notifications++;
+            });
+
+            store.revert(revertTarget);
+            expect(notifications).toBe(1);
+            expect(
+                store.snapshot().meta.baselineRows[asDataPath("items")],
+            ).toEqual({ keys: loadedKeys });
+            expect(baselineReadable.get()[asDataPath("items")]).toEqual({
+                keys: loadedKeys,
+            });
+
+            // A subsequent no-op revert must not notify.
+            store.revert(revertTarget);
+            expect(notifications).toBe(1);
+            unsub();
+        }
+    });
 });

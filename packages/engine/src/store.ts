@@ -1979,8 +1979,9 @@ export class FormStore {
         const nextLoadedBaselineRows: Record<DataPath, BaselineRowKeys> = {
             ...this.#state.loadedBaselineRows,
         };
+        const prevBaselineRows = this.#state.baselineRows;
         const nextBaselineRows: Record<DataPath, BaselineRowKeys> = {
-            ...this.#state.baselineRows,
+            ...prevBaselineRows,
         };
         const resolved = this.getValue(ROOT_DATA_PATH);
         this.#restoreAllRowsFromBaseline(
@@ -1992,7 +1993,17 @@ export class FormStore {
         );
         this.#state.rows = nextRows;
         this.#state.loadedBaselineRows = nextLoadedBaselineRows;
-        this.#state.baselineRows = nextBaselineRows;
+        if (!deepEqual(prevBaselineRows, nextBaselineRows)) {
+            this.#state.baselineRows = nextBaselineRows;
+            this.#recordEntry(
+                "meta.baselineRows",
+                ROOT_DATA_PATH,
+                prevBaselineRows,
+                nextBaselineRows,
+                "reset",
+                false,
+            );
+        }
         if (!deepEqual(prevRows, nextRows)) {
             this.#recordEntry(
                 "meta.rows",
@@ -2806,7 +2817,18 @@ export class FormStore {
             this.#state.loadedBaselineRows = nextLoadedBaselineRows;
         }
         if (nextBaselineRows !== null) {
-            this.#state.baselineRows = nextBaselineRows;
+            const prevBaselineRows = this.#state.baselineRows;
+            if (!deepEqual(prevBaselineRows, nextBaselineRows)) {
+                this.#state.baselineRows = nextBaselineRows;
+                this.#recordEntry(
+                    "meta.baselineRows",
+                    path,
+                    prevBaselineRows,
+                    nextBaselineRows,
+                    origin,
+                    false,
+                );
+            }
         }
         if (rowsChanged) {
             this.#state.rows = nextRows;
