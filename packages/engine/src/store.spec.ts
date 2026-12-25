@@ -650,4 +650,74 @@ describe("FormStore", () => {
         expect(store.getValue(asDataPath("b"))).toBe(1);
         errorSpy?.mockRestore();
     });
+
+    it("restores DirtyTracker state on aborted transactions (single-field and clear/reset) without cloning per transaction", () => {
+        let shouldAbort = false;
+        const store = new FormStore({
+            defaultValues: { a: 0, b: 0, c: 0 },
+            hooks: [
+                {
+                    onBeforeCommit: () => (shouldAbort ? "abort" : undefined),
+                },
+            ],
+        });
+        store.setValue(asDataPath("a"), 1, "user");
+        const snapBefore = store.snapshot();
+        expect(store.isDirty(asDataPath("a"))).toBe(true);
+        expect(store.isDirty(asDataPath("b"))).toBe(false);
+
+        shouldAbort = true;
+        store.setValue(asDataPath("b"), 2, "user");
+        expect(store.isDirty(asDataPath("a"))).toBe(true);
+        expect(store.isDirty(asDataPath("b"))).toBe(false);
+        expect(store.snapshot().meta.dirty.has(asDataPath("a"))).toBe(true);
+        expect(store.snapshot().meta.dirty.has(asDataPath("b"))).toBe(false);
+
+        // Aborted transaction that flips a leaf and then resets restores pre-tx dirty state.
+        store.transact("user", () => {
+            store.setValue(asDataPath("b"), 2, "user");
+            store.reset();
+        });
+        expect(store.isDirty(asDataPath("a"))).toBe(true);
+        expect(store.isDirty(asDataPath("b"))).toBe(false);
+        expect(store.isDirty(ROOT_DATA_PATH)).toBe(true);
+        expect(snapBefore.meta.dirty.has(asDataPath("a"))).toBe(true);
+        expect(snapBefore.meta.dirty.has(asDataPath("b"))).toBe(false);
+    });
+
+    it("pads intermediate slots with null when acknowledging a cell past the baseline array length", () => {
+        const store = new FormStore({
+            defaultValues: { items: [{ name: "a", qty: 1 }] },
+        });
+        const items = store.array(asDataPath("items"));
+        items.insert(1, { name: "b", qty: 2 }, "user");
+        items.insert(2, { name: "c", qty: 3 }, "user");
+
+        store.acknowledge([asDataPath("items[2].name")]);
+
+        const baseItems = store.getBaselineValue(
+            asDataPath("items"),
+        ) as unknown[];
+        expect(Array.isArray(baseItems)).toBe(true);
+        expect(baseItems.length).toBe(3);
+        expect(0 in baseItems).toBe(true);
+        expect(1 in baseItems).toBe(true);
+        expect(2 in baseItems).toBe(true);
+        expect(baseItems[0]).toEqual({ name: "a", qty: 1 });
+        expect(baseItems[1]).toBeNull();
+        expect(baseItems[2]).toEqual({ name: "c" });
+        expect(store.isDirty(asDataPath("items"))).toBe(true);
+        expect(store.isDirty(asDataPath("items[1]"))).toBe(true);
+
+        // Padded null slots that match a current null value also recompute dirty state.
+        const storeWithNull = new FormStore({
+            defaultValues: { items: [{ name: "a", qty: 1 }] },
+        });
+        const itemsWithNull = storeWithNull.array(asDataPath("items"));
+        itemsWithNull.insert(1, null, "user");
+        itemsWithNull.insert(2, { name: "c" }, "user");
+        storeWithNull.acknowledge([asDataPath("items[2].name")]);
+        expect(storeWithNull.isDirty(asDataPath("items[1]"))).toBe(false);
+        expect(storeWithNull.isDirty(asDataPath("items"))).toBe(false);
+    });
 });

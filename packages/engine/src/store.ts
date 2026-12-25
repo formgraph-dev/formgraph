@@ -159,7 +159,7 @@ function cloneState(state: StoreState): StoreState {
         derived: { ...state.derived },
         asyncState: { ...state.asyncState },
         plugins: { ...state.plugins },
-        dirty: state.dirty.clone(),
+        dirty: state.dirty,
     };
 }
 
@@ -406,6 +406,7 @@ export class FormStore {
             dirtyCandidatePaths: new Set(),
             hasMutation: false,
         };
+        this.#state.dirty.beginTransaction();
         this.#activeTx = tx;
         this.#txDepth = 1;
 
@@ -419,6 +420,7 @@ export class FormStore {
         }
 
         if (!tx.hasMutation || tx.entries.length === 0) {
+            this.#state.dirty.commitTransaction();
             this.#txDepth = 0;
             this.#activeTx = null;
             return result;
@@ -468,6 +470,7 @@ export class FormStore {
         if (revisionChanged) {
             this.#revision += 1;
         }
+        this.#state.dirty.commitTransaction();
         this.#cachedSnapshot = null;
         this.#txDepth = 0;
         this.#activeTx = null;
@@ -905,31 +908,47 @@ export class FormStore {
                 if (val === undefined) {
                     continue;
                 }
-                // Materialize any enclosing array from the composed baseline so acknowledging
-                // a single cell preserves unacknowledged sibling cells and rows (03 §3.2).
+                // Materialize enclosing arrays from the composed baseline and pad
+                // intermediate unacknowledged slots with `null` so acknowledging a
+                // single cell preserves unacknowledged siblings without creating sparse holes (03 §3.2).
                 for (let i = 0; i < segments.length; i++) {
-                    if (typeof segments[i] === "number") {
-                        const arraySegs = segments.slice(0, i);
-                        if (!hasAtPath(this.#state.acknowledged, arraySegs)) {
-                            const baseArr = resolveLayers(
-                                [
-                                    this.#state.acknowledged,
-                                    this.#state.computedBaseline,
-                                    this.#state.loadedLayer,
-                                    this.#state.defaultLayer,
-                                ],
-                                arraySegs,
-                            ).value;
-                            if (Array.isArray(baseArr)) {
-                                this.#state.acknowledged = setAtPath(
-                                    this.#state.acknowledged,
-                                    arraySegs,
-                                    [...baseArr],
-                                ) as Record<string, unknown>;
-                            }
-                        }
-                        break;
+                    const seg = segments[i];
+                    if (typeof seg !== "number") {
+                        continue;
                     }
+                    const arraySegs = segments.slice(0, i);
+                    const existingAck = getAtPath(
+                        this.#state.acknowledged,
+                        arraySegs,
+                    );
+                    let arr: unknown[];
+                    if (Array.isArray(existingAck)) {
+                        arr = [...existingAck];
+                    } else {
+                        const baseArr = resolveLayers(
+                            [
+                                this.#state.acknowledged,
+                                this.#state.computedBaseline,
+                                this.#state.loadedLayer,
+                                this.#state.defaultLayer,
+                            ],
+                            arraySegs,
+                        ).value;
+                        arr = Array.isArray(baseArr) ? [...baseArr] : [];
+                    }
+                    while (arr.length < seg) {
+                        const paddedPath = formatDataPath([
+                            ...arraySegs,
+                            arr.length,
+                        ]);
+                        arr.push(null);
+                        this.#activeTx?.dirtyCandidatePaths.add(paddedPath);
+                    }
+                    this.#state.acknowledged = setAtPath(
+                        this.#state.acknowledged,
+                        arraySegs,
+                        arr,
+                    ) as Record<string, unknown>;
                 }
                 const prev = getAtPath(this.#state.acknowledged, segments);
                 this.#state.acknowledged = setAtPath(
@@ -2463,6 +2482,7 @@ export class FormStore {
     }
 
     #rollback(tx: ActiveTransaction, probeType: "rollback" | "abort"): void {
+        tx.backup.dirty.rollbackTransaction();
         this.#state = tx.backup;
         this.#activeTx = null;
         this.#cachedSnapshot = null;

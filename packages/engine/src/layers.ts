@@ -458,15 +458,27 @@ export function collectLeafPaths(
     }
 }
 
+interface DirtyTransactionJournal {
+    readonly entries: Map<DataPath, boolean>;
+    fullBackup: {
+        readonly leafDirty: Set<DataPath>;
+        readonly counts: Map<DataPath, number>;
+        readonly byAncestor: Map<DataPath, Set<DataPath>>;
+        readonly snapshot: ReadonlySet<DataPath> | null;
+    } | null;
+}
+
 /**
  * Per-leaf dirty bit + O(1) ancestor dirty-count tracker (03 §4), with
- * ancestor-indexed dirty-leaf lookup and copy-on-write snapshots.
+ * ancestor-indexed dirty-leaf lookup, copy-on-write snapshots, and a
+ * transaction rollback journal that avoids O(N) cloning per transaction.
  */
 export class DirtyTracker {
     #leafDirty = new Set<DataPath>();
     #counts = new Map<DataPath, number>();
     #byAncestor = new Map<DataPath, Set<DataPath>>();
     #snapshot: ReadonlySet<DataPath> | null = null;
+    #journal: DirtyTransactionJournal | null = null;
 
     isDirty(path: DataPath = ROOT_DATA_PATH): boolean {
         return (this.#counts.get(path) ?? 0) > 0;
@@ -487,10 +499,42 @@ export class DirtyTracker {
         return this.#byAncestor.get(prefix);
     }
 
+    beginTransaction(): void {
+        this.#journal = { entries: new Map(), fullBackup: null };
+    }
+
+    commitTransaction(): void {
+        this.#journal = null;
+    }
+
+    rollbackTransaction(): void {
+        const journal = this.#journal;
+        this.#journal = null;
+        if (!journal) {
+            return;
+        }
+        if (journal.fullBackup !== null) {
+            this.#leafDirty = journal.fullBackup.leafDirty;
+            this.#counts = journal.fullBackup.counts;
+            this.#byAncestor = journal.fullBackup.byAncestor;
+            this.#snapshot = journal.fullBackup.snapshot;
+        }
+        for (const [leaf, originalDirty] of journal.entries) {
+            this.setLeafDirty(leaf, originalDirty);
+        }
+    }
+
     setLeafDirty(leaf: DataPath, dirty: boolean): boolean {
         const had = this.#leafDirty.has(leaf);
         if (had === dirty) {
             return false;
+        }
+        if (
+            this.#journal !== null &&
+            this.#journal.fullBackup === null &&
+            !this.#journal.entries.has(leaf)
+        ) {
+            this.#journal.entries.set(leaf, had);
         }
         this.#snapshot = null;
         const delta = dirty ? 1 : -1;
@@ -525,6 +569,18 @@ export class DirtyTracker {
     clear(): void {
         if (this.#leafDirty.size === 0 && this.#counts.size === 0) {
             return;
+        }
+        if (this.#journal !== null && this.#journal.fullBackup === null) {
+            const byAncestorCopy = new Map<DataPath, Set<DataPath>>();
+            for (const [anc, leaves] of this.#byAncestor) {
+                byAncestorCopy.set(anc, new Set(leaves));
+            }
+            this.#journal.fullBackup = {
+                leafDirty: new Set(this.#leafDirty),
+                counts: new Map(this.#counts),
+                byAncestor: byAncestorCopy,
+                snapshot: this.#snapshot,
+            };
         }
         this.#leafDirty.clear();
         this.#counts.clear();
