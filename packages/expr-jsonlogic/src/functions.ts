@@ -77,11 +77,14 @@ function freezeEvalScope(scope: EvalScope): EvalScope {
         values: cloneAndFreeze(scope.values),
         scopePath: scope.scopePath,
         context: cloneAndFreeze(scope.context),
-        meta: Object.freeze({
-            dirty: (p: DataPath) => scope.meta.dirty(p),
-            touched: (p: DataPath) => scope.meta.touched(p),
-            visible: (p: DataPath) => scope.meta.visible(p),
-        }),
+        meta: Object.freeze(
+            Object.fromEntries(
+                (["dirty", "touched", "visible"] as const).map((k) => [
+                    k,
+                    (p: DataPath) => scope.meta[k](p),
+                ]),
+            ),
+        ),
     };
     for (const key of ["row", "index", "option", "selected"] as const) {
         if (scope[key] !== undefined) {
@@ -175,7 +178,7 @@ export function invokeRegisteredFunction(
         }
         throw new FunctionRuntimeError(
             entry.name,
-            `Function '${entry.name}' threw: ${err instanceof Error ? err.message : String(err)}`,
+            `'${entry.name}' threw: ${err instanceof Error ? err.message : String(err)}`,
             { cause: err },
         );
     }
@@ -189,7 +192,7 @@ export function invokeRegisteredFunction(
         }
         throw new FunctionRuntimeError(
             entry.name,
-            `Function '${entry.name}' returned a thenable.`,
+            `'${entry.name}' returned a thenable.`,
         );
     }
     return (result === undefined ? null : result) as Json;

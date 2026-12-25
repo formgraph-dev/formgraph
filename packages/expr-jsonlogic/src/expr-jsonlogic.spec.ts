@@ -554,12 +554,26 @@ describe("FunctionRegistry & createFnEvaluator", () => {
             }),
         ).toEqual(["/flag", "/items", "/alt", "/items[*].qty", "/alt[*].qty"]);
 
+        expect(
+            evaluator.collectDeps({
+                map: [{ var: ["/items", { var: "/alt" }] }, { var: "./qty" }],
+            }),
+        ).toEqual(["/items", "/alt", "/items[*].qty", "/alt[*].qty"]);
+
         const functions = createFunctionRegistry();
         functions.register("dynamicItems", () => []);
         const fnEvaluator = createJsonLogicEvaluator({ functions });
         expect(() =>
             fnEvaluator.collectDeps({
                 map: [{ dynamicItems: [] }, { var: "./qty" }],
+            }),
+        ).toThrow(DynamicPathError);
+        expect(() =>
+            fnEvaluator.collectDeps({
+                map: [
+                    { var: ["/items", { dynamicItems: [] }] },
+                    { var: "./qty" },
+                ],
             }),
         ).toThrow(DynamicPathError);
     });

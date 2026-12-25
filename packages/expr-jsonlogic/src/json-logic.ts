@@ -43,7 +43,7 @@ function parseMissingPaths(raw: unknown): string[] {
     const list = Array.isArray(raw) ? raw : [raw];
     return list.map((item) => {
         if (typeof item !== "string") {
-            throw new DynamicPathError(`'missing' path must be a string.`);
+            throw new DynamicPathError(`Invalid 'missing' path.`);
         }
         return item;
     });
@@ -407,9 +407,15 @@ function inferIterSourceBases(
     const arg = (node as Record<string, unknown>)[op];
     if (op === "var") {
         const spec = parseVarArg(arg);
-        return resolveDepPaths(spec.parsed, spec.rawPath, iter).map(
-            (p) => `${p}[*]`,
-        );
+        const def = inferIterSourceBases(spec.defaultExpr, iter);
+        return def
+            ? [
+                  ...resolveDepPaths(spec.parsed, spec.rawPath, iter).map(
+                      (p) => `${p}[*]`,
+                  ),
+                  ...def,
+              ]
+            : null;
     }
     if (op === "filter" && Array.isArray(arg) && arg.length >= 1) {
         return inferIterSourceBases(arg[0], iter);
@@ -461,7 +467,7 @@ function analyzeExpression(
             return;
         }
         if (keys.length > 1) {
-            throw new Error(`Multiple operator keys: ${keys.join(", ")}.`);
+            throw new Error(`Multiple operators: ${keys.join(",")}.`);
         }
         const op = keys[0]!;
         const arg = record[op];

@@ -25,43 +25,6 @@ function readOwnProp(obj: unknown, key: string): unknown {
         : undefined;
 }
 
-interface DataPathToken {
-    readonly key: string;
-    readonly indices: number[];
-}
-
-function parseDataPathTokens(dataPath: string): DataPathToken[] {
-    if (!dataPath) {
-        return [];
-    }
-    return dataPath.split(".").map((part) => {
-        const [key = "", ...rest] = part.split("[");
-        const indices = rest
-            .map((r) => Number(r.slice(0, -1)))
-            .filter((n) => Number.isInteger(n) && n >= 0);
-        return { key, indices };
-    });
-}
-
-function readDataTokens(
-    root: unknown,
-    tokens: readonly DataPathToken[],
-): unknown {
-    let cur: unknown = root;
-    for (const token of tokens) {
-        if (token.key) {
-            cur = readOwnProp(cur, token.key);
-        }
-        for (const idx of token.indices) {
-            if (!Array.isArray(cur)) {
-                return undefined;
-            }
-            cur = cur[idx];
-        }
-    }
-    return cur;
-}
-
 function expandWildcards(cur: unknown, count: number): unknown[] {
     let list: unknown[] = [cur];
     for (let w = 0; w < count; w++) {
@@ -114,7 +77,17 @@ export function parseVarPath(rawPath: string): ParsedPathRef {
 }
 
 function readScopeBase(scope: EvalScope, upLevels = 0): unknown {
-    const tokens = parseDataPathTokens(scope.scopePath);
+    const tokens = scope.scopePath
+        ? scope.scopePath.split(".").map((part) => {
+              const [key = "", ...rest] = part.split("[");
+              return {
+                  key,
+                  indices: rest
+                      .map((r) => Number(r.slice(0, -1)))
+                      .filter((n) => Number.isInteger(n) && n >= 0),
+              };
+          })
+        : [];
     for (let i = 0; i < upLevels && tokens.length > 0; i++) {
         const last = tokens[tokens.length - 1]!;
         if (last.indices.length > 1) {
@@ -123,7 +96,19 @@ function readScopeBase(scope: EvalScope, upLevels = 0): unknown {
             tokens.pop();
         }
     }
-    return readDataTokens(scope.values, tokens);
+    let cur: unknown = scope.values;
+    for (const token of tokens) {
+        if (token.key) {
+            cur = readOwnProp(cur, token.key);
+        }
+        for (const idx of token.indices) {
+            if (!Array.isArray(cur)) {
+                return undefined;
+            }
+            cur = cur[idx];
+        }
+    }
+    return cur;
 }
 
 export function resolveParsedVar(
