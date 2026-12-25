@@ -463,9 +463,19 @@ describe("ArrayHandle and atomic array row keys", () => {
                 keys: loadedKeys,
             });
 
-            // A subsequent no-op revert must not notify.
+            // A subsequent no-op revert must not notify or replace meta.rows identity.
+            const rowsBeforeNoop = store.snapshot().meta.rows;
+            const rowsReadable = store.selectForm((s) => s.meta.rows);
+            let rowsNotifications = 0;
+            const unsubRows = rowsReadable.subscribe(() => {
+                rowsNotifications++;
+            });
             store.revert(revertTarget);
             expect(notifications).toBe(1);
+            store.setValue(asDataPath("other"), "x", "user");
+            expect(store.snapshot().meta.rows).toBe(rowsBeforeNoop);
+            expect(rowsNotifications).toBe(0);
+            unsubRows();
             unsub();
         }
     });

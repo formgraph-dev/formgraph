@@ -1991,8 +1991,11 @@ export class FormStore {
             nextLoadedBaselineRows,
             nextBaselineRows,
         );
-        this.#state.rows = nextRows;
-        this.#state.loadedBaselineRows = nextLoadedBaselineRows;
+        if (
+            !deepEqual(this.#state.loadedBaselineRows, nextLoadedBaselineRows)
+        ) {
+            this.#state.loadedBaselineRows = nextLoadedBaselineRows;
+        }
         if (!deepEqual(prevBaselineRows, nextBaselineRows)) {
             this.#state.baselineRows = nextBaselineRows;
             this.#recordEntry(
@@ -2005,6 +2008,7 @@ export class FormStore {
             );
         }
         if (!deepEqual(prevRows, nextRows)) {
+            this.#state.rows = nextRows;
             this.#recordEntry(
                 "meta.rows",
                 ROOT_DATA_PATH,
