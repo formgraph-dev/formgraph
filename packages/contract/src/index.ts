@@ -5,6 +5,7 @@ export * from "./locales";
 export * from "./migrate";
 export * from "./normalize";
 export * from "./pipeline";
+export * from "./schemas";
 export * from "./standard-schema";
 export * from "./types";
 export * from "./validate";

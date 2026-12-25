@@ -51,6 +51,8 @@
         "@hatsu-js/cli": "^0.9.0",
         "@hatsu-js/config": "^0.9.0",
         "@hatsu-js/presets": "^0.9.0",
-        "@standard-schema/spec": "^1.1.0"
+        "@standard-schema/spec": "^1.1.0",
+        "bcp-47": "^3.0.1",
+        "zod": "^4.6.7"
     }
 }

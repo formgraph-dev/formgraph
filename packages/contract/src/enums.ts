@@ -1,58 +1,74 @@
 // Single source of truth for enumerated contract values (D21).
-// Types, runtime validators, and JSON Schema enums all derive from these tuples.
+// Zod enum schemas drive TypeScript types (`z.infer`), runtime validation, and JSON Schema (`z.toJSONSchema`).
 
-export const NODE_KINDS = [
+import { z } from "zod";
+
+export const XExtensionStringSchema = z
+    .string()
+    .regex(/^x-[a-z0-9]+(?:-[a-z0-9]+)*$/) as z.ZodType<`x-${string}`>;
+
+export const NodeKindSchema = z.enum([
     "field",
     "group",
     "array",
     "dynamic-group",
     "content",
-] as const;
-export type NodeKind = (typeof NODE_KINDS)[number];
+]);
+export const NODE_KINDS = NodeKindSchema.options;
+export type NodeKind = z.infer<typeof NodeKindSchema>;
 
-export const CORE_FIELD_TYPES = [
+export const CoreFieldTypeSchema = z.enum([
     "text",
     "number",
     "boolean",
     "date-time",
     "choice",
     "multi-choice",
-] as const;
-export type CoreFieldType = (typeof CORE_FIELD_TYPES)[number];
+]);
+export const CORE_FIELD_TYPES = CoreFieldTypeSchema.options;
+export type CoreFieldType = z.infer<typeof CoreFieldTypeSchema>;
 
-export const ASSET_FIELD_TYPES = ["asset", "multi-asset"] as const;
-export type AssetFieldType = (typeof ASSET_FIELD_TYPES)[number];
+export const AssetFieldTypeSchema = z.enum(["asset", "multi-asset"]);
+export const ASSET_FIELD_TYPES = AssetFieldTypeSchema.options;
+export type AssetFieldType = z.infer<typeof AssetFieldTypeSchema>;
 
-export const BUILTIN_FIELD_TYPES = [
-    ...CORE_FIELD_TYPES,
-    ...ASSET_FIELD_TYPES,
-] as const;
-export type BuiltinFieldType = (typeof BUILTIN_FIELD_TYPES)[number];
+export const BuiltinFieldTypeSchema = z.enum([
+    ...CoreFieldTypeSchema.options,
+    ...AssetFieldTypeSchema.options,
+]);
+export const BUILTIN_FIELD_TYPES = BuiltinFieldTypeSchema.options;
+export type BuiltinFieldType = z.infer<typeof BuiltinFieldTypeSchema>;
 
-export const HIDDEN_POLICIES = ["keep", "exclude", "clear"] as const;
-export type HiddenPolicy = (typeof HIDDEN_POLICIES)[number];
+export const HiddenPolicySchema = z.enum(["keep", "exclude", "clear"]);
+export const HIDDEN_POLICIES = HiddenPolicySchema.options;
+export type HiddenPolicy = z.infer<typeof HiddenPolicySchema>;
 
-export const DISABLED_POLICIES = ["keep", "exclude"] as const;
-export type DisabledPolicy = (typeof DISABLED_POLICIES)[number];
+export const DisabledPolicySchema = z.enum(["keep", "exclude"]);
+export const DISABLED_POLICIES = DisabledPolicySchema.options;
+export type DisabledPolicy = z.infer<typeof DisabledPolicySchema>;
 
-export const GRANULARITIES = ["date", "time", "date-time"] as const;
-export type Granularity = (typeof GRANULARITIES)[number];
+export const GranularitySchema = z.enum(["date", "time", "date-time"]);
+export const GRANULARITIES = GranularitySchema.options;
+export type Granularity = z.infer<typeof GranularitySchema>;
 
-export const ASSET_STATUSES = [
+export const AssetStatusSchema = z.enum([
     "pending",
     "processing",
     "ready",
     "error",
-] as const;
-export type AssetStatus = (typeof ASSET_STATUSES)[number];
+]);
+export const ASSET_STATUSES = AssetStatusSchema.options;
+export type AssetStatus = z.infer<typeof AssetStatusSchema>;
 
-export const ORPHAN_POLICIES = ["discard", "stash"] as const;
-export type OrphanPolicy = (typeof ORPHAN_POLICIES)[number];
+export const OrphanPolicySchema = z.enum(["discard", "stash"]);
+export const ORPHAN_POLICIES = OrphanPolicySchema.options;
+export type OrphanPolicy = z.infer<typeof OrphanPolicySchema>;
 
-export const LOADING_BEHAVIORS = ["keep-stale", "empty"] as const;
-export type LoadingBehavior = (typeof LOADING_BEHAVIORS)[number];
+export const LoadingBehaviorSchema = z.enum(["keep-stale", "empty"]);
+export const LOADING_BEHAVIORS = LoadingBehaviorSchema.options;
+export type LoadingBehavior = z.infer<typeof LoadingBehaviorSchema>;
 
-export const FACETS = [
+export const FacetSchema = z.enum([
     "value",
     "visible",
     "disabled",
@@ -64,28 +80,37 @@ export const FACETS = [
     "default",
     "label",
     "message",
-] as const;
-export type Facet = (typeof FACETS)[number];
+]);
+export const FACETS = FacetSchema.options;
+export type Facet = z.infer<typeof FacetSchema>;
 
-export const VALIDATION_TRIGGERS = ["change", "blur", "submit"] as const;
-export type ValidationTrigger = (typeof VALIDATION_TRIGGERS)[number];
+export const ValidationTriggerSchema = z.enum(["change", "blur", "submit"]);
+export const VALIDATION_TRIGGERS = ValidationTriggerSchema.options;
+export type ValidationTrigger = z.infer<typeof ValidationTriggerSchema>;
 
-export const VALIDATION_MODES = [
+export const ValidationModeSchema = z.enum([
     "change",
     "blur",
     "submit",
     "touched",
-] as const;
-export type ValidationMode = (typeof VALIDATION_MODES)[number];
+]);
+export const VALIDATION_MODES = ValidationModeSchema.options;
+export type ValidationMode = z.infer<typeof ValidationModeSchema>;
 
-export const REVALIDATION_MODES = ["change", "blur", "submit"] as const;
-export type RevalidationMode = (typeof REVALIDATION_MODES)[number];
+export const RevalidationModeSchema = z.enum(["change", "blur", "submit"]);
+export const REVALIDATION_MODES = RevalidationModeSchema.options;
+export type RevalidationMode = z.infer<typeof RevalidationModeSchema>;
 
-export const CORE_SEVERITIES = ["error", "warning", "info"] as const;
-export type CoreSeverity = (typeof CORE_SEVERITIES)[number];
-export type Severity = CoreSeverity | `x-${string}`;
+export const CoreSeveritySchema = z.enum(["error", "warning", "info"]);
+export const CORE_SEVERITIES = CoreSeveritySchema.options;
+export type CoreSeverity = z.infer<typeof CoreSeveritySchema>;
+export const SeveritySchema = z.union([
+    CoreSeveritySchema,
+    XExtensionStringSchema,
+]);
+export type Severity = z.infer<typeof SeveritySchema>;
 
-export const NOTICE_SOURCES = [
+export const NoticeSourceSchema = z.enum([
     "sync",
     "async",
     "external",
@@ -93,148 +118,208 @@ export const NOTICE_SOURCES = [
     "input",
     "component",
     "plugin",
-] as const;
-export type NoticeSource = (typeof NOTICE_SOURCES)[number];
+]);
+export const NOTICE_SOURCES = NoticeSourceSchema.options;
+export type NoticeSource = z.infer<typeof NoticeSourceSchema>;
 
-export const EFFECT_EVENTS = ["change", "blur"] as const;
-export type EffectEvent = (typeof EFFECT_EVENTS)[number];
+export const EffectEventSchema = z.enum(["change", "blur"]);
+export const EFFECT_EVENTS = EffectEventSchema.options;
+export type EffectEvent = z.infer<typeof EffectEventSchema>;
 
-export const CORE_EFFECT_ACTIONS = [
+export const CoreEffectActionSchema = z.enum([
     "clear",
     "set",
     "reset",
     "revert",
     "validate",
-] as const;
-export type CoreEffectAction = (typeof CORE_EFFECT_ACTIONS)[number];
-export type EffectAction = CoreEffectAction | `x-${string}`;
+]);
+export const CORE_EFFECT_ACTIONS = CoreEffectActionSchema.options;
+export type CoreEffectAction = z.infer<typeof CoreEffectActionSchema>;
+export const EffectActionSchema = z.union([
+    CoreEffectActionSchema,
+    XExtensionStringSchema,
+]);
+export type EffectAction = z.infer<typeof EffectActionSchema>;
 
-export const OPTION_SOURCE_KINDS = ["static", "map", "provider"] as const;
-export type OptionSourceKind = (typeof OPTION_SOURCE_KINDS)[number];
+export const OptionSourceKindSchema = z.enum(["static", "map", "provider"]);
+export const OPTION_SOURCE_KINDS = OptionSourceKindSchema.options;
+export type OptionSourceKind = z.infer<typeof OptionSourceKindSchema>;
 
-export const CASCADE_WHEN_EMPTY = [
+export const CascadeWhenEmptySchema = z.enum([
     "disable",
     "hide",
     "show-empty",
     "load",
-] as const;
-export type CascadeWhenEmpty = (typeof CASCADE_WHEN_EMPTY)[number];
+]);
+export const CASCADE_WHEN_EMPTY = CascadeWhenEmptySchema.options;
+export type CascadeWhenEmpty = z.infer<typeof CascadeWhenEmptySchema>;
 
-export const CASCADE_ON_CHANGE = [
+export const CascadeOnChangeSchema = z.enum([
     "keep-if-valid",
     "clear",
     "reset",
     "keep",
-] as const;
-export type CascadeOnChange = (typeof CASCADE_ON_CHANGE)[number];
+]);
+export const CASCADE_ON_CHANGE = CascadeOnChangeSchema.options;
+export type CascadeOnChange = z.infer<typeof CascadeOnChangeSchema>;
 
-export const PROVIDER_TRIGGERS = ["mount", "open", "query"] as const;
-export type ProviderTrigger = (typeof PROVIDER_TRIGGERS)[number];
+export const ProviderTriggerSchema = z.enum(["mount", "open", "query"]);
+export const PROVIDER_TRIGGERS = ProviderTriggerSchema.options;
+export type ProviderTrigger = z.infer<typeof ProviderTriggerSchema>;
 
-export const PROVIDER_CACHE_KEYS = ["deps", "deps-query"] as const;
-export type ProviderCacheKey = (typeof PROVIDER_CACHE_KEYS)[number];
+export const ProviderCacheKeySchema = z.enum(["deps", "deps-query"]);
+export const PROVIDER_CACHE_KEYS = ProviderCacheKeySchema.options;
+export type ProviderCacheKey = z.infer<typeof ProviderCacheKeySchema>;
 
-export const RELOAD_POLICIES = [
+export const ReloadPolicySchema = z.enum([
     "preserve-edits",
     "replace",
     "replace-unchanged",
-] as const;
-export type ReloadPolicy = (typeof RELOAD_POLICIES)[number];
+]);
+export const RELOAD_POLICIES = ReloadPolicySchema.options;
+export type ReloadPolicy = z.infer<typeof ReloadPolicySchema>;
 
-export const LOAD_MISSING_POLICIES = ["default", "empty"] as const;
-export type LoadMissingPolicy = (typeof LOAD_MISSING_POLICIES)[number];
+export const LoadMissingPolicySchema = z.enum(["default", "empty"]);
+export const LOAD_MISSING_POLICIES = LoadMissingPolicySchema.options;
+export type LoadMissingPolicy = z.infer<typeof LoadMissingPolicySchema>;
 
-export const SUBMISSION_MODES = ["full", "patch"] as const;
-export type SubmissionMode = (typeof SUBMISSION_MODES)[number];
+export const SubmissionModeSchema = z.enum(["full", "patch"]);
+export const SUBMISSION_MODES = SubmissionModeSchema.options;
+export type SubmissionMode = z.infer<typeof SubmissionModeSchema>;
 
-export const GATE_POLICIES = ["allow", "confirm", "block"] as const;
-export type GatePolicy = (typeof GATE_POLICIES)[number];
+export const GatePolicySchema = z.enum(["allow", "confirm", "block"]);
+export const GATE_POLICIES = GatePolicySchema.options;
+export type GatePolicy = z.infer<typeof GatePolicySchema>;
 
-export const CONFLICT_POLICIES = ["block", "allow"] as const;
-export type ConflictPolicy = (typeof CONFLICT_POLICIES)[number];
+export const ConflictPolicySchema = z.enum(["block", "allow"]);
+export const CONFLICT_POLICIES = ConflictPolicySchema.options;
+export type ConflictPolicy = z.infer<typeof ConflictPolicySchema>;
 
-export const TEXT_UI_VARIANTS = ["input", "textarea", "password"] as const;
-export type TextUiVariant = (typeof TEXT_UI_VARIANTS)[number] | `x-${string}`;
+export const TextUiVariantBaseSchema = z.enum([
+    "input",
+    "textarea",
+    "password",
+]);
+export const TEXT_UI_VARIANTS = TextUiVariantBaseSchema.options;
+export const TextUiVariantSchema = z.union([
+    TextUiVariantBaseSchema,
+    XExtensionStringSchema,
+]);
+export type TextUiVariant = z.infer<typeof TextUiVariantSchema>;
 
-export const TEXT_INPUT_MODES = [
+export const TextInputModeSchema = z.enum([
     "text",
     "email",
     "tel",
     "url",
     "numeric",
-] as const;
-export type TextInputMode = (typeof TEXT_INPUT_MODES)[number];
+]);
+export const TEXT_INPUT_MODES = TextInputModeSchema.options;
+export type TextInputMode = z.infer<typeof TextInputModeSchema>;
 
-export const NUMBER_UI_VARIANTS = ["input", "slider"] as const;
-export type NumberUiVariant =
-    | (typeof NUMBER_UI_VARIANTS)[number]
-    | `x-${string}`;
+export const NumberUiVariantBaseSchema = z.enum(["input", "slider"]);
+export const NUMBER_UI_VARIANTS = NumberUiVariantBaseSchema.options;
+export const NumberUiVariantSchema = z.union([
+    NumberUiVariantBaseSchema,
+    XExtensionStringSchema,
+]);
+export type NumberUiVariant = z.infer<typeof NumberUiVariantSchema>;
 
-export const NUMBER_FORMATS = ["plain", "currency", "percent"] as const;
-export type NumberFormat = (typeof NUMBER_FORMATS)[number];
+export const NumberFormatSchema = z.enum(["plain", "currency", "percent"]);
+export const NUMBER_FORMATS = NumberFormatSchema.options;
+export type NumberFormat = z.infer<typeof NumberFormatSchema>;
 
-export const BOOLEAN_UI_VARIANTS = ["checkbox", "switch"] as const;
-export type BooleanUiVariant =
-    | (typeof BOOLEAN_UI_VARIANTS)[number]
-    | `x-${string}`;
+export const BooleanUiVariantBaseSchema = z.enum(["checkbox", "switch"]);
+export const BOOLEAN_UI_VARIANTS = BooleanUiVariantBaseSchema.options;
+export const BooleanUiVariantSchema = z.union([
+    BooleanUiVariantBaseSchema,
+    XExtensionStringSchema,
+]);
+export type BooleanUiVariant = z.infer<typeof BooleanUiVariantSchema>;
 
-export const DATE_TIME_UI_VARIANTS = ["calendar", "input"] as const;
-export type DateTimeUiVariant =
-    | (typeof DATE_TIME_UI_VARIANTS)[number]
-    | `x-${string}`;
+export const DateTimeUiVariantBaseSchema = z.enum(["calendar", "input"]);
+export const DATE_TIME_UI_VARIANTS = DateTimeUiVariantBaseSchema.options;
+export const DateTimeUiVariantSchema = z.union([
+    DateTimeUiVariantBaseSchema,
+    XExtensionStringSchema,
+]);
+export type DateTimeUiVariant = z.infer<typeof DateTimeUiVariantSchema>;
 
-export const CHOICE_UI_VARIANTS = [
+export const ChoiceUiVariantBaseSchema = z.enum([
     "select",
     "radio",
     "buttons",
     "combobox",
-] as const;
-export type ChoiceUiVariant =
-    | (typeof CHOICE_UI_VARIANTS)[number]
-    | `x-${string}`;
+]);
+export const CHOICE_UI_VARIANTS = ChoiceUiVariantBaseSchema.options;
+export const ChoiceUiVariantSchema = z.union([
+    ChoiceUiVariantBaseSchema,
+    XExtensionStringSchema,
+]);
+export type ChoiceUiVariant = z.infer<typeof ChoiceUiVariantSchema>;
 
-export const ASSET_UI_VARIANTS = ["dropzone", "button"] as const;
-export type AssetUiVariant = (typeof ASSET_UI_VARIANTS)[number] | `x-${string}`;
+export const AssetUiVariantBaseSchema = z.enum(["dropzone", "button"]);
+export const ASSET_UI_VARIANTS = AssetUiVariantBaseSchema.options;
+export const AssetUiVariantSchema = z.union([
+    AssetUiVariantBaseSchema,
+    XExtensionStringSchema,
+]);
+export type AssetUiVariant = z.infer<typeof AssetUiVariantSchema>;
 
-export const GROUP_UI_VARIANTS = [
+export const GroupUiVariantBaseSchema = z.enum([
     "section",
     "card",
     "fieldset",
     "tabs",
     "none",
-] as const;
-export type GroupUiVariant = (typeof GROUP_UI_VARIANTS)[number] | `x-${string}`;
+]);
+export const GROUP_UI_VARIANTS = GroupUiVariantBaseSchema.options;
+export const GroupUiVariantSchema = z.union([
+    GroupUiVariantBaseSchema,
+    XExtensionStringSchema,
+]);
+export type GroupUiVariant = z.infer<typeof GroupUiVariantSchema>;
 
-export const ARRAY_UI_VARIANTS = [
+export const ArrayUiVariantBaseSchema = z.enum([
     "stack",
     "table",
     "accordion",
     "carousel",
-] as const;
-export type ArrayUiVariant = (typeof ARRAY_UI_VARIANTS)[number] | `x-${string}`;
+]);
+export const ARRAY_UI_VARIANTS = ArrayUiVariantBaseSchema.options;
+export const ArrayUiVariantSchema = z.union([
+    ArrayUiVariantBaseSchema,
+    XExtensionStringSchema,
+]);
+export type ArrayUiVariant = z.infer<typeof ArrayUiVariantSchema>;
 
-export const CONTENT_UI_VARIANTS = [
+export const ContentUiVariantBaseSchema = z.enum([
     "text",
     "heading",
     "callout",
     "divider",
-] as const;
-export type ContentUiVariant =
-    | (typeof CONTENT_UI_VARIANTS)[number]
-    | `x-${string}`;
+]);
+export const CONTENT_UI_VARIANTS = ContentUiVariantBaseSchema.options;
+export const ContentUiVariantSchema = z.union([
+    ContentUiVariantBaseSchema,
+    XExtensionStringSchema,
+]);
+export type ContentUiVariant = z.infer<typeof ContentUiVariantSchema>;
 
-export const CONTENT_CALLOUT_TONES = [
+export const ContentCalloutToneSchema = z.enum([
     "info",
     "warning",
     "error",
     "success",
-] as const;
-export type ContentCalloutTone = (typeof CONTENT_CALLOUT_TONES)[number];
+]);
+export const CONTENT_CALLOUT_TONES = ContentCalloutToneSchema.options;
+export type ContentCalloutTone = z.infer<typeof ContentCalloutToneSchema>;
 
-export const LAYOUT_BREAKPOINTS = ["xs", "sm", "md", "lg", "xl"] as const;
-export type LayoutBreakpoint = (typeof LAYOUT_BREAKPOINTS)[number];
+export const LayoutBreakpointSchema = z.enum(["xs", "sm", "md", "lg", "xl"]);
+export const LAYOUT_BREAKPOINTS = LayoutBreakpointSchema.options;
+export type LayoutBreakpoint = z.infer<typeof LayoutBreakpointSchema>;
 
-export const DIAGNOSTIC_PHASES = [
+export const DiagnosticPhaseSchema = z.enum([
     "detect",
     "migrate",
     "validate-input",
@@ -244,10 +329,11 @@ export const DIAGNOSTIC_PHASES = [
     "compile",
     "runtime",
     "call",
-] as const;
-export type DiagnosticPhase = (typeof DIAGNOSTIC_PHASES)[number];
+]);
+export const DIAGNOSTIC_PHASES = DiagnosticPhaseSchema.options;
+export type DiagnosticPhase = z.infer<typeof DiagnosticPhaseSchema>;
 
-export const ALLOWABLE_REGISTRIES = [
+export const AllowableRegistrySchema = z.enum([
     "fieldTypes",
     "macros",
     "evaluators",
@@ -267,11 +353,17 @@ export const ALLOWABLE_REGISTRIES = [
     "localeSources",
     "textFormatters",
     "effectHandlers",
-] as const;
-export type AllowableRegistry = (typeof ALLOWABLE_REGISTRIES)[number];
+]);
+export const ALLOWABLE_REGISTRIES = AllowableRegistrySchema.options;
+export type AllowableRegistry = z.infer<typeof AllowableRegistrySchema>;
 
-export const RESERVED_KEYS = ["__proto__", "constructor", "prototype"] as const;
-export type ReservedKey = (typeof RESERVED_KEYS)[number];
+export const ReservedKeySchema = z.enum([
+    "__proto__",
+    "constructor",
+    "prototype",
+]);
+export const RESERVED_KEYS = ReservedKeySchema.options;
+export type ReservedKey = z.infer<typeof ReservedKeySchema>;
 
 export const DEFAULT_LIMITS = {
     contractBytes: 5_000_000,

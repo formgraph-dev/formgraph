@@ -61,6 +61,10 @@ Implement `formgraph` end-to-end from `docs/design/` — starting with the platf
 ## Approach & Rejected Options
 
 - **Chosen approach:** Vertical-slice phases ordered by risk and dependency — Core first (Track A, Phases 1–12), then Integrations & Ecosystem (Track B, Phases 13–20). Each phase maps to 1 PR (target 20–55 files, hard cap ≤ 100 files) with at most one new package scaffolded per PR.
+- **Schema, validation & utility libraries:**
+  - **Zod v4 (`zod`):** Schema-first single source of truth for contract definitions, enums (`z.enum`), TypeScript types (`z.infer<typeof ...>`, extended via `interface ... extends` where augmentation/extensibility is needed), runtime validation (module-level static schemas constructed once under `jitless: true` for strict CSP compliance), and draft 2020-12 JSON Schema generation (`z.toJSONSchema`).
+  - **Standard Schema (`@standard-schema/spec`):** Public schema interop boundary (`StandardSchemaV1`) for contract validators and plugin field-type `config`/`ui` schemas so consumers may plug in Zod, Valibot, ArkType, or any Standard Schema v1 library.
+  - **Low-risk focused utilities:** Prefer well-maintained, architecture-neutral utility packages when they fit our ES2020/CSP constraints (e.g., `bcp-47` for RFC 5646 locale tag validation & normalization without `Intl`).
 - **Rejected options:**
   - *One PR per roadmap milestone (M0–M5):* M1, M2, and M4 would each exceed 100 files and mix unrelated concerns.
   - *Layer-only splits (all types, then all runtime, then all tests):* Delivers nothing verifiable until the final PR.
@@ -89,7 +93,7 @@ Every phase PR must follow these repository rules:
   - **Deliverables:**
     - Scaffold `packages/contract` (`lib`, `core` release group, `@formgraph/tsconfig/es2020.json`) + Hatsu sync.
     - Add ES2020 no-DOM/no-Node-global lint rule in `@formgraph/oxlint-config` (D24).
-    - Implement D21 `const` enum tuples, input & normalized contract types (`01`), `Diagnostic` shape & code catalog (`17`), Standard Schema contract validator, JSON Schema generator, migration runner (`01 §7.2`, empty steps), and load pipeline steps 1–4 & 6 (`01 §7.1`).
+    - Implement schema-first Zod v4 enum & contract schemas (D21 `z.enum` + static module-level schemas), inferred TypeScript types (`z.infer` + `interface ... extends`), `Diagnostic` shape & code catalog (`17`), Standard Schema v1 (`@standard-schema/spec`) contract validator, `z.toJSONSchema` JSON Schema generator, `bcp-47` locale validation/normalization, migration runner (`01 §7.2`, empty steps), and load pipeline steps 1–4 & 6 (`01 §7.1`).
   - **Check:** Unit/integration tests for valid & invalid contracts, diagnostic codes, and JSON Schema output + workspace & Hatsu checks.
 
 - [ ] **Phase 2 — Path grammar, `CompiledSchema`, limits & inspection DTOs (M0b)**

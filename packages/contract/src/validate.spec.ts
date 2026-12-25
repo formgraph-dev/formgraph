@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 
 import { normalizeContract } from "./normalize";
+import { runContractPipeline } from "./pipeline";
+import { FormContractInputSchema } from "./schemas";
 import type { FormContractInput } from "./types";
 import {
     contractInputSchema,
@@ -469,5 +471,618 @@ describe("validate & normalize", () => {
         expect(cycRes.diagnostics.some((d) => d.code === "E_SCHEMA")).toBe(
             true,
         );
+    });
+
+    test("Zod regression: stateless repeated calls, locales with structure errors, x-camelCase, macros, fallback, and nested pointers", async () => {
+        // 1. Stateless repeated calls on FormContractInputSchema & contractInputSchema
+        const r1 = FormContractInputSchema.safeParse({
+            schemaVersion: "0.1",
+            formId: "s1",
+            title: { key: "k1", default: "Title 1" },
+            structure: [],
+        });
+        const r2 = FormContractInputSchema.safeParse({
+            schemaVersion: "0.1",
+            formId: "s2",
+            locales: { en: { translations: { k1: "Unused in s2" } } },
+            structure: [],
+        });
+        expect(r1.success).toBe(true);
+        expect(r2.success).toBe(true);
+        const sRes = await contractInputSchema["~standard"].validate({
+            schemaVersion: "0.1",
+            formId: "s3",
+            structure: [],
+        });
+        expect("value" in sRes).toBe(true);
+
+        // 2. Locales validated even when structure has errors (17 §1)
+        const bothRes = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "both",
+            locales: { "bad_locale!": { translations: {} } },
+            structure: [{ kind: "field", id: "123bad", fieldType: "text" }],
+        });
+        expect(bothRes.diagnostics.some((d) => d.code === "E_INVALID_ID")).toBe(
+            true,
+        );
+        expect(
+            bothRes.diagnostics.some((d) => d.code === "E_INVALID_LOCALE"),
+        ).toBe(true);
+
+        // 3. Any x-* extension key (including camelCase) is allowed
+        const xRes = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "x-camel",
+            "x-fooBar": 1,
+            structure: [
+                {
+                    kind: "field",
+                    id: "f",
+                    fieldType: "text",
+                    "x-myExt": true,
+                },
+            ],
+        });
+        expect(xRes.diagnostics).toEqual([]);
+
+        // 4. Macro nodes (15 §2): require macro + id, pass arbitrary args untouched (even under newerMinor or arg named `kind`)
+        const macroNode = {
+            macro: "choice-with-other",
+            id: "source",
+            label: "How did you hear about us?",
+            options: [{ label: "Search", value: "search" }],
+            otherLabel: "Other",
+            kind: "custom-arg",
+        };
+        const macroRes = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "macro-test",
+            structure: [macroNode],
+        });
+        expect(macroRes.diagnostics).toEqual([]);
+        expect(macroRes.sanitized.structure[0]).toEqual(macroNode);
+
+        const macroNewerRes = validateContractInput(
+            {
+                schemaVersion: "0.2",
+                formId: "macro-newer",
+                structure: [macroNode],
+            },
+            { newerMinor: true },
+        );
+        expect(macroNewerRes.diagnostics).toEqual([]);
+        expect(macroNewerRes.sanitized.structure[0]).toEqual(macroNode);
+
+        const macroMissingId = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "macro-no-id",
+            structure: [{ macro: "address", country: "US" }],
+        });
+        expect(
+            macroMissingId.diagnostics.some(
+                (d) => d.location?.pointer === "/structure/0/id",
+            ),
+        ).toBe(true);
+
+        // 4b. Best-effort sanitized output is preserved recursively even when errors exist
+        expect(bothRes.sanitized.formId).toBe("both");
+        expect(bothRes.sanitized.schemaVersion).toBe("0.1");
+        const protoNode = JSON.parse(
+            '{"kind":"field","id":"ok","fieldType":"text","futureOpt":1,"__proto__":{"polluted":true}}',
+        ) as Record<string, unknown>;
+        const partialInput = {
+            schemaVersion: "0.2",
+            formId: "partial",
+            structure: [
+                protoNode,
+                { kind: "field", id: "1bad", fieldType: "text" },
+            ],
+        };
+        const partialRes = validateContractInput(partialInput, {
+            newerMinor: true,
+        });
+        expect(
+            partialRes.diagnostics.some((d) => d.code === "E_INVALID_ID"),
+        ).toBe(true);
+        expect(partialRes.sanitized.structure).not.toBe(partialInput.structure);
+        const firstSanitized = partialRes.sanitized
+            .structure[0] as unknown as Record<string, unknown>;
+        expect("futureOpt" in firstSanitized).toBe(false);
+        expect(
+            Object.prototype.hasOwnProperty.call(firstSanitized, "__proto__"),
+        ).toBe(false);
+
+        // Nested __proto__ in ui and options.map are also stripped in best-effort sanitized output,
+        // and invalid custom fields retain valid known properties.
+        const uiProtoNode = JSON.parse(
+            '{"kind":"field","id":"a","fieldType":"text","ui":{"variant":"input","__proto__":{"p":1}}}',
+        ) as Record<string, unknown>;
+        const mapProtoNode = JSON.parse(
+            '{"kind":"field","id":"c","fieldType":"choice","options":{"source":"map","key":"/x","map":{"__proto__":[{"label":"a","value":"a"}],"ok":[{"label":"b","value":"b"}]}}}',
+        ) as Record<string, unknown>;
+        const nestedProtoRes = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "nested-proto",
+            structure: [
+                uiProtoNode,
+                mapProtoNode,
+                {
+                    kind: "field",
+                    id: "1bad",
+                    fieldType: "x-c",
+                    label: "L",
+                    cfg: 1,
+                },
+            ],
+        });
+        const sanUi = (
+            nestedProtoRes.sanitized.structure[0] as unknown as Record<
+                string,
+                unknown
+            >
+        )["ui"] as Record<string, unknown>;
+        expect(Object.prototype.hasOwnProperty.call(sanUi, "__proto__")).toBe(
+            false,
+        );
+        expect(sanUi["variant"]).toBe("input");
+        const sanMap = (
+            (
+                nestedProtoRes.sanitized.structure[1] as unknown as Record<
+                    string,
+                    unknown
+                >
+            )["options"] as Record<string, unknown>
+        )["map"] as Record<string, unknown>;
+        expect(Object.prototype.hasOwnProperty.call(sanMap, "__proto__")).toBe(
+            false,
+        );
+        expect("ok" in sanMap).toBe(true);
+        const sanCustom = nestedProtoRes.sanitized
+            .structure[2] as unknown as Record<string, unknown>;
+        expect(sanCustom["label"]).toBe("L");
+        expect(sanCustom["cfg"]).toBe(1);
+
+        // Invalid fallback still strips nested __proto__ and newer-minor unknown keys
+        const fbProtoRaw = JSON.parse(
+            '{"fieldType":"text","minLength":-1,"futureFb":1,"ui":{"rows":2,"__proto__":{"p":1}}}',
+        ) as Record<string, unknown>;
+        const fbProtoRes = validateContractInput(
+            {
+                schemaVersion: "0.2",
+                formId: "fb-proto",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "w",
+                        fieldType: "x-w",
+                        fallback: fbProtoRaw,
+                    },
+                ],
+            },
+            { newerMinor: true },
+        );
+        const sanFb = (
+            fbProtoRes.sanitized.structure[0] as unknown as Record<
+                string,
+                unknown
+            >
+        )["fallback"] as Record<string, unknown>;
+        expect("futureFb" in sanFb).toBe(false);
+        const sanFbUi = sanFb["ui"] as Record<string, unknown>;
+        expect(Object.prototype.hasOwnProperty.call(sanFbUi, "__proto__")).toBe(
+            false,
+        );
+        expect(sanFbUi).not.toBe(fbProtoRaw["ui"]);
+
+        // Invalid custom-field fallbacks must still fail with E_FALLBACK_TARGET in runContractPipeline
+        for (const badFallback of [
+            { fieldType: "text", bogus: 1 },
+            { fieldType: "text", maxLenght: 5 },
+            {
+                fieldType: "choice",
+                options: { source: "map", key: "/x", map: { a: "notarray" } },
+            },
+            {
+                fieldType: "choice",
+                options: [{ label: "A", value: "a", zz: 1 }],
+            },
+            {
+                fieldType: "date-time",
+                min: { lang: "json-logic", expr: new Date(0) },
+            },
+            {
+                fieldType: "choice",
+                options: [
+                    { label: "A", value: "a", meta: new Map([["k", 1]]) },
+                ],
+            },
+            {
+                fieldType: "text",
+                ui: { zz: new Date(0) },
+            },
+            {
+                fieldType: "choice",
+                onSelect: [{ target: "/x", action: "set", value: new Date(0) }],
+            },
+        ]) {
+            const pipeRes = await runContractPipeline({
+                schemaVersion: "0.1",
+                formId: "bad-fb-pipe",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "w",
+                        fieldType: "x-w",
+                        fallback: badFallback,
+                    },
+                ],
+            });
+            expect(pipeRes.ok).toBe(false);
+            expect(
+                pipeRes.diagnostics.some((d) => d.code === "E_FALLBACK_TARGET"),
+            ).toBe(true);
+        }
+
+        // Reserved keys nested inside JSON-valued fallback slots (meta, expr, x-*) must fail with E_RESERVED_KEY
+        for (const reservedFallback of [
+            {
+                fieldType: "date-time",
+                min: { lang: "json-logic", expr: { constructor: [1] } },
+            },
+            {
+                fieldType: "choice",
+                options: [
+                    {
+                        label: "A",
+                        value: "a",
+                        meta: JSON.parse('{"__proto__":{"p":1},"k":2}'),
+                    },
+                ],
+            },
+            {
+                fieldType: "text",
+                "x-a": JSON.parse('{"__proto__":1}'),
+            },
+        ]) {
+            const resPipe = await runContractPipeline({
+                schemaVersion: "0.1",
+                formId: "reserved-fb-pipe",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "w",
+                        fieldType: "x-w",
+                        fallback: reservedFallback,
+                    },
+                ],
+            });
+            expect(resPipe.ok).toBe(false);
+            expect(
+                resPipe.diagnostics.some((d) => d.code === "E_RESERVED_KEY"),
+            ).toBe(true);
+        }
+
+        // Locale bundle with unknown property still validates its translations and avoids false W_MISSING_TRANSLATION
+        const badBundleRes = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "bad-bundle",
+            title: { key: "k", default: "Hello" },
+            locales: {
+                en: { zz: 1, translations: { k: "{bad", q: 3 } },
+                "en-US": { translations: {} },
+            },
+            structure: [],
+        });
+        expect(
+            badBundleRes.diagnostics.some(
+                (d) => d.code === "E_UNKNOWN_PROPERTY",
+            ),
+        ).toBe(true);
+        expect(
+            badBundleRes.diagnostics.some(
+                (d) => d.code === "E_INVALID_MESSAGE",
+            ),
+        ).toBe(true);
+        expect(
+            badBundleRes.diagnostics.some(
+                (d) => d.code === "W_MISSING_TRANSLATION",
+            ),
+        ).toBe(false);
+
+        // 5. Built-in field with fallback passes input validation so validate-core emits E_FALLBACK_TARGET
+        const fbInput = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "builtin-fb",
+            structure: [
+                {
+                    kind: "field",
+                    id: "f",
+                    fieldType: "text",
+                    fallback: { fieldType: "text" },
+                },
+            ],
+        });
+        expect(fbInput.diagnostics).toEqual([]);
+        const fbCore = await validateContractCore(
+            fbInput.sanitized as unknown as Parameters<
+                typeof validateContractCore
+            >[0],
+        );
+        expect(fbCore.some((d) => d.code === "E_FALLBACK_TARGET")).toBe(true);
+
+        // 6. map.key & date-time.min preserve nested diagnostic codes & pointers
+        const nestedRes = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "nested-ptrs",
+            structure: [
+                {
+                    kind: "field",
+                    id: "c",
+                    fieldType: "choice",
+                    options: {
+                        source: "map",
+                        key: { lang: "json-logic", expr: true, badKey: 1 },
+                        map: {},
+                    },
+                },
+                {
+                    kind: "field",
+                    id: "d",
+                    fieldType: "date-time",
+                    min: { lang: "json-logic", expr: true, extraMin: 2 },
+                },
+            ],
+        });
+        expect(nestedRes.diagnostics).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    code: "E_UNKNOWN_PROPERTY",
+                    location: { pointer: "/structure/0/options/key/badKey" },
+                }),
+                expect.objectContaining({
+                    code: "E_UNKNOWN_PROPERTY",
+                    location: { pointer: "/structure/1/min/extraMin" },
+                }),
+            ]),
+        );
+
+        // 7. Text param with non-string lang is treated as literal JSON, not Expression
+        const paramRes = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "param-lit",
+            title: {
+                default: "Hi {x}",
+                params: { x: { lang: 5, expr: 1 } },
+            },
+            structure: [],
+        });
+        expect(paramRes.diagnostics).toEqual([]);
+
+        // 8. Shared object reports newer-minor warnings at every occurrence
+        const sharedUi = { variant: "input", futureOpt: 1 };
+        const sharedRes = validateContractInput(
+            {
+                schemaVersion: "0.2",
+                formId: "shared-ui",
+                structure: [
+                    { kind: "field", id: "a", fieldType: "text", ui: sharedUi },
+                    { kind: "field", id: "b", fieldType: "text", ui: sharedUi },
+                ],
+            },
+            { newerMinor: true },
+        );
+        expect(sharedRes.diagnostics.map((d) => d.location?.pointer)).toEqual(
+            expect.arrayContaining([
+                "/structure/0/ui/futureOpt",
+                "/structure/1/ui/futureOpt",
+            ]),
+        );
+
+        // 9. E_PLUGIN_MISSING carries detail { plugin: "icu", import: "@formgraph/engine/icu" }
+        const icuRes = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "icu-detail",
+            title: "{count, plural, one {# item} other {# items}}",
+            structure: [],
+        });
+        expect(icuRes.diagnostics).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    code: "E_PLUGIN_MISSING",
+                    detail: { plugin: "icu", import: "@formgraph/engine/icu" },
+                }),
+            ]),
+        );
+
+        // 10. Cyclic node graph & throwing getter are handled without crashing
+        const cyclicGroup: Record<string, unknown> = {
+            kind: "group",
+            id: "g",
+            children: [],
+        };
+        (cyclicGroup["children"] as unknown[]).push(cyclicGroup);
+        const cycNodeRes = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "cyc-node",
+            structure: [cyclicGroup],
+        });
+        expect(cycNodeRes.diagnostics.some((d) => d.code === "E_SCHEMA")).toBe(
+            true,
+        );
+        const cycCore = await validateContractCore({
+            schemaVersion: "0.1",
+            formId: "cyc-core",
+            structure: [cyclicGroup],
+        } as unknown as Parameters<typeof validateContractCore>[0]);
+        expect(Array.isArray(cycCore)).toBe(true);
+
+        const throwingInput = {
+            schemaVersion: "0.1",
+            formId: "throw",
+            get structure() {
+                throw new Error("boom");
+            },
+        };
+        const throwRes = validateContractInput(throwingInput);
+        expect(throwRes.diagnostics.some((d) => d.code === "E_SCHEMA")).toBe(
+            true,
+        );
+
+        // 11. Direct validateContractInput / Standard Schema handle revoked Proxy without throwing
+        const { proxy: revokedRoot, revoke: revokeRoot } = Proxy.revocable(
+            {},
+            {},
+        );
+        revokeRoot();
+        const revokedDirect = validateContractInput(revokedRoot);
+        expect(
+            revokedDirect.diagnostics.some((d) => d.code === "E_SCHEMA"),
+        ).toBe(true);
+        const revokedNested = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "revoked-meta",
+            structure: revokedRoot,
+            meta: revokedRoot,
+            policies: revokedRoot,
+            title: revokedRoot,
+        });
+        expect(
+            revokedNested.diagnostics.some((d) => d.code === "E_SCHEMA"),
+        ).toBe(true);
+
+        // 12. Custom-field fallback tracks fallback.options translation keys, strips newer-minor keys (incl. onSelect[].when), and emits W_UNKNOWN_UI_PROPERTY on unknown fallback.ui keys
+        const fbOptPipe = await runContractPipeline({
+            schemaVersion: "0.2",
+            formId: "fb-opt-minor",
+            locales: { en: { translations: { "opt.a": "Option A" } } },
+            structure: [
+                {
+                    kind: "field",
+                    id: "f",
+                    fieldType: "x-custom",
+                    fallback: {
+                        fieldType: "choice",
+                        options: [
+                            {
+                                label: { key: "opt.a", default: "A" },
+                                value: "a",
+                                futureOptKey: 1,
+                            },
+                        ],
+                        onSelect: [
+                            {
+                                target: "/f",
+                                action: "clear",
+                                when: {
+                                    lang: "json-logic",
+                                    expr: true,
+                                    futureWhenKey: 1,
+                                },
+                            },
+                        ],
+                        ui: { variant: "select", unknownUiProp: 1 },
+                    },
+                },
+            ],
+        });
+        expect(fbOptPipe.ok).toBe(true);
+        expect(
+            fbOptPipe.diagnostics.some(
+                (d) => d.code === "W_UNUSED_TRANSLATION",
+            ),
+        ).toBe(false);
+        expect(
+            fbOptPipe.diagnostics.some(
+                (d) => d.code === "W_UNKNOWN_UI_PROPERTY",
+            ),
+        ).toBe(true);
+        if (fbOptPipe.ok) {
+            const fbField = fbOptPipe.contract.structure[0] as unknown as {
+                fallback: {
+                    options: { items: Array<Record<string, unknown>> };
+                    onSelect: Array<{ when: Record<string, unknown> }>;
+                };
+            };
+            expect(
+                "futureOptKey" in (fbField.fallback.options.items[0] ?? {}),
+            ).toBe(false);
+            expect(
+                "futureWhenKey" in (fbField.fallback.onSelect[0]?.when ?? {}),
+            ).toBe(false);
+        }
+
+        // 13. Nested x-* extensions compile cleanly on FormContract types
+        const extensibleContract: import("./types").FormContract = {
+            schemaVersion: "0.1",
+            formId: "ext-types",
+            "x-root": true,
+            structure: [
+                {
+                    kind: "field",
+                    id: "f",
+                    fieldType: "text",
+                    label: { default: "A", "x-note": "hi" },
+                    conditions: { visible: true, "x-flag": 1 },
+                    layout: { order: 1, "x-grid": "wide" },
+                },
+                {
+                    kind: "content",
+                    id: "c",
+                    ui: { variant: "text", "x-banner": true },
+                },
+                {
+                    kind: "dynamic-group",
+                    id: "dg",
+                    discriminator: "/f",
+                    schemaSourceId: "src",
+                    ui: { variant: "card", "x-style": "flat" },
+                },
+            ],
+        };
+        expect(extensibleContract.formId).toBe("ext-types");
+
+        // 11. Zero `new Function` calls under strict CSP (05 §4) across input & fallback paths
+        const OrigFunction = globalThis.Function;
+        let functionCalls = 0;
+        const SpyFunction = new Proxy(OrigFunction, {
+            construct(target, argArray, newTarget) {
+                functionCalls++;
+                return Reflect.construct(target, argArray, newTarget);
+            },
+            apply(target, thisArg, argArray) {
+                functionCalls++;
+                return Reflect.apply(target, thisArg, argArray);
+            },
+        });
+        globalThis.Function = SpyFunction;
+        try {
+            const cspInput = validateContractInput({
+                schemaVersion: "0.1",
+                formId: "csp-test",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "w",
+                        fieldType: "x-widget",
+                        fallback: {
+                            fieldType: "text",
+                            minLength: 1,
+                            ui: { variant: "input" },
+                        },
+                    },
+                ],
+            });
+            expect(cspInput.diagnostics).toEqual([]);
+            const cspCore = await validateContractCore(
+                cspInput.sanitized as unknown as Parameters<
+                    typeof validateContractCore
+                >[0],
+            );
+            expect(cspCore.every((d) => d.code.startsWith("W_"))).toBe(true);
+            expect(functionCalls).toBe(0);
+        } finally {
+            globalThis.Function = OrigFunction;
+        }
     });
 });

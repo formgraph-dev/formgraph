@@ -1,328 +1,173 @@
+import type { z } from "zod";
+
 import type { Diagnostic, Json } from "./diagnostics.ts";
+import type { AllowableRegistry, CoreFieldType } from "./enums.ts";
 import type {
-    AllowableRegistry,
-    ArrayUiVariant,
-    AssetStatus,
-    AssetUiVariant,
-    BooleanUiVariant,
-    CascadeOnChange,
-    CascadeWhenEmpty,
-    ChoiceUiVariant,
-    ConflictPolicy,
-    ContentCalloutTone,
-    CoreFieldType,
-    DateTimeUiVariant,
-    DisabledPolicy,
-    EffectAction,
-    EffectEvent,
-    GatePolicy,
-    Granularity,
-    GroupUiVariant,
-    HiddenPolicy,
-    LayoutBreakpoint,
-    LoadingBehavior,
-    LoadMissingPolicy,
-    NumberFormat,
-    NumberUiVariant,
-    OrphanPolicy,
-    ProviderCacheKey,
-    ProviderTrigger,
-    ReloadPolicy,
-    RevalidationMode,
-    Severity,
-    SubmissionMode,
-    TextInputMode,
-    TextUiVariant,
-    ValidationMode,
-    ValidationTrigger,
-} from "./enums.ts";
+    ArrayUiSchema,
+    AssetConfigSchema,
+    AssetRefSchema,
+    AssetUiSchema,
+    AsyncValidationRuleSchema,
+    BooleanUiSchema,
+    CascadeConfigSchema,
+    ChoiceConfigSchema,
+    ChoiceUiSchema,
+    ComputedConfigSchema,
+    ConditionSchema,
+    ConditionsSchema,
+    ContentNodeSchema,
+    ContentUiSchema,
+    DateTimeConfigSchema,
+    DateTimeUiSchema,
+    DynamicGroupNodeSchema,
+    EffectSchema,
+    ExpressionSchema,
+    Extensible,
+    FieldPoliciesSchema,
+    GroupUiSchema,
+    LayoutHintsSchema,
+    LimitsSchema,
+    LoadConfigSchema,
+    LocaleBundleSchema,
+    LocalizableStringSchema,
+    MacroNodeSchema,
+    MapSourceSchema,
+    MultiAssetConfigSchema,
+    MultiChoiceConfigSchema,
+    NodeBaseSchema,
+    NumberConfigSchema,
+    NumberUiSchema,
+    OptionsSourceSchema,
+    PathRef,
+    ProviderOptionsSchema,
+    ProviderSourceSchema,
+    ScalarSchema,
+    SchemaVersion,
+    SelectOptionGroupSchema,
+    SelectOptionSchema,
+    StaticSourceSchema,
+    SubmissionConfigSchema,
+    TextConfigSchema,
+    TextSchema,
+    TextUiSchema,
+    UiBaseSchema,
+    ValidationConfigSchema,
+    ValidationRuleSchema,
+} from "./schemas.ts";
 import type { StandardSchemaV1 } from "./standard-schema.ts";
 
-export type Scalar = string | number | boolean;
+export type { Extensible, PathRef, SchemaVersion };
 
-/** Mixed into every contract object type (01 §1). */
-export interface Extensible {
-    [ext: `x-${string}`]: Json | undefined;
-}
+export type Scalar = z.infer<typeof ScalarSchema>;
 
 /** Evaluated by a registered evaluator (05 §1). Always strictly `{ lang, expr }`. */
-export interface Expression {
-    lang: string;
-    expr: Json;
-}
+export interface Expression extends z.infer<typeof ExpressionSchema> {}
 
-export type Condition = boolean | Expression;
-
-/** Explicit reference to another node. Bare names are rejected at compile (04 §2). */
-export type PathRef =
-    | "."
-    | `/${string}`
-    | `./${string}`
-    | `../${string}`
-    | `$${string}`;
+export type Condition = z.infer<typeof ConditionSchema>;
 
 export type SchemaPath = string;
 export type DataPath = string;
 export type LocaleTag = string;
 
-export interface LocalizableString extends Extensible {
-    key?: string;
-    default: string;
-    params?: Record<string, Json | Expression>;
-}
+export interface LocalizableString
+    extends z.infer<typeof LocalizableStringSchema>, Extensible {}
 
-export type Text = string | LocalizableString;
+export type Text = z.infer<typeof TextSchema>;
 
-export interface SelectOptionGroup {
-    value: Scalar;
-    label: Text;
-}
+export interface SelectOptionGroup extends z.infer<
+    typeof SelectOptionGroupSchema
+> {}
 
-export interface SelectOption extends Extensible {
-    label: Text;
-    value: Scalar;
-    disabled?: boolean;
-    meta?: Record<string, Json>;
-    group?: SelectOptionGroup;
-}
+export interface SelectOption
+    extends z.infer<typeof SelectOptionSchema>, Extensible {}
 
-export interface AssetRef {
-    status: AssetStatus;
-    ref?: string;
-    name: string;
-    size: number;
-    mime: string;
-    meta?: Json;
-    error?: Text;
-    progress?: number;
-}
+export interface AssetRef extends z.infer<typeof AssetRefSchema> {}
 
-export interface FieldPolicies {
-    whenHidden?: HiddenPolicy;
-    whenDisabled?: DisabledPolicy;
-    validateHidden?: boolean;
-    validateDisabled?: boolean;
-}
+export interface FieldPolicies extends z.infer<typeof FieldPoliciesSchema> {}
 
-export interface LayoutHints extends Extensible {
-    span?: Partial<Record<LayoutBreakpoint, number>>;
-    order?: number;
-}
+export interface LayoutHints
+    extends z.infer<typeof LayoutHintsSchema>, Extensible {}
 
-export interface Conditions extends Extensible {
-    visible?: Condition;
-    disabled?: Condition;
-    readOnly?: Condition;
-    required?: Condition;
-}
+export interface Conditions
+    extends z.infer<typeof ConditionsSchema>, Extensible {}
 
-export interface ValidationRule extends Extensible {
-    type: string;
-    value?: Json | Expression;
-    when?: Condition;
-    dependsOn?: PathRef[];
-    message?: Text;
-    severity?: Severity;
-    trigger?: ValidationTrigger;
-}
+export interface ValidationRule
+    extends z.infer<typeof ValidationRuleSchema>, Extensible {}
 
-export interface AsyncValidationRule extends Extensible {
-    sourceId: string;
-    include?: PathRef[];
-    debounceMs?: number;
-    trigger?: ValidationTrigger;
-    when?: Condition;
-    pendingMessage?: Text;
-    severity?: Severity;
-}
+export interface AsyncValidationRule
+    extends z.infer<typeof AsyncValidationRuleSchema>, Extensible {}
 
-export interface ValidationConfig extends Extensible {
-    mode?: ValidationMode;
-    revalidate?: RevalidationMode;
-    bail?: boolean;
-}
+export interface ValidationConfig
+    extends z.infer<typeof ValidationConfigSchema>, Extensible {}
 
-export interface Effect extends Extensible {
-    on?: EffectEvent;
-    when?: Condition;
-    target: PathRef;
-    action: EffectAction;
-    value?: Json | Expression;
-}
+export interface Effect extends z.infer<typeof EffectSchema>, Extensible {}
 
-export interface ComputedConfig extends Extensible {
-    expr: Expression;
-    overridable?: boolean;
-}
+export interface ComputedConfig
+    extends z.infer<typeof ComputedConfigSchema>, Extensible {}
 
-export interface StaticSource extends Extensible {
-    source: "static";
-    items: SelectOption[];
-    filter?: Expression;
-    disableWhen?: Expression;
-}
+export interface StaticSource
+    extends z.infer<typeof StaticSourceSchema>, Extensible {}
 
-export interface MapSource extends Extensible {
-    source: "map";
-    key: Expression | PathRef;
-    map: Record<string, SelectOption[]>;
-    fallback?: SelectOption[];
-    disableWhen?: Expression;
-    groupBy?: "parent";
-}
+export interface MapSource
+    extends z.infer<typeof MapSourceSchema>, Extensible {}
 
-export interface ProviderOptions extends Extensible {
-    providerId: string;
-    queryTransformerId?: string;
-    resultTransformerId?: string;
-    initialState?: Json;
-    dependsOn?: PathRef[];
-    trigger?: ProviderTrigger;
-    queryDebounceMs?: number;
-    cache?: {
-        ttlMs?: number;
-        key?: ProviderCacheKey;
-    };
-}
+export interface ProviderOptions
+    extends z.infer<typeof ProviderOptionsSchema>, Extensible {}
 
-export interface ProviderSource extends ProviderOptions {
-    source: "provider";
-    disableWhen?: Expression;
-}
+export interface ProviderSource
+    extends z.infer<typeof ProviderSourceSchema>, Extensible {}
 
-export type OptionsSource = StaticSource | MapSource | ProviderSource;
+export type OptionsSource = z.infer<typeof OptionsSourceSchema>;
 
-export interface CascadeConfig extends Extensible {
-    dependsOn?: PathRef[];
-    whenEmpty?: CascadeWhenEmpty;
-    onChange?: CascadeOnChange;
-}
+export interface CascadeConfig
+    extends z.infer<typeof CascadeConfigSchema>, Extensible {}
 
-export interface LoadConfig extends Extensible {
-    entitySourceId: string;
-    paramKey: string;
-    transformerId?: string;
-    reloadPolicy?: ReloadPolicy;
-    missing?: LoadMissingPolicy;
-}
+export interface LoadConfig
+    extends z.infer<typeof LoadConfigSchema>, Extensible {}
 
-export interface SubmissionConfig extends Extensible {
-    targetId: string;
-    transformerId?: string;
-    mode?: SubmissionMode;
-    awaitAsync?: boolean;
-    gates?: Record<string, GatePolicy>;
-    conflicts?: ConflictPolicy;
-    timeoutMs?: number;
-}
+export interface SubmissionConfig
+    extends z.infer<typeof SubmissionConfigSchema>, Extensible {}
 
-export interface LocaleBundle extends Extensible {
-    translations?: Record<string, string>;
-}
+export interface LocaleBundle
+    extends z.infer<typeof LocaleBundleSchema>, Extensible {}
 
-export interface Limits {
-    contractBytes?: number;
-    nodes?: number;
-    exprDepth?: number;
-    exprSize?: number;
-    macroOutputNodes?: number;
-    regexLength?: number;
-    regexInputLength?: number;
-    evalSteps?: number;
-    effectDepth?: number;
-    macroCallDepth?: number;
-    tickSteps?: number;
-    jsonDepth?: number;
-}
+export interface Limits extends z.infer<typeof LimitsSchema> {}
 
 export type AllowList = Partial<Record<AllowableRegistry, readonly string[]>>;
 
-export interface UiBase extends Extensible {
-    textFormat?: string;
-}
+export interface UiBase extends z.infer<typeof UiBaseSchema>, Extensible {}
 
-export interface TextConfig {
-    minLength?: number;
-    maxLength?: number;
-}
+export interface TextConfig extends z.infer<typeof TextConfigSchema> {}
 
-export interface NumberConfig {
-    min?: number;
-    max?: number;
-    step?: number;
-    precision?: number;
-}
+export interface NumberConfig extends z.infer<typeof NumberConfigSchema> {}
 
-export interface DateTimeConfig {
-    granularity?: Granularity;
-    timezone?: string;
-    min?: string | Expression;
-    max?: string | Expression;
-}
+export interface DateTimeConfig extends z.infer<typeof DateTimeConfigSchema> {}
 
-export interface ChoiceConfig {
-    options?: OptionsSource;
-    cascade?: CascadeConfig;
-    autoSelectSingle?: boolean;
-    onSelect?: Effect[];
-    resolveSelectedSourceId?: string;
-    validateInOptions?: boolean;
-}
+export interface ChoiceConfig extends z.infer<typeof ChoiceConfigSchema> {}
 
-export interface MultiChoiceConfig extends ChoiceConfig {
-    minSelected?: number;
-    maxSelected?: number;
-}
+export interface MultiChoiceConfig extends z.infer<
+    typeof MultiChoiceConfigSchema
+> {}
 
-export interface AssetConfig {
-    accept?: string[];
-    maxBytes?: number;
-    storeId: string;
-    concurrency?: number;
-}
+export interface AssetConfig extends z.infer<typeof AssetConfigSchema> {}
 
-export interface MultiAssetConfig extends AssetConfig {
-    maxFiles?: number;
-}
+export interface MultiAssetConfig extends z.infer<
+    typeof MultiAssetConfigSchema
+> {}
 
-export interface TextUi extends UiBase {
-    variant?: TextUiVariant;
-    rows?: number;
-    inputMode?: TextInputMode;
-    mask?: string;
-    autocomplete?: string;
-    prefix?: Text;
-    suffix?: Text;
-}
+export interface TextUi extends z.infer<typeof TextUiSchema>, Extensible {}
 
-export interface NumberUi extends UiBase {
-    variant?: NumberUiVariant;
-    format?: NumberFormat;
-    currency?: string;
-    stepper?: boolean;
-    prefix?: Text;
-    suffix?: Text;
-}
+export interface NumberUi extends z.infer<typeof NumberUiSchema>, Extensible {}
 
-export interface BooleanUi extends UiBase {
-    variant?: BooleanUiVariant;
-}
+export interface BooleanUi
+    extends z.infer<typeof BooleanUiSchema>, Extensible {}
 
-export interface DateTimeUi extends UiBase {
-    variant?: DateTimeUiVariant;
-    displayFormat?: string;
-}
+export interface DateTimeUi
+    extends z.infer<typeof DateTimeUiSchema>, Extensible {}
 
-export interface ChoiceUi extends UiBase {
-    variant?: ChoiceUiVariant;
-    columns?: number;
-    clearable?: boolean;
-}
+export interface ChoiceUi extends z.infer<typeof ChoiceUiSchema>, Extensible {}
 
-export interface AssetUi extends UiBase {
-    variant?: AssetUiVariant;
-    showPreview?: boolean;
-}
+export interface AssetUi extends z.infer<typeof AssetUiSchema>, Extensible {}
 
 export interface FieldTypeRegistry {
     text: { value: string; config: TextConfig; ui: TextUi };
@@ -360,13 +205,7 @@ export type FieldFallback = {
     } & FieldTypeDef<FT>["config"];
 }[CoreFieldType];
 
-export interface NodeBase extends FieldPolicies, Extensible {
-    id: string;
-    label?: Text;
-    description?: Text;
-    layout?: LayoutHints;
-    conditions?: Conditions;
-}
+export interface NodeBase extends z.infer<typeof NodeBaseSchema>, Extensible {}
 
 export interface FieldBase<FT extends string, V, UI> extends NodeBase {
     kind: "field";
@@ -403,36 +242,14 @@ export type Field = KnownField | CustomField;
 
 export interface ContentUiBase extends UiBase {}
 
-export type ContentUi =
-    | (ContentUiBase & { variant?: "text" })
-    | (ContentUiBase & { variant: "heading"; level?: 1 | 2 | 3 | 4 | 5 | 6 })
-    | (ContentUiBase & { variant: "callout"; tone?: ContentCalloutTone })
-    | (ContentUiBase & { variant: "divider" })
-    | (ContentUiBase & { variant: `x-${string}` });
+export type ContentUi = z.infer<typeof ContentUiSchema> & Extensible;
 
-export interface Content extends Extensible {
-    kind: "content";
-    id: string;
-    label?: Text;
-    description?: Text;
-    layout?: LayoutHints;
-    conditions?: { visible?: Condition };
-    ui?: ContentUi;
-}
+export interface Content
+    extends z.infer<typeof ContentNodeSchema>, Extensible {}
 
-export interface GroupUi extends UiBase {
-    variant?: GroupUiVariant;
-    collapsible?: boolean;
-    defaultCollapsed?: boolean;
-    columns?: number;
-}
+export interface GroupUi extends z.infer<typeof GroupUiSchema>, Extensible {}
 
-export interface ArrayUi extends UiBase {
-    variant?: ArrayUiVariant;
-    addLabel?: Text;
-    removeConfirm?: boolean;
-    emptyText?: Text;
-}
+export interface ArrayUi extends z.infer<typeof ArrayUiSchema>, Extensible {}
 
 export interface Group<N = Node> extends NodeBase {
     kind: "group";
@@ -458,18 +275,8 @@ export interface ArrayNode<N = Node> extends NodeBase {
     ui?: ArrayUi;
 }
 
-export interface DynamicGroup extends NodeBase {
-    kind: "dynamic-group";
-    discriminator: PathRef;
-    schemaSourceId: string;
-    dataScope?: boolean;
-    orphanPolicy?: OrphanPolicy;
-    loadingBehavior?: LoadingBehavior;
-    schemaCache?: number;
-    validations?: ValidationRule[];
-    serializeAs?: string;
-    ui?: GroupUi;
-}
+export interface DynamicGroup
+    extends z.infer<typeof DynamicGroupNodeSchema>, Extensible {}
 
 export type Node =
     | Field
@@ -478,16 +285,14 @@ export type Node =
     | DynamicGroup
     | Content;
 
-export interface MacroNode {
-    macro: string;
-    id: string;
-    [arg: string]: Json;
-}
+export interface MacroNode extends z.infer<typeof MacroNodeSchema> {}
 
 export type InputFieldOf<F> = F extends {
     fieldType: "choice" | "multi-choice";
 }
-    ? Omit<F, "options"> & { options?: OptionsSource | SelectOption[] }
+    ? Omit<F, "options"> & {
+          options?: OptionsSource | SelectOption[] | undefined;
+      }
     : F;
 
 export type InputField = InputFieldOf<Field>;
@@ -502,7 +307,7 @@ export type InputNode =
 
 export interface FormContract extends Extensible {
     $schema?: string;
-    schemaVersion: `${number}.${number}`;
+    schemaVersion: SchemaVersion;
     formId: string;
     title?: Text;
     meta?: Record<string, Json>;

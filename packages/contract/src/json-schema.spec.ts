@@ -11,9 +11,10 @@ describe("generateContractJsonSchema", () => {
         );
         expect(schema["title"]).toBe("FormContractInput");
 
-        const props = schema["properties"] as Record<string, unknown>;
-        const policies = props["policies"] as Record<string, unknown>;
-        const policyProps = policies["properties"] as Record<
+        const defs = schema["$defs"] as Record<string, Record<string, unknown>>;
+        const fieldPolicies = defs["FieldPolicies"];
+        expect(fieldPolicies).toBeDefined();
+        const policyProps = fieldPolicies?.["properties"] as Record<
             string,
             Record<string, unknown>
         >;
@@ -21,17 +22,11 @@ describe("generateContractJsonSchema", () => {
             ...HIDDEN_POLICIES,
         ]);
 
-        const defs = schema["$defs"] as Record<string, Record<string, unknown>>;
-        const inputNodeVariants = defs["InputNode"]?.["oneOf"] as Array<
+        const inputNodeVariants = defs["InputNode"]?.["anyOf"] as Array<
             Record<string, unknown>
         >;
-        const dynamicGroup = inputNodeVariants.find((v) => {
-            const p = v["properties"] as Record<
-                string,
-                Record<string, unknown>
-            >;
-            return p?.["kind"]?.["const"] === "dynamic-group";
-        });
+        const dynamicGroup = defs["DynamicGroup"];
+        expect(inputNodeVariants).toBeDefined();
         expect(dynamicGroup).toBeDefined();
         const dgProps = dynamicGroup?.["properties"] as Record<
             string,
@@ -41,5 +36,13 @@ describe("generateContractJsonSchema", () => {
         expect(dgProps["loadingBehavior"]?.["enum"]).toEqual([
             ...LOADING_BEHAVIORS,
         ]);
+
+        const contentUiBranches = defs["ContentUi"]?.["anyOf"] as Array<
+            Record<string, unknown>
+        >;
+        expect(contentUiBranches?.length).toBeGreaterThanOrEqual(5);
+        for (const branch of contentUiBranches) {
+            expect(branch["patternProperties"]).toEqual({ "^x-": {} });
+        }
     });
 });

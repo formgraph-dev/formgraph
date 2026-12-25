@@ -1,8 +1,8 @@
-// Platform-agnostic BCP 47 tag validation/normalization (10 §3.2) and core `{name}` message syntax checking (10 §2.1).
+// Platform-agnostic BCP 47 tag validation/normalization (10 §3.2) via `bcp-47`,
+// and core `{name}` message syntax checking (10 §2.1).
 // Never uses `Intl` so it works on ES2020 runtimes without Intl (D24).
 
-const BCP47_PATTERN =
-    /^(?:[A-Za-z]{2,3}(?:-[A-Za-z]{3}){0,3}|[A-Za-z]{4}|[A-Za-z]{5,8})(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*(?:-[0-9A-WY-Za-wy-z](?:-[A-Za-z0-9]{2,8})+)*(?:-x(?:-[A-Za-z0-9]{1,8})+)?$/;
+import { parse as parseBcp47, stringify as stringifyBcp47 } from "bcp-47";
 
 const ICU_ARGUMENT_KEYWORDS = new Set([
     "plural",
@@ -16,10 +16,11 @@ const ICU_ARGUMENT_KEYWORDS = new Set([
 const SIMPLE_PLACEHOLDER_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function isValidBcp47Tag(tag: string): boolean {
-    if (tag.length === 0 || tag.includes("_")) {
+    if (tag.length === 0) {
         return false;
     }
-    return BCP47_PATTERN.test(tag);
+    const parsed = parseBcp47(tag, { forgiving: false });
+    return parsed !== undefined && parsed.type === "language";
 }
 
 /**
@@ -27,39 +28,11 @@ export function isValidBcp47Tag(tag: string): boolean {
  * variants/extensions lowercase (10 §3.2).
  */
 export function normalizeBcp47Tag(tag: string): string {
-    const parts = tag.split("-");
-    const result: string[] = [];
-    let inExtension = false;
-
-    for (let i = 0; i < parts.length; i++) {
-        const part = parts[i] ?? "";
-        if (i === 0) {
-            result.push(part.toLowerCase());
-            continue;
-        }
-        if (inExtension) {
-            result.push(part.toLowerCase());
-            continue;
-        }
-        if (part.length === 1) {
-            inExtension = true;
-            result.push(part.toLowerCase());
-            continue;
-        }
-        if (part.length === 4 && /^[A-Za-z]{4}$/.test(part)) {
-            result.push(
-                `${part.charAt(0).toUpperCase()}${part.slice(1).toLowerCase()}`,
-            );
-            continue;
-        }
-        if (part.length === 2 && /^[A-Za-z]{2}$/.test(part)) {
-            result.push(part.toUpperCase());
-            continue;
-        }
-        result.push(part.toLowerCase());
+    const parsed = parseBcp47(tag, { forgiving: false, normalize: true });
+    if (parsed === undefined) {
+        return tag;
     }
-
-    return result.join("-");
+    return stringifyBcp47(parsed);
 }
 
 export type MessageCheckResult =
