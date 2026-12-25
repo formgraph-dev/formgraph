@@ -40,6 +40,44 @@
         "vitest": "catalog:",
       },
     },
+    "packages/expr-fn": {
+      "name": "@formgraph/expr-fn",
+      "version": "0.0.0",
+      "dependencies": {
+        "@formgraph/contract": "workspace:^",
+        "@formgraph/expr-jsonlogic": "workspace:^",
+      },
+      "devDependencies": {
+        "@formgraph/oxlint-config": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "oxlint": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+    },
+    "packages/expr-jsonlogic": {
+      "name": "@formgraph/expr-jsonlogic",
+      "version": "0.0.0",
+      "dependencies": {
+        "@formgraph/contract": "workspace:^",
+        "json-logic-engine": "catalog:",
+      },
+      "devDependencies": {
+        "@formgraph/oxlint-config": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "oxlint": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+    },
     "packages/oxfmt-config": {
       "name": "@formgraph/oxfmt-config",
       "version": "0.0.0",
@@ -121,6 +159,7 @@
     "bcp-47": "^3.0.1",
     "commander": "^15.1.0",
     "eslint-plugin-solid": "^0.20.1",
+    "json-logic-engine": "^5.0.10",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
     "oxlint-tsgolint": "^7.0.2009",
@@ -136,6 +175,10 @@
     "@commander-js/extra-typings": ["@commander-js/extra-typings@15.1.0", "", { "peerDependencies": { "commander": "~15.1.0" } }, "sha512-FsI7l5tFON52RyyDKyCkvwFl+peHZuP5TZ7AhxbDFGo/5T6KQd4+KE48aJ8jrDSSAQDvZ8hYKX47fmwZ5bGFNw=="],
 
     "@formgraph/contract": ["@formgraph/contract@workspace:packages/contract"],
+
+    "@formgraph/expr-fn": ["@formgraph/expr-fn@workspace:packages/expr-fn"],
+
+    "@formgraph/expr-jsonlogic": ["@formgraph/expr-jsonlogic@workspace:packages/expr-jsonlogic"],
 
     "@formgraph/oxfmt-config": ["@formgraph/oxfmt-config@workspace:packages/oxfmt-config"],
 
@@ -468,6 +511,8 @@
     "is-decimal": ["is-decimal@2.0.1", "", {}, "sha512-AAB9hiomQs5DXWcRB1rqsxGUstbRroFOPPVAomNk/3XHR5JyEZChOyTWe2oayKnsSsr/kcGqF+z6yuH6HHpN0A=="],
 
     "is-html": ["is-html@2.0.0", "", { "dependencies": { "html-tags": "^3.0.0" } }, "sha512-S+OpgB5i7wzIue/YSE5hg0e5ZYfG3hhpNh9KGl6ayJ38p7ED6wxQLd1TV91xHpcTvw90KMJ9EwN3F/iNflHBVg=="],
+
+    "json-logic-engine": ["json-logic-engine@5.0.10", "", {}, "sha512-KMDzqRBc4DjsX81rSxxBNIYe2WP6Xp+Sb3EikmLJmvEJSP8HkFKS3PwlIE6moyDTCub0Yale6iVGM3AtmjdVXg=="],
 
     "jsonc-parser": ["jsonc-parser@3.3.1", "", {}, "sha512-HUgH65KyejrUFPvHFPbqOY0rsFip3Bo5wb4ngvdi1EpCYWUQDC5V+Y7mZws+DLkr4M//zQJoanu1SP+87Dv1oQ=="],
 

@@ -1,0 +1,45 @@
+{
+    "name": "@formgraph/expr-jsonlogic",
+    "version": "0.0.0",
+    "description": "Formgraph JSON Logic expression evaluator and function registry",
+    "homepage": "https://github.com/formgraph-dev/formgraph#readme",
+    "bugs": {
+        "url": "https://github.com/formgraph-dev/formgraph/issues"
+    },
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/formgraph-dev/formgraph.git",
+        "directory": "packages/expr-jsonlogic"
+    },
+    "files": [
+        "dist"
+    ],
+    "type": "module",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.mjs",
+            "require": "./dist/index.mjs"
+        }
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "dependencies": {
+        "@formgraph/contract": "workspace:^",
+        "json-logic-engine": "catalog:"
+    },
+    "devDependencies": {
+        "@formgraph/oxlint-config": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "oxlint": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    }
+}

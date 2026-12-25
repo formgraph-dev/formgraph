@@ -20,14 +20,14 @@
         "with-paths.json",
         "types.json",
         "node.json",
-        "es2020.json"
+        "esnext.json"
     ],
     "exports": {
         "./base.json": "./base.json",
         "./with-paths.json": "./with-paths.json",
         "./types.json": "./types.json",
         "./node.json": "./node.json",
-        "./es2020.json": "./es2020.json"
+        "./esnext.json": "./esnext.json"
     },
     "dependencies": {
         "@rencedm112/tsconfig": "^3.0.7"

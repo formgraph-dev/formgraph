@@ -12,7 +12,7 @@ cache:
         - types.json
         - node.json
         - with-paths.json
-        - es2020.json
+        - esnext.json
 
 tasks:
   publish:

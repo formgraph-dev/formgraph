@@ -38,6 +38,7 @@ const ts = loadTypeScript();
 const CORE_PACKAGES = [
     "packages/contract",
     "packages/expr-jsonlogic",
+    "packages/expr-fn",
     "packages/core",
 ] as const;
 
@@ -202,7 +203,7 @@ export function checkFile(filePath: string, sourceText: string): Violation[] {
     const sf = ts.createSourceFile(
         filePath,
         sourceText,
-        ts.ScriptTarget.ES2020,
+        ts.ScriptTarget.ESNext,
         true,
         ts.ScriptKind.JS,
     );

@@ -1,0 +1,153 @@
+// Path-grammar-aware runtime reader for EvalScope (docs/design/04 §2, 05 §3).
+
+import {
+    parsePathRef,
+    type EvalScope,
+    type ParsedPathRef,
+    type PathSegment,
+} from "@formgraph/contract";
+
+import { DynamicPathError } from "./errors.js";
+
+const UNSAFE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+
+function readOwnProp(obj: unknown, key: string): unknown {
+    if (
+        !obj ||
+        typeof obj !== "object" ||
+        Array.isArray(obj) ||
+        UNSAFE_KEYS.has(key)
+    ) {
+        return undefined;
+    }
+    return Object.hasOwn(obj, key)
+        ? (obj as Record<string, unknown>)[key]
+        : undefined;
+}
+
+function expandWildcards(cur: unknown, count: number): unknown[] {
+    let list: unknown[] = [cur];
+    for (let w = 0; w < count; w++) {
+        const next: unknown[] = [];
+        for (const item of list) {
+            if (Array.isArray(item)) {
+                for (let i = 0; i < item.length; i++) {
+                    next.push(item[i]);
+                }
+            }
+        }
+        list = next;
+    }
+    return list;
+}
+
+function walkSegments(
+    start: unknown,
+    leadingWildcards: number,
+    segments: readonly PathSegment[],
+): unknown {
+    const hasWild =
+        leadingWildcards > 0 || segments.some((s) => s.wildcards > 0);
+    let cur = expandWildcards(start, leadingWildcards);
+    for (const seg of segments) {
+        const next: unknown[] = [];
+        for (const item of cur) {
+            for (const v of expandWildcards(
+                readOwnProp(item, seg.key),
+                seg.wildcards,
+            )) {
+                next.push(v);
+            }
+        }
+        cur = next;
+    }
+    return hasWild ? cur : cur[0];
+}
+
+export function parseVarPath(rawPath: string): ParsedPathRef {
+    const parsed = parsePathRef(rawPath, {
+        allowOptionRoot: true,
+        allowSelectedRoot: true,
+        inExpression: true,
+    });
+    if (!parsed.ok) {
+        throw new DynamicPathError(parsed.diagnostic.message);
+    }
+    return parsed.parsed;
+}
+
+function readScopeBase(scope: EvalScope, upLevels = 0): unknown {
+    const tokens = scope.scopePath
+        ? scope.scopePath.split(".").map((part) => {
+              const [key = "", ...rest] = part.split("[");
+              return {
+                  key,
+                  indices: rest
+                      .map((r) => Number(r.slice(0, -1)))
+                      .filter((n) => Number.isInteger(n) && n >= 0),
+              };
+          })
+        : [];
+    for (let i = 0; i < upLevels && tokens.length > 0; i++) {
+        const last = tokens[tokens.length - 1]!;
+        if (last.indices.length > 1) {
+            last.indices.pop();
+        } else {
+            tokens.pop();
+        }
+    }
+    let cur: unknown = scope.values;
+    for (const token of tokens) {
+        if (token.key) {
+            cur = readOwnProp(cur, token.key);
+        }
+        for (const idx of token.indices) {
+            if (!Array.isArray(cur)) {
+                return undefined;
+            }
+            cur = cur[idx];
+        }
+    }
+    return cur;
+}
+
+export function resolveParsedVar(
+    parsed: ParsedPathRef,
+    scope: EvalScope,
+    hasIterContext = false,
+    iterContext?: unknown,
+): unknown {
+    let base: unknown;
+    switch (parsed.kind) {
+        case "index":
+            return scope.index;
+        case "self":
+            return hasIterContext ? iterContext : readScopeBase(scope);
+        case "context":
+            base = scope.context;
+            break;
+        case "option":
+            base = scope.option;
+            break;
+        case "selected":
+            base = scope.selected;
+            break;
+        case "row":
+            base = hasIterContext
+                ? iterContext
+                : scope.row === undefined
+                  ? readScopeBase(scope)
+                  : scope.row;
+            break;
+        case "absolute":
+            base = scope.values;
+            break;
+        case "relative":
+            base =
+                hasIterContext && parsed.upLevels === 0
+                    ? iterContext
+                    : readScopeBase(scope, parsed.upLevels);
+            break;
+    }
+    return walkSegments(base, parsed.leadingWildcards, parsed.segments);
+}
