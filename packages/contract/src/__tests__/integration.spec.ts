@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import {
     runContractPipeline,
+    utf8ByteLength,
     type FormContractInput,
     type StandardSchemaV1,
 } from "../index";
@@ -513,6 +514,46 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         });
         expect(escRes.ok).toBe(false);
         expect(escRes.diagnostics[0]?.code).toBe("E_LIMIT_EXCEEDED");
+
+        // Unpaired UTF-16 surrogates (high and low) serialize as 6-byte \uXXXX in values and keys
+        const surrogateVal = {
+            schemaVersion: "0.1",
+            formId: "surr-val",
+            meta: {
+                s:
+                    "\ud800\udc00".repeat(5) +
+                    "\ud800".repeat(20) +
+                    "\udc00".repeat(20),
+            },
+            structure: [],
+        };
+        const surrValBytes = utf8ByteLength(JSON.stringify(surrogateVal));
+        const surrValUnder = await runContractPipeline(surrogateVal, {
+            limits: { contractBytes: surrValBytes - 1 },
+        });
+        expect(surrValUnder.ok).toBe(false);
+        expect(surrValUnder.diagnostics[0]?.code).toBe("E_LIMIT_EXCEEDED");
+        const surrValExact = await runContractPipeline(surrogateVal, {
+            limits: { contractBytes: surrValBytes },
+        });
+        expect(surrValExact.ok).toBe(true);
+
+        const surrogateKey = {
+            schemaVersion: "0.1",
+            formId: "surr-key",
+            meta: { ["\ud800".repeat(20) + "\udc00".repeat(20)]: 1 },
+            structure: [],
+        };
+        const surrKeyBytes = utf8ByteLength(JSON.stringify(surrogateKey));
+        const surrKeyUnder = await runContractPipeline(surrogateKey, {
+            limits: { contractBytes: surrKeyBytes - 1 },
+        });
+        expect(surrKeyUnder.ok).toBe(false);
+        expect(surrKeyUnder.diagnostics[0]?.code).toBe("E_LIMIT_EXCEEDED");
+        const surrKeyExact = await runContractPipeline(surrogateKey, {
+            limits: { contractBytes: surrKeyBytes },
+        });
+        expect(surrKeyExact.ok).toBe(true);
 
         let reads = 0;
         const tricky: Record<string, unknown> = { formId: "x", structure: [] };

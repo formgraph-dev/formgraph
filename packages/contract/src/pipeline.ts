@@ -76,8 +76,10 @@ function jsonEncodedStringByteLength(str: string): number {
                 bytes += 4;
                 i++;
             } else {
-                bytes += 3;
+                bytes += 6; // unpaired high surrogate -> \uXXXX
             }
+        } else if (code >= 0xdc00 && code <= 0xdfff) {
+            bytes += 6; // unpaired low surrogate -> \uXXXX
         } else {
             bytes += 3;
         }
