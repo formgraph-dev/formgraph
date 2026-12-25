@@ -48,7 +48,7 @@ Links: [01 §7.1](./01-schema-contract.md#71-contract-load-pipeline), [`Limits`]
 ```ts
 function createFormEngine<const R extends Registry, C = unknown, const O extends PluginOptionsOf<R> | undefined = undefined>(
   options: FormEngineOptions<R, C, O>,
-): FormEngineWith<R, ValuesOf<C>, O, PayloadOf<C>>;           // sync; retain value + payload inference; default entry adds built-ins before O
+): FormEngineWith<R, ValuesOf<C>, O, PayloadOf<C>, PatchPayloadOf<C>>;   // sync; retain value + payload inference; default entry adds built-ins before O
 function createFormEngineFrom<const R extends Registry, const O extends PluginOptionsOf<R> | undefined = undefined>(
   input: string | Json,
   opts: Omit<FormEngineOptions<R, unknown, O>, 'contract'> & { contractSchema?: StandardSchemaV1<unknown, FormContractInput>; textFormat?: TextFormat },
@@ -79,7 +79,7 @@ Links: [01 §7](./01-schema-contract.md#7-versioning-and-load-time-validation), 
 ## 3. `FormEngine` (core)
 
 ```ts
-interface FormEngine<V = Json, Paths extends string = string, Payload = Json> {   // ValuesOf<C>, PathsOf<V>, PayloadOf<C> for typed contracts (21 §3)
+interface FormEngine<V = Json, Paths extends string = string, Payload = Json, PatchPayload = PatchOf<Payload>> {   // ValuesOf<C>, PathsOf<V>, PayloadOf<C>, PatchPayloadOf<C> for typed contracts (21 §3)
   // lifecycle
   ready: Promise<void>;                                         // loads, sub-schemas, setup option fetches (09 §9)
   dispose(): void;                                              // aborts async work, drops subscriptions; later writes are no-ops
@@ -116,8 +116,8 @@ interface FormEngine<V = Json, Paths extends string = string, Payload = Json> { 
   reload(opts?: { entity?: Json; policy?: ReloadPolicy }): Promise<void>;   // rejects E_SUPERSEDED when superseded (09 §3)
   validate(opts?: { trigger?: 'submit'; paths?: PathRef[] }): Promise<{ ok: boolean; notices: Array<Notice & { path: DataPath }> }>;   // 09 §4
   serialize(opts?: { mode?: 'full'; validate?: boolean }): Payload;   // throws E_INVALID with validate (09 §4)
-  serialize(opts: { mode: 'patch'; validate?: boolean }): PatchOf<Payload>;   // optional object paths, whole arrays
-  serialize(opts: { mode: 'full' | 'patch'; validate?: boolean }): Payload | PatchOf<Payload>;
+  serialize(opts: { mode: 'patch'; validate?: boolean }): PatchPayload;   // PatchOf<Payload> by default; transformer output O when submission.transformerId is set (21 §3)
+  serialize(opts: { mode: 'full' | 'patch'; validate?: boolean }): Payload | PatchPayload;
   submit(opts?: { confirm?: string[]; signal?: AbortSignal; timeoutMs?: number }): Promise<SubmitResult>;  // 09 §4; first call's controls govern the shared promise
   cancelSubmit(): void;                                        // cancels even non-cooperative work; no-op when idle (09 §4)
   reconcileSubmit(reconciliationId: string, opts?: { entity?: Json; acknowledgedPaths?: DataPath[]; signal?: AbortSignal; timeoutMs?: number }): Promise<SubmitReconciliation>;   // saved response/coverage retry; rejects on failure, retains id; never calls target (09 §4.2)

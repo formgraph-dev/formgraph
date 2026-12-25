@@ -41,6 +41,7 @@ interface RegistryEntries {
   severities: string;            // union of names
   gates: string;                 // union of gate names (from severities, plus 'warnings')
   macros: Record<string, { params: unknown; output: unknown }>;
+  outboundTransformers: Record<string, { output: unknown }>;
   // every other keyed registry (08 §1): Record<string, unknown>, keys only
 }
 ```
@@ -49,7 +50,8 @@ interface RegistryEntries {
 - **Same runtime object.** `fieldType(…)` etc. register on the receiver and return it re-typed. The old `registry.fieldTypes.register(…)` stays, untyped (§6). Duplicate ids still throw `E_REGISTRY_DUPLICATE`.
 - **Roots and children.** `createRegistry()` / `createRegistry({ … })` create roots. `registry.extend()` / `registry.extend({ … })` create a new child without modifying the receiver; the object accepts the same registration categories as `createRegistry`. Child types retain inherited entries and infer each own registration, including plugin options/members. A child that overrides a parent id must be compatible in both directions: its schema's **input** type must accept everything the parent's schema accepts (`InferInput<Parent>` assignable to `InferInput<Child>`, so a contract the parent's types accept is type-compatible with the child; this is a type-level guarantee, not a promise that loading succeeds, since a tighter runtime refinement can still reject it), and its **output** type must be assignable to the parent's (`InferOutput<Child>` to `InferOutput<Parent>`). Otherwise it is a type error. A child config that makes an optional parent key required is therefore rejected. Runtime refinements (`min`, patterns, custom checks) are invisible to types and are **not** compared: a child may tighten them, and a contract that the parent accepts but the child rejects fails load with ordinary diagnostics. JS callers get no compatibility check, so overriding is a host responsibility; use the override only for intentionally compatible or test/tenant-specific replacements. Chaining registrations on the returned child still mutates that child, not its parent. There is no `parent` creation option or static `createRegistry.extend` method.
 - **Plugins.** A plugin declares its entries in `registers`, and `registry.plugin(factory)` returns the registry re-typed with them plus the plugin's options and members. Contracts see plugin-provided types and validators with no extra step. Engine members use `FormEngineWith<R, V, O>`, filtering by per-engine options: literal `false` removes the plugin; a possibly disabled plugin has optional members ([18 §5](./18-api-reference.md#5-built-in-plugin-members)). The default entry adds built-ins before filtering (`asset`, `multi-asset`, `icu` formatters, …).
-- **Key-only registries** (providers, sources, transformers, …) contribute their ids so the contract can be checked. Their payload types are in §3.
+- **Outbound transformers.** `.outboundTransformer(id, fn)` (and `outboundTransformers: { [id]: fn }` in `createRegistry` / `extend`) infers the transformer's return type `O` and records `{ output: O }` in `E['outboundTransformers'][id]`. A child registry override must keep `ChildOutput` assignable to `ParentOutput`.
+- **Key-only registries** (providers, sources, other transformers, …) contribute their ids so the contract can be checked. Their payload types are in §3.
 
 ## 2. Typed contracts
 
@@ -79,7 +81,7 @@ const contract = defineContract(registry, {
 const res = await loadContract(contract, { registry });   // LoadResult<typeof contract>
 if (!res.ok) throw new ContractLoadError(res.diagnostics);
 const engine = createFormEngine({ contract: res.schema, registry });
-// FormEngineWith<typeof registry, Values, undefined, PayloadOf<typeof contract>>
+// FormEngineWith<typeof registry, Values, undefined, PayloadOf<typeof contract>, PatchPayloadOf<typeof contract>>
 
 type Values = ValuesOf<typeof contract>;
 // { name: string; sig: string | null; addresses: Array<{ city: string }> }
@@ -108,7 +110,7 @@ engine.getValues();                     // Values
 `ValuesOf<C>` and `PayloadOf<C>` first extract the registry entries, literal input and caps from `TypedContract<E, Input, L>`, then walk the input using those entries. An unbranded/unknown input yields `Json`. `CompiledSchema<C>` retains that same phantom contract type through loading; it never reconstructs types from runtime registry ids. Inference limits remain attached to the brand through both stages.
 
 - **Typed overloads, untyped fallback.** `field`, `setValue`, `array`, `revert`, `touch` take `Paths` with the value type looked up from `Values`. A string that isn't a known path literal (relative `./` refs, `/` PathRefs, computed strings) falls back to `FieldController<Json>`.
-- **Payload.** Without an outbound transformer, `serialize()` and the submit target receive `PayloadOf<C>`: values after `serializeAs` renames and hidden/disabled policies. With a transformer, the transformer's output type `O` of its `OutboundTransformer<P, O>`. Registry ids are key-only, so `O` is not inferred from a contract's `transformerId` and stays `Json` unless the host annotates it (open question: typed transformer entries). `SubmitTarget` and `OutboundTransformer` are generic over it ([08 §1.1](./08-async-data-and-registries.md#11-shared-function-shapes)).
+- **Payload.** Without an outbound transformer, `serialize()` and the submit target receive `PayloadOf<C>` (values after `serializeAs` renames and hidden/disabled policies), and `serialize({ mode: 'patch' })` returns `PatchOf<PayloadOf<C>>`. When `submission.transformerId` names a typed entry in `E['outboundTransformers']`, `PayloadOf<C>` resolves to that entry's `output` type `O`, and `PatchPayloadOf<C>` resolves to `O` (since the transformer owns the patch wire shape, e.g. JSON Patch ops or a custom envelope). For untyped/runtime transformer ids, both widen to `Json`. `SubmitTarget` and `OutboundTransformer` are generic over `O` ([08 §1.1](./08-async-data-and-registries.md#11-shared-function-shapes)).
 - **Renderers** get `FieldController<V>` and the field type's `ui`, as today.
 
 ## 4. Runtime contracts widen

@@ -143,4 +143,5 @@ packages/
 | `@formgraph/engine` (core + history + drafts + wizard + icu + assets) | ≤ 23 kB |
 | `@formgraph/expr-jsonlogic` | ≤ 4 kB |
 | Each adapter (`@formgraph/react`, …) | ≤ 3 kB |
-| `debug` plugin and `@formgraph/devtools` | reported separately; budgets set in M0 (22 §6). Disabled-probe code inside core counts toward the core budget |
+| `@formgraph/engine/plugins/debug` | ≤ 6 kB (reported separately; disabled-probe code inside core counts toward the core budget, [22 §6](./22-debugging-and-devtools.md#6-lifecycle-limits-and-performance)) |
+| `@formgraph/devtools` | ≤ 35 kB (separate inspector UI package; never imported by core or default entry, [22 §6](./22-debugging-and-devtools.md#6-lifecycle-limits-and-performance)) |
