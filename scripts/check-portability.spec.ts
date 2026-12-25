@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import { checkFile } from "./check-es2020.ts";
+import { checkFile } from "./check-portability.ts";
 
-describe("scripts/check-es2020", () => {
+describe("scripts/check-portability", () => {
     test("ignores property names, strings, comments, destructuring property keys, and hoisted var bindings", () => {
         const source = `
 // Buffer window document

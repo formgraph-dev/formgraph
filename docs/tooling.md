@@ -15,7 +15,7 @@
 - **TypeScript (`7.1.0-beta` / `@typescript/typescript6`)**: Type checking with shared presets in `@formgraph/tsconfig` — `omni -i run -f=failed check:types`.
 - **Vite + Rolldown + unplugin-dts**: Package bundling and `.d.ts` generation via `@formgraph/vite-config` — `omni -i run -f=failed build`.
 - **Vitest + `@vitest/browser-playwright`**: Unit, integration, and browser component test runner via `@formgraph/vitest-config` — `omni -i run -f=failed test`. Playwright is invoked via `bun x playwright` (not installed globally; browser binaries are installed with `bun x playwright install --with-deps chromium` when running component tests).
-- **Bundle-size & ES2020 portability checks**: `scripts/check-size.ts` (`bun run check:size`) verifies min+gz bundle sizes against the budgets in `docs/design/README.md`; `scripts/check-es2020.ts` (`bun run check:es2020`) scans built core package outputs (`packages/{contract,expr-jsonlogic,core}/dist`) for forbidden DOM/Node/non-Hermes globals and `node:` specifiers (D24). Both run in CI's `build` job.
+- **Bundle-size & runtime portability checks**: `scripts/check-size.ts` (`bun run check:size`) verifies min+gz bundle sizes against the budgets in `docs/design/README.md`; `scripts/check-portability.ts` (`bun run check:portability`) scans built core package outputs (`packages/{contract,expr-jsonlogic,expr-fn,engine}/dist`) for forbidden DOM/Node/non-Hermes globals and `node:` specifiers (D24). Both run in CI's `build` job.
 
 ## Release and changelog tools
 

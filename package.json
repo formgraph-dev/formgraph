@@ -14,7 +14,7 @@
     },
     "scripts": {
         "build:packages": "bun packages/release/src/build-packages.ts",
-        "check:es2020": "bun scripts/check-es2020.ts",
+        "check:portability": "bun scripts/check-portability.ts",
         "check:size": "bun scripts/check-size.ts",
         "hooks:install": "sh -c 'node \"$(realpath node_modules/.bin/hatsu)\" hooks install --command \"node \\$(realpath node_modules/.bin/hatsu)\"'"
     },
