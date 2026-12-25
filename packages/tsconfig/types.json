@@ -1,0 +1,10 @@
+{
+    "$schema": "https://json.schemastore.org/tsconfig.json",
+    "extends": ["./with-paths.json"],
+    "compilerOptions": {
+        "declarationMap": true,
+        "declaration": true,
+        "emitDeclarationOnly": true
+    },
+    "exclude": ["${configDir}/src/**/*.spec.*", "${configDir}/src/**/*.test.*"]
+}

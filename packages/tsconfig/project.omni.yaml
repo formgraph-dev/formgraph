@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/omni-oss/json-schemas/refs/heads/main/project.json
+name: "@formgraph/tsconfig"
+
+extends:
+  - "@workspace/omni/presets/base.omni.yaml"
+
+cache:
+  key:
+    files:
+      append:
+        - base.json
+        - types.json
+        - node.json
+        - with-paths.json
+        - es2020.json
+
+tasks:
+  publish:
+    exec: bun publish --tolerate-republish
+  test:
+    exec: ""
+    dependencies:
+      - passthrough

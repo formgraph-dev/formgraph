@@ -1,0 +1,131 @@
+# Derived from cs-clarence/hatsu's ci.yaml and Omni's CI gatekeeper pattern.
+name: CI
+
+on:
+  merge_group:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Never cancel merge queue runs; PRs and pushes still cancel superseded runs.
+  cancel-in-progress: ${{ github.event_name != 'merge_group' }}
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup Workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          cache-key-prefix: check
+          cache-restore-key-prefixes: |
+            build
+            test
+      - name: Fetch Hatsu
+        uses: ./.github/actions/hatsu-fetch
+      - name: Check Hatsu config lock and synced configs
+        run: node "$RUNNER_TEMP/hatsu.mjs" config check
+      - name: Check generated workflows
+        run: node "$RUNNER_TEMP/hatsu.mjs" ci check
+      - name: Check release groups
+        run: bun packages/release/src/cli.ts check
+      - name: Check (format, lint, types)
+        run: omni -i run -f=failed check:format check:lint check:types
+      - name: Prune stale caches
+        run: omni -i cache prune -sy -o="7d"
+
+  build:
+    name: Build
+    needs: [check]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup Workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          cache-key-prefix: build
+          cache-restore-key-prefixes: |
+            check
+            test
+      - name: Build packages
+        run: omni -i run -f=failed build
+      - name: Prune stale caches
+        run: omni -i cache prune -sy -o="7d"
+
+  test:
+    name: Test
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup Workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          cache-key-prefix: test
+          cache-restore-key-prefixes: |
+            build
+            check
+      - name: Run tests
+        run: omni -i run -f=failed test
+      - name: Prune stale caches
+        run: omni -i cache prune -sy -o="7d"
+
+  # Collapses all upstream jobs into one stable required check name ("CI Passed")
+  # for branch rulesets and Hatsu's tagging.requiredChecks gate.
+  ci-gatekeeper:
+    name: CI Passed
+    needs: [check, build, test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Evaluate upstream job results
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          RESULTS_JSON: |
+            {
+              "check": "${{ needs.check.result }}",
+              "build": "${{ needs.build.result }}",
+              "test": "${{ needs.test.result }}"
+            }
+        with:
+          script: |
+            const results = JSON.parse(process.env.RESULTS_JSON);
+            const expected = {
+              check: "success",
+              build: "success",
+              test: "success",
+            };
+            const problems = [];
+            for (const [name, want] of Object.entries(expected)) {
+              const got = results[name];
+              core.info(`${name}: ${got} (expected ${want})`);
+              if (got !== want) problems.push(`${name}: ${got}, expected ${want}`);
+            }
+            if (problems.length > 0) {
+              core.setFailed(`Upstream jobs did not pass:\n${problems.join("\n")}`);
+            } else {
+              core.info("All jobs passed.");
+            }

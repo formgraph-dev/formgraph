@@ -1,0 +1,160 @@
+import { defineConfig } from "@hatsu-js/config";
+import { githubActions } from "@hatsu-js/presets";
+
+const CORE_NPM_PACKAGES: ReadonlyArray<{ name: string; dir: string }> = [
+    // @anchor:new-core-npm-package
+];
+
+const FOLLOWER_NPM_GROUPS: ReadonlyArray<{
+    id: string;
+    group: string;
+    dir: string;
+}> = [
+    // @anchor:new-follower-npm-package
+];
+
+const INDEPENDENT_NPM_GROUPS: ReadonlyArray<{
+    id: string;
+    group: string;
+    dir: string;
+}> = [
+    // @anchor:new-independent-npm-package
+];
+
+const npmTargets = (tag: string) => ({
+    ...(CORE_NPM_PACKAGES.length > 0 ? { npm: { tag } } : {}),
+    ...Object.fromEntries(
+        [...FOLLOWER_NPM_GROUPS, ...INDEPENDENT_NPM_GROUPS].map((entry) => [
+            entry.id,
+            { tag },
+        ]),
+    ),
+});
+
+export default defineConfig(githubActions(), {
+    repository: {
+        forge: "github",
+        owner: "formgraph-dev",
+        name: "formgraph",
+        baseBranch: "main",
+    },
+    engine: {
+        adapter: "git-cliff",
+    },
+    channels: [
+        {
+            name: "rc",
+            rank: 1,
+            preRelease: "-rc.N",
+            supports: ["major", "minor", "patch"],
+            targets: {
+                ...npmTargets("next"),
+                "github-release": { exact: true },
+            },
+        },
+        {
+            name: "stable",
+            rank: 2,
+            supports: ["major", "minor", "patch"],
+            targets: {
+                ...npmTargets("latest"),
+                "github-release": { exact: true },
+            },
+        },
+    ],
+    versioning: {
+        groups: {
+            core: {
+                role: "driver",
+                versionSource: "package.json",
+                trigger: {
+                    from: "paths",
+                    include: [
+                        // @anchor:new-core-trigger
+                    ],
+                },
+                tag: "v{{version}}",
+                files: [
+                    { path: "package.json", kind: "manifest" },
+                    // @anchor:new-core-manifest
+                    {
+                        path: "bun.lock",
+                        kind: "lockfile",
+                        refresh: ["bun", "install", "--lockfile-only"],
+                    },
+                ],
+                changelog: { path: "CHANGELOG.md", rollup: true },
+            },
+            // @anchor:new-follower-package
+            // @anchor:new-binding-package
+            // @anchor:new-tooling-package
+        },
+    },
+    releasePr: {
+        enabled: true,
+        defaultChannel: "rc",
+        sync: {
+            enabled: true,
+            autoOpen: false,
+        },
+    },
+    tagging: {
+        requiredChecks: [{ name: "CI Passed" }],
+    },
+    ci: {
+        adapter: "github-actions",
+        node: "26",
+        cli: {
+            version: "0.9.0",
+            integrity: "sha256-cATevVvevJntviKEh93rzSX3DYeulorF/G0ECsuQ27w=",
+        },
+    },
+    publish: {
+        enabled: true,
+        verify: [["bun", "run", "build:packages"]],
+        publishers: [
+            ...(CORE_NPM_PACKAGES.length > 0
+                ? [
+                      {
+                          id: "npm",
+                          adapter: "npm" as const,
+                          order: 1,
+                          groups: ["core"],
+                          options: {
+                              provenance: true,
+                              packages: [...CORE_NPM_PACKAGES],
+                          },
+                      },
+                  ]
+                : []),
+            ...FOLLOWER_NPM_GROUPS.map((entry, index) => ({
+                id: entry.id,
+                adapter: "npm" as const,
+                order: index + 2,
+                groups: ["core"],
+                options: {
+                    provenance: true,
+                    packages: [{ name: entry.group, dir: entry.dir }],
+                },
+            })),
+            ...INDEPENDENT_NPM_GROUPS.map((entry, index) => ({
+                id: entry.id,
+                adapter: "npm" as const,
+                order: FOLLOWER_NPM_GROUPS.length + index + 2,
+                groups: [entry.group],
+                options: {
+                    provenance: true,
+                    packages: [{ name: entry.group, dir: entry.dir }],
+                },
+            })),
+            {
+                id: "github-release",
+                adapter: "github-release",
+                order: 100,
+                options: {
+                    generateNotes: true,
+                },
+            },
+        ],
+    },
+});

@@ -1,0 +1,55 @@
+{
+    "name": "@formgraph/root",
+    "version": "0.0.0",
+    "private": true,
+    "license": "MIT",
+    "workspaces": [
+        "packages/*",
+        "apps/*",
+        "tests/*"
+    ],
+    "type": "module",
+    "publishConfig": {
+        "access": "restricted"
+    },
+    "scripts": {
+        "build:packages": "bun packages/release/src/build-packages.ts",
+        "hooks:install": "sh -c 'node \"$(realpath node_modules/.bin/hatsu)\" hooks install --command \"node \\$(realpath node_modules/.bin/hatsu)\"'"
+    },
+    "dependencies": {
+        "@formgraph/oxfmt-config": "workspace:^",
+        "@formgraph/oxlint-config": "workspace:^",
+        "@typescript/typescript6": "catalog:",
+        "oxfmt": "catalog:",
+        "oxlint": "catalog:",
+        "oxlint-tsgolint": "catalog:",
+        "vitest": "catalog:"
+    },
+    "devDependencies": {
+        "@hatsu-js/cli": "catalog:",
+        "@hatsu-js/config": "catalog:",
+        "@hatsu-js/presets": "catalog:",
+        "playwright": "catalog:"
+    },
+    "packageManager": "bun@1.5.0",
+    "catalog": {
+        "oxfmt": "^0.83.0",
+        "oxlint": "^1.98.0",
+        "oxlint-tsgolint": "^7.0.2009",
+        "vitest": "^5.1.2",
+        "playwright": "^1.66.0",
+        "@vitest/browser-playwright": "5.1.2",
+        "vite": "^8.4.3",
+        "unplugin-dts": "^1.1.2",
+        "rolldown": "^1.6.0",
+        "typescript": "7.1.0-beta",
+        "@typescript/typescript6": "^6.0.2",
+        "@types/node": "^26.6.12",
+        "commander": "^15.1.0",
+        "@commander-js/extra-typings": "^15.1.0",
+        "eslint-plugin-solid": "^0.20.1",
+        "@hatsu-js/cli": "^0.9.0",
+        "@hatsu-js/config": "^0.9.0",
+        "@hatsu-js/presets": "^0.9.0"
+    }
+}

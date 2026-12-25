@@ -1,0 +1,33 @@
+{
+    "name": "@formgraph/vite-config",
+    "version": "0.0.0",
+    "private": true,
+    "homepage": "https://github.com/formgraph-dev/formgraph#readme",
+    "bugs": {
+        "url": "https://github.com/formgraph-dev/formgraph/issues"
+    },
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/formgraph-dev/formgraph.git",
+        "directory": "packages/vite-config"
+    },
+    "files": [
+        "src"
+    ],
+    "type": "module",
+    "exports": {
+        "./*": {
+            "import": "./src/*.ts",
+            "require": "./src/*.ts"
+        }
+    },
+    "devDependencies": {
+        "@formgraph/tsconfig": "workspace:^",
+        "unplugin-dts": "catalog:"
+    },
+    "peerDependencies": {
+        "rolldown": "catalog:",
+        "vite": "catalog:"
+    }
+}

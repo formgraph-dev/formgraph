@@ -1,0 +1,149 @@
+{
+    "schemaVersion": 1,
+    "source": "hatsu.config.ts",
+    "env": {},
+    "configHash": "sha256-a3a622e4de05114c2a40472867687028fd4f35294ebe033368560ea315d39b1f",
+    "config": {
+        "schemaVersion": 1,
+        "repository": {
+            "forge": "github",
+            "owner": "formgraph-dev",
+            "name": "formgraph",
+            "baseBranch": "main",
+            "tagPrefix": "v"
+        },
+        "engine": {
+            "adapter": "git-cliff",
+            "mode": "detect-and-render"
+        },
+        "channels": [
+            {
+                "name": "rc",
+                "rank": 1,
+                "preRelease": "-rc.N",
+                "supports": [
+                    "major",
+                    "minor",
+                    "patch"
+                ],
+                "targets": {
+                    "github-release": {
+                        "exact": true
+                    }
+                },
+                "trigger": "tag",
+                "versionScheme": "counter"
+            },
+            {
+                "name": "stable",
+                "rank": 2,
+                "preRelease": null,
+                "supports": [
+                    "major",
+                    "minor",
+                    "patch"
+                ],
+                "targets": {
+                    "github-release": {
+                        "exact": true
+                    }
+                },
+                "trigger": "tag",
+                "versionScheme": "counter"
+            }
+        ],
+        "versioning": {
+            "groups": {
+                "core": {
+                    "files": [
+                        {
+                            "path": "package.json",
+                            "kind": "manifest"
+                        },
+                        {
+                            "path": "bun.lock",
+                            "kind": "lockfile",
+                            "refresh": [
+                                "bun",
+                                "install",
+                                "--lockfile-only"
+                            ]
+                        }
+                    ],
+                    "changelog": {
+                        "path": "CHANGELOG.md",
+                        "rollup": true
+                    },
+                    "role": "driver",
+                    "versionSource": "package.json",
+                    "trigger": {
+                        "from": "paths",
+                        "include": []
+                    },
+                    "tag": "v{{version}}"
+                }
+            }
+        },
+        "plugins": [],
+        "releasePr": {
+            "enabled": true,
+            "defaultChannel": "rc",
+            "commitMessage": "chore(version): v{{version}}",
+            "sync": {
+                "enabled": true,
+                "autoOpen": false,
+                "maxAttempts": 5
+            }
+        },
+        "tagging": {
+            "requiredChecks": [
+                {
+                    "name": "CI Passed",
+                    "allowSkipped": false
+                }
+            ]
+        },
+        "publish": {
+            "enabled": true,
+            "verify": [
+                [
+                    "bun",
+                    "run",
+                    "build:packages"
+                ]
+            ],
+            "publishers": [
+                {
+                    "id": "github-release",
+                    "adapter": "github-release",
+                    "order": 100,
+                    "options": {
+                        "generateNotes": true
+                    }
+                }
+            ]
+        },
+        "ci": {
+            "adapter": "github-actions",
+            "node": "26",
+            "pin": "sha",
+            "cli": {
+                "source": "github-release",
+                "version": "0.9.0",
+                "integrity": "sha256-cATevVvevJntviKEh93rzSX3DYeulorF/G0ECsuQ27w="
+            },
+            "workflows": {
+                "releasePr": ".github/workflows/release-pr.yaml",
+                "sync": ".github/workflows/release-pr-sync.yaml",
+                "tag": ".github/workflows/release-tag.yaml",
+                "publish": ".github/workflows/release.yaml",
+                "commits": ".github/workflows/commits.yaml"
+            },
+            "environments": {
+                "releasePr": "release-pr",
+                "tag": "release-tag",
+                "publish": "release"
+            }
+        }
+    }
+}
