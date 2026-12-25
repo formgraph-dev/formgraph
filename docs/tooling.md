@@ -15,6 +15,7 @@
 - **TypeScript (`7.1.0-beta` / `@typescript/typescript6`)**: Type checking with shared presets in `@formgraph/tsconfig` — `omni -i run -f=failed check:types`.
 - **Vite + Rolldown + unplugin-dts**: Package bundling and `.d.ts` generation via `@formgraph/vite-config` — `omni -i run -f=failed build`.
 - **Vitest + `@vitest/browser-playwright`**: Unit, integration, and browser component test runner via `@formgraph/vitest-config` — `omni -i run -f=failed test`. Playwright is invoked via `bun x playwright` (not installed globally; browser binaries are installed with `bun x playwright install --with-deps chromium` when running component tests).
+- **Bundle-size & ES2020 portability checks**: `scripts/check-size.ts` (`bun run check:size`) verifies min+gz bundle sizes against the budgets in `docs/design/README.md`; `scripts/check-es2020.ts` (`bun run check:es2020`) scans built core package outputs (`packages/{contract,expr-jsonlogic,core}/dist`) for forbidden DOM/Node/non-Hermes globals and `node:` specifiers (D24). Both run in CI's `build` job.
 
 ## Release and changelog tools
 
@@ -43,6 +44,6 @@ Confirmed available on this machine:
 
 - **Omni `ts-package` generator** (`omni/generators/ts-package/generator.omni.yaml`): Scaffolds a new TypeScript package (library, UI library, app, script, service tests, or e2e tests), configures its `project.omni.yaml`, Vite/Vitest/tsconfig files, and updates release anchors in `hatsu.config.ts` — run with `omni generate ts-package` (or `omni gen ts-package`). Generated package files are committed and edited normally.
 - **Hatsu config & workflow sync**: After editing `hatsu.config.ts` (including after `ts-package` updates anchors), run `bun x hatsu config resolve`, `bun x hatsu config sync`, and `bun x hatsu ci generate --write`.
-  - Outputs: `hatsu.config.lock.json`, managed `@@hatsu-managed` blocks in `cliff.toml`, and generated workflows (`.github/workflows/commits.yaml`, `release-pr.yaml`, `release-pr-sync.yaml`, `release-tag.yaml`, `release.yaml`).
-  - These generated files and managed blocks are committed to git and **must not be hand-edited**.
+    - Outputs: `hatsu.config.lock.json`, managed `@@hatsu-managed` blocks in `cliff.toml`, and generated workflows (`.github/workflows/commits.yaml`, `release-pr.yaml`, `release-pr-sync.yaml`, `release-tag.yaml`, `release.yaml`).
+    - These generated files and managed blocks are committed to git and **must not be hand-edited**.
 - **Omni projections & ignore sync**: `workspace.omni.yaml` projects `docs/guidelines/` (`swe-docs`) and `.agents/skills/` (`swe-skills`, local `skills`) and maintains the `@@omni-managed` block in `.gitignore` — synced via `omni` (do not hand-edit projected folders or the `@@omni-managed` block).

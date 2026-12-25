@@ -65,8 +65,7 @@ export interface Expression extends z.infer<typeof ExpressionSchema> {}
 
 export type Condition = z.infer<typeof ConditionSchema>;
 
-export type SchemaPath = string;
-export type DataPath = string;
+export type { DataPath, RowKey, RowKeyPath, SchemaPath } from "./paths.js";
 export type LocaleTag = string;
 
 export interface LocalizableString

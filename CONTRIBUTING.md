@@ -6,19 +6,21 @@
 
 Run checks from the repository root. Omni caches task outputs and builds workspace dependencies (`^build`) automatically when a task requires them.
 
-| Command | Area | Slow | CI-only |
-| --- | --- | --- | --- |
-| `omni -i run -f=failed check:format` | Formatting across all workspace packages (`oxfmt --check`) | No | No |
-| `omni -i run -f=failed check:lint` | Type-aware linting across all packages (`oxlint` from root; builds dependencies first) | Moderate | No |
-| `omni -i run -f=failed check:types` | TypeScript type-checking (`tsconfig.json` and `tsconfig.node.json` when present; builds dependencies first) | Moderate | No |
-| `omni -i run -f=failed build` | Build all workspace packages (`vite build`) | Moderate | No |
-| `omni -i run -f=failed test` | All enabled test suites (`test:unit`, `test:integration`, `test:component`) | Yes (especially browser/component suites) | No |
-| `omni run -p <pkg> test:unit` | Unit tests for a single package (for example `@formgraph/release`) | No | No |
-| `bun run build:packages` | Release-verification build across packages | Moderate | No |
-| `bun x hatsu config check` | Verify `hatsu.config.lock.json` and synced files (such as `cliff.toml`) match `hatsu.config.ts` | No | No |
-| `bun x hatsu ci check` | Verify generated Hatsu GitHub Actions workflows are up to date | No | No |
-| `bun packages/release/src/cli.ts check` | Verify `hatsu.config.lock.json` release groups agree with workspace packages | No | No |
-| `bun x hatsu commit verify --range <base>..<head>` | Verify commit messages and PR title follow Conventional Commits (enforced in `.github/workflows/commits.yaml`) | No | Yes (PRs / merge queue; optional locally via commit hook) |
+| Command                                            | Area                                                                                                           | Slow                                      | CI-only                                                   |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------------- |
+| `omni -i run -f=failed check:format`               | Formatting across all workspace packages (`oxfmt --check`)                                                     | No                                        | No                                                        |
+| `omni -i run -f=failed check:lint`                 | Type-aware linting across all packages (`oxlint` from root; builds dependencies first)                         | Moderate                                  | No                                                        |
+| `omni -i run -f=failed check:types`                | TypeScript type-checking (`tsconfig.json` and `tsconfig.node.json` when present; builds dependencies first)    | Moderate                                  | No                                                        |
+| `omni -i run -f=failed build`                      | Build all workspace packages (`vite build`)                                                                    | Moderate                                  | No                                                        |
+| `omni -i run -f=failed test`                       | All enabled test suites (`test:unit`, `test:integration`, `test:component`)                                    | Yes (especially browser/component suites) | No                                                        |
+| `omni run -p <pkg> test:unit`                      | Unit tests for a single package (for example `@formgraph/release`)                                             | No                                        | No                                                        |
+| `bun run build:packages`                           | Release-verification build across packages                                                                     | Moderate                                  | No                                                        |
+| `bun run check:es2020`                             | Verify built core packages contain no DOM/Node/non-Hermes globals or `node:` specifiers (run after `build`)    | No                                        | No                                                        |
+| `bun run check:size`                               | Verify min+gz bundle sizes against the budgets in `docs/design/README.md` (run after `build`)                  | No                                        | No                                                        |
+| `bun x hatsu config check`                         | Verify `hatsu.config.lock.json` and synced files (such as `cliff.toml`) match `hatsu.config.ts`                | No                                        | No                                                        |
+| `bun x hatsu ci check`                             | Verify generated Hatsu GitHub Actions workflows are up to date                                                 | No                                        | No                                                        |
+| `bun packages/release/src/cli.ts check`            | Verify `hatsu.config.lock.json` release groups agree with workspace packages                                   | No                                        | No                                                        |
+| `bun x hatsu commit verify --range <base>..<head>` | Verify commit messages and PR title follow Conventional Commits (enforced in `.github/workflows/commits.yaml`) | No                                        | Yes (PRs / merge queue; optional locally via commit hook) |
 
 CI runs `check`, `build`, and `test` in `.github/workflows/ci.yaml` and aggregates them into a single required gatekeeper status: **`CI Passed`**.
 
