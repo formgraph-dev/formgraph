@@ -19,19 +19,34 @@
     "types": "./dist/index.d.ts",
     "exports": {
         ".": {
-            "types": "./dist/index.d.ts",
-            "import": "./dist/index.mjs",
-            "require": "./dist/index.cjs"
+            "import": {
+                "types": "./dist/index.d.ts",
+                "default": "./dist/index.mjs"
+            },
+            "require": {
+                "types": "./dist/index.d.cts",
+                "default": "./dist/index.cjs"
+            }
         },
         "./core": {
-            "types": "./dist/core.d.ts",
-            "import": "./dist/core.mjs",
-            "require": "./dist/core.cjs"
+            "import": {
+                "types": "./dist/core.d.ts",
+                "default": "./dist/core.mjs"
+            },
+            "require": {
+                "types": "./dist/core.d.cts",
+                "default": "./dist/core.cjs"
+            }
         },
         "./interop": {
-            "types": "./dist/interop.d.ts",
-            "import": "./dist/interop.mjs",
-            "require": "./dist/interop.cjs"
+            "import": {
+                "types": "./dist/interop.d.ts",
+                "default": "./dist/interop.mjs"
+            },
+            "require": {
+                "types": "./dist/interop.d.cts",
+                "default": "./dist/interop.cjs"
+            }
         }
     },
     "publishConfig": {

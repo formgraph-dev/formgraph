@@ -2015,28 +2015,26 @@ export class FormStore {
     ): void {
         if (Array.isArray(value)) {
             const loadedBase = this.#state.loadedBaselineRows[prefix];
+            let restored: readonly RowKey[];
             if (
                 loadedBase &&
                 !loadedBase.unresolved &&
                 loadedBase.keys.length === value.length
             ) {
-                out[prefix] = [...loadedBase.keys];
+                restored = [...loadedBase.keys];
             } else {
-                const fresh = this.#rowKeys.allocate(value.length);
-                out[prefix] = fresh;
+                restored = this.#rowKeys.allocate(value.length);
                 if (!loadedBase || loadedBase.unresolved) {
-                    outLoadedBaseline[prefix] = { keys: [...fresh] };
+                    outLoadedBaseline[prefix] = { keys: [...restored] };
                 }
-                const ackBase = this.#state.baselineRows[prefix];
-                if (
-                    !hasAtPath(
-                        this.#state.acknowledged,
-                        parseDataPath(prefix),
-                    ) &&
-                    (!ackBase || ackBase.unresolved)
-                ) {
-                    outBaseline[prefix] = { keys: [...fresh] };
-                }
+            }
+            out[prefix] = restored;
+            const ackBase = this.#state.baselineRows[prefix];
+            if (
+                !this.#isArrayShadowedInBaseline(prefix, "loaded") &&
+                (!ackBase || ackBase.unresolved)
+            ) {
+                outBaseline[prefix] = { keys: [...restored] };
             }
             for (let i = 0; i < value.length; i++) {
                 this.#restoreAllRowsFromBaseline(
@@ -2784,19 +2782,18 @@ export class FormStore {
                     nextLoadedBaselineRows[lookupPath] = {
                         keys: [...restored],
                     };
-                    const ackBase = this.#state.baselineRows[lookupPath];
-                    if (
-                        !hasAtPath(
-                            this.#state.acknowledged,
-                            parseDataPath(lookupPath),
-                        ) &&
-                        (!ackBase || ackBase.unresolved)
-                    ) {
-                        if (nextBaselineRows === null) {
-                            nextBaselineRows = { ...this.#state.baselineRows };
-                        }
-                        nextBaselineRows[lookupPath] = { keys: [...restored] };
+                }
+            }
+            if (resolveUnresolvedBaseline && lookupPath !== undefined) {
+                const ackBase = this.#state.baselineRows[lookupPath];
+                if (
+                    !this.#isArrayShadowedInBaseline(lookupPath, "loaded") &&
+                    (!ackBase || ackBase.unresolved)
+                ) {
+                    if (nextBaselineRows === null) {
+                        nextBaselineRows = { ...this.#state.baselineRows };
                     }
+                    nextBaselineRows[lookupPath] = { keys: [...restored] };
                 }
             }
             if (!deepEqual(nextRows[arrPath], restored)) {

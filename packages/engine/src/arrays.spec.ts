@@ -403,4 +403,29 @@ describe("ArrayHandle and atomic array row keys", () => {
             /unresolved/i,
         );
     });
+
+    it("clears stale unresolved baselineRows when reverting to known loaded rows (subtree and root)", () => {
+        for (const revertTarget of [asDataPath("items"), asDataPath("")]) {
+            const store = new FormStore({
+                loadedValues: { items: [{ name: "a" }, { name: "b" }] },
+            });
+            const loadedKeys = store.getRows(asDataPath("items"));
+            store.array(asDataPath("items")).remove(1, "user");
+            store.acknowledge();
+            store.setValue(asDataPath("items[1].name"), "b-ext", "external");
+            expect(store.getBaselineRows(asDataPath("items"))?.unresolved).toBe(
+                true,
+            );
+
+            store.revert(revertTarget);
+            expect(store.getRows(asDataPath("items"))).toEqual(loadedKeys);
+            expect(store.getBaselineRows(asDataPath("items"))).toEqual({
+                keys: loadedKeys,
+            });
+            expect(
+                store.snapshot().meta.baselineRows[asDataPath("items")]
+                    ?.unresolved,
+            ).toBeUndefined();
+        }
+    });
 });
