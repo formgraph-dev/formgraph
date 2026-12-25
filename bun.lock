@@ -20,6 +20,21 @@
         "playwright": "catalog:",
       },
     },
+    "packages/contract": {
+      "name": "@formgraph/contract",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@formgraph/oxlint-config": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "oxlint": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+    },
     "packages/oxfmt-config": {
       "name": "@formgraph/oxfmt-config",
       "version": "0.0.0",
@@ -111,6 +126,8 @@
   },
   "packages": {
     "@commander-js/extra-typings": ["@commander-js/extra-typings@15.1.0", "", { "peerDependencies": { "commander": "~15.1.0" } }, "sha512-FsI7l5tFON52RyyDKyCkvwFl+peHZuP5TZ7AhxbDFGo/5T6KQd4+KE48aJ8jrDSSAQDvZ8hYKX47fmwZ5bGFNw=="],
+
+    "@formgraph/contract": ["@formgraph/contract@workspace:packages/contract"],
 
     "@formgraph/oxfmt-config": ["@formgraph/oxfmt-config@workspace:packages/oxfmt-config"],
 

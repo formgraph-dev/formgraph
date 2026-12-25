@@ -2,6 +2,7 @@ import { defineConfig } from "@hatsu-js/config";
 import { githubActions } from "@hatsu-js/presets";
 
 const CORE_NPM_PACKAGES: ReadonlyArray<{ name: string; dir: string }> = [
+    { name: "@formgraph/contract", dir: "packages/contract" },
     // @anchor:new-core-npm-package
 ];
 
@@ -70,12 +71,17 @@ export default defineConfig(githubActions(), {
                 trigger: {
                     from: "paths",
                     include: [
+                        "packages/contract/**",
                         // @anchor:new-core-trigger
                     ],
                 },
                 tag: "v{{version}}",
                 files: [
                     { path: "package.json", kind: "manifest" },
+                    {
+                        path: "packages/contract/package.json",
+                        kind: "manifest",
+                    },
                     // @anchor:new-core-manifest
                     {
                         path: "bun.lock",
