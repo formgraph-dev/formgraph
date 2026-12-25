@@ -66,6 +66,10 @@ jobs:
             test
       - name: Build packages
         run: omni -i run -f=failed build
+      - name: Check ES2020/Hermes portability
+        run: bun run check:es2020
+      - name: Check bundle size budgets
+        run: bun run check:size
       - name: Prune stale caches
         run: omni -i cache prune -sy -o="7d"
 

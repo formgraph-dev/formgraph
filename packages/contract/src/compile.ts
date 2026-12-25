@@ -1,0 +1,2727 @@
+// Contract compiler: resolves explicit paths, enforces limits and allow-lists,
+// synthesizes implied rules, builds the dependency graph, detects cycles via
+// Tarjan's SCC, and outputs a CompiledSchema (docs/design/01 §7.3–§7.4, 04 §5).
+
+import type { CompiledNodeId } from "./debug-protocol.js";
+import { asCompiledNodeId, type DebugEdgeKind } from "./debug-protocol.js";
+import {
+    createDiagnostic,
+    hasErrors,
+    type Diagnostic,
+    type Json,
+    type MacroSource,
+} from "./diagnostics.js";
+import type { AllowableRegistry, Facet } from "./enums.js";
+import {
+    checkAllowId,
+    measureExpressionStats,
+    resolveLimits,
+    type CompiledRefs,
+    type CompiledStats,
+} from "./limits.js";
+import {
+    joinSchemaPath,
+    parsePathRef,
+    resolvePathRef,
+    ROOT_SCHEMA_PATH,
+    type DataPath,
+    type SchemaPath,
+} from "./paths.js";
+import type { SchemaVersion } from "./schemas.js";
+import type {
+    AllowList,
+    ArrayNode,
+    DynamicGroup,
+    Effect,
+    Expression,
+    Field,
+    FieldOf,
+    FieldPolicies,
+    FormContract,
+    Group,
+    Limits,
+    Node,
+    OptionsSource,
+    SelectOption,
+    Text,
+    ValidationRule,
+} from "./types.js";
+
+function isExpression(value: unknown): value is Expression {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        return false;
+    }
+    const keys = Object.keys(value);
+    if (keys.length !== 2) {
+        return false;
+    }
+    const rec = value as Record<string, unknown>;
+    return typeof rec["lang"] === "string" && "expr" in rec;
+}
+
+export interface EvalScopeMeta {
+    dirty(path: DataPath): boolean;
+    touched(path: DataPath): boolean;
+    visible(path: DataPath): boolean;
+}
+
+export interface EvalScope {
+    readonly values: Json;
+    readonly scopePath: DataPath;
+    readonly row?: Json;
+    readonly index?: number;
+    readonly option?: SelectOption;
+    readonly selected?: SelectOption;
+    readonly context: Readonly<Record<string, Json>>;
+    readonly meta: EvalScopeMeta;
+}
+
+export type CompiledExpr = (scope: EvalScope) => Json;
+
+export interface Evaluator {
+    readonly id: string;
+    compile(expr: Json): CompiledExpr;
+    collectDeps(expr: Json): string[];
+}
+
+export interface RegexEngine {
+    compile(pattern: string): RegExp | { test(input: string): boolean };
+}
+
+export interface CompileRegistry {
+    readonly evaluators?: ReadonlyMap<string, Evaluator>;
+    readonly functions?: ReadonlySet<string>;
+    readonly validators?: ReadonlySet<string>;
+    readonly validationSources?: ReadonlySet<string>;
+    readonly providers?: ReadonlySet<string>;
+    readonly queryTransformers?: ReadonlySet<string>;
+    readonly resultTransformers?: ReadonlySet<string>;
+    readonly selectedResolvers?: ReadonlySet<string>;
+    readonly schemaSources?: ReadonlySet<string>;
+    readonly entitySources?: ReadonlySet<string>;
+    readonly inboundTransformers?: ReadonlySet<string>;
+    readonly outboundTransformers?: ReadonlySet<string>;
+    readonly submitTargets?: ReadonlySet<string>;
+    readonly assetStores?: ReadonlySet<string>;
+    readonly localeSources?: ReadonlySet<string>;
+    readonly textFormatters?: ReadonlySet<string>;
+    readonly effectHandlers?: ReadonlySet<string>;
+    readonly regex?: RegexEngine;
+}
+
+export interface CompiledRule {
+    readonly type: string;
+    readonly implied: boolean;
+    readonly param?: CompiledExpr | Json;
+    readonly when?: CompiledExpr;
+    readonly rule: ValidationRule;
+}
+
+export interface CompiledNode<N extends Node = Node> {
+    readonly id: CompiledNodeId;
+    readonly schemaPath: SchemaPath;
+    readonly isDataNode: boolean;
+    readonly node: Readonly<N>;
+    readonly kind: N["kind"];
+    readonly fieldType?: string;
+    readonly parent?: SchemaPath;
+    readonly children: readonly SchemaPath[];
+    readonly dataScope: SchemaPath;
+    readonly scopeAncestors: readonly SchemaPath[];
+    readonly pointer: string;
+    readonly facets: Partial<Record<Facet, CompiledExpr>>;
+    readonly rules: readonly CompiledRule[];
+    readonly policies: ResolvedFieldPolicies;
+    readonly source?: MacroSource;
+}
+
+export type CompiledWriterKind =
+    | "computed"
+    | "default"
+    | "effect"
+    | "when-hidden-clear"
+    | "cascade"
+    | "auto-select"
+    | "on-select";
+
+export interface CompiledEdge {
+    readonly from: string;
+    readonly fromFacet: Facet;
+    readonly to: SchemaPath;
+    readonly toFacet: Facet;
+    readonly kind: DebugEdgeKind;
+    readonly writerKind?: CompiledWriterKind;
+}
+
+export type GraphNodeKey = `${string}::${Facet}`;
+
+export interface CompiledSchema {
+    readonly formId: string;
+    readonly schemaVersion: SchemaVersion;
+    readonly contract: Readonly<FormContract>;
+    readonly nodes: ReadonlyMap<SchemaPath, CompiledNode>;
+    readonly dataPaths: ReadonlySet<SchemaPath>;
+    readonly rootChildren: readonly SchemaPath[];
+    readonly edges: readonly CompiledEdge[];
+    readonly topoOrder: readonly GraphNodeKey[];
+    readonly stats: CompiledStats;
+    readonly refs: CompiledRefs;
+    readonly pointers: ReadonlyMap<string, string>;
+}
+
+export interface CompileContractOptions {
+    readonly registry?: CompileRegistry;
+    readonly limits?: Limits;
+    readonly allow?: AllowList;
+    readonly strict?: boolean;
+    readonly pointers?: ReadonlyMap<string, string>;
+    readonly sources?: ReadonlyMap<string, MacroSource>;
+}
+
+export type CompileContractResult =
+    | {
+          readonly ok: true;
+          readonly schema: CompiledSchema;
+          readonly diagnostics: Diagnostic[];
+      }
+    | {
+          readonly ok: false;
+          readonly diagnostics: Diagnostic[];
+      };
+
+export interface ResolvedFieldPolicies {
+    readonly whenHidden: NonNullable<FieldPolicies["whenHidden"]>;
+    readonly whenDisabled: NonNullable<FieldPolicies["whenDisabled"]>;
+    readonly validateHidden: boolean;
+    readonly validateDisabled: boolean;
+}
+
+export const DEFAULT_FIELD_POLICIES: ResolvedFieldPolicies = {
+    whenHidden: "keep",
+    whenDisabled: "exclude",
+    validateHidden: false,
+    validateDisabled: false,
+};
+
+const BUILTIN_VALIDATORS: ReadonlySet<string> = new Set([
+    "required",
+    "min",
+    "max",
+    "min-length",
+    "max-length",
+    "min-items",
+    "max-items",
+    "pattern",
+    "email",
+    "url",
+    "step",
+    "in-options",
+    "accept",
+    "max-bytes",
+    "expr",
+    "equals",
+]);
+
+function mapPointer(
+    pointer: string,
+    pointers?: ReadonlyMap<string, string>,
+): string {
+    return pointers?.get(pointer) ?? pointer;
+}
+
+function mergePolicies(
+    base: ResolvedFieldPolicies,
+    override?: FieldPolicies,
+): ResolvedFieldPolicies {
+    if (!override) {
+        return base;
+    }
+    return {
+        whenHidden: override.whenHidden ?? base.whenHidden,
+        whenDisabled: override.whenDisabled ?? base.whenDisabled,
+        validateHidden: override.validateHidden ?? base.validateHidden,
+        validateDisabled: override.validateDisabled ?? base.validateDisabled,
+    };
+}
+
+function hasIsoOffset(value: string): boolean {
+    return /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
+}
+
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATETIME_NO_OFFSET_RE =
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+
+function normalizeTemporalBound(
+    value: string,
+    granularity?: "date" | "time" | "date-time",
+    timezone?: string,
+): string {
+    if (granularity === "date-time") {
+        if (ISO_DATE_ONLY_RE.test(value)) {
+            if (timezone === "utc") {
+                return `${value}T00:00:00Z`;
+            }
+            if (timezone === "local" || timezone === undefined) {
+                return `${value}T00:00:00`;
+            }
+        } else if (
+            ISO_DATETIME_NO_OFFSET_RE.test(value) &&
+            timezone === "utc"
+        ) {
+            return `${value}Z`;
+        }
+    }
+    return value;
+}
+
+function compareDateTimeBounds(
+    min: string,
+    max: string,
+    granularity?: "date" | "time" | "date-time",
+    timezone?: string,
+): number | null {
+    const normMin = normalizeTemporalBound(min, granularity, timezone);
+    const normMax = normalizeTemporalBound(max, granularity, timezone);
+    if (hasIsoOffset(normMin) && hasIsoOffset(normMax)) {
+        const minMs = Date.parse(normMin);
+        const maxMs = Date.parse(normMax);
+        if (Number.isNaN(minMs) || Number.isNaN(maxMs)) {
+            return null;
+        }
+        return minMs - maxMs;
+    }
+    if (!hasIsoOffset(normMin) && !hasIsoOffset(normMax)) {
+        return normMin < normMax ? -1 : normMin > normMax ? 1 : 0;
+    }
+    return null;
+}
+
+interface MutableCompiledNode {
+    readonly id: CompiledNodeId;
+    readonly schemaPath: SchemaPath;
+    readonly isDataNode: boolean;
+    readonly node: Node;
+    readonly kind: Node["kind"];
+    readonly fieldType?: string;
+    readonly parent?: SchemaPath;
+    readonly children: SchemaPath[];
+    readonly dataScope: SchemaPath;
+    readonly scopeAncestors: readonly SchemaPath[];
+    readonly pointer: string;
+    readonly facets: Partial<Record<Facet, CompiledExpr>>;
+    readonly rules: CompiledRule[];
+    readonly policies: ResolvedFieldPolicies;
+    readonly source?: MacroSource;
+}
+
+function graphKey(node: string, facet: Facet): GraphNodeKey {
+    return `${node}::${facet}`;
+}
+
+interface TarjanResult {
+    readonly cycles: GraphNodeKey[][];
+    readonly topoOrder: GraphNodeKey[];
+}
+
+function analyzeGraph(
+    allNodes: ReadonlySet<GraphNodeKey>,
+    edges: ReadonlyArray<{
+        readonly from: GraphNodeKey;
+        readonly to: GraphNodeKey;
+    }>,
+): TarjanResult {
+    const adj = new Map<GraphNodeKey, GraphNodeKey[]>();
+    const selfLoops = new Set<GraphNodeKey>();
+    for (const node of allNodes) {
+        adj.set(node, []);
+    }
+    for (const edge of edges) {
+        if (!adj.has(edge.from)) {
+            adj.set(edge.from, []);
+        }
+        if (!adj.has(edge.to)) {
+            adj.set(edge.to, []);
+        }
+        adj.get(edge.from)?.push(edge.to);
+        if (edge.from === edge.to) {
+            selfLoops.add(edge.from);
+        }
+    }
+
+    let index = 0;
+    const indices = new Map<GraphNodeKey, number>();
+    const lowlink = new Map<GraphNodeKey, number>();
+    const onStack = new Set<GraphNodeKey>();
+    const stack: GraphNodeKey[] = [];
+    const sccs: GraphNodeKey[][] = [];
+
+    interface Frame {
+        readonly v: GraphNodeKey;
+        readonly neighbors: readonly GraphNodeKey[];
+        edgeIdx: number;
+    }
+
+    // Iterative Tarjan's SCC to avoid call-stack overflow on deep dependency chains.
+    for (const root of adj.keys()) {
+        if (indices.has(root)) {
+            continue;
+        }
+        indices.set(root, index);
+        lowlink.set(root, index);
+        index++;
+        stack.push(root);
+        onStack.add(root);
+
+        const callStack: Frame[] = [
+            { v: root, neighbors: adj.get(root) ?? [], edgeIdx: 0 },
+        ];
+
+        while (callStack.length > 0) {
+            const frame = callStack[callStack.length - 1];
+            if (!frame) {
+                break;
+            }
+            const { v, neighbors } = frame;
+            if (frame.edgeIdx < neighbors.length) {
+                const w = neighbors[frame.edgeIdx++];
+                if (w === undefined) {
+                    continue;
+                }
+                if (!indices.has(w)) {
+                    indices.set(w, index);
+                    lowlink.set(w, index);
+                    index++;
+                    stack.push(w);
+                    onStack.add(w);
+                    callStack.push({
+                        v: w,
+                        neighbors: adj.get(w) ?? [],
+                        edgeIdx: 0,
+                    });
+                } else if (onStack.has(w)) {
+                    lowlink.set(
+                        v,
+                        Math.min(lowlink.get(v) ?? 0, indices.get(w) ?? 0),
+                    );
+                }
+            } else {
+                callStack.pop();
+                if (lowlink.get(v) === indices.get(v)) {
+                    const component: GraphNodeKey[] = [];
+                    while (stack.length > 0) {
+                        const w = stack.pop();
+                        if (!w) {
+                            break;
+                        }
+                        onStack.delete(w);
+                        component.push(w);
+                        if (w === v) {
+                            break;
+                        }
+                    }
+                    sccs.push(component);
+                }
+                const parentFrame = callStack[callStack.length - 1];
+                if (parentFrame) {
+                    lowlink.set(
+                        parentFrame.v,
+                        Math.min(
+                            lowlink.get(parentFrame.v) ?? 0,
+                            lowlink.get(v) ?? 0,
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    const cycles: GraphNodeKey[][] = [];
+    for (const scc of sccs) {
+        if (scc.length > 1) {
+            cycles.push(scc);
+        } else if (scc.length === 1 && scc[0] && selfLoops.has(scc[0])) {
+            cycles.push(scc);
+        }
+    }
+
+    // Tarjan's algorithm emits SCCs in reverse topological order.
+    const topoOrder: GraphNodeKey[] = [];
+    for (let i = sccs.length - 1; i >= 0; i--) {
+        const scc = sccs[i];
+        if (scc) {
+            for (const item of scc) {
+                topoOrder.push(item);
+            }
+        }
+    }
+
+    return { cycles, topoOrder };
+}
+
+function isReachable(
+    start: SchemaPath,
+    target: SchemaPath,
+    adjacency: ReadonlyMap<SchemaPath, ReadonlySet<SchemaPath>>,
+): boolean {
+    const visited = new Set<SchemaPath>();
+    const queue: SchemaPath[] = [start];
+    while (queue.length > 0) {
+        const cur = queue.shift();
+        if (cur === undefined || visited.has(cur)) {
+            continue;
+        }
+        visited.add(cur);
+        const nexts = adjacency.get(cur);
+        if (!nexts) {
+            continue;
+        }
+        for (const next of nexts) {
+            if (next === target) {
+                return true;
+            }
+            if (!visited.has(next)) {
+                queue.push(next);
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * Compile a validated, normalized FormContract into a CompiledSchema (step 7 of
+ * the contract load pipeline, 01 §7.3).
+ */
+export function compileContract(
+    contract: FormContract,
+    opts: CompileContractOptions = {},
+): CompileContractResult {
+    const limits = resolveLimits(opts.limits);
+    const strict = opts.strict ?? false;
+    const registry = opts.registry;
+    const allow = opts.allow;
+    const pointers = opts.pointers;
+    const sources = opts.sources;
+    const diagnostics: Diagnostic[] = [];
+
+    const nodes = new Map<SchemaPath, MutableCompiledNode>();
+    const dataPaths = new Set<SchemaPath>();
+    const rootChildren: SchemaPath[] = [];
+    const firstPointerByDataPath = new Map<SchemaPath, string>();
+    const refSets = new Map<AllowableRegistry, Set<string>>();
+
+    let nextNodeSeq = 1;
+    let maxExprDepth = 0;
+    let maxExprSize = 0;
+    let maxRegexLength = 0;
+
+    function recordRef(
+        kind: AllowableRegistry,
+        id: string,
+        pointer: string,
+        schemaPath?: SchemaPath,
+        registeredSet?: ReadonlySet<string>,
+    ): boolean {
+        let set = refSets.get(kind);
+        if (!set) {
+            set = new Set<string>();
+            refSets.set(kind, set);
+        }
+        set.add(id);
+
+        const allowErr = checkAllowId(
+            kind,
+            id,
+            allow,
+            "compile",
+            mapPointer(pointer, pointers),
+            schemaPath,
+        );
+        if (allowErr) {
+            diagnostics.push(allowErr);
+            return false;
+        }
+
+        if (registeredSet !== undefined && !registeredSet.has(id)) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_UNKNOWN_REGISTRY_ID",
+                    "compile",
+                    `Unknown ${kind} id '${id}'.`,
+                    {
+                        location: {
+                            pointer: mapPointer(pointer, pointers),
+                            ...(schemaPath !== undefined ? { schemaPath } : {}),
+                        },
+                        detail: { registry: kind, id },
+                    },
+                ),
+            );
+        }
+        return true;
+    }
+
+    // Check top-level contract registry references.
+    if (contract.localeSourceId !== undefined) {
+        recordRef(
+            "localeSources",
+            contract.localeSourceId,
+            "/localeSourceId",
+            undefined,
+            registry?.localeSources,
+        );
+    }
+    if (contract.load?.entitySourceId !== undefined) {
+        recordRef(
+            "entitySources",
+            contract.load.entitySourceId,
+            "/load/entitySourceId",
+            undefined,
+            registry?.entitySources,
+        );
+    }
+    if (contract.load?.transformerId !== undefined) {
+        recordRef(
+            "inboundTransformers",
+            contract.load.transformerId,
+            "/load/transformerId",
+            undefined,
+            registry?.inboundTransformers,
+        );
+    }
+    if (contract.submission?.targetId !== undefined) {
+        recordRef(
+            "submitTargets",
+            contract.submission.targetId,
+            "/submission/targetId",
+            undefined,
+            registry?.submitTargets,
+        );
+    }
+    if (contract.submission?.transformerId !== undefined) {
+        recordRef(
+            "outboundTransformers",
+            contract.submission.transformerId,
+            "/submission/transformerId",
+            undefined,
+            registry?.outboundTransformers,
+        );
+    }
+
+    const basePolicies = mergePolicies(
+        DEFAULT_FIELD_POLICIES,
+        contract.policies,
+    );
+
+    // Pass 1: Walk structure tree, assign SchemaPaths, detect duplicate data keys, inherit policies.
+    function walkNode(
+        node: Node,
+        pointer: string,
+        parent: SchemaPath | undefined,
+        dataScope: SchemaPath,
+        scopeAncestors: readonly SchemaPath[],
+        inheritedPolicies: ResolvedFieldPolicies,
+        arrayItemPath?: SchemaPath,
+    ): SchemaPath | null {
+        const mappedPtr = mapPointer(pointer, pointers);
+        const source = sources?.get(pointer);
+        const nodeId = asCompiledNodeId(`n${String(nextNodeSeq++)}`);
+        const effectivePolicies =
+            node.kind === "content"
+                ? inheritedPolicies
+                : mergePolicies(inheritedPolicies, {
+                      ...(node.whenHidden !== undefined
+                          ? { whenHidden: node.whenHidden }
+                          : {}),
+                      ...(node.whenDisabled !== undefined
+                          ? { whenDisabled: node.whenDisabled }
+                          : {}),
+                      ...(node.validateHidden !== undefined
+                          ? { validateHidden: node.validateHidden }
+                          : {}),
+                      ...(node.validateDisabled !== undefined
+                          ? { validateDisabled: node.validateDisabled }
+                          : {}),
+                  });
+
+        if (node.kind === "content") {
+            const internalPath = `__content__:${pointer}` as SchemaPath;
+            nodes.set(internalPath, {
+                id: nodeId,
+                schemaPath: internalPath,
+                isDataNode: false,
+                node,
+                kind: "content",
+                ...(parent !== undefined ? { parent } : {}),
+                children: [],
+                dataScope,
+                scopeAncestors,
+                pointer: mappedPtr,
+                facets: {},
+                rules: [],
+                policies: effectivePolicies,
+                ...(source ? { source } : {}),
+            });
+            return internalPath;
+        }
+
+        if (node.kind === "group") {
+            const createsScope = node.dataScope === true;
+            const groupPath = createsScope
+                ? (arrayItemPath ?? joinSchemaPath(dataScope, node.id))
+                : (arrayItemPath ?? (`__group__:${pointer}` as SchemaPath));
+            const isDataNode = createsScope || arrayItemPath !== undefined;
+
+            if (isDataNode) {
+                const existingPtr = firstPointerByDataPath.get(groupPath);
+                if (existingPtr !== undefined) {
+                    diagnostics.push(
+                        createDiagnostic(
+                            "E_DUPLICATE_DATA_KEY",
+                            "compile",
+                            `Duplicate data path '${groupPath}'.`,
+                            {
+                                location: {
+                                    pointer: mappedPtr,
+                                    schemaPath: groupPath,
+                                    ...(source ? { source } : {}),
+                                },
+                                related: [
+                                    {
+                                        pointer: existingPtr,
+                                        note: "First declared here.",
+                                    },
+                                ],
+                            },
+                        ),
+                    );
+                } else {
+                    firstPointerByDataPath.set(groupPath, mappedPtr);
+                    dataPaths.add(groupPath);
+                }
+            }
+
+            const childDataScope = createsScope
+                ? groupPath
+                : (arrayItemPath ?? dataScope);
+            const childAncestors =
+                createsScope && arrayItemPath === undefined
+                    ? [...scopeAncestors, groupPath]
+                    : scopeAncestors;
+
+            const compiled: MutableCompiledNode = {
+                id: nodeId,
+                schemaPath: groupPath,
+                isDataNode,
+                node,
+                kind: "group",
+                ...(parent !== undefined ? { parent } : {}),
+                children: [],
+                dataScope: childDataScope,
+                scopeAncestors: childAncestors,
+                pointer: mappedPtr,
+                facets: {},
+                rules: [],
+                policies: effectivePolicies,
+                ...(source ? { source } : {}),
+            };
+            nodes.set(groupPath, compiled);
+
+            for (let i = 0; i < node.children.length; i++) {
+                const child = node.children[i];
+                if (!child) {
+                    continue;
+                }
+                const childPath = walkNode(
+                    child,
+                    `${pointer}/children/${String(i)}`,
+                    groupPath,
+                    childDataScope,
+                    childAncestors,
+                    effectivePolicies,
+                );
+                if (childPath !== null) {
+                    compiled.children.push(childPath);
+                }
+            }
+
+            return groupPath;
+        }
+
+        if (node.kind === "dynamic-group") {
+            const createsScope = node.dataScope === true;
+            const dgPath = createsScope
+                ? (arrayItemPath ?? joinSchemaPath(dataScope, node.id))
+                : (arrayItemPath ??
+                  (`__dynamic_group__:${pointer}` as SchemaPath));
+            const isDataNode = createsScope || arrayItemPath !== undefined;
+
+            if (isDataNode) {
+                const existingPtr = firstPointerByDataPath.get(dgPath);
+                if (existingPtr !== undefined) {
+                    diagnostics.push(
+                        createDiagnostic(
+                            "E_DUPLICATE_DATA_KEY",
+                            "compile",
+                            `Duplicate data path '${dgPath}'.`,
+                            {
+                                location: {
+                                    pointer: mappedPtr,
+                                    schemaPath: dgPath,
+                                    ...(source ? { source } : {}),
+                                },
+                                related: [
+                                    {
+                                        pointer: existingPtr,
+                                        note: "First declared here.",
+                                    },
+                                ],
+                            },
+                        ),
+                    );
+                } else {
+                    firstPointerByDataPath.set(dgPath, mappedPtr);
+                    dataPaths.add(dgPath);
+                }
+            }
+
+            const dgScope = createsScope
+                ? dgPath
+                : (arrayItemPath ?? dataScope);
+            const dgAncestors =
+                createsScope && arrayItemPath === undefined
+                    ? [...scopeAncestors, dgPath]
+                    : scopeAncestors;
+
+            nodes.set(dgPath, {
+                id: nodeId,
+                schemaPath: dgPath,
+                isDataNode,
+                node,
+                kind: "dynamic-group",
+                ...(parent !== undefined ? { parent } : {}),
+                children: [],
+                dataScope: dgScope,
+                scopeAncestors: dgAncestors,
+                pointer: mappedPtr,
+                facets: {},
+                rules: [],
+                policies: effectivePolicies,
+                ...(source ? { source } : {}),
+            });
+
+            return dgPath;
+        }
+
+        if (node.kind === "array") {
+            const arrayPath =
+                arrayItemPath ?? joinSchemaPath(dataScope, node.id);
+            const existingPtr = firstPointerByDataPath.get(arrayPath);
+            if (existingPtr !== undefined) {
+                diagnostics.push(
+                    createDiagnostic(
+                        "E_DUPLICATE_DATA_KEY",
+                        "compile",
+                        `Duplicate data path '${arrayPath}'.`,
+                        {
+                            location: {
+                                pointer: mappedPtr,
+                                schemaPath: arrayPath,
+                                ...(source ? { source } : {}),
+                            },
+                            related: [
+                                {
+                                    pointer: existingPtr,
+                                    note: "First declared here.",
+                                },
+                            ],
+                        },
+                    ),
+                );
+            } else {
+                firstPointerByDataPath.set(arrayPath, mappedPtr);
+                dataPaths.add(arrayPath);
+            }
+
+            const compiled: MutableCompiledNode = {
+                id: nodeId,
+                schemaPath: arrayPath,
+                isDataNode: true,
+                node,
+                kind: "array",
+                ...(parent !== undefined ? { parent } : {}),
+                children: [],
+                dataScope,
+                scopeAncestors,
+                pointer: mappedPtr,
+                facets: {},
+                rules: [],
+                policies: effectivePolicies,
+                ...(source ? { source } : {}),
+            };
+            nodes.set(arrayPath, compiled);
+
+            const rowScope = joinSchemaPath(arrayPath, "[*]");
+            dataPaths.add(rowScope);
+            const rowAncestors = [...scopeAncestors, rowScope];
+
+            const itemPath = walkNode(
+                node.item,
+                `${pointer}/item`,
+                arrayPath,
+                rowScope,
+                rowAncestors,
+                effectivePolicies,
+                rowScope,
+            );
+            if (itemPath !== null) {
+                compiled.children.push(itemPath);
+            }
+
+            return arrayPath;
+        }
+
+        // Field node
+        const fieldPath = arrayItemPath ?? joinSchemaPath(dataScope, node.id);
+        const existingPtr = firstPointerByDataPath.get(fieldPath);
+        if (existingPtr !== undefined) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_DUPLICATE_DATA_KEY",
+                    "compile",
+                    `Duplicate data path '${fieldPath}'.`,
+                    {
+                        location: {
+                            pointer: mappedPtr,
+                            schemaPath: fieldPath,
+                            ...(source ? { source } : {}),
+                        },
+                        related: [
+                            {
+                                pointer: existingPtr,
+                                note: "First declared here.",
+                            },
+                        ],
+                    },
+                ),
+            );
+        } else {
+            firstPointerByDataPath.set(fieldPath, mappedPtr);
+            dataPaths.add(fieldPath);
+        }
+
+        nodes.set(fieldPath, {
+            id: nodeId,
+            schemaPath: fieldPath,
+            isDataNode: true,
+            node,
+            kind: "field",
+            fieldType: node.fieldType,
+            ...(parent !== undefined ? { parent } : {}),
+            children: [],
+            dataScope,
+            scopeAncestors,
+            pointer: mappedPtr,
+            facets: {},
+            rules: [],
+            policies: effectivePolicies,
+            ...(source ? { source } : {}),
+        });
+
+        return fieldPath;
+    }
+
+    for (let i = 0; i < contract.structure.length; i++) {
+        const node = contract.structure[i];
+        if (!node) {
+            continue;
+        }
+        const path = walkNode(
+            node,
+            `/structure/${String(i)}`,
+            undefined,
+            ROOT_SCHEMA_PATH,
+            [ROOT_SCHEMA_PATH],
+            basePolicies,
+        );
+        if (path !== null) {
+            rootChildren.push(path);
+        }
+    }
+
+    const totalNodes = nodes.size;
+    if (totalNodes > limits.nodes) {
+        diagnostics.push(
+            createDiagnostic(
+                "E_LIMIT_EXCEEDED",
+                "compile",
+                `Compiled node count (${String(totalNodes)}) exceeds limit ${String(limits.nodes)}.`,
+                {
+                    location: { pointer: "/structure" },
+                    detail: {
+                        limit: "nodes",
+                        max: limits.nodes,
+                        actual: totalNodes,
+                    },
+                },
+            ),
+        );
+    }
+
+    // Pass 2: Resolve expressions, paths, implied rules, registry IDs, ranges, regexes, and build edges.
+    const edges: CompiledEdge[] = [];
+    const optionsDepsByNode = new Map<SchemaPath, Set<SchemaPath>>();
+    const onSelectTargets: Array<{
+        readonly from: SchemaPath;
+        readonly target: SchemaPath;
+        readonly pointer: string;
+    }> = [];
+
+    function addOptionsDep(nodePath: SchemaPath, dep: SchemaPath): void {
+        let set = optionsDepsByNode.get(nodePath);
+        if (!set) {
+            set = new Set<SchemaPath>();
+            optionsDepsByNode.set(nodePath, set);
+        }
+        set.add(dep);
+    }
+
+    function compilePattern(
+        pattern: string,
+        pointer: string,
+        schemaPath: SchemaPath,
+    ): void {
+        if (pattern.length > maxRegexLength) {
+            maxRegexLength = pattern.length;
+        }
+        if (pattern.length > limits.regexLength) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_LIMIT_EXCEEDED",
+                    "compile",
+                    `Regex pattern length (${String(pattern.length)}) exceeds limit ${String(limits.regexLength)}.`,
+                    {
+                        location: {
+                            pointer: mapPointer(pointer, pointers),
+                            schemaPath,
+                        },
+                        detail: {
+                            limit: "regexLength",
+                            max: limits.regexLength,
+                            actual: pattern.length,
+                        },
+                    },
+                ),
+            );
+            return;
+        }
+        try {
+            if (registry?.regex) {
+                registry.regex.compile(pattern);
+            } else {
+                new RegExp(pattern, "u");
+            }
+        } catch (err) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_INVALID_PATTERN",
+                    "compile",
+                    `Invalid regex pattern '${pattern}': ${err instanceof Error ? err.message : "unknown error"}`,
+                    {
+                        location: {
+                            pointer: mapPointer(pointer, pointers),
+                            schemaPath,
+                        },
+                    },
+                ),
+            );
+        }
+    }
+
+    interface CompileExprContext {
+        readonly compiledNode: MutableCompiledNode;
+        readonly pointer: string;
+        readonly allowOptionRoot?: boolean;
+        readonly allowSelectedRoot?: boolean;
+    }
+
+    interface CompileExprOutput {
+        readonly compiled?: CompiledExpr;
+        readonly resolvedDeps: readonly string[];
+    }
+
+    function compileExpression(
+        expr: Expression,
+        ctx: CompileExprContext,
+    ): CompileExprOutput {
+        const mappedPtr = mapPointer(ctx.pointer, pointers);
+        const exprStats = measureExpressionStats(expr.expr);
+        if (exprStats.depth > maxExprDepth) {
+            maxExprDepth = exprStats.depth;
+        }
+        if (exprStats.size > maxExprSize) {
+            maxExprSize = exprStats.size;
+        }
+        if (exprStats.depth > limits.exprDepth) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_LIMIT_EXCEEDED",
+                    "compile",
+                    `Expression nesting depth (${String(exprStats.depth)}) exceeds limit ${String(limits.exprDepth)}.`,
+                    {
+                        location: {
+                            pointer: mappedPtr,
+                            schemaPath: ctx.compiledNode.schemaPath,
+                        },
+                        detail: {
+                            limit: "exprDepth",
+                            max: limits.exprDepth,
+                            actual: exprStats.depth,
+                        },
+                    },
+                ),
+            );
+        }
+        if (exprStats.size > limits.exprSize) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_LIMIT_EXCEEDED",
+                    "compile",
+                    `Expression size (${String(exprStats.size)}) exceeds limit ${String(limits.exprSize)}.`,
+                    {
+                        location: {
+                            pointer: mappedPtr,
+                            schemaPath: ctx.compiledNode.schemaPath,
+                        },
+                        detail: {
+                            limit: "exprSize",
+                            max: limits.exprSize,
+                            actual: exprStats.size,
+                        },
+                    },
+                ),
+            );
+        }
+
+        // Check `fn` language registered function reference.
+        if (
+            expr.lang === "fn" &&
+            expr.expr !== null &&
+            typeof expr.expr === "object" &&
+            !Array.isArray(expr.expr) &&
+            typeof expr.expr["name"] === "string"
+        ) {
+            recordRef(
+                "functions",
+                expr.expr["name"],
+                `${ctx.pointer}/expr/name`,
+                ctx.compiledNode.schemaPath,
+                registry?.functions,
+            );
+        }
+
+        const evaluatorAllowed = recordRef(
+            "evaluators",
+            expr.lang,
+            `${ctx.pointer}/lang`,
+            ctx.compiledNode.schemaPath,
+        );
+        const evaluator = registry?.evaluators?.get(expr.lang);
+        const resolvedDeps: string[] = [];
+        let compiled: CompiledExpr | undefined;
+
+        if (!evaluatorAllowed) {
+            return { resolvedDeps };
+        }
+
+        if (!evaluator) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_UNKNOWN_REGISTRY_ID",
+                    "compile",
+                    `Unknown evaluators id '${expr.lang}'.`,
+                    {
+                        location: {
+                            pointer: mapPointer(
+                                `${ctx.pointer}/lang`,
+                                pointers,
+                            ),
+                            schemaPath: ctx.compiledNode.schemaPath,
+                        },
+                        detail: { registry: "evaluators", id: expr.lang },
+                    },
+                ),
+            );
+            return { resolvedDeps };
+        }
+
+        if (evaluator) {
+            try {
+                compiled = evaluator.compile(expr.expr);
+                const rawDeps = evaluator.collectDeps(expr.expr);
+                for (const rawDep of rawDeps) {
+                    const parsed = parsePathRef(rawDep, {
+                        ...(ctx.allowOptionRoot
+                            ? { allowOptionRoot: true }
+                            : {}),
+                        ...(ctx.allowSelectedRoot
+                            ? { allowSelectedRoot: true }
+                            : {}),
+                        inExpression: true,
+                        pointer: mappedPtr,
+                        schemaPath: ctx.compiledNode.schemaPath,
+                    });
+                    if (!parsed.ok) {
+                        diagnostics.push(parsed.diagnostic);
+                        continue;
+                    }
+                    const resolved = resolvePathRef(
+                        parsed.parsed,
+                        ctx.compiledNode.scopeAncestors,
+                        {
+                            mode: "read",
+                            pointer: mappedPtr,
+                            schemaPath: ctx.compiledNode.schemaPath,
+                            knownPaths: dataPaths,
+                        },
+                    );
+                    if (!resolved.ok) {
+                        diagnostics.push(resolved.diagnostic);
+                        continue;
+                    }
+                    if (resolved.resolved.kind === "node") {
+                        resolvedDeps.push(resolved.resolved.schemaPath);
+                    } else if (resolved.resolved.root === "context") {
+                        resolvedDeps.push(resolved.resolved.target);
+                    }
+                }
+            } catch (err) {
+                diagnostics.push(
+                    createDiagnostic(
+                        "E_DYNAMIC_PATH",
+                        "compile",
+                        `Failed to compile '${expr.lang}' expression: ${err instanceof Error ? err.message : "unknown error"}`,
+                        {
+                            location: {
+                                pointer: mappedPtr,
+                                schemaPath: ctx.compiledNode.schemaPath,
+                            },
+                        },
+                    ),
+                );
+            }
+        }
+
+        return {
+            ...(compiled ? { compiled } : {}),
+            resolvedDeps,
+        };
+    }
+
+    function resolveContractPath(
+        rawPath: string,
+        compiledNode: MutableCompiledNode,
+        pointer: string,
+        mode: "read" | "write",
+        extra?: { allowOptionRoot?: boolean; allowSelectedRoot?: boolean },
+    ): SchemaPath | string | null {
+        const mappedPtr = mapPointer(pointer, pointers);
+        if (mode === "write" && rawPath === "$index") {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_READ_ONLY_PATH",
+                    "compile",
+                    `'$index' is read-only and cannot be used as a write target.`,
+                    {
+                        location: {
+                            pointer: mappedPtr,
+                            schemaPath: compiledNode.schemaPath,
+                        },
+                    },
+                ),
+            );
+            return null;
+        }
+        const parsed = parsePathRef(rawPath, {
+            ...(extra?.allowOptionRoot ? { allowOptionRoot: true } : {}),
+            ...(extra?.allowSelectedRoot ? { allowSelectedRoot: true } : {}),
+            pointer: mappedPtr,
+            schemaPath: compiledNode.schemaPath,
+        });
+        if (!parsed.ok) {
+            diagnostics.push(parsed.diagnostic);
+            return null;
+        }
+        const resolved = resolvePathRef(
+            parsed.parsed,
+            compiledNode.scopeAncestors,
+            {
+                mode,
+                pointer: mappedPtr,
+                schemaPath: compiledNode.schemaPath,
+                knownPaths: dataPaths,
+            },
+        );
+        if (!resolved.ok) {
+            diagnostics.push(resolved.diagnostic);
+            return null;
+        }
+        return resolved.resolved.kind === "node"
+            ? resolved.resolved.schemaPath
+            : resolved.resolved.target;
+    }
+
+    function compileTextParams(
+        text: Text | undefined,
+        compiledNode: MutableCompiledNode,
+        pointer: string,
+        facet: "label" | "message",
+    ): void {
+        if (!text || typeof text === "string" || !text.params) {
+            return;
+        }
+        for (const [paramKey, paramVal] of Object.entries(text.params)) {
+            if (isExpression(paramVal)) {
+                const res = compileExpression(paramVal, {
+                    compiledNode,
+                    pointer: `${pointer}/params/${paramKey}`,
+                });
+                for (const dep of res.resolvedDeps) {
+                    edges.push({
+                        from: dep,
+                        fromFacet: "value",
+                        to: compiledNode.schemaPath,
+                        toFacet: facet,
+                        kind: "read",
+                    });
+                }
+            }
+        }
+    }
+
+    function compileOptionItems(
+        items: readonly SelectOption[],
+        compiledNode: MutableCompiledNode,
+        pointer: string,
+    ): void {
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            if (!item) {
+                continue;
+            }
+            compileTextParams(
+                item.label,
+                compiledNode,
+                `${pointer}/${String(i)}/label`,
+                "label",
+            );
+            if (typeof item.group === "object" && item.group !== null) {
+                compileTextParams(
+                    item.group.label,
+                    compiledNode,
+                    `${pointer}/${String(i)}/group/label`,
+                    "label",
+                );
+            }
+        }
+    }
+
+    function compileOptions(
+        options: OptionsSource,
+        compiledNode: MutableCompiledNode,
+        pointer: string,
+    ): void {
+        const target = compiledNode.schemaPath;
+
+        if (options.source === "static") {
+            compileOptionItems(options.items, compiledNode, `${pointer}/items`);
+        } else if (options.source === "map") {
+            for (const [mapKey, items] of Object.entries(options.map)) {
+                compileOptionItems(
+                    items,
+                    compiledNode,
+                    `${pointer}/map/${mapKey}`,
+                );
+            }
+            if (options.fallback) {
+                compileOptionItems(
+                    options.fallback,
+                    compiledNode,
+                    `${pointer}/fallback`,
+                );
+            }
+            if (typeof options.key === "string") {
+                const resolved = resolveContractPath(
+                    options.key,
+                    compiledNode,
+                    `${pointer}/key`,
+                    "read",
+                );
+                if (resolved !== null) {
+                    edges.push({
+                        from: resolved,
+                        fromFacet: "value",
+                        to: target,
+                        toFacet: "options",
+                        kind: "read",
+                    });
+                    if (dataPaths.has(resolved as SchemaPath)) {
+                        addOptionsDep(target, resolved as SchemaPath);
+                    }
+                }
+            } else {
+                const res = compileExpression(options.key, {
+                    compiledNode,
+                    pointer: `${pointer}/key`,
+                });
+                for (const dep of res.resolvedDeps) {
+                    edges.push({
+                        from: dep,
+                        fromFacet: "value",
+                        to: target,
+                        toFacet: "options",
+                        kind: "read",
+                    });
+                    if (dataPaths.has(dep as SchemaPath)) {
+                        addOptionsDep(target, dep as SchemaPath);
+                    }
+                }
+            }
+        }
+
+        if (options.source === "provider") {
+            recordRef(
+                "providers",
+                options.providerId,
+                `${pointer}/providerId`,
+                target,
+                registry?.providers,
+            );
+            if (options.queryTransformerId !== undefined) {
+                recordRef(
+                    "queryTransformers",
+                    options.queryTransformerId,
+                    `${pointer}/queryTransformerId`,
+                    target,
+                    registry?.queryTransformers,
+                );
+            }
+            if (options.resultTransformerId !== undefined) {
+                recordRef(
+                    "resultTransformers",
+                    options.resultTransformerId,
+                    `${pointer}/resultTransformerId`,
+                    target,
+                    registry?.resultTransformers,
+                );
+            }
+            if (options.dependsOn === undefined) {
+                diagnostics.push(
+                    createDiagnostic(
+                        "E_PROVIDER_DEPS_REQUIRED",
+                        "compile",
+                        `Provider option source '${options.providerId}' must declare 'dependsOn' (use [] if independent).`,
+                        {
+                            location: {
+                                pointer: mapPointer(pointer, pointers),
+                                schemaPath: target,
+                            },
+                        },
+                    ),
+                );
+            } else {
+                for (let i = 0; i < options.dependsOn.length; i++) {
+                    const depRef = options.dependsOn[i];
+                    if (depRef === undefined) {
+                        continue;
+                    }
+                    const resolved = resolveContractPath(
+                        depRef,
+                        compiledNode,
+                        `${pointer}/dependsOn/${String(i)}`,
+                        "read",
+                    );
+                    if (resolved !== null) {
+                        edges.push({
+                            from: resolved,
+                            fromFacet: "value",
+                            to: target,
+                            toFacet: "options",
+                            kind: "read",
+                        });
+                        if (dataPaths.has(resolved as SchemaPath)) {
+                            addOptionsDep(target, resolved as SchemaPath);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (options.source === "static" && options.filter) {
+            const res = compileExpression(options.filter, {
+                compiledNode,
+                pointer: `${pointer}/filter`,
+                allowOptionRoot: true,
+            });
+            for (const dep of res.resolvedDeps) {
+                edges.push({
+                    from: dep,
+                    fromFacet: "value",
+                    to: target,
+                    toFacet: "options",
+                    kind: "read",
+                });
+                if (dataPaths.has(dep as SchemaPath)) {
+                    addOptionsDep(target, dep as SchemaPath);
+                }
+            }
+        }
+
+        if (options.disableWhen) {
+            const res = compileExpression(options.disableWhen, {
+                compiledNode,
+                pointer: `${pointer}/disableWhen`,
+                allowOptionRoot: true,
+            });
+            for (const dep of res.resolvedDeps) {
+                edges.push({
+                    from: dep,
+                    fromFacet: "value",
+                    to: target,
+                    toFacet: "options",
+                    kind: "read",
+                });
+                if (dataPaths.has(dep as SchemaPath)) {
+                    addOptionsDep(target, dep as SchemaPath);
+                }
+            }
+        }
+    }
+
+    function compileValidations(
+        node: Field | ArrayNode<Node> | Group<Node> | DynamicGroup,
+        compiledNode: MutableCompiledNode,
+        pointer: string,
+    ): void {
+        const explicitRules = node.validations ?? [];
+        const explicitTypes = new Set(explicitRules.map((r) => r.type));
+        const impliedRules: ValidationRule[] = [];
+
+        if (node.kind === "field") {
+            if (node.fieldType === "text") {
+                if (
+                    node.minLength !== undefined &&
+                    !explicitTypes.has("min-length")
+                ) {
+                    impliedRules.push({
+                        type: "min-length",
+                        value: node.minLength,
+                    });
+                }
+                if (
+                    node.maxLength !== undefined &&
+                    !explicitTypes.has("max-length")
+                ) {
+                    impliedRules.push({
+                        type: "max-length",
+                        value: node.maxLength,
+                    });
+                }
+            } else if (node.fieldType === "number") {
+                if (node.min !== undefined && !explicitTypes.has("min")) {
+                    impliedRules.push({ type: "min", value: node.min });
+                }
+                if (node.max !== undefined && !explicitTypes.has("max")) {
+                    impliedRules.push({ type: "max", value: node.max });
+                }
+                if (node.step !== undefined && !explicitTypes.has("step")) {
+                    impliedRules.push({ type: "step", value: node.step });
+                }
+            } else if (node.fieldType === "date-time") {
+                if (node.min !== undefined && !explicitTypes.has("min")) {
+                    impliedRules.push({ type: "min", value: node.min });
+                }
+                if (node.max !== undefined && !explicitTypes.has("max")) {
+                    impliedRules.push({ type: "max", value: node.max });
+                }
+            } else if (
+                node.fieldType === "choice" ||
+                node.fieldType === "multi-choice"
+            ) {
+                if (
+                    node.options &&
+                    node.validateInOptions !== false &&
+                    !explicitTypes.has("in-options")
+                ) {
+                    impliedRules.push({ type: "in-options" });
+                }
+                if (node.fieldType === "multi-choice") {
+                    if (
+                        node.minSelected !== undefined &&
+                        !explicitTypes.has("min-items")
+                    ) {
+                        impliedRules.push({
+                            type: "min-items",
+                            value: node.minSelected,
+                        });
+                    }
+                    if (
+                        node.maxSelected !== undefined &&
+                        !explicitTypes.has("max-items")
+                    ) {
+                        impliedRules.push({
+                            type: "max-items",
+                            value: node.maxSelected,
+                        });
+                    }
+                }
+            } else if (
+                node.fieldType === "asset" ||
+                node.fieldType === "multi-asset"
+            ) {
+                if (node.accept !== undefined && !explicitTypes.has("accept")) {
+                    impliedRules.push({
+                        type: "accept",
+                        value: [...node.accept],
+                    });
+                }
+                if (
+                    node.maxBytes !== undefined &&
+                    !explicitTypes.has("max-bytes")
+                ) {
+                    impliedRules.push({
+                        type: "max-bytes",
+                        value: node.maxBytes,
+                    });
+                }
+                if (
+                    node.fieldType === "multi-asset" &&
+                    node.maxFiles !== undefined &&
+                    !explicitTypes.has("max-items")
+                ) {
+                    impliedRules.push({
+                        type: "max-items",
+                        value: node.maxFiles,
+                    });
+                }
+            }
+        } else if (node.kind === "array") {
+            // array node
+            const reqCond = node.conditions?.required;
+            if (
+                reqCond !== undefined &&
+                reqCond !== false &&
+                (node.minItems === undefined || node.minItems < 1) &&
+                !explicitTypes.has("min-items")
+            ) {
+                impliedRules.push({
+                    type: "min-items",
+                    value: 1,
+                    ...(isExpression(reqCond) ? { when: reqCond } : {}),
+                });
+            }
+            if (
+                node.minItems !== undefined &&
+                !explicitTypes.has("min-items")
+            ) {
+                impliedRules.push({ type: "min-items", value: node.minItems });
+            }
+            if (
+                node.maxItems !== undefined &&
+                !explicitTypes.has("max-items")
+            ) {
+                impliedRules.push({ type: "max-items", value: node.maxItems });
+            }
+        }
+
+        const allRules: Array<{
+            readonly rule: ValidationRule;
+            readonly implied: boolean;
+            readonly rulePtr: string;
+        }> = [
+            ...impliedRules.map((rule) => ({
+                rule,
+                implied: true,
+                rulePtr: pointer,
+            })),
+            ...explicitRules.map((rule, idx) => ({
+                rule,
+                implied: false,
+                rulePtr: `${pointer}/validations/${String(idx)}`,
+            })),
+        ];
+
+        for (const { rule, implied, rulePtr } of allRules) {
+            if (!BUILTIN_VALIDATORS.has(rule.type)) {
+                recordRef(
+                    "validators",
+                    rule.type,
+                    `${rulePtr}/type`,
+                    compiledNode.schemaPath,
+                    registry?.validators,
+                );
+            }
+
+            let compiledParam: CompiledExpr | Json | undefined;
+            if (rule.type === "pattern") {
+                if (isExpression(rule.value)) {
+                    diagnostics.push(
+                        createDiagnostic(
+                            "E_DYNAMIC_PATTERN",
+                            "compile",
+                            "A 'pattern' validation rule's 'value' must be a literal string, not an Expression.",
+                            {
+                                location: {
+                                    pointer: mapPointer(
+                                        `${rulePtr}/value`,
+                                        pointers,
+                                    ),
+                                    schemaPath: compiledNode.schemaPath,
+                                },
+                            },
+                        ),
+                    );
+                } else if (typeof rule.value === "string") {
+                    compilePattern(
+                        rule.value,
+                        `${rulePtr}/value`,
+                        compiledNode.schemaPath,
+                    );
+                    compiledParam = rule.value;
+                }
+            } else if (rule.type === "equals") {
+                if (typeof rule.value === "string") {
+                    const resolved = resolveContractPath(
+                        rule.value,
+                        compiledNode,
+                        `${rulePtr}/value`,
+                        "read",
+                    );
+                    if (resolved !== null) {
+                        compiledParam = resolved;
+                        edges.push({
+                            from: resolved,
+                            fromFacet: "value",
+                            to: compiledNode.schemaPath,
+                            toFacet: "validation",
+                            kind: "read",
+                        });
+                    }
+                } else if (rule.value !== undefined) {
+                    if (isExpression(rule.value)) {
+                        const res = compileExpression(rule.value, {
+                            compiledNode,
+                            pointer: `${rulePtr}/value`,
+                        });
+                        compiledParam = res.compiled;
+                        for (const dep of res.resolvedDeps) {
+                            edges.push({
+                                from: dep,
+                                fromFacet: "value",
+                                to: compiledNode.schemaPath,
+                                toFacet: "validation",
+                                kind: "read",
+                            });
+                        }
+                    } else {
+                        compiledParam = rule.value;
+                    }
+                }
+            } else if (rule.value !== undefined) {
+                if (isExpression(rule.value)) {
+                    const res = compileExpression(rule.value, {
+                        compiledNode,
+                        pointer: `${rulePtr}/value`,
+                    });
+                    compiledParam = res.compiled;
+                    for (const dep of res.resolvedDeps) {
+                        edges.push({
+                            from: dep,
+                            fromFacet: "value",
+                            to: compiledNode.schemaPath,
+                            toFacet: "validation",
+                            kind: "read",
+                        });
+                    }
+                } else {
+                    compiledParam = rule.value;
+                }
+            }
+
+            let compiledWhen: CompiledExpr | undefined;
+            if (rule.when !== undefined && isExpression(rule.when)) {
+                const res = compileExpression(rule.when, {
+                    compiledNode,
+                    pointer: `${rulePtr}/when`,
+                });
+                compiledWhen = res.compiled;
+                for (const dep of res.resolvedDeps) {
+                    edges.push({
+                        from: dep,
+                        fromFacet: "value",
+                        to: compiledNode.schemaPath,
+                        toFacet: "validation",
+                        kind: "read",
+                    });
+                }
+            }
+
+            if (rule.dependsOn) {
+                for (let i = 0; i < rule.dependsOn.length; i++) {
+                    const depRef = rule.dependsOn[i];
+                    if (depRef === undefined) {
+                        continue;
+                    }
+                    const resolved = resolveContractPath(
+                        depRef,
+                        compiledNode,
+                        `${rulePtr}/dependsOn/${String(i)}`,
+                        "read",
+                    );
+                    if (resolved !== null) {
+                        edges.push({
+                            from: resolved,
+                            fromFacet: "value",
+                            to: compiledNode.schemaPath,
+                            toFacet: "validation",
+                            kind: "read",
+                        });
+                    }
+                }
+            }
+
+            compileTextParams(
+                rule.message,
+                compiledNode,
+                `${rulePtr}/message`,
+                "message",
+            );
+
+            compiledNode.rules.push({
+                type: rule.type,
+                implied,
+                ...(compiledParam !== undefined
+                    ? { param: compiledParam }
+                    : {}),
+                ...(compiledWhen !== undefined ? { when: compiledWhen } : {}),
+                rule,
+            });
+        }
+    }
+
+    function compileEffects(
+        effects: readonly Effect[],
+        compiledNode: MutableCompiledNode,
+        pointer: string,
+        isOnSelect: boolean,
+    ): void {
+        for (let i = 0; i < effects.length; i++) {
+            const eff = effects[i];
+            if (!eff) {
+                continue;
+            }
+            const effPtr = `${pointer}/${String(i)}`;
+            if (eff.action.startsWith("x-")) {
+                recordRef(
+                    "effectHandlers",
+                    eff.action,
+                    `${effPtr}/action`,
+                    compiledNode.schemaPath,
+                    registry?.effectHandlers,
+                );
+            }
+
+            const target = resolveContractPath(
+                eff.target,
+                compiledNode,
+                `${effPtr}/target`,
+                "write",
+            );
+
+            const extraDeps: string[] = [];
+            if (eff.when !== undefined && isExpression(eff.when)) {
+                const res = compileExpression(eff.when, {
+                    compiledNode,
+                    pointer: `${effPtr}/when`,
+                    ...(isOnSelect ? { allowSelectedRoot: true } : {}),
+                });
+                extraDeps.push(...res.resolvedDeps);
+            }
+            if (eff.value !== undefined && isExpression(eff.value)) {
+                const res = compileExpression(eff.value, {
+                    compiledNode,
+                    pointer: `${effPtr}/value`,
+                    ...(isOnSelect ? { allowSelectedRoot: true } : {}),
+                });
+                extraDeps.push(...res.resolvedDeps);
+            }
+
+            const isValueWriting =
+                eff.action === "set" ||
+                eff.action === "clear" ||
+                eff.action === "reset" ||
+                eff.action === "revert";
+
+            if (
+                target !== null &&
+                dataPaths.has(target as SchemaPath) &&
+                isValueWriting
+            ) {
+                const targetPath = target as SchemaPath;
+                if (isOnSelect) {
+                    onSelectTargets.push({
+                        from: compiledNode.schemaPath,
+                        target: targetPath,
+                        pointer: effPtr,
+                    });
+                    edges.push({
+                        from: compiledNode.schemaPath,
+                        fromFacet: "value",
+                        to: targetPath,
+                        toFacet: "value",
+                        kind: "event-only",
+                        writerKind: "on-select",
+                    });
+                } else {
+                    // Self-effect A -> A is explicitly exempted from static cycle detection (04 §5.2).
+                    if (compiledNode.schemaPath !== targetPath) {
+                        edges.push({
+                            from: compiledNode.schemaPath,
+                            fromFacet: "value",
+                            to: targetPath,
+                            toFacet: "value",
+                            kind: "write",
+                            writerKind: "effect",
+                        });
+                    }
+                    for (const dep of extraDeps) {
+                        if (dep !== targetPath) {
+                            edges.push({
+                                from: dep,
+                                fromFacet: "value",
+                                to: targetPath,
+                                toFacet: "value",
+                                kind: "write",
+                                writerKind: "effect",
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Iterate over every compiled node for Pass 2.
+    for (const compiledNode of nodes.values()) {
+        const { node, schemaPath, pointer } = compiledNode;
+
+        // Structural visibility/disabled inheritance edges from parent.
+        if (compiledNode.parent !== undefined) {
+            edges.push({
+                from: compiledNode.parent,
+                fromFacet: "visible",
+                to: schemaPath,
+                toFacet: "visible",
+                kind: "structural",
+            });
+            if (node.kind !== "content") {
+                edges.push({
+                    from: compiledNode.parent,
+                    fromFacet: "disabled",
+                    to: schemaPath,
+                    toFacet: "disabled",
+                    kind: "structural",
+                });
+            }
+        }
+
+        // Conditions
+        const conditions = node.conditions;
+        if (conditions) {
+            if (conditions.visible && isExpression(conditions.visible)) {
+                const res = compileExpression(conditions.visible, {
+                    compiledNode,
+                    pointer: `${pointer}/conditions/visible`,
+                });
+                if (res.compiled) {
+                    compiledNode.facets.visible = res.compiled;
+                }
+                for (const dep of res.resolvedDeps) {
+                    edges.push({
+                        from: dep,
+                        fromFacet: "value",
+                        to: schemaPath,
+                        toFacet: "visible",
+                        kind: "read",
+                    });
+                }
+            }
+
+            if (node.kind !== "content") {
+                const fullCond = conditions as NonNullable<Field["conditions"]>;
+                if (fullCond.disabled && isExpression(fullCond.disabled)) {
+                    const res = compileExpression(fullCond.disabled, {
+                        compiledNode,
+                        pointer: `${pointer}/conditions/disabled`,
+                    });
+                    if (res.compiled) {
+                        compiledNode.facets.disabled = res.compiled;
+                    }
+                    for (const dep of res.resolvedDeps) {
+                        edges.push({
+                            from: dep,
+                            fromFacet: "value",
+                            to: schemaPath,
+                            toFacet: "disabled",
+                            kind: "read",
+                        });
+                    }
+                }
+                if (fullCond.readOnly && isExpression(fullCond.readOnly)) {
+                    const res = compileExpression(fullCond.readOnly, {
+                        compiledNode,
+                        pointer: `${pointer}/conditions/readOnly`,
+                    });
+                    if (res.compiled) {
+                        compiledNode.facets["read-only"] = res.compiled;
+                    }
+                    for (const dep of res.resolvedDeps) {
+                        edges.push({
+                            from: dep,
+                            fromFacet: "value",
+                            to: schemaPath,
+                            toFacet: "read-only",
+                            kind: "read",
+                        });
+                    }
+                }
+                if (fullCond.required && isExpression(fullCond.required)) {
+                    const res = compileExpression(fullCond.required, {
+                        compiledNode,
+                        pointer: `${pointer}/conditions/required`,
+                    });
+                    if (res.compiled) {
+                        compiledNode.facets.required = res.compiled;
+                    }
+                    for (const dep of res.resolvedDeps) {
+                        edges.push({
+                            from: dep,
+                            fromFacet: "value",
+                            to: schemaPath,
+                            toFacet: "required",
+                            kind: "read",
+                        });
+                    }
+                }
+            }
+        }
+
+        // whenHidden: 'clear' writes T.value when T.visible changes (04 §5.2).
+        if (
+            compiledNode.isDataNode &&
+            compiledNode.policies.whenHidden === "clear"
+        ) {
+            edges.push({
+                from: schemaPath,
+                fromFacet: "visible",
+                to: schemaPath,
+                toFacet: "value",
+                kind: "write",
+                writerKind: "when-hidden-clear",
+            });
+        }
+
+        if (node.kind === "content") {
+            compileTextParams(
+                node.label,
+                compiledNode,
+                `${pointer}/label`,
+                "label",
+            );
+            compileTextParams(
+                node.description,
+                compiledNode,
+                `${pointer}/description`,
+                "label",
+            );
+            if (typeof node.ui?.textFormat === "string") {
+                recordRef(
+                    "textFormatters",
+                    node.ui.textFormat,
+                    `${pointer}/ui/textFormat`,
+                    schemaPath,
+                    registry?.textFormatters,
+                );
+            }
+            continue;
+        }
+
+        if (node.kind === "group") {
+            compileTextParams(
+                node.label,
+                compiledNode,
+                `${pointer}/label`,
+                "label",
+            );
+            compileTextParams(
+                node.description,
+                compiledNode,
+                `${pointer}/description`,
+                "label",
+            );
+            compileValidations(node, compiledNode, pointer);
+            continue;
+        }
+
+        if (node.kind === "dynamic-group") {
+            const dg: DynamicGroup = node;
+            compileTextParams(
+                dg.label,
+                compiledNode,
+                `${pointer}/label`,
+                "label",
+            );
+            compileTextParams(
+                dg.description,
+                compiledNode,
+                `${pointer}/description`,
+                "label",
+            );
+            recordRef(
+                "schemaSources",
+                dg.schemaSourceId,
+                `${pointer}/schemaSourceId`,
+                schemaPath,
+                registry?.schemaSources,
+            );
+            const disc = resolveContractPath(
+                dg.discriminator,
+                compiledNode,
+                `${pointer}/discriminator`,
+                "read",
+            );
+            if (disc !== null) {
+                edges.push({
+                    from: disc,
+                    fromFacet: "value",
+                    to: schemaPath,
+                    toFacet: "visible",
+                    kind: "read",
+                });
+            }
+            compileValidations(dg, compiledNode, pointer);
+            continue;
+        }
+
+        if (node.kind === "array") {
+            compileTextParams(
+                node.label,
+                compiledNode,
+                `${pointer}/label`,
+                "label",
+            );
+            compileTextParams(
+                node.description,
+                compiledNode,
+                `${pointer}/description`,
+                "label",
+            );
+            compileTextParams(
+                node.ui?.addLabel,
+                compiledNode,
+                `${pointer}/ui/addLabel`,
+                "label",
+            );
+            compileTextParams(
+                node.ui?.emptyText,
+                compiledNode,
+                `${pointer}/ui/emptyText`,
+                "label",
+            );
+            if (
+                node.minItems !== undefined &&
+                node.maxItems !== undefined &&
+                node.minItems > node.maxItems
+            ) {
+                diagnostics.push(
+                    createDiagnostic(
+                        "E_MIN_MAX",
+                        "compile",
+                        `Array 'minItems' (${String(node.minItems)}) exceeds 'maxItems' (${String(node.maxItems)}).`,
+                        {
+                            location: {
+                                pointer: mapPointer(pointer, pointers),
+                                schemaPath,
+                            },
+                        },
+                    ),
+                );
+            }
+            if (node.newItem !== undefined && isExpression(node.newItem)) {
+                compileExpression(node.newItem, {
+                    compiledNode,
+                    pointer: `${pointer}/newItem`,
+                });
+            }
+            compileValidations(node, compiledNode, pointer);
+            continue;
+        }
+
+        // Field node
+        compileTextParams(
+            node.label,
+            compiledNode,
+            `${pointer}/label`,
+            "label",
+        );
+        compileTextParams(
+            node.description,
+            compiledNode,
+            `${pointer}/description`,
+            "label",
+        );
+        compileTextParams(
+            node.placeholder,
+            compiledNode,
+            `${pointer}/placeholder`,
+            "label",
+        );
+
+        // node.kind === "field"
+        recordRef(
+            "fieldTypes",
+            node.fieldType,
+            `${pointer}/fieldType`,
+            schemaPath,
+        );
+        if (
+            "fallback" in node &&
+            node.fallback !== undefined &&
+            typeof node.fallback.fieldType === "string"
+        ) {
+            recordRef(
+                "fieldTypes",
+                node.fallback.fieldType,
+                `${pointer}/fallback/fieldType`,
+                schemaPath,
+            );
+        }
+
+        // defaultValue expression
+        if (
+            node.defaultValue !== undefined &&
+            isExpression(node.defaultValue)
+        ) {
+            const res = compileExpression(node.defaultValue, {
+                compiledNode,
+                pointer: `${pointer}/defaultValue`,
+            });
+            if (res.compiled) {
+                compiledNode.facets.default = res.compiled;
+            }
+            for (const dep of res.resolvedDeps) {
+                edges.push({
+                    from: dep,
+                    fromFacet: "value",
+                    to: schemaPath,
+                    toFacet: "default",
+                    kind: "read",
+                });
+                edges.push({
+                    from: dep,
+                    fromFacet: "value",
+                    to: schemaPath,
+                    toFacet: "value",
+                    kind: "write",
+                    writerKind: "default",
+                });
+            }
+        }
+
+        // computed expression
+        if (node.computed) {
+            const res = compileExpression(node.computed.expr, {
+                compiledNode,
+                pointer: `${pointer}/computed/expr`,
+            });
+            if (res.compiled) {
+                compiledNode.facets.computed = res.compiled;
+            }
+            for (const dep of res.resolvedDeps) {
+                edges.push({
+                    from: dep,
+                    fromFacet: "value",
+                    to: schemaPath,
+                    toFacet: "computed",
+                    kind: "read",
+                });
+                edges.push({
+                    from: dep,
+                    fromFacet: "value",
+                    to: schemaPath,
+                    toFacet: "value",
+                    kind: "write",
+                    writerKind: "computed",
+                });
+            }
+        }
+
+        // Field-type specific range checks and registry refs
+        if (node.fieldType === "text") {
+            compileTextParams(
+                node.ui?.prefix,
+                compiledNode,
+                `${pointer}/ui/prefix`,
+                "label",
+            );
+            compileTextParams(
+                node.ui?.suffix,
+                compiledNode,
+                `${pointer}/ui/suffix`,
+                "label",
+            );
+            if (
+                node.minLength !== undefined &&
+                node.maxLength !== undefined &&
+                node.minLength > node.maxLength
+            ) {
+                diagnostics.push(
+                    createDiagnostic(
+                        "E_MIN_MAX",
+                        "compile",
+                        `Text 'minLength' (${String(node.minLength)}) exceeds 'maxLength' (${String(node.maxLength)}).`,
+                        {
+                            location: {
+                                pointer: mapPointer(pointer, pointers),
+                                schemaPath,
+                            },
+                        },
+                    ),
+                );
+            }
+        } else if (node.fieldType === "number") {
+            compileTextParams(
+                node.ui?.prefix,
+                compiledNode,
+                `${pointer}/ui/prefix`,
+                "label",
+            );
+            compileTextParams(
+                node.ui?.suffix,
+                compiledNode,
+                `${pointer}/ui/suffix`,
+                "label",
+            );
+            if (
+                typeof node.min === "number" &&
+                typeof node.max === "number" &&
+                node.min > node.max
+            ) {
+                diagnostics.push(
+                    createDiagnostic(
+                        "E_MIN_MAX",
+                        "compile",
+                        `Number 'min' (${String(node.min)}) exceeds 'max' (${String(node.max)}).`,
+                        {
+                            location: {
+                                pointer: mapPointer(pointer, pointers),
+                                schemaPath,
+                            },
+                        },
+                    ),
+                );
+            }
+        } else if (node.fieldType === "date-time") {
+            if (typeof node.min === "string" && typeof node.max === "string") {
+                const cmp = compareDateTimeBounds(
+                    node.min,
+                    node.max,
+                    node.granularity,
+                    node.timezone,
+                );
+                if (cmp !== null && cmp > 0) {
+                    diagnostics.push(
+                        createDiagnostic(
+                            "E_MIN_MAX",
+                            "compile",
+                            `Date-time 'min' ('${node.min}') is after 'max' ('${node.max}').`,
+                            {
+                                location: {
+                                    pointer: mapPointer(pointer, pointers),
+                                    schemaPath,
+                                },
+                            },
+                        ),
+                    );
+                }
+            }
+        } else if (
+            node.fieldType === "choice" ||
+            node.fieldType === "multi-choice"
+        ) {
+            const choiceNode: FieldOf<"choice"> | FieldOf<"multi-choice"> =
+                node;
+            if (choiceNode.options) {
+                compileOptions(
+                    choiceNode.options,
+                    compiledNode,
+                    `${pointer}/options`,
+                );
+            }
+            if (choiceNode.resolveSelectedSourceId !== undefined) {
+                recordRef(
+                    "selectedResolvers",
+                    choiceNode.resolveSelectedSourceId,
+                    `${pointer}/resolveSelectedSourceId`,
+                    schemaPath,
+                    registry?.selectedResolvers,
+                );
+            }
+            if (choiceNode.cascade?.dependsOn) {
+                for (let i = 0; i < choiceNode.cascade.dependsOn.length; i++) {
+                    const depPath = choiceNode.cascade.dependsOn[i];
+                    if (depPath === undefined) {
+                        continue;
+                    }
+                    const resolved = resolveContractPath(
+                        depPath,
+                        compiledNode,
+                        `${pointer}/cascade/dependsOn/${String(i)}`,
+                        "read",
+                    );
+                    if (resolved !== null) {
+                        edges.push({
+                            from: resolved,
+                            fromFacet: "value",
+                            to: schemaPath,
+                            toFacet: "options",
+                            kind: "read",
+                        });
+                        if (dataPaths.has(resolved as SchemaPath)) {
+                            addOptionsDep(schemaPath, resolved as SchemaPath);
+                        }
+                    }
+                }
+            }
+            if (
+                choiceNode.fieldType === "multi-choice" &&
+                choiceNode.minSelected !== undefined &&
+                choiceNode.maxSelected !== undefined &&
+                choiceNode.minSelected > choiceNode.maxSelected
+            ) {
+                diagnostics.push(
+                    createDiagnostic(
+                        "E_MIN_MAX",
+                        "compile",
+                        `Multi-choice 'minSelected' (${String(choiceNode.minSelected)}) exceeds 'maxSelected' (${String(choiceNode.maxSelected)}).`,
+                        {
+                            location: {
+                                pointer: mapPointer(pointer, pointers),
+                                schemaPath,
+                            },
+                        },
+                    ),
+                );
+            }
+            if (choiceNode.autoSelectSingle) {
+                edges.push({
+                    from: schemaPath,
+                    fromFacet: "options",
+                    to: schemaPath,
+                    toFacet: "value",
+                    kind: "write",
+                    writerKind: "auto-select",
+                });
+            }
+            const onChange = choiceNode.cascade?.onChange;
+            if (onChange === "clear" || onChange === "reset") {
+                const deps = optionsDepsByNode.get(schemaPath);
+                if (deps) {
+                    for (const dep of deps) {
+                        edges.push({
+                            from: dep,
+                            fromFacet: "value",
+                            to: schemaPath,
+                            toFacet: "value",
+                            kind: "write",
+                            writerKind: "cascade",
+                        });
+                    }
+                }
+            }
+            if (choiceNode.onSelect && choiceNode.onSelect.length > 0) {
+                compileEffects(
+                    choiceNode.onSelect,
+                    compiledNode,
+                    `${pointer}/onSelect`,
+                    true,
+                );
+            }
+        } else if (
+            node.fieldType === "asset" ||
+            node.fieldType === "multi-asset"
+        ) {
+            recordRef(
+                "assetStores",
+                node.storeId,
+                `${pointer}/storeId`,
+                schemaPath,
+                registry?.assetStores,
+            );
+        }
+
+        compileValidations(node, compiledNode, pointer);
+
+        if (node.asyncValidations) {
+            for (let i = 0; i < node.asyncValidations.length; i++) {
+                const asyncRule = node.asyncValidations[i];
+                if (!asyncRule) {
+                    continue;
+                }
+                const rulePtr = `${pointer}/asyncValidations/${String(i)}`;
+                recordRef(
+                    "validationSources",
+                    asyncRule.sourceId,
+                    `${rulePtr}/sourceId`,
+                    schemaPath,
+                    registry?.validationSources,
+                );
+                compileTextParams(
+                    asyncRule.pendingMessage,
+                    compiledNode,
+                    `${rulePtr}/pendingMessage`,
+                    "message",
+                );
+                if (asyncRule.include) {
+                    for (let j = 0; j < asyncRule.include.length; j++) {
+                        const inc = asyncRule.include[j];
+                        if (inc === undefined) {
+                            continue;
+                        }
+                        const resolved = resolveContractPath(
+                            inc,
+                            compiledNode,
+                            `${rulePtr}/include/${String(j)}`,
+                            "read",
+                        );
+                        if (resolved !== null) {
+                            edges.push({
+                                from: resolved,
+                                fromFacet: "value",
+                                to: schemaPath,
+                                toFacet: "validation",
+                                kind: "read",
+                            });
+                        }
+                    }
+                }
+                if (
+                    asyncRule.when !== undefined &&
+                    isExpression(asyncRule.when)
+                ) {
+                    const res = compileExpression(asyncRule.when, {
+                        compiledNode,
+                        pointer: `${rulePtr}/when`,
+                    });
+                    for (const dep of res.resolvedDeps) {
+                        edges.push({
+                            from: dep,
+                            fromFacet: "value",
+                            to: schemaPath,
+                            toFacet: "validation",
+                            kind: "read",
+                        });
+                    }
+                }
+            }
+        }
+
+        if (node.effects && node.effects.length > 0) {
+            compileEffects(
+                node.effects,
+                compiledNode,
+                `${pointer}/effects`,
+                false,
+            );
+        }
+    }
+
+    // Verify onSelect targets are transitive options dependencies (04 §5.2, 13 §7).
+    for (const entry of onSelectTargets) {
+        if (!isReachable(entry.from, entry.target, optionsDepsByNode)) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_ON_SELECT_TARGET",
+                    "compile",
+                    `'onSelect' target '${entry.target}' is not a transitive options dependency of '${entry.from}'.`,
+                    {
+                        location: {
+                            pointer: mapPointer(entry.pointer, pointers),
+                            schemaPath: entry.from,
+                        },
+                    },
+                ),
+            );
+        }
+    }
+
+    // Run Tarjan's SCC on the propagation graph (all non-`event-only` edges).
+    const allGraphNodes = new Set<GraphNodeKey>();
+    const propagationEdges: Array<{
+        readonly from: GraphNodeKey;
+        readonly to: GraphNodeKey;
+    }> = [];
+    for (const edge of edges) {
+        if (edge.kind === "event-only") {
+            continue;
+        }
+        const fromKey = graphKey(edge.from, edge.fromFacet);
+        const toKey = graphKey(edge.to, edge.toFacet);
+        allGraphNodes.add(fromKey);
+        allGraphNodes.add(toKey);
+        propagationEdges.push({ from: fromKey, to: toKey });
+    }
+
+    const { cycles, topoOrder } = analyzeGraph(allGraphNodes, propagationEdges);
+    const reportedCycles = new Set<string>();
+    const emitCycleDiagnostic = (cycle: readonly GraphNodeKey[]): void => {
+        const canonical = [...cycle].sort().join("|");
+        if (reportedCycles.has(canonical)) {
+            return;
+        }
+        reportedCycles.add(canonical);
+        const firstKey = cycle[0];
+        const firstPath = firstKey
+            ? (firstKey.slice(0, firstKey.lastIndexOf("::")) as SchemaPath)
+            : undefined;
+        const firstNode = firstPath ? nodes.get(firstPath) : undefined;
+        diagnostics.push(
+            createDiagnostic(
+                "E_CYCLE",
+                "compile",
+                `Dependency cycle detected: ${cycle.join(" -> ")}.`,
+                {
+                    location: {
+                        pointer: firstNode?.pointer ?? "",
+                        ...(firstPath !== undefined
+                            ? { schemaPath: firstPath }
+                            : {}),
+                    },
+                    detail: { cycle: [...cycle] },
+                },
+            ),
+        );
+    };
+
+    for (const cycle of cycles) {
+        emitCycleDiagnostic(cycle);
+    }
+
+    // Enforce onSelect reverse-fill certificate per selection batch (04 §5.2):
+    // When selecting field `S` runs its `onSelect` batch, ONLY built-in `cascade`
+    // invalidations whose destination is protected by that same batch (`S` or one of
+    // `S`'s own `onSelect` targets) are suppressed. Any cascade into an unprotected
+    // intermediate node (which may then trigger an ordinary effect, computed/default
+    // writer, auto-select, or another field's selection batch) remains active and
+    // must be checked for cycles.
+    if (onSelectTargets.length > 0) {
+        const targetsBySender = new Map<SchemaPath, Set<SchemaPath>>();
+        for (const entry of onSelectTargets) {
+            let set = targetsBySender.get(entry.from);
+            if (!set) {
+                set = new Set<SchemaPath>();
+                targetsBySender.set(entry.from, set);
+            }
+            set.add(entry.target);
+        }
+
+        const reportedBatchCycles = new Set<string>();
+        for (const [sender, senderTargets] of targetsBySender.entries()) {
+            const senderKey = graphKey(sender, "value");
+            const protectedTargets = new Set<SchemaPath>([
+                sender,
+                ...senderTargets,
+            ]);
+            const batchGraphNodes = new Set<GraphNodeKey>();
+            const batchGraphEdges: Array<{
+                readonly from: GraphNodeKey;
+                readonly to: GraphNodeKey;
+            }> = [];
+            for (const edge of edges) {
+                if (
+                    edge.kind === "write" &&
+                    edge.writerKind === "cascade" &&
+                    protectedTargets.has(edge.to)
+                ) {
+                    continue;
+                }
+                if (
+                    edge.kind === "event-only" &&
+                    edge.writerKind !== "on-select"
+                ) {
+                    continue;
+                }
+                const fromKey = graphKey(edge.from, edge.fromFacet);
+                const toKey = graphKey(edge.to, edge.toFacet);
+                batchGraphNodes.add(fromKey);
+                batchGraphNodes.add(toKey);
+                batchGraphEdges.push({ from: fromKey, to: toKey });
+            }
+            const { cycles: batchCycles } = analyzeGraph(
+                batchGraphNodes,
+                batchGraphEdges,
+            );
+            for (const cycle of batchCycles) {
+                // Only report cycles that actually involve the current sender's
+                // batch so unrelated certified reverse-fill pairs do not trigger
+                // false positives, while cross-batch return paths still fail.
+                if (!cycle.includes(senderKey)) {
+                    continue;
+                }
+                const dedupKey = [...cycle].sort().join("|");
+                if (reportedBatchCycles.has(dedupKey)) {
+                    continue;
+                }
+                reportedBatchCycles.add(dedupKey);
+                emitCycleDiagnostic(cycle);
+            }
+        }
+    }
+
+    if (hasErrors(diagnostics, strict)) {
+        return { ok: false, diagnostics };
+    }
+
+    const refs: Partial<Record<AllowableRegistry, readonly string[]>> = {};
+    for (const [kind, set] of refSets.entries()) {
+        if (set.size > 0) {
+            refs[kind] = [...set].sort();
+        }
+    }
+
+    const compiledNodes = new Map<SchemaPath, CompiledNode>();
+    for (const [path, mut] of nodes.entries()) {
+        compiledNodes.set(path, mut);
+    }
+
+    const schema: CompiledSchema = {
+        formId: contract.formId,
+        schemaVersion: contract.schemaVersion,
+        contract,
+        nodes: compiledNodes,
+        dataPaths,
+        rootChildren,
+        edges,
+        topoOrder,
+        stats: {
+            nodes: totalNodes,
+            exprDepth: maxExprDepth,
+            exprSize: maxExprSize,
+            regexLength: maxRegexLength,
+        },
+        refs,
+        pointers: pointers ?? new Map<string, string>(),
+    };
+
+    return { ok: true, schema, diagnostics };
+}

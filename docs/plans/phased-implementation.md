@@ -96,7 +96,7 @@ Every phase PR must follow these repository rules:
     - Implement schema-first Zod v4 enum & contract schemas (D21 `z.enum` + static module-level schemas), inferred TypeScript types (`z.infer` + `interface ... extends`), `Diagnostic` shape & code catalog (`17`), Standard Schema v1 (`@standard-schema/spec`) contract validator, `z.toJSONSchema` JSON Schema generator, `bcp-47` locale validation/normalization, migration runner (`01 §7.2`, empty steps), and load pipeline steps 1–4 & 6 (`01 §7.1`).
   - **Check:** Unit/integration tests for valid & invalid contracts, diagnostic codes, and JSON Schema output + workspace & Hatsu checks.
 
-- [ ] **Phase 2 — Path grammar, `CompiledSchema`, limits & inspection DTOs (M0b)**
+- [x] **Phase 2 — Path grammar, `CompiledSchema`, limits & inspection DTOs (M0b)**
   - **Est. size:** ~25–35 files | **Depends on:** Phase 1
   - **Deliverables:**
     - In `packages/contract`: explicit path grammar (`/`, `./`, `../`, `$…`, D11), compiler to `CompiledSchema` (`01 §7.3`, `04`), `Limits` & `allow` enforcement (`01 §7.4`, `05 §4`), inspection protocol identities & DTO schemas (`22`).
