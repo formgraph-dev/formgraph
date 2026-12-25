@@ -183,7 +183,13 @@ describe("paths — explicit contract path grammar (D11)", () => {
             }
         }
 
-        const idxOutsideRow = parsePathRef("$index");
+        const idxNonExpr = parsePathRef("$index");
+        expect(idxNonExpr.ok).toBe(false);
+        if (!idxNonExpr.ok) {
+            expect(idxNonExpr.diagnostic.code).toBe("E_ROOT_UNAVAILABLE");
+        }
+
+        const idxOutsideRow = parsePathRef("$index", { inExpression: true });
         expect(idxOutsideRow.ok).toBe(true);
         if (idxOutsideRow.ok) {
             const resolved = resolvePathRef(idxOutsideRow.parsed, [
@@ -193,6 +199,24 @@ describe("paths — explicit contract path grammar (D11)", () => {
             if (!resolved.ok) {
                 expect(resolved.diagnostic.code).toBe("E_ROOT_UNAVAILABLE");
             }
+        }
+
+        const optWildcard = parsePathRef("$option.meta.tags[*]", {
+            allowOptionRoot: true,
+        });
+        expect(optWildcard.ok).toBe(true);
+        if (optWildcard.ok) {
+            const resolved = resolvePathRef(optWildcard.parsed, [
+                ROOT_SCHEMA_PATH,
+            ]);
+            expect(resolved).toEqual({
+                ok: true,
+                resolved: {
+                    kind: "synthetic",
+                    target: "$option.meta.tags[*]",
+                    root: "option",
+                },
+            });
         }
 
         const rowInside = parsePathRef("$row.qty");

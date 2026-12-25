@@ -648,4 +648,160 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
             ).toBe(true);
         }
     });
+
+    it("normalizes UTC date-only bounds, reports missing evaluator, compiles all Text slots, and detects defaultValue & transitive onSelect return cycles", () => {
+        // 1. Temporal bound normalization (date-only min vs UTC date-time max)
+        const temporal = makeContract([
+            {
+                kind: "field",
+                id: "dt",
+                fieldType: "date-time",
+                granularity: "date-time",
+                timezone: "utc",
+                min: "2026-12-31",
+                max: "2026-01-01T00:00:00Z",
+            },
+        ]);
+        const temporalRes = compileContract(temporal);
+        expect(temporalRes.ok).toBe(false);
+        if (!temporalRes.ok) {
+            expect(
+                temporalRes.diagnostics.some((d) => d.code === "E_MIN_MAX"),
+            ).toBe(true);
+        }
+
+        // 2. Missing evaluator diagnostic when compiling expressions without registry
+        const noEval = makeContract([
+            {
+                kind: "field",
+                id: "x",
+                fieldType: "text",
+                conditions: {
+                    visible: { lang: "json-logic", expr: { var: "/missing" } },
+                },
+            },
+        ]);
+        const noEvalRes = compileContract(noEval);
+        expect(noEvalRes.ok).toBe(false);
+        if (!noEvalRes.ok) {
+            expect(
+                noEvalRes.diagnostics.some(
+                    (d) => d.code === "E_UNKNOWN_REGISTRY_ID",
+                ),
+            ).toBe(true);
+        }
+
+        // 3. Expression in static option label Text slot is compiled & checked
+        const optText = makeContract([
+            {
+                kind: "field",
+                id: "c",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        {
+                            value: "a",
+                            label: {
+                                key: "opt.a",
+                                default: "Opt {x}",
+                                params: {
+                                    x: {
+                                        lang: "json-logic",
+                                        expr: { var: "/missing" },
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                },
+            },
+        ]);
+        const optTextRes = compileContract(optText, { registry: baseRegistry });
+        expect(optTextRes.ok).toBe(false);
+        if (!optTextRes.ok) {
+            expect(
+                optTextRes.diagnostics.some((d) => d.code === "E_UNKNOWN_PATH"),
+            ).toBe(true);
+        }
+
+        // 4. Recursive expression defaultValue cycle
+        const defaultCycle = makeContract([
+            {
+                kind: "field",
+                id: "a",
+                fieldType: "number",
+                defaultValue: {
+                    lang: "json-logic",
+                    expr: { "+": [{ var: "/b" }, 1] },
+                },
+            },
+            {
+                kind: "field",
+                id: "b",
+                fieldType: "number",
+                defaultValue: {
+                    lang: "json-logic",
+                    expr: { "+": [{ var: "/a" }, 1] },
+                },
+            },
+        ]);
+        const defaultCycleRes = compileContract(defaultCycle, {
+            registry: baseRegistry,
+        });
+        expect(defaultCycleRes.ok).toBe(false);
+        if (!defaultCycleRes.ok) {
+            expect(
+                defaultCycleRes.diagnostics.some((d) => d.code === "E_CYCLE"),
+            ).toBe(true);
+        }
+
+        // 5. Transitive cascade -> ordinary effect return path from onSelect is E_CYCLE
+        const transitiveReturn = makeContract([
+            {
+                kind: "field",
+                id: "country",
+                fieldType: "choice",
+                options: { source: "static", items: [] },
+            },
+            {
+                kind: "field",
+                id: "state",
+                fieldType: "choice",
+                options: { source: "map", key: "/country", map: {} },
+                cascade: { onChange: "clear" },
+                effects: [
+                    {
+                        on: "change",
+                        action: "set",
+                        target: "/city",
+                        value: "NYC",
+                    },
+                ],
+            },
+            {
+                kind: "field",
+                id: "city",
+                fieldType: "choice",
+                options: { source: "map", key: "/state", map: {} },
+                onSelect: [
+                    {
+                        on: "change",
+                        action: "set",
+                        target: "/country",
+                        value: "US",
+                    },
+                ],
+            },
+        ]);
+        const transitiveRes = compileContract(transitiveReturn, {
+            registry: baseRegistry,
+        });
+        expect(transitiveRes.ok).toBe(false);
+        if (!transitiveRes.ok) {
+            expect(
+                transitiveRes.diagnostics.some((d) => d.code === "E_CYCLE"),
+            ).toBe(true);
+        }
+    });
 });

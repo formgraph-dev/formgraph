@@ -389,6 +389,16 @@ export function parsePathRef(
         }
 
         if (root === "$index") {
+            if (!opts?.inExpression) {
+                return {
+                    ok: false,
+                    diagnostic: pathError(
+                        "E_ROOT_UNAVAILABLE",
+                        `'$index' is only available inside expressions.`,
+                        opts,
+                    ),
+                };
+            }
             if (tail !== "") {
                 return {
                     ok: false,
@@ -705,8 +715,10 @@ export function resolvePathRef(
                 ),
             };
         }
-        const prefix = `$${parsed.kind}`;
-        const suffix = parsed.segments.map((s) => s.key).join(".");
+        const prefix = `$${parsed.kind}${"[*]".repeat(parsed.leadingWildcards)}`;
+        const suffix = parsed.segments
+            .map((s) => `${s.key}${"[*]".repeat(s.wildcards)}`)
+            .join(".");
         return {
             ok: true,
             resolved: {

@@ -186,5 +186,31 @@ describe("debug-protocol — inspection identities, options & DTO schemas (22)",
             consumerErrorCount: 0,
         });
         expect(batch.success).toBe(true);
+
+        // Malformed redacted DebugValue inside DebugBatch payload must be rejected
+        const badBatch = DebugBatchSchema.safeParse({
+            protocolVersion: DEBUG_PROTOCOL_VERSION,
+            engineId: "eng-1",
+            epoch: 0,
+            firstSequence: 1,
+            lastSequence: 1,
+            events: [
+                {
+                    sequence: 1,
+                    category: "commit",
+                    type: "value-write",
+                    phase: "after-commit",
+                    timestamp: 1234,
+                    correlation: { tickId: 1 },
+                    payload: {
+                        value: { state: "redacted", value: "secret" },
+                        origin: "user",
+                    },
+                },
+            ],
+            droppedCount: 0,
+            consumerErrorCount: 0,
+        });
+        expect(badBatch.success).toBe(false);
     });
 });

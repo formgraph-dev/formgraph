@@ -137,6 +137,7 @@ export interface CompiledNode<N extends Node = Node> {
 
 export type CompiledWriterKind =
     | "computed"
+    | "default"
     | "effect"
     | "when-hidden-clear"
     | "cascade"
@@ -247,17 +248,51 @@ function hasIsoOffset(value: string): boolean {
     return /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
 }
 
-function compareDateTimeBounds(min: string, max: string): number | null {
-    if (hasIsoOffset(min) && hasIsoOffset(max)) {
-        const minMs = Date.parse(min);
-        const maxMs = Date.parse(max);
+const ISO_DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATETIME_NO_OFFSET_RE =
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
+
+function normalizeTemporalBound(
+    value: string,
+    granularity?: "date" | "time" | "date-time",
+    timezone?: string,
+): string {
+    if (granularity === "date-time") {
+        if (ISO_DATE_ONLY_RE.test(value)) {
+            if (timezone === "utc") {
+                return `${value}T00:00:00Z`;
+            }
+            if (timezone === "local" || timezone === undefined) {
+                return `${value}T00:00:00`;
+            }
+        } else if (
+            ISO_DATETIME_NO_OFFSET_RE.test(value) &&
+            timezone === "utc"
+        ) {
+            return `${value}Z`;
+        }
+    }
+    return value;
+}
+
+function compareDateTimeBounds(
+    min: string,
+    max: string,
+    granularity?: "date" | "time" | "date-time",
+    timezone?: string,
+): number | null {
+    const normMin = normalizeTemporalBound(min, granularity, timezone);
+    const normMax = normalizeTemporalBound(max, granularity, timezone);
+    if (hasIsoOffset(normMin) && hasIsoOffset(normMax)) {
+        const minMs = Date.parse(normMin);
+        const maxMs = Date.parse(normMax);
         if (Number.isNaN(minMs) || Number.isNaN(maxMs)) {
             return null;
         }
         return minMs - maxMs;
     }
-    if (!hasIsoOffset(min) && !hasIsoOffset(max)) {
-        return min < max ? -1 : min > max ? 1 : 0;
+    if (!hasIsoOffset(normMin) && !hasIsoOffset(normMax)) {
+        return normMin < normMax ? -1 : normMin > normMax ? 1 : 0;
     }
     return null;
 }
@@ -1099,6 +1134,27 @@ export function compileContract(
             return { resolvedDeps };
         }
 
+        if (!evaluator) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_UNKNOWN_REGISTRY_ID",
+                    "compile",
+                    `Unknown evaluators id '${expr.lang}'.`,
+                    {
+                        location: {
+                            pointer: mapPointer(
+                                `${ctx.pointer}/lang`,
+                                pointers,
+                            ),
+                            schemaPath: ctx.compiledNode.schemaPath,
+                        },
+                        detail: { registry: "evaluators", id: expr.lang },
+                    },
+                ),
+            );
+            return { resolvedDeps };
+        }
+
         if (evaluator) {
             try {
                 compiled = evaluator.compile(expr.expr);
@@ -1227,6 +1283,33 @@ export function compileContract(
         }
     }
 
+    function compileOptionItems(
+        items: readonly SelectOption[],
+        compiledNode: MutableCompiledNode,
+        pointer: string,
+    ): void {
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            if (!item) {
+                continue;
+            }
+            compileTextParams(
+                item.label,
+                compiledNode,
+                `${pointer}/${String(i)}/label`,
+                "label",
+            );
+            if (typeof item.group === "object" && item.group !== null) {
+                compileTextParams(
+                    item.group.label,
+                    compiledNode,
+                    `${pointer}/${String(i)}/group/label`,
+                    "label",
+                );
+            }
+        }
+    }
+
     function compileOptions(
         options: OptionsSource,
         compiledNode: MutableCompiledNode,
@@ -1234,7 +1317,23 @@ export function compileContract(
     ): void {
         const target = compiledNode.schemaPath;
 
-        if (options.source === "map") {
+        if (options.source === "static") {
+            compileOptionItems(options.items, compiledNode, `${pointer}/items`);
+        } else if (options.source === "map") {
+            for (const [mapKey, items] of Object.entries(options.map)) {
+                compileOptionItems(
+                    items,
+                    compiledNode,
+                    `${pointer}/map/${mapKey}`,
+                );
+            }
+            if (options.fallback) {
+                compileOptionItems(
+                    options.fallback,
+                    compiledNode,
+                    `${pointer}/fallback`,
+                );
+            }
             if (typeof options.key === "string") {
                 const resolved = resolveContractPath(
                     options.key,
@@ -1960,6 +2059,18 @@ export function compileContract(
 
         if (node.kind === "dynamic-group") {
             const dg: DynamicGroup = node;
+            compileTextParams(
+                dg.label,
+                compiledNode,
+                `${pointer}/label`,
+                "label",
+            );
+            compileTextParams(
+                dg.description,
+                compiledNode,
+                `${pointer}/description`,
+                "label",
+            );
             recordRef(
                 "schemaSources",
                 dg.schemaSourceId,
@@ -1997,6 +2108,18 @@ export function compileContract(
                 node.description,
                 compiledNode,
                 `${pointer}/description`,
+                "label",
+            );
+            compileTextParams(
+                node.ui?.addLabel,
+                compiledNode,
+                `${pointer}/ui/addLabel`,
+                "label",
+            );
+            compileTextParams(
+                node.ui?.emptyText,
+                compiledNode,
+                `${pointer}/ui/emptyText`,
                 "label",
             );
             if (
@@ -2088,6 +2211,14 @@ export function compileContract(
                     toFacet: "default",
                     kind: "read",
                 });
+                edges.push({
+                    from: dep,
+                    fromFacet: "value",
+                    to: schemaPath,
+                    toFacet: "value",
+                    kind: "write",
+                    writerKind: "default",
+                });
             }
         }
 
@@ -2121,6 +2252,18 @@ export function compileContract(
 
         // Field-type specific range checks and registry refs
         if (node.fieldType === "text") {
+            compileTextParams(
+                node.ui?.prefix,
+                compiledNode,
+                `${pointer}/ui/prefix`,
+                "label",
+            );
+            compileTextParams(
+                node.ui?.suffix,
+                compiledNode,
+                `${pointer}/ui/suffix`,
+                "label",
+            );
             if (
                 node.minLength !== undefined &&
                 node.maxLength !== undefined &&
@@ -2141,6 +2284,18 @@ export function compileContract(
                 );
             }
         } else if (node.fieldType === "number") {
+            compileTextParams(
+                node.ui?.prefix,
+                compiledNode,
+                `${pointer}/ui/prefix`,
+                "label",
+            );
+            compileTextParams(
+                node.ui?.suffix,
+                compiledNode,
+                `${pointer}/ui/suffix`,
+                "label",
+            );
             if (
                 typeof node.min === "number" &&
                 typeof node.max === "number" &&
@@ -2162,7 +2317,12 @@ export function compileContract(
             }
         } else if (node.fieldType === "date-time") {
             if (typeof node.min === "string" && typeof node.max === "string") {
-                const cmp = compareDateTimeBounds(node.min, node.max);
+                const cmp = compareDateTimeBounds(
+                    node.min,
+                    node.max,
+                    node.granularity,
+                    node.timezone,
+                );
                 if (cmp !== null && cmp > 0) {
                     diagnostics.push(
                         createDiagnostic(
@@ -2310,6 +2470,12 @@ export function compileContract(
                     schemaPath,
                     registry?.validationSources,
                 );
+                compileTextParams(
+                    asyncRule.pendingMessage,
+                    compiledNode,
+                    `${rulePtr}/pendingMessage`,
+                    "message",
+                );
                 if (asyncRule.include) {
                     for (let j = 0; j < asyncRule.include.length; j++) {
                         const inc = asyncRule.include[j];
@@ -2435,36 +2601,61 @@ export function compileContract(
         emitCycleDiagnostic(cycle);
     }
 
-    // Enforce onSelect reverse-fill certificate (04 §5.2):
-    // An onSelect reverse-fill cycle is exempt ONLY when every return value-writing
-    // edge is a built-in `cascade` invalidation. Any return path through an ordinary
-    // effect, computed writer, when-hidden-clear, auto-select, or another field's
-    // onSelect batch is still E_CYCLE.
+    // Enforce onSelect reverse-fill certificate per selection batch (04 §5.2):
+    // When selecting field `S` runs its `onSelect` batch, ONLY built-in `cascade`
+    // invalidations whose destination is protected by that same batch (`S` or one of
+    // `S`'s own `onSelect` targets) are suppressed. Any cascade into an unprotected
+    // intermediate node (which may then trigger an ordinary effect, computed/default
+    // writer, auto-select, or another field's selection batch) remains active and
+    // must be checked for cycles.
     if (onSelectTargets.length > 0) {
-        const onSelectGraphNodes = new Set<GraphNodeKey>();
-        const onSelectGraphEdges: Array<{
-            readonly from: GraphNodeKey;
-            readonly to: GraphNodeKey;
-        }> = [];
-        for (const edge of edges) {
-            if (edge.kind === "write" && edge.writerKind === "cascade") {
-                continue;
+        const targetsBySender = new Map<SchemaPath, Set<SchemaPath>>();
+        for (const entry of onSelectTargets) {
+            let set = targetsBySender.get(entry.from);
+            if (!set) {
+                set = new Set<SchemaPath>();
+                targetsBySender.set(entry.from, set);
             }
-            if (edge.kind === "event-only" && edge.writerKind !== "on-select") {
-                continue;
-            }
-            const fromKey = graphKey(edge.from, edge.fromFacet);
-            const toKey = graphKey(edge.to, edge.toFacet);
-            onSelectGraphNodes.add(fromKey);
-            onSelectGraphNodes.add(toKey);
-            onSelectGraphEdges.push({ from: fromKey, to: toKey });
+            set.add(entry.target);
         }
-        const { cycles: onSelectCycles } = analyzeGraph(
-            onSelectGraphNodes,
-            onSelectGraphEdges,
-        );
-        for (const cycle of onSelectCycles) {
-            emitCycleDiagnostic(cycle);
+
+        for (const [sender, senderTargets] of targetsBySender.entries()) {
+            const protectedTargets = new Set<SchemaPath>([
+                sender,
+                ...senderTargets,
+            ]);
+            const batchGraphNodes = new Set<GraphNodeKey>();
+            const batchGraphEdges: Array<{
+                readonly from: GraphNodeKey;
+                readonly to: GraphNodeKey;
+            }> = [];
+            for (const edge of edges) {
+                if (
+                    edge.kind === "write" &&
+                    edge.writerKind === "cascade" &&
+                    protectedTargets.has(edge.to)
+                ) {
+                    continue;
+                }
+                if (
+                    edge.kind === "event-only" &&
+                    edge.writerKind !== "on-select"
+                ) {
+                    continue;
+                }
+                const fromKey = graphKey(edge.from, edge.fromFacet);
+                const toKey = graphKey(edge.to, edge.toFacet);
+                batchGraphNodes.add(fromKey);
+                batchGraphNodes.add(toKey);
+                batchGraphEdges.push({ from: fromKey, to: toKey });
+            }
+            const { cycles: batchCycles } = analyzeGraph(
+                batchGraphNodes,
+                batchGraphEdges,
+            );
+            for (const cycle of batchCycles) {
+                emitCycleDiagnostic(cycle);
+            }
         }
     }
 

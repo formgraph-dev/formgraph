@@ -359,6 +359,61 @@ export const DebugEventCorrelationSchema = z.strictObject({
 });
 export type DebugEventCorrelation = z.infer<typeof DebugEventCorrelationSchema>;
 
+const DEBUG_VALUE_STATES: ReadonlySet<string> = new Set([
+    "present",
+    "absent",
+    "redacted",
+    "truncated",
+    "unserializable",
+]);
+
+function isDebugValueShapedObject(value: unknown): boolean {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        return false;
+    }
+    const state = (value as Record<string, unknown>)["state"];
+    return typeof state === "string" && DEBUG_VALUE_STATES.has(state);
+}
+
+/**
+ * Metadata value in a DebugEvent payload. Plain JSON primitives/structures are
+ * permitted for ordinary metadata (e.g. `origin`, `count`), but any object
+ * shaped like a `DebugValue` (carrying a `DebugValueState` `state` field) must
+ * strictly satisfy `DebugValueSchema` so malformed redacted/truncated payloads
+ * cannot bypass validation through a JSON fallback.
+ */
+const DebugEventMetaValueSchema: z.ZodType<Json | DebugValue> = z.lazy(() =>
+    z.union([
+        DebugValueSchema,
+        z.string(),
+        z.number().finite(),
+        z.boolean(),
+        z.null(),
+        z.array(DebugEventMetaValueSchema),
+        z
+            .record(z.string(), DebugEventMetaValueSchema)
+            .refine((obj) => !isDebugValueShapedObject(obj), {
+                message:
+                    "Objects with a DebugValue 'state' discriminator must conform to DebugValueSchema.",
+            }),
+    ]),
+);
+
+export const DebugEventPayloadSchema = z
+    .object({
+        value: DebugValueSchema.optional(),
+        previousValue: DebugValueSchema.optional(),
+        nextValue: DebugValueSchema.optional(),
+        defaultValue: DebugValueSchema.optional(),
+        loadedValue: DebugValueSchema.optional(),
+        currentValue: DebugValueSchema.optional(),
+        resolvedValue: DebugValueSchema.optional(),
+        message: DebugValueSchema.optional(),
+        params: z.record(z.string(), DebugValueSchema).optional(),
+    })
+    .catchall(DebugEventMetaValueSchema);
+export type DebugEventPayload = z.infer<typeof DebugEventPayloadSchema>;
+
 export const DebugEventSchema = z.strictObject({
     sequence: z.number().int().nonnegative(),
     category: DebugEventCategorySchema,
@@ -368,7 +423,7 @@ export const DebugEventSchema = z.strictObject({
     correlation: DebugEventCorrelationSchema,
     outcome: z.string().optional(),
     reason: z.string().optional(),
-    payload: z.record(z.string(), z.union([DebugValueSchema, JsonValueSchema])),
+    payload: DebugEventPayloadSchema,
 });
 export type DebugEvent = z.infer<typeof DebugEventSchema>;
 
