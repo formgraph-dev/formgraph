@@ -1,0 +1,4 @@
+{
+    "extends": ["@formgraph/tsconfig/es2020.json", "./tsconfig.project.json"],
+    "compilerOptions": {}
+}

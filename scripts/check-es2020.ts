@@ -38,6 +38,7 @@ const ts = loadTypeScript();
 const CORE_PACKAGES = [
     "packages/contract",
     "packages/expr-jsonlogic",
+    "packages/expr-fn",
     "packages/core",
 ] as const;
 

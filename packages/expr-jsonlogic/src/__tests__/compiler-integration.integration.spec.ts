@@ -8,14 +8,10 @@ import {
 } from "@formgraph/contract";
 import { describe, expect, it } from "vitest";
 
-import {
-    createFnEvaluator,
-    createFunctionRegistry,
-    createJsonLogicEvaluator,
-} from "../index.js";
+import { createFunctionRegistry, createJsonLogicEvaluator } from "../index.js";
 
 describe("compileContract + @formgraph/expr-jsonlogic integration", () => {
-    it("compiles json-logic and fn expressions, infers DAG edges, and evaluates compiled facets", () => {
+    it("compiles json-logic expressions with registered functions, infers DAG edges, and evaluates compiled facets", () => {
         const functions = createFunctionRegistry();
         functions.register(
             "vatAmount",
@@ -24,12 +20,8 @@ describe("compileContract + @formgraph/expr-jsonlogic integration", () => {
         );
 
         const jl = createJsonLogicEvaluator({ functions });
-        const fnEval = createFnEvaluator({ functions });
         const registry: CompileRegistry = {
-            evaluators: new Map([
-                [jl.id, jl],
-                [fnEval.id, fnEval],
-            ]),
+            evaluators: new Map([[jl.id, jl]]),
             functions: functions.names(),
         };
 
@@ -66,10 +58,9 @@ describe("compileContract + @formgraph/expr-jsonlogic integration", () => {
                     fieldType: "number",
                     computed: {
                         expr: {
-                            lang: "fn",
+                            lang: "json-logic",
                             expr: {
-                                name: "vatAmount",
-                                args: [
+                                vatAmount: [
                                     { var: "/totalQty" },
                                     { var: "$context.rate" },
                                 ],

@@ -40,6 +40,25 @@
         "vitest": "catalog:",
       },
     },
+    "packages/expr-fn": {
+      "name": "@formgraph/expr-fn",
+      "version": "0.0.0",
+      "dependencies": {
+        "@formgraph/contract": "workspace:^",
+        "@formgraph/expr-jsonlogic": "workspace:^",
+      },
+      "devDependencies": {
+        "@formgraph/oxlint-config": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "oxlint": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+    },
     "packages/expr-jsonlogic": {
       "name": "@formgraph/expr-jsonlogic",
       "version": "0.0.0",
@@ -156,6 +175,8 @@
     "@commander-js/extra-typings": ["@commander-js/extra-typings@15.1.0", "", { "peerDependencies": { "commander": "~15.1.0" } }, "sha512-FsI7l5tFON52RyyDKyCkvwFl+peHZuP5TZ7AhxbDFGo/5T6KQd4+KE48aJ8jrDSSAQDvZ8hYKX47fmwZ5bGFNw=="],
 
     "@formgraph/contract": ["@formgraph/contract@workspace:packages/contract"],
+
+    "@formgraph/expr-fn": ["@formgraph/expr-fn@workspace:packages/expr-fn"],
 
     "@formgraph/expr-jsonlogic": ["@formgraph/expr-jsonlogic@workspace:packages/expr-jsonlogic"],
 

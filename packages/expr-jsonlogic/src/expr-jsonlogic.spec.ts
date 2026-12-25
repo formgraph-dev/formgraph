@@ -2,7 +2,6 @@ import { asDataPath, type EvalScope, type Json } from "@formgraph/contract";
 import { describe, expect, it } from "vitest";
 
 import {
-    createFnEvaluator,
     createFunctionRegistry,
     createJsonLogicEvaluator,
     DynamicPathError,
@@ -258,7 +257,7 @@ describe("FunctionRegistry & createFnEvaluator", () => {
         expect(child.names().has("double")).toBe(true);
     });
 
-    it("exposes registered functions in both json-logic and fn evaluators with extra deps", () => {
+    it("exposes registered functions in json-logic evaluator with extra deps", () => {
         const functions = createFunctionRegistry();
         functions.register(
             "vatRate",
@@ -271,7 +270,6 @@ describe("FunctionRegistry & createFnEvaluator", () => {
         );
 
         const jl = createJsonLogicEvaluator({ functions });
-        const fnEval = createFnEvaluator({ functions });
         const scope = makeScope();
 
         const jlExpr: Json = {
@@ -283,17 +281,6 @@ describe("FunctionRegistry & createFnEvaluator", () => {
             "$context.vatRates",
         ]);
         expect(jl.compile(jlExpr)(scope)).toBe(0.19);
-
-        const fnExpr: Json = {
-            name: "vatRate",
-            args: [{ var: "/country" }, { var: "$context.vatRates" }],
-        };
-        expect(fnEval.collectDeps(fnExpr)).toEqual([
-            "$context.role",
-            "/country",
-            "$context.vatRates",
-        ]);
-        expect(fnEval.compile(fnExpr)(scope)).toBe(0.19);
     });
 
     it("passes frozen argument copies and converts throws / thenables to W_FUNCTION_THREW", () => {
@@ -306,12 +293,11 @@ describe("FunctionRegistry & createFnEvaluator", () => {
             return Promise.resolve(42) as unknown as Json;
         });
 
-        const fnEval = createFnEvaluator({ functions });
+        const jl = createJsonLogicEvaluator({ functions });
         const scope = makeScope();
 
-        const mutateCompiled = fnEval.compile({
-            name: "mutate",
-            args: [{ var: "/billing" }],
+        const mutateCompiled = jl.compile({
+            mutate: [{ var: "/billing" }],
         });
         const mutateErr = captureError(() => mutateCompiled(scope));
         expect(mutateErr).toBeInstanceOf(FunctionRuntimeError);
@@ -322,9 +308,8 @@ describe("FunctionRegistry & createFnEvaluator", () => {
             (scope.values as { billing: { city: string } }).billing.city,
         ).toBe("Berlin");
 
-        const thenableCompiled = fnEval.compile({
-            name: "returnsThenable",
-            args: [],
+        const thenableCompiled = jl.compile({
+            returnsThenable: [],
         });
         const thenableErr = captureError(() => thenableCompiled(scope));
         expect(thenableErr).toBeInstanceOf(FunctionRuntimeError);
@@ -453,14 +438,13 @@ describe("FunctionRegistry & createFnEvaluator", () => {
             observedIsAdmin = (obj as { isAdmin?: unknown }).isAdmin;
             return Object.getPrototypeOf(obj) === Object.prototype;
         });
-        const fnEval = createFnEvaluator({ functions });
+        const jl = createJsonLogicEvaluator({ functions });
         const malicious = JSON.parse('{"__proto__":{"isAdmin":true}}') as Json;
         const scope = makeScope({
             values: { payload: malicious },
         });
-        const res = fnEval.compile({
-            name: "inspect",
-            args: [{ var: "/payload" }],
+        const res = jl.compile({
+            inspect: [{ var: "/payload" }],
         })(scope);
         expect(res).toBe(true);
         expect(observedIsAdmin).toBeUndefined();

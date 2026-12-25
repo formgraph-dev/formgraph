@@ -1,10 +1,11 @@
 // Built-in `fn` evaluator: `{ lang: "fn", expr: { name, args } }` (docs/design/05 §2, §5).
 
 import type { CompiledExpr, Evaluator, Json } from "@formgraph/contract";
-
-import { FunctionRegistryError } from "./errors.js";
-import type { FunctionRegistry } from "./functions.js";
-import { createJsonLogicEvaluator } from "./json-logic.js";
+import {
+    createJsonLogicEvaluator,
+    FunctionRegistryError,
+    type FunctionRegistry,
+} from "@formgraph/expr-jsonlogic";
 
 export interface FnEvaluatorOptions {
     /** Function registry to resolve `expr.name`. */

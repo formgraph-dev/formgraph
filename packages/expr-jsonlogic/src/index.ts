@@ -1,4 +1,4 @@
-// @formgraph/expr-jsonlogic — Built-in synchronous JSON Logic & `fn` evaluators
+// @formgraph/expr-jsonlogic — Built-in synchronous JSON Logic evaluator
 // and function registry (docs/design/05, 07 §3.2).
 
 export {
@@ -23,5 +23,3 @@ export {
     createJsonLogicEvaluator,
     type JsonLogicEvaluatorOptions,
 } from "./json-logic.js";
-
-export { createFnEvaluator, type FnEvaluatorOptions } from "./fn-evaluator.js";
