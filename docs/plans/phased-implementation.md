@@ -103,7 +103,7 @@ Every phase PR must follow these repository rules:
     - Add CI bundle-size check script (against budgets in `docs/design/README.md`) and ES2020/Hermes CI check; update `CONTRIBUTING.md` and `docs/tooling.md`.
   - **Check:** Path resolution, bare-name rejection, `CompiledSchema`, limits, and DTO schema tests + CI size-check script.
 
-- [ ] **Phase 3 — `@formgraph/expr-jsonlogic` evaluator & `fn` registry (M1a)**
+- [x] **Phase 3 — `@formgraph/expr-jsonlogic` evaluator & `fn` registry (M1a)**
   - **Est. size:** ~25–35 files | **Depends on:** Phase 2
   - **Deliverables:**
     - Scaffold `packages/expr-jsonlogic` (`lib`, `core` release group, `es2020.json`) + Hatsu sync.

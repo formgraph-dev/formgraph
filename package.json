@@ -55,6 +55,7 @@
         "@hatsu-js/presets": "^0.9.0",
         "@standard-schema/spec": "^1.1.0",
         "bcp-47": "^3.0.1",
+        "json-logic-engine": "^5.0.10",
         "zod": "^4.6.7"
     }
 }

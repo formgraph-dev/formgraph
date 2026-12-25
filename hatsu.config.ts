@@ -3,6 +3,7 @@ import { githubActions } from "@hatsu-js/presets";
 
 const CORE_NPM_PACKAGES: ReadonlyArray<{ name: string; dir: string }> = [
     { name: "@formgraph/contract", dir: "packages/contract" },
+    { name: "@formgraph/expr-jsonlogic", dir: "packages/expr-jsonlogic" },
     // @anchor:new-core-npm-package
 ];
 
@@ -72,6 +73,7 @@ export default defineConfig(githubActions(), {
                     from: "paths",
                     include: [
                         "packages/contract/**",
+                        "packages/expr-jsonlogic/**",
                         // @anchor:new-core-trigger
                     ],
                 },
@@ -80,6 +82,10 @@ export default defineConfig(githubActions(), {
                     { path: "package.json", kind: "manifest" },
                     {
                         path: "packages/contract/package.json",
+                        kind: "manifest",
+                    },
+                    {
+                        path: "packages/expr-jsonlogic/package.json",
                         kind: "manifest",
                     },
                     // @anchor:new-core-manifest
