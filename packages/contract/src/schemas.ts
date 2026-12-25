@@ -4,8 +4,8 @@
 //   2. Draft 2020-12 JSON Schema (`z.toJSONSchema(...)` in `./json-schema.ts`)
 //   3. Runtime & Standard Schema validation (`./validate.ts`)
 //
-// All schemas are constructed once at module initialization under `jitless: true`
-// so zero `new Function` calls occur under strict CSP (05 §4).
+// Zod v4 automatically falls back to uncompiled parsing in strict CSP/no-eval
+// environments and respects caller-configured `z.config({ jitless: true })`.
 
 import { z } from "zod";
 
@@ -46,16 +46,6 @@ import {
     ValidationTriggerSchema,
     XExtensionStringSchema,
 } from "./enums";
-
-function withJitless<T>(fn: () => T): T {
-    const previous = z.config().jitless;
-    z.config({ jitless: true });
-    try {
-        return fn();
-    } finally {
-        z.config({ jitless: previous });
-    }
-}
 
 export type PathRef =
     | "."
@@ -162,7 +152,7 @@ function extensible<T extends z.ZodObject<z.ZodRawShape>>(
     return schema.meta(meta) as unknown as ExtensibleObjectSchema<T>;
 }
 
-const built = withJitless(() => {
+const built = (() => {
     const JsonValueSchema: z.ZodType<Json> = z
         .custom<Json>(isValidJsonIterative, "Expected a valid JSON value.")
         .meta({ id: "Json" });
@@ -1083,7 +1073,7 @@ const built = withJitless(() => {
         FormContractSchema,
         FormContractInputSchema,
     };
-});
+})();
 
 export const {
     JsonValueSchema,

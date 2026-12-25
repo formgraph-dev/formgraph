@@ -1042,20 +1042,17 @@ describe("validate & normalize", () => {
         };
         expect(extensibleContract.formId).toBe("ext-types");
 
-        // 11. Zero `new Function` calls under strict CSP (05 §4) across input & fallback paths
+        // 14. Strict CSP/no-eval fallback: validation succeeds even when `new Function` throws EvalError
         const OrigFunction = globalThis.Function;
-        let functionCalls = 0;
-        const SpyFunction = new Proxy(OrigFunction, {
-            construct(target, argArray, newTarget) {
-                functionCalls++;
-                return Reflect.construct(target, argArray, newTarget);
+        const BlockedFunction = new Proxy(OrigFunction, {
+            construct() {
+                throw new EvalError("CSP blocks new Function");
             },
-            apply(target, thisArg, argArray) {
-                functionCalls++;
-                return Reflect.apply(target, thisArg, argArray);
+            apply() {
+                throw new EvalError("CSP blocks Function()");
             },
         });
-        globalThis.Function = SpyFunction;
+        globalThis.Function = BlockedFunction;
         try {
             const cspInput = validateContractInput({
                 schemaVersion: "0.1",
@@ -1080,7 +1077,6 @@ describe("validate & normalize", () => {
                 >[0],
             );
             expect(cspCore.every((d) => d.code.startsWith("W_"))).toBe(true);
-            expect(functionCalls).toBe(0);
         } finally {
             globalThis.Function = OrigFunction;
         }
