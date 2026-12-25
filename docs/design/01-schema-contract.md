@@ -191,7 +191,7 @@ interface ChoiceUi   extends UiBase { variant?: 'select' | 'radio' | 'buttons' |
 interface AssetUi    extends UiBase { variant?: 'dropzone' | 'button' | `x-${string}`; showPreview?: boolean }
 ```
 
-Every `ui` type (fields, groups, arrays, content) extends `UiBase`: `textFormat?: string` selects a registered text formatter for opt-in rich text in labels and descriptions ([08 §1](./08-async-data-and-registries.md#1-registries), [10](./10-localization.md)), and `Extensible` allows `x-` keys without prior `extendUi`. Built-in `Text` slots inside `ui` (`prefix`, `suffix`, `ArrayUi.addLabel`, `ArrayUi.emptyText`) are normalized and resolved through the same localization pipeline as `label`/`description`, so `setLocale` updates them.
+Every `ui` type (fields, groups, arrays, content) extends `UiBase`: `textFormat?: string` selects a registered text formatter for opt-in rich text in labels and descriptions ([08 §1](./08-async-data-and-registries.md#1-registries), [10](./10-localization.md)), and `Extensible` allows `x-` keys without prior `extendUi`. Built-in `Text` slots inside `ui` (`prefix`, `suffix`, `ArrayUi.addLabel`, `ArrayUi.emptyText`) are normalized and resolved through the same localization pipeline as `label`/`description`, so `setLocale` updates them; renderers read the resolved, subscribable values via `FieldState.prefix`/`suffix` and `ArrayController.addLabel`/`emptyText` ([11 §2](./11-rendering-and-adapters.md#2-headless-field-api)).
 
 | `fieldType` | Value | Config (flat) | `ui` |
 |-------------|-------|---------------|------|

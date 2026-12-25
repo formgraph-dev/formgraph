@@ -24,6 +24,7 @@ interface FieldState<V = Json> {        // one immutable object; a new reference
   validated: boolean; valid: boolean;
   touched: boolean; dirty: boolean; validating: boolean;
   label: string; description?: string; placeholder?: string;
+  prefix?: string; suffix?: string;          // resolved TextUi / NumberUi prefix & suffix; updates on setLocale (01 §3.3)
   conflict: Conflict | null;                                             // 09 §7
   testId: string;                            // e2e selector, index-based; changes when the row moves (§8.1); '' when testIds: false
 }
@@ -54,6 +55,7 @@ interface FieldController<V = Json> {
 
 interface ArrayController extends FieldController<Json[]>, ArrayHandle {   // ArrayHandle: 03 §7, same as engine.array(path)
   canAdd: Readable<boolean>; canRemove: Readable<boolean>;
+  addLabel: Readable<string | undefined>; emptyText: Readable<string | undefined>;   // resolved ArrayUi text; updates on setLocale (01 §5)
   row(key: RowKey): ScopeController;
 }
 

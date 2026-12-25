@@ -203,6 +203,7 @@ interface FieldController<V = Json> {                           // 11 §2
 
 interface ArrayController extends FieldController<Json[]>, ArrayHandle {
   canAdd: Readable<boolean>; canRemove: Readable<boolean>;
+  addLabel: Readable<string | undefined>; emptyText: Readable<string | undefined>;   // resolved ArrayUi text (01 §5, 11 §2)
   row(key: RowKey): ScopeController;
 }
 
@@ -246,8 +247,8 @@ type EnabledPluginNames<R extends Registry, O> = Exclude<PluginName<R>, Disabled
 type PluginMap<R extends Registry, O = undefined> =
   { [N in EnabledPluginNames<R, O>]: MembersOf<R, N> } &
   { [N in MaybeDisabledPluginNames<R, O>]?: MembersOf<R, N> };
-type FormEngineWith<R extends Registry, V = Json, O = undefined, Payload = Json> =
-  Omit<FormEngine<V, PathsOf<V>, Payload>, 'plugins'> & PluginMembers<R, O> & { plugins: PluginMap<R, O> };
+type FormEngineWith<R extends Registry, V = Json, O = undefined, Payload = Json, PatchPayload = PatchOf<Payload>> =
+  Omit<FormEngine<V, PathsOf<V>, Payload, PatchPayload>, 'plugins'> & PluginMembers<R, O> & { plugins: PluginMap<R, O> };
 ```
 
 `PluginMembers<R, O>` intersects the built-in top-level member objects for `EnabledPluginNames<R, O>` and the `Partial` member objects for `MaybeDisabledPluginNames<R, O>`; disabled and third-party plugins add no top-level members. `PluginName<R>` and `MembersOf<R, N>` read the factories recorded in `R`. This filtering applies after the default entry adds its built-in factories; it never adds a disabled built-in back. Controller extensions use the same enabled/optional filtering.
