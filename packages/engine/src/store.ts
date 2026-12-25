@@ -116,8 +116,31 @@ interface ActiveTransaction {
     readonly entries: CommitEntry[];
     readonly changedPaths: Set<DataPath>;
     readonly dirtyCandidatePaths: Set<DataPath>;
-    revisionBumped: boolean;
     hasMutation: boolean;
+}
+
+function createNullDict<T = unknown>(): Record<string, T> {
+    return Object.create(null) as Record<string, T>;
+}
+
+function copyDict<T = unknown>(
+    src: Readonly<Record<string, T>>,
+): Record<string, T> {
+    const out = createNullDict<T>();
+    for (const k of Object.keys(src)) {
+        out[k] = src[k]!;
+    }
+    return out;
+}
+
+function assertIntegerIndex(index: number, path: DataPath): void {
+    if (!Number.isInteger(index)) {
+        throw new EngineDiagnosticError(
+            "E_UNKNOWN_PATH",
+            `Expected integer array index for '${path}', got ${String(index)}.`,
+            { path, index },
+        );
+    }
 }
 
 function cloneState(state: StoreState): StoreState {
@@ -132,20 +155,12 @@ function cloneState(state: StoreState): StoreState {
         computedBaseline: state.computedBaseline,
         rows: { ...state.rows },
         baselineRows: { ...state.baselineRows },
-        stash: { ...state.stash },
+        stash: copyDict(state.stash),
         derived: { ...state.derived },
         asyncState: { ...state.asyncState },
         plugins: { ...state.plugins },
         dirty: state.dirty.clone(),
     };
-}
-
-function isRevisionSlice(slice: SliceName): boolean {
-    return (
-        slice === "values.current" ||
-        slice === "meta.rows" ||
-        slice === "meta.stash"
-    );
 }
 
 /**
@@ -158,12 +173,16 @@ export class FormStore {
     readonly #rowKeys = new RowKeyAllocator();
     readonly #hooks = new Set<CommitHooks>();
     readonly #pathListeners = new Map<DataPath, Set<() => void>>();
+    readonly #subscribedByAncestor = new Map<DataPath, Set<DataPath>>();
     readonly #formListeners = new Set<() => void>();
     readonly #onWarning: WarningHandler | undefined;
 
     #state: StoreState;
     #version = 0;
     #revision = 0;
+    #valueVersion = 0;
+    #resolvedCacheVersion = -1;
+    readonly #resolvedValueCache = new Map<DataPath, unknown>();
     #cachedSnapshot: FormSnapshot | null = null;
     #activeTx: ActiveTransaction | null = null;
     #txDepth = 0;
@@ -200,7 +219,7 @@ export class FormStore {
             computedBaseline: {},
             rows: {} as Record<DataPath, readonly RowKey[]>,
             baselineRows: {} as Record<DataPath, BaselineRowKeys>,
-            stash: {},
+            stash: createNullDict(),
             derived: {},
             asyncState: {},
             plugins: {},
@@ -269,6 +288,15 @@ export class FormStore {
     }
 
     getValue(path: DataPath = ROOT_DATA_PATH): unknown {
+        if (this.#activeTx === null) {
+            if (this.#resolvedCacheVersion !== this.#valueVersion) {
+                this.#resolvedValueCache.clear();
+                this.#resolvedCacheVersion = this.#valueVersion;
+            }
+            if (this.#resolvedValueCache.has(path)) {
+                return this.#resolvedValueCache.get(path);
+            }
+        }
         const segments = parseDataPath(path);
         const resolved = resolveLayers(
             [
@@ -278,6 +306,9 @@ export class FormStore {
             ],
             segments,
         );
+        if (this.#activeTx === null) {
+            this.#resolvedValueCache.set(path, resolved.value);
+        }
         return resolved.value;
     }
 
@@ -348,7 +379,7 @@ export class FormStore {
      * outermost transaction. Throwing or returning `"abort"` from `onBeforeCommit`
      * rolls back all mutations atomically.
      */
-    transact<T>(origin: WriteOrigin, fn: () => T): T {
+    transact<T = void>(origin: WriteOrigin, fn: () => T): T | undefined {
         this.origins.resolve(origin);
 
         if (this.#txDepth > 0) {
@@ -361,11 +392,10 @@ export class FormStore {
         }
 
         if (this.#notifying) {
-            let result!: T;
             this.#pendingQueue.push(() => {
-                result = this.transact(origin, fn);
+                this.transact(origin, fn);
             });
-            return result;
+            return undefined;
         }
 
         const tx: ActiveTransaction = {
@@ -374,7 +404,6 @@ export class FormStore {
             entries: [],
             changedPaths: new Set(),
             dirtyCandidatePaths: new Set(),
-            revisionBumped: false,
             hasMutation: false,
         };
         this.#activeTx = tx;
@@ -417,16 +446,26 @@ export class FormStore {
                 this.#rollback(tx, "abort");
                 return result;
             }
-        }
-
-        // Re-compute dirty bits if any onBeforeCommit hook performed nested writes.
-        if (tx.dirtyCandidatePaths.size > 0) {
-            this.#recomputeDirtyPaths(tx);
+            // Refresh dirty state immediately if this hook performed nested writes.
+            if (tx.dirtyCandidatePaths.size > 0) {
+                this.#recomputeDirtyPaths(tx);
+            }
         }
 
         // Commit.
         this.#version += 1;
-        if (tx.revisionBumped) {
+        if (
+            this.#state.currentLayer !== tx.backup.currentLayer ||
+            this.#state.loadedLayer !== tx.backup.loadedLayer ||
+            this.#state.defaultLayer !== tx.backup.defaultLayer
+        ) {
+            this.#valueVersion += 1;
+        }
+        const revisionChanged =
+            !deepEqual(this.#state.currentLayer, tx.backup.currentLayer) ||
+            !deepEqual(this.#state.rows, tx.backup.rows) ||
+            !deepEqual(this.#state.stash, tx.backup.stash);
+        if (revisionChanged) {
             this.#revision += 1;
         }
         this.#cachedSnapshot = null;
@@ -462,18 +501,17 @@ export class FormStore {
             this.#notifySubscribers(tx.changedPaths);
         } finally {
             this.#notifying = false;
-        }
-
-        // Drain queued writes from listeners / hooks in FIFO order.
-        while (this.#pendingQueue.length > 0) {
-            const next = this.#pendingQueue.shift()!;
-            next();
+            // Drain queued writes from listeners / hooks in FIFO order.
+            while (this.#pendingQueue.length > 0) {
+                const next = this.#pendingQueue.shift()!;
+                next();
+            }
         }
 
         return result;
     }
 
-    batch<T>(fn: () => T, origin: WriteOrigin = "host"): T {
+    batch<T = void>(fn: () => T, origin: WriteOrigin = "host"): T | undefined {
         return this.transact(origin, fn);
     }
 
@@ -486,6 +524,7 @@ export class FormStore {
         const policy = this.origins.resolve(origin);
         this.transact(origin, () => {
             const segments = parseDataPath(path);
+            this.#assertValidIndexedTarget(path, segments, policy.targetLayer);
             const slice: SliceName =
                 policy.targetLayer === "loaded"
                     ? "values.loaded"
@@ -498,6 +537,7 @@ export class FormStore {
             if (policy.targetLayer === "current") {
                 this.#writeCurrentAtPath(path, segments, value, origin, prev);
             } else if (policy.targetLayer === "loaded") {
+                this.#materializeEnclosingArray(segments, "loaded");
                 this.#state.loadedLayer = setAtPath(
                     this.#state.loadedLayer,
                     segments,
@@ -594,7 +634,16 @@ export class FormStore {
                         nextArr,
                         origin,
                     );
-                    if (policy.updatesBaseline) {
+                    const affectsBaseline =
+                        policy.updatesBaseline ||
+                        policy.targetLayer === "default";
+                    if (
+                        affectsBaseline &&
+                        !this.#isArrayShadowedInBaseline(
+                            reconcilePath,
+                            policy.targetLayer,
+                        )
+                    ) {
                         const nextBaseline: Record<DataPath, BaselineRowKeys> =
                             {} as Record<DataPath, BaselineRowKeys>;
                         for (const key of Object.keys(
@@ -619,7 +668,7 @@ export class FormStore {
                     return;
                 }
             }
-            if (policy.updatesBaseline) {
+            if (policy.updatesBaseline || policy.targetLayer === "default") {
                 this.#pruneBaselineRowsUnder(reconcilePath);
             }
             this.#reconcileSubtreeRowsFromBaseline(
@@ -665,7 +714,13 @@ export class FormStore {
             const next = this.getValue(path);
 
             // Reconcile all array row keys under `path` (plain objects, arrays, and nested arrays).
-            this.#reconcileSubtreeRowsFromBaseline(path, "reset", "current");
+            this.#reconcileSubtreeRowsFromBaseline(
+                path,
+                "reset",
+                "current",
+                undefined,
+                true,
+            );
 
             if (res.deleted || !deepEqual(prev, next)) {
                 this.#recordEntry(
@@ -677,7 +732,7 @@ export class FormStore {
                     true,
                 );
             }
-            this.#setOverriddenInternal(path, false, "reset");
+            this.#clearOverriddenUnder(path, "reset");
         });
     }
 
@@ -727,8 +782,8 @@ export class FormStore {
             }
 
             if (this.#state.overridden.size > 0) {
-                const prevOver = new Set(this.#state.overridden);
-                this.#state.overridden.clear();
+                const prevOver = this.#state.overridden;
+                this.#state.overridden = new Set();
                 this.#recordEntry(
                     "meta.overridden",
                     ROOT_DATA_PATH,
@@ -812,6 +867,16 @@ export class FormStore {
                 this.#state.acknowledged = isPlainObject(currentResolved)
                     ? { ...currentResolved }
                     : {};
+                const nextBaselineRows: Record<DataPath, BaselineRowKeys> =
+                    {} as Record<DataPath, BaselineRowKeys>;
+                for (const arrPath of Object.keys(
+                    this.#state.rows,
+                ) as DataPath[]) {
+                    nextBaselineRows[arrPath] = {
+                        keys: [...this.#state.rows[arrPath]!],
+                    };
+                }
+                this.#state.baselineRows = nextBaselineRows;
                 this.#recordEntry(
                     "meta.acknowledged",
                     ROOT_DATA_PATH,
@@ -834,6 +899,26 @@ export class FormStore {
                     segments,
                     val,
                 ) as Record<string, unknown>;
+                const nextBaselineRows: Record<DataPath, BaselineRowKeys> =
+                    {} as Record<DataPath, BaselineRowKeys>;
+                for (const arrPath of Object.keys(
+                    this.#state.baselineRows,
+                ) as DataPath[]) {
+                    if (!isAncestorOrSelf(path, arrPath)) {
+                        nextBaselineRows[arrPath] =
+                            this.#state.baselineRows[arrPath]!;
+                    }
+                }
+                for (const arrPath of Object.keys(
+                    this.#state.rows,
+                ) as DataPath[]) {
+                    if (isAncestorOrSelf(path, arrPath)) {
+                        nextBaselineRows[arrPath] = {
+                            keys: [...this.#state.rows[arrPath]!],
+                        };
+                    }
+                }
+                this.#state.baselineRows = nextBaselineRows;
                 this.#recordEntry(
                     "meta.acknowledged",
                     path,
@@ -854,9 +939,13 @@ export class FormStore {
         if (path !== ROOT_DATA_PATH) {
             this.transact("reset", () => {
                 this.revert(path);
-                for (const p of Array.from(this.#state.touched)) {
+                let nextTouched: Set<DataPath> | null = null;
+                for (const p of this.#state.touched) {
                     if (isAncestorOrSelf(path, p)) {
-                        this.#state.touched.delete(p);
+                        if (nextTouched === null) {
+                            nextTouched = new Set(this.#state.touched);
+                        }
+                        nextTouched.delete(p);
                         this.#recordEntry(
                             "meta.touched",
                             p,
@@ -866,6 +955,9 @@ export class FormStore {
                             false,
                         );
                     }
+                }
+                if (nextTouched !== null) {
+                    this.#state.touched = nextTouched;
                 }
                 if (
                     this.#state.focused !== null &&
@@ -889,8 +981,8 @@ export class FormStore {
         this.transact("reset", () => {
             this.#revertRoot();
             if (this.#state.touched.size > 0) {
-                const prev = new Set(this.#state.touched);
-                this.#state.touched.clear();
+                const prev = this.#state.touched;
+                this.#state.touched = new Set();
                 this.#recordEntry(
                     "meta.touched",
                     ROOT_DATA_PATH,
@@ -901,13 +993,25 @@ export class FormStore {
                 );
             }
             if (this.#state.overridden.size > 0) {
-                const prev = new Set(this.#state.overridden);
-                this.#state.overridden.clear();
+                const prev = this.#state.overridden;
+                this.#state.overridden = new Set();
                 this.#recordEntry(
                     "meta.overridden",
                     ROOT_DATA_PATH,
                     prev,
                     this.#state.overridden,
+                    "reset",
+                    false,
+                );
+            }
+            if (Object.keys(this.#state.stash).length > 0) {
+                const prevStash = this.#state.stash;
+                this.#state.stash = createNullDict();
+                this.#recordEntry(
+                    "meta.stash",
+                    ROOT_DATA_PATH,
+                    prevStash,
+                    this.#state.stash,
                     "reset",
                     false,
                 );
@@ -938,11 +1042,13 @@ export class FormStore {
             if (had === touched) {
                 return;
             }
+            const next = new Set(this.#state.touched);
             if (touched) {
-                this.#state.touched.add(path);
+                next.add(path);
             } else {
-                this.#state.touched.delete(path);
+                next.delete(path);
             }
+            this.#state.touched = next;
             this.#recordEntry(
                 "meta.touched",
                 path,
@@ -987,14 +1093,18 @@ export class FormStore {
         assertNoUndefined(value, asDataPath(key));
         this.origins.resolve(origin);
         this.transact(origin, () => {
-            const prev = this.#state.stash[key];
+            const prev = Object.hasOwn(this.#state.stash, key)
+                ? this.#state.stash[key]
+                : undefined;
             if (
                 Object.hasOwn(this.#state.stash, key) &&
                 deepEqual(prev, value)
             ) {
                 return;
             }
-            this.#state.stash = { ...this.#state.stash, [key]: value };
+            const next = copyDict(this.#state.stash);
+            next[key] = value;
+            this.#state.stash = next;
             this.#recordEntry(
                 "meta.stash",
                 asDataPath(key),
@@ -1013,7 +1123,7 @@ export class FormStore {
                 return;
             }
             const prev = this.#state.stash[key];
-            const next: Record<string, unknown> = {};
+            const next = createNullDict();
             for (const k of Object.keys(this.#state.stash)) {
                 if (k !== key) {
                     next[k] = this.#state.stash[k];
@@ -1062,8 +1172,21 @@ export class FormStore {
      */
     array(path: DataPath): ArrayHandle {
         const rowsReadable = this.select(path, () => this.getRows(path));
-        const readArray = (): unknown[] => {
-            const val = this.getValue(path);
+        const segments = parseDataPath(path);
+        const readArrayForLayer = (
+            targetLayer: "current" | "loaded" | "default",
+        ): unknown[] => {
+            const layers =
+                targetLayer === "current"
+                    ? [
+                          this.#state.currentLayer,
+                          this.#state.loadedLayer,
+                          this.#state.defaultLayer,
+                      ]
+                    : targetLayer === "loaded"
+                      ? [this.#state.loadedLayer, this.#state.defaultLayer]
+                      : [this.#state.defaultLayer];
+            const val = resolveLayers(layers, segments).value;
             if (val === undefined) {
                 return [];
             }
@@ -1077,10 +1200,24 @@ export class FormStore {
             return val;
         };
 
-        const ensureRows = (len: number): RowKey[] => {
-            const existing = this.#state.rows[path];
-            if (existing && existing.length === len) {
-                return [...existing];
+        const ensureRows = (
+            len: number,
+            targetLayer: "current" | "loaded" | "default",
+        ): RowKey[] => {
+            if (targetLayer === "current") {
+                const existing = this.#state.rows[path];
+                if (existing && existing.length === len) {
+                    return [...existing];
+                }
+                return this.#rowKeys.allocate(len);
+            }
+            const existingBase = this.#state.baselineRows[path];
+            if (
+                existingBase &&
+                !existingBase.unresolved &&
+                existingBase.keys.length === len
+            ) {
+                return [...existingBase.keys];
             }
             return this.#rowKeys.allocate(len);
         };
@@ -1096,20 +1233,20 @@ export class FormStore {
                 item: unknown,
                 origin: WriteOrigin = "user",
             ): RowKey => {
+                assertIntegerIndex(index, path);
                 assertNoUndefined(
                     item,
                     asDataPath(`${path}[${String(index)}]`),
                 );
-                this.origins.resolve(origin);
-                let insertedKey!: RowKey;
+                const policy = this.origins.resolve(origin);
+                const insertedKey = this.#rowKeys.next();
                 this.transact(origin, () => {
-                    const arr = readArray();
+                    const arr = readArrayForLayer(policy.targetLayer);
                     const clamped = Math.max(0, Math.min(index, arr.length));
                     const nextArr = [...arr];
                     nextArr.splice(clamped, 0, item);
 
-                    const prevKeys = ensureRows(arr.length);
-                    insertedKey = this.#rowKeys.next();
+                    const prevKeys = ensureRows(arr.length, policy.targetLayer);
                     const nextKeys = [...prevKeys];
                     nextKeys.splice(clamped, 0, insertedKey);
 
@@ -1120,21 +1257,24 @@ export class FormStore {
                         prevKeys,
                         nextKeys,
                         origin,
+                        policy.targetLayer,
+                        policy.updatesBaseline,
                     );
                 });
                 return insertedKey;
             },
             remove: (index: number, origin: WriteOrigin = "user"): void => {
-                this.origins.resolve(origin);
+                assertIntegerIndex(index, path);
+                const policy = this.origins.resolve(origin);
                 this.transact(origin, () => {
-                    const arr = readArray();
+                    const arr = readArrayForLayer(policy.targetLayer);
                     if (index < 0 || index >= arr.length) {
                         return;
                     }
                     const nextArr = [...arr];
                     nextArr.splice(index, 1);
 
-                    const prevKeys = ensureRows(arr.length);
+                    const prevKeys = ensureRows(arr.length, policy.targetLayer);
                     const nextKeys = [...prevKeys];
                     nextKeys.splice(index, 1);
 
@@ -1145,6 +1285,8 @@ export class FormStore {
                         prevKeys,
                         nextKeys,
                         origin,
+                        policy.targetLayer,
+                        policy.updatesBaseline,
                     );
                 });
             },
@@ -1153,9 +1295,11 @@ export class FormStore {
                 to: number,
                 origin: WriteOrigin = "user",
             ): void => {
-                this.origins.resolve(origin);
+                assertIntegerIndex(from, path);
+                assertIntegerIndex(to, path);
+                const policy = this.origins.resolve(origin);
                 this.transact(origin, () => {
-                    const arr = readArray();
+                    const arr = readArrayForLayer(policy.targetLayer);
                     if (
                         from < 0 ||
                         from >= arr.length ||
@@ -1169,7 +1313,7 @@ export class FormStore {
                     const [movedItem] = nextArr.splice(from, 1);
                     nextArr.splice(to, 0, movedItem);
 
-                    const prevKeys = ensureRows(arr.length);
+                    const prevKeys = ensureRows(arr.length, policy.targetLayer);
                     const nextKeys = [...prevKeys];
                     const [movedKey] = nextKeys.splice(from, 1);
                     nextKeys.splice(to, 0, movedKey!);
@@ -1181,6 +1325,8 @@ export class FormStore {
                         prevKeys,
                         nextKeys,
                         origin,
+                        policy.targetLayer,
+                        policy.updatesBaseline,
                     );
                 });
             },
@@ -1189,13 +1335,14 @@ export class FormStore {
                 item: unknown,
                 origin: WriteOrigin = "user",
             ): void => {
+                assertIntegerIndex(index, path);
                 assertNoUndefined(
                     item,
                     asDataPath(`${path}[${String(index)}]`),
                 );
-                this.origins.resolve(origin);
+                const policy = this.origins.resolve(origin);
                 this.transact(origin, () => {
-                    const arr = readArray();
+                    const arr = readArrayForLayer(policy.targetLayer);
                     if (index < 0 || index >= arr.length) {
                         throw new EngineDiagnosticError(
                             "E_UNKNOWN_PATH",
@@ -1205,7 +1352,7 @@ export class FormStore {
                     }
                     const nextArr = [...arr];
                     nextArr[index] = item;
-                    const keys = ensureRows(arr.length);
+                    const keys = ensureRows(arr.length, policy.targetLayer);
                     this.#commitArrayMutation(
                         path,
                         arr,
@@ -1213,6 +1360,8 @@ export class FormStore {
                         keys,
                         keys,
                         origin,
+                        policy.targetLayer,
+                        policy.updatesBaseline,
                     );
                 });
             },
@@ -1221,12 +1370,14 @@ export class FormStore {
                 origin: WriteOrigin = "user",
             ): readonly RowKey[] => {
                 assertNoUndefined(items, path);
-                this.origins.resolve(origin);
-                let nextKeys!: readonly RowKey[];
+                const policy = this.origins.resolve(origin);
+                const nextKeys = this.#rowKeys.allocate(items.length);
                 this.transact(origin, () => {
-                    const arr = readArray();
-                    const prevKeys = this.#state.rows[path] ?? [];
-                    nextKeys = this.#rowKeys.allocate(items.length);
+                    const arr = readArrayForLayer(policy.targetLayer);
+                    const prevKeys =
+                        policy.targetLayer === "current"
+                            ? (this.#state.rows[path] ?? [])
+                            : (this.#state.baselineRows[path]?.keys ?? []);
                     this.#commitArrayMutation(
                         path,
                         arr,
@@ -1234,6 +1385,8 @@ export class FormStore {
                         prevKeys,
                         nextKeys,
                         origin,
+                        policy.targetLayer,
+                        policy.updatesBaseline,
                     );
                 });
                 return nextKeys;
@@ -1281,21 +1434,84 @@ export class FormStore {
         return this.select(path, () => this.isDirty(path));
     }
 
-    #materializeEnclosingArray(segments: readonly DataSegment[]): void {
-        // If writing a descendant inside an array that currently lives only in loaded/default,
-        // materialize the enclosing array into `current` first so array overrides stay atomic.
+    #assertValidIndexedTarget(
+        path: DataPath,
+        segments: readonly DataSegment[],
+        targetLayer: "current" | "loaded" | "default",
+    ): void {
+        const layers =
+            targetLayer === "current"
+                ? [
+                      this.#state.currentLayer,
+                      this.#state.loadedLayer,
+                      this.#state.defaultLayer,
+                  ]
+                : targetLayer === "loaded"
+                  ? [this.#state.loadedLayer, this.#state.defaultLayer]
+                  : [this.#state.defaultLayer];
+
+        for (let i = 0; i < segments.length; i++) {
+            const seg = segments[i]!;
+            if (typeof seg !== "number") {
+                continue;
+            }
+            const arraySegs = segments.slice(0, i);
+            const resolved = resolveLayers(layers, arraySegs);
+            if (!resolved.present || !Array.isArray(resolved.value)) {
+                throw new EngineDiagnosticError(
+                    "E_UNKNOWN_PATH",
+                    `Cannot write indexed path '${path}' because '${formatDataPath(arraySegs)}' is not an existing array. Use array(path) to create or resize arrays.`,
+                    { path, index: seg },
+                );
+            }
+            if (seg < 0 || seg >= resolved.value.length) {
+                throw new EngineDiagnosticError(
+                    "E_UNKNOWN_PATH",
+                    `Array index ${String(seg)} out of bounds for '${formatDataPath(arraySegs)}' (length ${String(resolved.value.length)}). Use array(path) to insert or resize.`,
+                    {
+                        path,
+                        index: seg,
+                        length: resolved.value.length,
+                    },
+                );
+            }
+        }
+    }
+
+    #materializeEnclosingArray(
+        segments: readonly DataSegment[],
+        targetLayer: "current" | "loaded",
+    ): void {
+        const layerObj =
+            targetLayer === "current"
+                ? this.#state.currentLayer
+                : this.#state.loadedLayer;
+        const sourceLayers =
+            targetLayer === "current"
+                ? [
+                      this.#state.currentLayer,
+                      this.#state.loadedLayer,
+                      this.#state.defaultLayer,
+                  ]
+                : [this.#state.loadedLayer, this.#state.defaultLayer];
+
         for (let i = 0; i < segments.length; i++) {
             if (typeof segments[i] === "number") {
                 const arraySegs = segments.slice(0, i);
-                if (!hasAtPath(this.#state.currentLayer, arraySegs)) {
-                    const arrayPath = formatDataPath(arraySegs);
-                    const baseArr = this.getValue(arrayPath);
+                if (!hasAtPath(layerObj, arraySegs)) {
+                    const baseArr = resolveLayers(
+                        sourceLayers,
+                        arraySegs,
+                    ).value;
                     if (Array.isArray(baseArr)) {
-                        this.#state.currentLayer = setAtPath(
-                            this.#state.currentLayer,
-                            arraySegs,
-                            [...baseArr],
-                        ) as Record<string, unknown>;
+                        const updated = setAtPath(layerObj, arraySegs, [
+                            ...baseArr,
+                        ]) as Record<string, unknown>;
+                        if (targetLayer === "current") {
+                            this.#state.currentLayer = updated;
+                        } else {
+                            this.#state.loadedLayer = updated;
+                        }
                     }
                 }
                 break;
@@ -1310,7 +1526,7 @@ export class FormStore {
         origin: WriteOrigin,
         prev: unknown,
     ): void {
-        this.#materializeEnclosingArray(segments);
+        this.#materializeEnclosingArray(segments, "current");
         this.#state.currentLayer = setAtPath(
             this.#state.currentLayer,
             segments,
@@ -1326,30 +1542,93 @@ export class FormStore {
         prevKeys: readonly RowKey[],
         nextKeys: readonly RowKey[],
         origin: WriteOrigin,
+        targetLayer: "current" | "loaded" | "default",
+        updatesBaseline: boolean,
     ): void {
         const segments = parseDataPath(path);
-        this.#materializeEnclosingArray(segments);
-        this.#state.currentLayer = setAtPath(
-            this.#state.currentLayer,
-            segments,
-            nextArr,
-        ) as Record<string, unknown>;
+        const slice: SliceName =
+            targetLayer === "loaded"
+                ? "values.loaded"
+                : targetLayer === "default"
+                  ? "values.default"
+                  : "values.current";
 
-        this.#recordEntry(
-            "values.current",
-            path,
-            prevArr,
-            nextArr,
-            origin,
-            true,
-        );
-        this.#reconcileArrayRowsAfterMutation(
-            path,
-            prevKeys,
-            nextKeys,
-            nextArr,
-            origin,
-        );
+        if (targetLayer === "current") {
+            this.#materializeEnclosingArray(segments, "current");
+            this.#state.currentLayer = setAtPath(
+                this.#state.currentLayer,
+                segments,
+                nextArr,
+            ) as Record<string, unknown>;
+        } else if (targetLayer === "loaded") {
+            this.#materializeEnclosingArray(segments, "loaded");
+            this.#state.loadedLayer = setAtPath(
+                this.#state.loadedLayer,
+                segments,
+                nextArr,
+            ) as Record<string, unknown>;
+        } else {
+            this.#state.defaultLayer = setAtPath(
+                this.#state.defaultLayer,
+                segments,
+                nextArr,
+            ) as Record<string, unknown>;
+        }
+
+        this.#recordEntry(slice, path, prevArr, nextArr, origin, true);
+
+        const shadowed = this.#isArrayShadowedByHigherLayer(path, targetLayer);
+        if (!shadowed) {
+            this.#reconcileArrayRowsAfterMutation(
+                path,
+                prevKeys,
+                nextKeys,
+                nextArr,
+                origin,
+            );
+        }
+
+        const affectsBaseline = updatesBaseline || targetLayer === "default";
+        if (
+            affectsBaseline &&
+            !this.#isArrayShadowedInBaseline(path, targetLayer)
+        ) {
+            const nextBaseline: Record<DataPath, BaselineRowKeys> =
+                {} as Record<DataPath, BaselineRowKeys>;
+            for (const key of Object.keys(
+                this.#state.baselineRows,
+            ) as DataPath[]) {
+                if (!isAncestorOrSelf(path, key)) {
+                    nextBaseline[key] = this.#state.baselineRows[key]!;
+                }
+            }
+            if (shadowed) {
+                nextBaseline[path] = { keys: [...nextKeys], unresolved: true };
+                const nestedArrays = new Map<DataPath, number>();
+                for (let i = 0; i < nextArr.length; i++) {
+                    this.#collectArrayPaths(
+                        nextArr[i],
+                        asDataPath(`${path}[${String(i)}]`),
+                        nestedArrays,
+                    );
+                }
+                for (const [nestedPath, len] of nestedArrays) {
+                    nextBaseline[nestedPath] = {
+                        keys: this.#rowKeys.allocate(len),
+                        unresolved: true,
+                    };
+                }
+            } else {
+                for (const key of Object.keys(this.#state.rows) as DataPath[]) {
+                    if (isAncestorOrSelf(path, key)) {
+                        nextBaseline[key] = {
+                            keys: [...this.#state.rows[key]!],
+                        };
+                    }
+                }
+            }
+            this.#state.baselineRows = nextBaseline;
+        }
     }
 
     #reconcileArrayRowsAfterMutation(
@@ -1448,7 +1727,7 @@ export class FormStore {
 
     #revertArrayDescendant(
         fullPath: DataPath,
-        arrayPath: DataPath,
+        _arrayPath: DataPath,
         arraySegments: readonly DataSegment[],
         rowIndex: number,
         cellSegments: readonly DataSegment[],
@@ -1462,21 +1741,45 @@ export class FormStore {
             return;
         }
         const prevCell = this.getValue(fullPath);
-        const rowKey = this.#state.rows[arrayPath]?.[rowIndex];
-        const baselineRowKeys = this.#state.baselineRows[arrayPath];
-        const baselineIndex =
-            rowKey && baselineRowKeys && !baselineRowKeys.unresolved
-                ? baselineRowKeys.keys.indexOf(rowKey)
-                : -1;
+
+        // Walk every enclosing array boundary in `fullPath` to translate current
+        // row indices into baseline indices via `rows` -> `baselineRows`.
+        const allSegments = [...arraySegments, rowIndex, ...cellSegments];
+        const curPrefix: DataSegment[] = [];
+        const basePrefix: DataSegment[] = [];
+        let matchedBaseline = true;
+
+        for (let i = 0; i < allSegments.length; i++) {
+            const seg = allSegments[i]!;
+            if (typeof seg === "number") {
+                const curArrPath = formatDataPath(curPrefix);
+                const baseArrPath = formatDataPath(basePrefix);
+                const rowKey = this.#state.rows[curArrPath]?.[seg];
+                const baseEntry = this.#state.baselineRows[baseArrPath];
+                if (baseEntry?.unresolved) {
+                    throw new EngineDiagnosticError(
+                        "E_ROW_BASELINE_UNKNOWN",
+                        `Cannot revert descendant '${fullPath}' because baseline row provenance for '${curArrPath}' is unresolved.`,
+                        { path: fullPath, arrayPath: curArrPath },
+                    );
+                }
+                const baseIdx =
+                    rowKey && baseEntry ? baseEntry.keys.indexOf(rowKey) : -1;
+                if (baseIdx < 0) {
+                    matchedBaseline = false;
+                    break;
+                }
+                curPrefix.push(seg);
+                basePrefix.push(baseIdx);
+            } else {
+                curPrefix.push(seg);
+                basePrefix.push(seg);
+            }
+        }
 
         let baselineFound = false;
         let baselineCell: unknown;
-        if (baselineIndex >= 0) {
-            const baselinePath = [
-                ...arraySegments,
-                baselineIndex,
-                ...cellSegments,
-            ];
+        if (matchedBaseline) {
             const resolved = resolveLayers(
                 [
                     this.#state.acknowledged,
@@ -1484,7 +1787,7 @@ export class FormStore {
                     this.#state.loadedLayer,
                     this.#state.defaultLayer,
                 ],
-                baselinePath,
+                basePrefix,
             );
             baselineFound = resolved.present;
             baselineCell = resolved.value;
@@ -1516,19 +1819,15 @@ export class FormStore {
             arraySegments,
             nextArr,
         ) as Record<string, unknown>;
-        const baselinePrefix: DataPath | null =
-            baselineIndex >= 0
-                ? formatDataPath([
-                      ...arraySegments,
-                      baselineIndex,
-                      ...cellSegments,
-                  ])
-                : null;
+        const baselinePrefix: DataPath | null = matchedBaseline
+            ? formatDataPath(basePrefix)
+            : null;
         this.#reconcileSubtreeRowsFromBaseline(
             fullPath,
             "reset",
             "current",
             baselinePrefix,
+            matchedBaseline,
         );
         const nextCell = this.getValue(fullPath);
         this.#recordEntry(
@@ -1539,7 +1838,7 @@ export class FormStore {
             "reset",
             true,
         );
-        this.#setOverriddenInternal(fullPath, false, "reset");
+        this.#clearOverriddenUnder(fullPath, "reset");
     }
 
     #revertRoot(): void {
@@ -1561,9 +1860,18 @@ export class FormStore {
             DataPath,
             readonly RowKey[]
         >;
+        const nextBaselineRows: Record<DataPath, BaselineRowKeys> = {
+            ...this.#state.baselineRows,
+        };
         const resolved = this.getValue(ROOT_DATA_PATH);
-        this.#restoreAllRowsFromBaseline(resolved, ROOT_DATA_PATH, nextRows);
+        this.#restoreAllRowsFromBaseline(
+            resolved,
+            ROOT_DATA_PATH,
+            nextRows,
+            nextBaselineRows,
+        );
         this.#state.rows = nextRows;
+        this.#state.baselineRows = nextBaselineRows;
         if (!deepEqual(prevRows, nextRows)) {
             this.#recordEntry(
                 "meta.rows",
@@ -1574,26 +1882,36 @@ export class FormStore {
                 false,
             );
         }
+        this.#clearOverriddenUnder(ROOT_DATA_PATH, "reset");
     }
 
     #restoreAllRowsFromBaseline(
         value: unknown,
         prefix: DataPath,
         out: Record<DataPath, readonly RowKey[]>,
+        outBaseline: Record<DataPath, BaselineRowKeys>,
     ): void {
         if (Array.isArray(value)) {
             const baseline = this.#state.baselineRows[prefix];
-            out[prefix] =
+            if (
                 baseline &&
                 !baseline.unresolved &&
                 baseline.keys.length === value.length
-                    ? [...baseline.keys]
-                    : this.#rowKeys.allocate(value.length);
+            ) {
+                out[prefix] = [...baseline.keys];
+            } else {
+                const fresh = this.#rowKeys.allocate(value.length);
+                out[prefix] = fresh;
+                if (!baseline || baseline.unresolved) {
+                    outBaseline[prefix] = { keys: [...fresh] };
+                }
+            }
             for (let i = 0; i < value.length; i++) {
                 this.#restoreAllRowsFromBaseline(
                     value[i],
                     asDataPath(`${prefix}[${String(i)}]`),
                     out,
+                    outBaseline,
                 );
             }
             return;
@@ -1604,7 +1922,12 @@ export class FormStore {
                     prefix === ""
                         ? asDataPath(key)
                         : asDataPath(`${prefix}.${key}`);
-                this.#restoreAllRowsFromBaseline(value[key], child, out);
+                this.#restoreAllRowsFromBaseline(
+                    value[key],
+                    child,
+                    out,
+                    outBaseline,
+                );
             }
         }
     }
@@ -1681,6 +2004,50 @@ export class FormStore {
         return false;
     }
 
+    #isArrayShadowedInBaseline(
+        arrayPath: DataPath,
+        targetLayer: "current" | "loaded" | "default",
+    ): boolean {
+        if (targetLayer === "current") {
+            return false;
+        }
+        const higherBaselineLayers =
+            targetLayer === "loaded"
+                ? [this.#state.acknowledged, this.#state.computedBaseline]
+                : [
+                      this.#state.acknowledged,
+                      this.#state.computedBaseline,
+                      this.#state.loadedLayer,
+                  ];
+        const segs = parseDataPath(arrayPath);
+        for (const layer of higherBaselineLayers) {
+            let cur: unknown = layer;
+            let matched = true;
+            for (let i = 0; i < segs.length; i++) {
+                const seg = segs[i]!;
+                if (typeof seg === "number") {
+                    if (!Array.isArray(cur) || seg < 0 || seg >= cur.length) {
+                        matched = false;
+                        break;
+                    }
+                    cur = cur[seg];
+                } else if (isPlainObject(cur) && Object.hasOwn(cur, seg)) {
+                    cur = cur[seg];
+                    if (!isPlainObject(cur) && i < segs.length - 1) {
+                        return true;
+                    }
+                } else {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched && !isPlainObject(cur)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     #collectArrayPaths(
         value: unknown,
         prefix: DataPath,
@@ -1736,6 +2103,7 @@ export class FormStore {
         origin: WriteOrigin,
         targetLayer: "current" | "loaded" | "default",
         baselinePrefix?: DataPath | null,
+        resolveUnresolvedBaseline = false,
     ): void {
         const resolvedArrays = new Map<DataPath, number>();
         this.#collectArrayPaths(this.getValue(path), path, resolvedArrays);
@@ -1743,6 +2111,7 @@ export class FormStore {
         const prevRows = this.#state.rows;
         const nextRows: Record<DataPath, readonly RowKey[]> = { ...prevRows };
         let rowsChanged = false;
+        let nextBaselineRows: Record<DataPath, BaselineRowKeys> | null = null;
 
         for (const existingKey of Object.keys(prevRows) as DataPath[]) {
             if (
@@ -1773,16 +2142,35 @@ export class FormStore {
                 lookupPath !== undefined
                     ? this.#state.baselineRows[lookupPath]
                     : undefined;
-            const restored =
-                baseline && !baseline.unresolved && baseline.keys.length === len
-                    ? [...baseline.keys]
-                    : this.#rowKeys.allocate(len);
+            let restored: readonly RowKey[];
+            if (
+                baseline &&
+                !baseline.unresolved &&
+                baseline.keys.length === len
+            ) {
+                restored = [...baseline.keys];
+            } else {
+                restored = this.#rowKeys.allocate(len);
+                if (
+                    resolveUnresolvedBaseline &&
+                    lookupPath !== undefined &&
+                    (!baseline || baseline.unresolved)
+                ) {
+                    if (nextBaselineRows === null) {
+                        nextBaselineRows = { ...this.#state.baselineRows };
+                    }
+                    nextBaselineRows[lookupPath] = { keys: [...restored] };
+                }
+            }
             if (!deepEqual(nextRows[arrPath], restored)) {
                 nextRows[arrPath] = restored;
                 rowsChanged = true;
             }
         }
 
+        if (nextBaselineRows !== null) {
+            this.#state.baselineRows = nextBaselineRows;
+        }
         if (rowsChanged) {
             this.#state.rows = nextRows;
             this.#recordEntry(
@@ -1806,7 +2194,8 @@ export class FormStore {
         const writtenArrays = new Map<DataPath, number>();
         this.#collectArrayPaths(writtenValue, path, writtenArrays);
 
-        const baselineArrays = updateBaseline
+        const affectsBaseline = updateBaseline || targetLayer === "default";
+        const baselineArrays = affectsBaseline
             ? writtenArrays
             : new Map<DataPath, number>();
 
@@ -1843,13 +2232,16 @@ export class FormStore {
                 targetLayer,
             );
             if (shadowed && Object.hasOwn(nextRows, arrPath)) {
-                // Higher layer owns this array: keep active rows, only update baseline if applicable.
+                // Higher layer owns this array: keep active rows, mark baseline unresolved if applicable.
                 const baseLen = baselineArrays.get(arrPath);
-                if (baseLen !== undefined) {
+                if (
+                    baseLen !== undefined &&
+                    !this.#isArrayShadowedInBaseline(arrPath, targetLayer)
+                ) {
                     const baseKeys = this.#rowKeys.allocate(baseLen);
                     this.#state.baselineRows = {
                         ...this.#state.baselineRows,
-                        [arrPath]: { keys: baseKeys },
+                        [arrPath]: { keys: baseKeys, unresolved: true },
                     };
                 }
                 continue;
@@ -1857,7 +2249,11 @@ export class FormStore {
             const freshKeys = this.#rowKeys.allocate(len);
             nextRows[arrPath] = freshKeys;
             rowsChanged = true;
-            if (updateBaseline && baselineArrays.has(arrPath)) {
+            if (
+                affectsBaseline &&
+                baselineArrays.has(arrPath) &&
+                !this.#isArrayShadowedInBaseline(arrPath, targetLayer)
+            ) {
                 this.#state.baselineRows = {
                     ...this.#state.baselineRows,
                     [arrPath]: { keys: [...freshKeys] },
@@ -1866,13 +2262,16 @@ export class FormStore {
         }
 
         // Update baselineRows for any written arrays that were completely shadowed (e.g. replaced by null in current).
-        if (updateBaseline) {
+        if (affectsBaseline) {
             for (const [arrPath, baseLen] of baselineArrays) {
-                if (!resolvedArrays.has(arrPath)) {
+                if (
+                    !resolvedArrays.has(arrPath) &&
+                    !this.#isArrayShadowedInBaseline(arrPath, targetLayer)
+                ) {
                     const baseKeys = this.#rowKeys.allocate(baseLen);
                     this.#state.baselineRows = {
                         ...this.#state.baselineRows,
-                        [arrPath]: { keys: baseKeys },
+                        [arrPath]: { keys: baseKeys, unresolved: true },
                     };
                 }
             }
@@ -1900,11 +2299,13 @@ export class FormStore {
         if (had === overridden) {
             return;
         }
+        const next = new Set(this.#state.overridden);
         if (overridden) {
-            this.#state.overridden.add(path);
+            next.add(path);
         } else {
-            this.#state.overridden.delete(path);
+            next.delete(path);
         }
+        this.#state.overridden = next;
         this.#recordEntry(
             "meta.overridden",
             path,
@@ -1913,6 +2314,29 @@ export class FormStore {
             origin,
             false,
         );
+    }
+
+    #clearOverriddenUnder(prefix: DataPath, origin: WriteOrigin): void {
+        let next: Set<DataPath> | null = null;
+        for (const p of this.#state.overridden) {
+            if (isAncestorOrSelf(prefix, p)) {
+                if (next === null) {
+                    next = new Set(this.#state.overridden);
+                }
+                next.delete(p);
+                this.#recordEntry(
+                    "meta.overridden",
+                    p,
+                    true,
+                    false,
+                    origin,
+                    false,
+                );
+            }
+        }
+        if (next !== null) {
+            this.#state.overridden = next;
+        }
     }
 
     #recordEntry(
@@ -1929,12 +2353,11 @@ export class FormStore {
         }
         tx.hasMutation = true;
         tx.entries.push({ slice, path, prev, next, origin });
-        tx.changedPaths.add(path);
+        if (slice !== "meta.stash" && slice !== "plugins") {
+            tx.changedPaths.add(path);
+        }
         if (affectsDirty) {
             tx.dirtyCandidatePaths.add(path);
-        }
-        if (isRevisionSlice(slice)) {
-            tx.revisionBumped = true;
         }
     }
 
@@ -1973,12 +2396,18 @@ export class FormStore {
             } else {
                 leaves.add(candidate);
             }
-            for (const existing of this.#state.dirty.getDirtyLeaves()) {
-                if (
-                    isAncestorOrSelf(candidate, existing) ||
-                    isAncestorOrSelf(existing, candidate)
-                ) {
+            if (this.#state.dirty.hasDirtyLeaf(candidate)) {
+                leaves.add(candidate);
+            }
+            const dirtyUnder = this.#state.dirty.getDirtyLeavesUnder(candidate);
+            if (dirtyUnder) {
+                for (const existing of dirtyUnder) {
                     leaves.add(existing);
+                }
+            }
+            for (const anc of ancestorDataPaths(candidate)) {
+                if (this.#state.dirty.hasDirtyLeaf(anc)) {
+                    leaves.add(anc);
                 }
             }
         }
@@ -2016,6 +2445,14 @@ export class FormStore {
         if (!set) {
             set = new Set();
             this.#pathListeners.set(path, set);
+            for (const anc of ancestorDataPaths(path)) {
+                let desc = this.#subscribedByAncestor.get(anc);
+                if (!desc) {
+                    desc = new Set();
+                    this.#subscribedByAncestor.set(anc, desc);
+                }
+                desc.add(path);
+            }
         }
         set.add(fn);
         return () => {
@@ -2024,6 +2461,15 @@ export class FormStore {
                 bucket.delete(fn);
                 if (bucket.size === 0) {
                     this.#pathListeners.delete(path);
+                    for (const anc of ancestorDataPaths(path)) {
+                        const desc = this.#subscribedByAncestor.get(anc);
+                        if (desc) {
+                            desc.delete(path);
+                            if (desc.size === 0) {
+                                this.#subscribedByAncestor.delete(anc);
+                            }
+                        }
+                    }
                 }
             }
         };
@@ -2060,13 +2506,12 @@ export class FormStore {
                     }
                 }
             }
-            // 3. Descendant path listeners when a container/root was replaced.
-            if (this.#pathListeners.size > 0) {
-                for (const [watched, bucket] of this.#pathListeners) {
-                    if (
-                        watched !== changed &&
-                        isAncestorOrSelf(changed, watched)
-                    ) {
+            // 3. Descendant path listeners via ancestor index.
+            const descendants = this.#subscribedByAncestor.get(changed);
+            if (descendants) {
+                for (const watched of descendants) {
+                    const bucket = this.#pathListeners.get(watched);
+                    if (bucket) {
                         for (const fn of bucket) {
                             toNotify.add(fn);
                         }

@@ -468,4 +468,125 @@ describe("FormStore", () => {
         store.setValue(asDataPath("a"), 2);
         expect(afterSpy).toHaveBeenCalledTimes(1);
     });
+
+    it("preserves snapshot metadata Sets and resolved object identity across unrelated commits", () => {
+        const store = new FormStore({
+            defaultValues: { group: { a: 1, b: 2 } },
+            loadedValues: { group: { b: 3 } },
+        });
+        const snap0 = store.snapshot();
+        const group$ = store.valueReadable(asDataPath("group"));
+        const touched$ = store.selectForm((s) => s.meta.touched);
+        const groupBefore = group$.get();
+        const groupListener = vi.fn<() => void>();
+        const touchedListener = vi.fn<() => void>();
+        group$.subscribe(groupListener);
+        touched$.subscribe(touchedListener);
+
+        store.setTouched(asDataPath("group.a"), true);
+        expect(snap0.meta.touched.has(asDataPath("group.a"))).toBe(false);
+        expect(store.snapshot().meta.touched.has(asDataPath("group.a"))).toBe(
+            true,
+        );
+        expect(touchedListener).toHaveBeenCalledTimes(1);
+        expect(group$.get()).toBe(groupBefore);
+        expect(groupListener).toHaveBeenCalledTimes(0);
+
+        const snap1 = store.snapshot();
+        store.setValue(asDataPath("group.a"), 10, "user");
+        expect(snap1.meta.dirty.has(asDataPath("group.a"))).toBe(false);
+        expect(snap1.meta.overridden.has(asDataPath("group.a"))).toBe(false);
+        expect(store.snapshot().meta.dirty.has(asDataPath("group.a"))).toBe(
+            true,
+        );
+        expect(
+            store.snapshot().meta.overridden.has(asDataPath("group.a")),
+        ).toBe(true);
+    });
+
+    it("refreshes dirty state between onBeforeCommit hooks performing nested writes", () => {
+        let sawDirtyInSecondHook = false;
+        const store = new FormStore({
+            defaultValues: { a: 1, b: 2 },
+            hooks: [
+                {
+                    onBeforeCommit: () => {
+                        store.setValue(asDataPath("b"), 20, "user");
+                    },
+                },
+                {
+                    onBeforeCommit: () => {
+                        sawDirtyInSecondHook = store.isDirty(asDataPath("b"));
+                    },
+                },
+            ],
+        });
+        store.setValue(asDataPath("a"), 10, "user");
+        expect(sawDirtyInSecondHook).toBe(true);
+    });
+
+    it("clears overridden markers throughout reverted subtrees and clears stash on whole-form reset", () => {
+        const store = new FormStore({
+            defaultValues: { group: { a: 1, b: 2 } },
+        });
+        store.setValue(asDataPath("group.a"), 10, "user");
+        store.setValue(asDataPath("group.b"), 20, "user");
+        expect(store.isOverridden(asDataPath("group.a"))).toBe(true);
+        expect(store.isOverridden(asDataPath("group.b"))).toBe(true);
+
+        store.revert(asDataPath("group"));
+        expect(store.isOverridden(asDataPath("group.a"))).toBe(false);
+        expect(store.isOverridden(asDataPath("group.b"))).toBe(false);
+
+        store.setStash("draft[", { x: 1 });
+        store.setStash("__proto__", { safe: true });
+        store.setStash("keep", 42);
+        expect(store.getStash("draft[")).toEqual({ x: 1 });
+        expect(store.getStash("__proto__")).toEqual({ safe: true });
+        store.deleteStash("keep");
+        expect(store.getStash("__proto__")).toEqual({ safe: true });
+        store.setPluginSlice("plugin[invalid", { ok: true });
+        expect(store.getPluginSlice("plugin[invalid")).toEqual({ ok: true });
+
+        store.reset();
+        expect(store.getStash("draft[")).toBeUndefined();
+        expect(store.getStash("__proto__")).toBeUndefined();
+    });
+
+    it("only bumps revision when the final revision slice actually changes", () => {
+        const store = new FormStore({ defaultValues: { a: 1 } });
+        const rev0 = store.getRevision();
+        store.transact("user", () => {
+            store.setValue(asDataPath("a"), 2, "user");
+            store.revert(asDataPath("a"));
+        });
+        expect(store.getRevision()).toBe(rev0);
+
+        store.setValue(asDataPath("a"), 3, "user");
+        const rev1 = store.getRevision();
+        expect(rev1).toBe(rev0 + 1);
+        store.setValue(asDataPath("a"), 3, "user");
+        expect(store.getRevision()).toBe(rev1);
+    });
+
+    it("updates baselineRows on acknowledge and materializes lower-layer arrays for external cell writes", () => {
+        const store = new FormStore({
+            defaultValues: { items: [{ name: "a" }, { name: "b" }] },
+        });
+        store.array(asDataPath("items")).move(0, 1);
+        store.acknowledge([asDataPath("items")]);
+        expect(store.getBaselineRows(asDataPath("items"))?.keys).toEqual(
+            store.getRows(asDataPath("items")),
+        );
+
+        const s2 = new FormStore({
+            defaultValues: { items: [{ name: "a" }, { name: "b" }] },
+        });
+        s2.setValue(asDataPath("items[0].name"), "ext-a", "external");
+        expect(s2.getValue(asDataPath("items"))).toEqual([
+            { name: "ext-a" },
+            { name: "b" },
+        ]);
+        expect(s2.isDirty(asDataPath("items"))).toBe(false);
+    });
 });

@@ -1,6 +1,7 @@
 import { asDataPath, type RowKey } from "@formgraph/contract";
 import { describe, expect, it } from "vitest";
 
+import { EngineDiagnosticError } from "./origins.js";
 import { FormStore } from "./store.js";
 
 function createPrng(seed: number): () => number {
@@ -170,5 +171,154 @@ describe("ArrayHandle and atomic array row keys", () => {
             expect(arr.rows()).toHaveLength(expected.length);
             expect(new Set(arr.rows()).size).toBe(expected.length);
         }
+    });
+
+    it("validates integer indices and rejects out-of-bounds indexed setValue", () => {
+        const store = new FormStore({ defaultValues: { items: ["a"] } });
+        const arr = store.array(asDataPath("items"));
+
+        expect(() => arr.insert(1.5, "x")).toThrow(EngineDiagnosticError);
+        expect(() => arr.remove(Number.NaN)).toThrow(EngineDiagnosticError);
+        expect(() => arr.move(0, 0.5)).toThrow(EngineDiagnosticError);
+        expect(() => arr.set(0.2, "x")).toThrow(EngineDiagnosticError);
+
+        expect(() =>
+            store.setValue(asDataPath("items[1]"), "out-of-bounds"),
+        ).toThrow(EngineDiagnosticError);
+        expect(() =>
+            store.setValue(asDataPath("items[2]"), "sparse-hole"),
+        ).toThrow(EngineDiagnosticError);
+        expect(store.getValue(asDataPath("items"))).toEqual(["a"]);
+    });
+
+    it("pre-allocates row keys for re-entrant insert/replace during notification", () => {
+        const store = new FormStore({
+            defaultValues: { trigger: 0, items: ["a"] },
+        });
+        const arr = store.array(asDataPath("items"));
+        let queuedKey: string | undefined;
+        let queuedReplaceKeys: readonly string[] | undefined;
+
+        const trigger$ = store.valueReadable(asDataPath("trigger"));
+        const unsub = trigger$.subscribe(() => {
+            if (store.getValue(asDataPath("trigger")) === 1) {
+                queuedKey = arr.insert(1, "b");
+            } else if (store.getValue(asDataPath("trigger")) === 2) {
+                queuedReplaceKeys = arr.replace(["x", "y"]);
+            }
+        });
+
+        store.setValue(asDataPath("trigger"), 1);
+        expect(queuedKey).toBeDefined();
+        expect(arr.rows()[1]).toBe(queuedKey);
+
+        store.setValue(asDataPath("trigger"), 2);
+        expect(queuedReplaceKeys).toHaveLength(2);
+        expect(arr.rows()).toEqual(queuedReplaceKeys);
+        unsub();
+    });
+
+    it("applies origin targetLayer to ArrayHandle mutations and maintains default-origin baselineRows", () => {
+        const store = new FormStore({
+            loadedValues: { items: ["l0"] },
+        });
+        const arr = store.array(asDataPath("items"));
+        arr.set(0, "u0", "user");
+        expect(store.snapshot().values.current["items"]).toEqual(["u0"]);
+
+        arr.replace(["s0", "s1"], "external");
+        expect(store.snapshot().values.loaded["items"]).toEqual(["s0", "s1"]);
+        expect(store.snapshot().values.current["items"]).toEqual(["u0"]);
+        expect(store.getBaselineRows(asDataPath("items"))?.unresolved).toBe(
+            true,
+        );
+
+        // Descendant revert under unresolved baseline throws E_ROW_BASELINE_UNKNOWN.
+        expect(() => store.revert(asDataPath("items[0]"))).toThrow(
+            EngineDiagnosticError,
+        );
+
+        // Whole-array revert re-establishes baseline associations and clears unresolved.
+        store.revert(asDataPath("items"));
+        expect(store.getValue(asDataPath("items"))).toEqual(["s0", "s1"]);
+        expect(
+            store.getBaselineRows(asDataPath("items"))?.unresolved,
+        ).toBeUndefined();
+        expect(store.getBaselineRows(asDataPath("items"))?.keys).toEqual(
+            store.getRows(asDataPath("items")),
+        );
+
+        // Default-origin array writes maintain baselineRows when unshadowed.
+        const s2 = new FormStore({});
+        s2.setValue(asDataPath("tags"), ["t0", "t1"], "default");
+        expect(s2.getBaselineRows(asDataPath("tags"))?.keys).toEqual(
+            s2.getRows(asDataPath("tags")),
+        );
+    });
+
+    it("resolves row identity at every enclosing array boundary on nested array revert", () => {
+        const store = new FormStore({
+            loadedValues: {
+                groups: [
+                    { tags: [{ name: "g0-t0" }, { name: "g0-t1" }] },
+                    { tags: [{ name: "g1-t0" }, { name: "g1-t1" }] },
+                ],
+            },
+        });
+        store.array(asDataPath("groups")).move(0, 1);
+        store.array(asDataPath("groups[0].tags")).move(0, 1);
+        store.setValue(asDataPath("groups[0].tags[0].name"), "edited", "user");
+
+        store.revert(asDataPath("groups[0].tags[0].name"));
+        expect(store.getValue(asDataPath("groups[0].tags[0].name"))).toBe(
+            "g1-t1",
+        );
+    });
+
+    it("marks baselineRows unresolved when external write is shadowed by current", () => {
+        const store = new FormStore({
+            loadedValues: { items: ["l0"] },
+        });
+        store.setValue(asDataPath("items"), ["u0"], "user");
+        store.setValue(asDataPath("items"), ["e0", "e1"], "external");
+        expect(store.getBaselineRows(asDataPath("items"))?.unresolved).toBe(
+            true,
+        );
+
+        const s2 = new FormStore({
+            loadedValues: { items: ["l0"] },
+        });
+        s2.setValue(asDataPath("items"), null, "user");
+        s2.setValue(asDataPath("items"), ["e0", "e1"], "external");
+        expect(s2.getBaselineRows(asDataPath("items"))?.unresolved).toBe(true);
+    });
+
+    it("preserves resolved acknowledged baselineRows on revert and resolves nested unresolved whole-array reverts", () => {
+        const s1 = new FormStore({ loadedValues: { items: ["a", "b"] } });
+        s1.array(asDataPath("items")).insert(0, "x", "user");
+        s1.acknowledge();
+        const ackKeys = s1.getBaselineRows(asDataPath("items"))?.keys;
+        expect(ackKeys).toHaveLength(3);
+
+        s1.revert(asDataPath("items"));
+        expect(s1.getValue(asDataPath("items"))).toEqual(["a", "b"]);
+        expect(s1.getBaselineRows(asDataPath("items"))?.keys).toEqual(ackKeys);
+
+        const s2 = new FormStore({
+            loadedValues: { groups: [{ items: ["a", "b"] }] },
+        });
+        s2.setValue(asDataPath("groups[0].items[0]"), "u", "user");
+        s2.setValue(asDataPath("groups[0].items"), ["x", "y"], "external");
+        expect(
+            s2.getBaselineRows(asDataPath("groups[0].items"))?.unresolved,
+        ).toBe(true);
+
+        s2.revert(asDataPath("groups[0].items"));
+        expect(
+            s2.getBaselineRows(asDataPath("groups[0].items"))?.unresolved,
+        ).toBeUndefined();
+        s2.setValue(asDataPath("groups[0].items[0]"), "z", "user");
+        s2.revert(asDataPath("groups[0].items[0]"));
+        expect(s2.getValue(asDataPath("groups[0].items[0]"))).toBe("x");
     });
 });

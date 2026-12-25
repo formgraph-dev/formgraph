@@ -459,18 +459,32 @@ export function collectLeafPaths(
 }
 
 /**
- * Per-leaf dirty bit + O(1) ancestor dirty-count tracker (03 §4).
+ * Per-leaf dirty bit + O(1) ancestor dirty-count tracker (03 §4), with
+ * ancestor-indexed dirty-leaf lookup and copy-on-write snapshots.
  */
 export class DirtyTracker {
     #leafDirty = new Set<DataPath>();
     #counts = new Map<DataPath, number>();
+    #byAncestor = new Map<DataPath, Set<DataPath>>();
+    #snapshot: ReadonlySet<DataPath> | null = null;
 
     isDirty(path: DataPath = ROOT_DATA_PATH): boolean {
         return (this.#counts.get(path) ?? 0) > 0;
     }
 
+    hasDirtyLeaf(leaf: DataPath): boolean {
+        return this.#leafDirty.has(leaf);
+    }
+
     getDirtyLeaves(): ReadonlySet<DataPath> {
-        return this.#leafDirty;
+        if (this.#snapshot === null) {
+            this.#snapshot = new Set(this.#leafDirty);
+        }
+        return this.#snapshot;
+    }
+
+    getDirtyLeavesUnder(prefix: DataPath): ReadonlySet<DataPath> | undefined {
+        return this.#byAncestor.get(prefix);
     }
 
     setLeafDirty(leaf: DataPath, dirty: boolean): boolean {
@@ -478,6 +492,7 @@ export class DirtyTracker {
         if (had === dirty) {
             return false;
         }
+        this.#snapshot = null;
         const delta = dirty ? 1 : -1;
         if (dirty) {
             this.#leafDirty.add(leaf);
@@ -487,19 +502,44 @@ export class DirtyTracker {
         this.#adjustCount(leaf, delta);
         for (const anc of ancestorDataPaths(leaf)) {
             this.#adjustCount(anc, delta);
+            if (dirty) {
+                let bucket = this.#byAncestor.get(anc);
+                if (!bucket) {
+                    bucket = new Set();
+                    this.#byAncestor.set(anc, bucket);
+                }
+                bucket.add(leaf);
+            } else {
+                const bucket = this.#byAncestor.get(anc);
+                if (bucket) {
+                    bucket.delete(leaf);
+                    if (bucket.size === 0) {
+                        this.#byAncestor.delete(anc);
+                    }
+                }
+            }
         }
         return true;
     }
 
     clear(): void {
+        if (this.#leafDirty.size === 0 && this.#counts.size === 0) {
+            return;
+        }
         this.#leafDirty.clear();
         this.#counts.clear();
+        this.#byAncestor.clear();
+        this.#snapshot = null;
     }
 
     clone(): DirtyTracker {
         const copy = new DirtyTracker();
         copy.#leafDirty = new Set(this.#leafDirty);
         copy.#counts = new Map(this.#counts);
+        for (const [anc, leaves] of this.#byAncestor) {
+            copy.#byAncestor.set(anc, new Set(leaves));
+        }
+        copy.#snapshot = this.#snapshot;
         return copy;
     }
 
