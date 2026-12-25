@@ -1,12 +1,15 @@
-import { createDiagnostic, type Diagnostic } from "./diagnostics";
+import { createDiagnostic, type Diagnostic } from "./diagnostics.js";
 import {
     BUILTIN_FIELD_TYPES,
     CORE_FIELD_TYPES,
     CORE_SEVERITIES,
     type CoreFieldType,
     DEFAULT_LIMITS,
-} from "./enums";
-import { formatStandardPath, type StandardSchemaV1 } from "./standard-schema";
+} from "./enums.js";
+import {
+    formatStandardPath,
+    type StandardSchemaV1,
+} from "./standard-schema.js";
 import type {
     AllowList,
     ContractPipelineRegistry,
@@ -14,7 +17,7 @@ import type {
     FormContractInput,
     Limits,
     TextFormatChecker,
-} from "./types";
+} from "./types.js";
 import {
     contractInputSchema as defaultContractInputSchema,
     isExpressionLike,
@@ -23,7 +26,7 @@ import {
     validateContractInputWithSchemas,
     validateFallbackWithSchemas,
     type ValidateInputOptions,
-} from "./validate-input";
+} from "./validate-input.js";
 
 export type { ValidateInputOptions };
 

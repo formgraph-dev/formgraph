@@ -1,7 +1,7 @@
 import type { z } from "zod";
 
-import type { Diagnostic, Json } from "./diagnostics.ts";
-import type { AllowableRegistry, CoreFieldType } from "./enums.ts";
+import type { Diagnostic, Json } from "./diagnostics.js";
+import type { AllowableRegistry, CoreFieldType } from "./enums.js";
 import type {
     ArrayUiSchema,
     AssetConfigSchema,
@@ -53,8 +53,8 @@ import type {
     UiBaseSchema,
     ValidationConfigSchema,
     ValidationRuleSchema,
-} from "./schemas.ts";
-import type { StandardSchemaV1 } from "./standard-schema.ts";
+} from "./schemas.js";
+import type { StandardSchemaV1 } from "./standard-schema.js";
 
 export type { Extensible, PathRef, SchemaVersion };
 

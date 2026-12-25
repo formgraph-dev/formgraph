@@ -108,4 +108,19 @@ describe("migrations", () => {
             "E_MIGRATION",
         ]);
     });
+
+    test("reports E_MIGRATION when step output does not advance schemaVersion major to step.to", () => {
+        const res = runMigrations({ schemaVersion: "1.0" }, 1, 2, [
+            {
+                from: 1,
+                to: 2,
+                migrate(json) {
+                    return json;
+                },
+            },
+        ]);
+        expect(res.ok).toBe(false);
+        expect(res.diagnostics[0]?.code).toBe("E_MIGRATION");
+        expect(res.diagnostics[0]?.location?.pointer).toBe("/schemaVersion");
+    });
 });

@@ -1,5 +1,5 @@
-import { createDiagnostic, type Diagnostic, type Json } from "./diagnostics";
-import type { Migration } from "./types";
+import { createDiagnostic, type Diagnostic, type Json } from "./diagnostics.js";
+import type { Migration } from "./types.js";
 
 export const CURRENT_SCHEMA_VERSION = "0.1" as const;
 
@@ -123,6 +123,33 @@ export function runMigrations(
         diagnostics.push(...stepDiagnostics);
 
         if (stepDiagnostics.some((d) => d.code.startsWith("E_"))) {
+            return { ok: false, json: current, diagnostics };
+        }
+
+        const outVersion =
+            current !== null &&
+            typeof current === "object" &&
+            !Array.isArray(current)
+                ? parseSchemaVersion(
+                      (current as Record<string, unknown>)["schemaVersion"],
+                  )
+                : null;
+        if (!outVersion || outVersion.major !== step.to) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_MIGRATION",
+                    "migrate",
+                    `Migration ${String(major)} -> ${String(step.to)} must produce a contract with schemaVersion major ${String(step.to)}.`,
+                    {
+                        location: { pointer: "/schemaVersion" },
+                        detail: {
+                            from: major,
+                            to: step.to,
+                            actual: outVersion?.raw ?? null,
+                        },
+                    },
+                ),
+            );
             return { ok: false, json: current, diagnostics };
         }
     }

@@ -44,5 +44,34 @@ describe("generateContractJsonSchema", () => {
         for (const branch of contentUiBranches) {
             expect(branch["patternProperties"]).toEqual({ "^x-": {} });
         }
+
+        const nodeIdPattern = new RegExp(String(defs["NodeId"]?.["pattern"]));
+        expect(nodeIdPattern.test("valid_id")).toBe(true);
+        expect(nodeIdPattern.test("constructor")).toBe(false);
+        expect(nodeIdPattern.test("__proto__")).toBe(false);
+        expect(nodeIdPattern.test("prototype")).toBe(false);
+
+        const pathRefPattern = new RegExp(String(defs["PathRef"]?.["pattern"]));
+        expect(pathRefPattern.test(".")).toBe(true);
+        expect(pathRefPattern.test("./a")).toBe(true);
+        expect(pathRefPattern.test("../a")).toBe(true);
+        expect(pathRefPattern.test("/a")).toBe(true);
+        expect(pathRefPattern.test("$form.dirty")).toBe(true);
+        expect(pathRefPattern.test(".bogus")).toBe(false);
+        expect(pathRefPattern.test("..bad")).toBe(false);
+
+        expect(defs["SelectOptionGroup"]?.["patternProperties"]).toEqual({
+            "^x-": {},
+        });
+        const layoutProps = defs["LayoutHints"]?.["properties"] as Record<
+            string,
+            Record<string, unknown>
+        >;
+        expect(layoutProps["span"]?.["patternProperties"]).toEqual({
+            "^x-": {},
+        });
+        expect(defs["ProviderCache"]?.["patternProperties"]).toEqual({
+            "^x-": {},
+        });
     });
 });

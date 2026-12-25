@@ -4,13 +4,17 @@
 
 import { z } from "zod";
 
-import { createDiagnostic, type Diagnostic } from "./diagnostics";
-import { BUILTIN_FIELD_TYPES, CORE_FIELD_TYPES, RESERVED_KEYS } from "./enums";
+import { createDiagnostic, type Diagnostic } from "./diagnostics.js";
+import {
+    BUILTIN_FIELD_TYPES,
+    CORE_FIELD_TYPES,
+    RESERVED_KEYS,
+} from "./enums.js";
 import {
     checkCoreMessageSyntax,
     isValidBcp47Tag,
     normalizeBcp47Tag,
-} from "./locales";
+} from "./locales.js";
 import {
     ArrayUiSchema,
     AssetFieldSchema,
@@ -56,9 +60,9 @@ import {
     TextUiSchema,
     ValidationConfigSchema,
     ValidationRuleSchema,
-} from "./schemas";
-import type { StandardSchemaV1 } from "./standard-schema";
-import type { FormContractInput, TextFormatChecker } from "./types";
+} from "./schemas.js";
+import type { StandardSchemaV1 } from "./standard-schema.js";
+import type { FormContractInput, TextFormatChecker } from "./types.js";
 
 const RESERVED_KEY_SET = new Set<string>(RESERVED_KEYS);
 const BUILTIN_FIELD_TYPE_SET = new Set<string>(BUILTIN_FIELD_TYPES);

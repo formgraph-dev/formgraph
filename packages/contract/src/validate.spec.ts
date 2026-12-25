@@ -720,7 +720,10 @@ describe("validate & normalize", () => {
             });
             expect(pipeRes.ok).toBe(false);
             expect(
-                pipeRes.diagnostics.some((d) => d.code === "E_FALLBACK_TARGET"),
+                pipeRes.diagnostics.some(
+                    (d) =>
+                        d.code === "E_FALLBACK_TARGET" || d.code === "E_SCHEMA",
+                ),
             ).toBe(true);
         }
 

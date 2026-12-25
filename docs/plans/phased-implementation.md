@@ -64,7 +64,7 @@ Implement `formgraph` end-to-end from `docs/design/` — starting with the platf
 - **Schema, validation & utility libraries:**
   - **Zod v4 (`zod`):** Schema-first single source of truth for contract definitions, enums (`z.enum`), TypeScript types (`z.infer<typeof ...>`, extended via `interface ... extends` where augmentation/extensibility is needed), runtime validation (module-level static schemas; Zod v4 automatically falls back when `new Function` is blocked by CSP and respects caller-configured `z.config({ jitless: true })`), and draft 2020-12 JSON Schema generation (`z.toJSONSchema`).
   - **Standard Schema (`@standard-schema/spec`):** Public schema interop boundary (`StandardSchemaV1`) for contract validators and plugin field-type `config`/`ui` schemas so consumers may plug in Zod, Valibot, ArkType, or any Standard Schema v1 library.
-  - **Low-risk focused utilities:** Prefer well-maintained, architecture-neutral utility packages when they fit our ES2020/CSP constraints (e.g., `bcp-47` for RFC 5646 locale tag validation & normalization without `Intl`).
+  - **Low-risk focused utilities:** Prefer well-maintained, architecture-neutral utility packages when they fit our ES2020/CSP constraints (e.g., `bcp-47` for RFC 5646 locale tag validation & normalization without `Intl`, `json-logic-engine` extended via `LogicEngine` for `@formgraph/expr-jsonlogic`).
 - **Rejected options:**
   - *One PR per roadmap milestone (M0–M5):* M1, M2, and M4 would each exceed 100 files and mix unrelated concerns.
   - *Layer-only splits (all types, then all runtime, then all tests):* Delivers nothing verifiable until the final PR.
@@ -107,7 +107,7 @@ Every phase PR must follow these repository rules:
   - **Est. size:** ~25–35 files | **Depends on:** Phase 2
   - **Deliverables:**
     - Scaffold `packages/expr-jsonlogic` (`lib`, `core` release group, `es2020.json`) + Hatsu sync.
-    - Implement explicit `{ lang, expr }` evaluator contract (D19), synchronous pure `json-logic` evaluator (D5, D6, D15), exact `collectDeps`, step budget, `fn` registry, and aggregate operators (`sum`/`count`/`min`/`max`, `07 §3.2`).
+    - Implement explicit `{ lang, expr }` evaluator contract (D19), synchronous pure `json-logic` evaluator built on `json-logic-engine`'s `LogicEngine` interpreter (`run()`, zero `new Function`; D5, D6, D15), exact static `collectDeps`, step budget (`limits.evalSteps`), `fn` registry, and aggregate operators (`sum`/`count`/`min`/`max`, `07 §3.2`).
   - **Check:** Evaluator, dependency inference, `fn` registry, and step-budget exhaustion tests + ≤ 4 kB size budget.
 
 - [ ] **Phase 4 — `@formgraph/engine` scaffold, `FormStore`, layers, arrays & `Readable` interop (M1b)**

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { FormContractInputSchema } from "./schemas";
+import { FormContractInputSchema } from "./schemas.js";
 
 export type JsonSchema = Record<string, unknown>;
 

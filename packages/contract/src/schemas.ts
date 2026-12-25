@@ -9,7 +9,7 @@
 
 import { z } from "zod";
 
-import type { Json } from "./diagnostics";
+import type { Json } from "./diagnostics.js";
 import {
     ArrayUiVariantSchema,
     AssetStatusSchema,
@@ -45,7 +45,7 @@ import {
     ValidationModeSchema,
     ValidationTriggerSchema,
     XExtensionStringSchema,
-} from "./enums";
+} from "./enums.js";
 
 export type PathRef =
     | "."
@@ -56,9 +56,10 @@ export type PathRef =
 
 export type SchemaVersion = `${number}.${number}`;
 
-const NODE_ID_REGEX = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+const NODE_ID_REGEX =
+    /^(?!(__proto__|constructor|prototype)$)[A-Za-z_][A-Za-z0-9_-]*$/;
 const SCHEMA_VERSION_REGEX = /^\d+\.\d+$/;
-const PATH_REF_REGEX = /^(\.|\/|\.\/|\.\.\/|\$)/;
+const PATH_REF_REGEX = /^(\.$|\/|\.\/|\.\.\/|\$)/;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
     try {
@@ -170,7 +171,11 @@ const built = (() => {
         .string()
         .regex(SCHEMA_VERSION_REGEX) as z.ZodType<SchemaVersion>;
 
-    const NodeIdSchema = z.string().min(1).regex(NODE_ID_REGEX);
+    const NodeIdSchema = z
+        .string()
+        .min(1)
+        .regex(NODE_ID_REGEX)
+        .meta({ id: "NodeId" });
 
     const ExpressionSchema = z
         .strictObject({
@@ -201,12 +206,13 @@ const built = (() => {
         .union([z.string(), LocalizableStringSchema])
         .meta({ id: "Text" });
 
-    const SelectOptionGroupSchema = z
-        .object({
+    const SelectOptionGroupSchema = extensible(
+        z.object({
             value: ScalarSchema,
             label: TextSchema,
-        })
-        .meta({ id: "SelectOptionGroup" });
+        }),
+        "SelectOptionGroup",
+    );
 
     const SelectOptionSchema = extensible(
         z.object({
@@ -245,15 +251,15 @@ const built = (() => {
 
     const LayoutHintsSchema = extensible(
         z.object({
-            span: z
-                .object({
+            span: extensible(
+                z.object({
                     xs: z.number().finite().min(1).max(12).optional(),
                     sm: z.number().finite().min(1).max(12).optional(),
                     md: z.number().finite().min(1).max(12).optional(),
                     lg: z.number().finite().min(1).max(12).optional(),
                     xl: z.number().finite().min(1).max(12).optional(),
-                })
-                .optional(),
+                }),
+            ).optional(),
             order: z.number().finite().optional(),
         }),
         "LayoutHints",
@@ -351,10 +357,13 @@ const built = (() => {
             typeof MapSourceRawSchema
         >;
 
-    const ProviderCacheSchema = z.object({
-        ttlMs: z.number().finite().min(0).optional(),
-        key: ProviderCacheKeySchema.optional(),
-    });
+    const ProviderCacheSchema = extensible(
+        z.object({
+            ttlMs: z.number().finite().min(0).optional(),
+            key: ProviderCacheKeySchema.optional(),
+        }),
+        "ProviderCache",
+    );
 
     const ProviderOptionsRawSchema = z.object({
         providerId: z.string().min(1),

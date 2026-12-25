@@ -2,7 +2,7 @@
 
 Formgraph schema contract types, validation, migrations, JSON Schema generation, and diagnostics.
 
-Zero runtime dependencies. Pure ES2020 and platform-agnostic (no DOM, Node, Bun, or Deno globals).
+Pure ES2020 and platform-agnostic (no DOM, Node, Bun, or Deno globals). Uses `zod` v4, `@standard-schema/spec`, and `bcp-47`.
 
 ## Modules (`src/`)
 
@@ -22,13 +22,13 @@ Zero runtime dependencies. Pure ES2020 and platform-agnostic (no DOM, Node, Bun,
 
 Run them with omni, for example `omni -i run -f=failed test -p @formgraph/contract`.
 
-| Task               | What it does                                       |
-| ------------------ | -------------------------------------------------- |
-| `build`            | Vite build into `dist/`.                           |
-| `check`            | Format, lint, and type checks.                     |
-| `test:unit`        | Unit tests: `src/**/*.spec.*`.                     |
-| `test:integration` | Integration tests: `src/**/__tests__/**/*.spec.*`. |
-| `publish`          | Publish to the registry (public).                  |
+| Task                                        | What it does                                       |
+| ------------------------------------------- | -------------------------------------------------- |
+| `build`                                     | Vite build into `dist/`.                           |
+| `check:format`, `check:lint`, `check:types` | Format, lint, and type checks.                     |
+| `test:unit`                                 | Unit tests: `src/**/*.spec.*`.                     |
+| `test:integration`                          | Integration tests: `src/**/__tests__/**/*.spec.*`. |
+| `publish`                                   | Publish to the registry (public).                  |
 
 ## Release
 

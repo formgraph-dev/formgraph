@@ -1,4 +1,4 @@
-import { normalizeBcp47Tag } from "./locales";
+import { normalizeBcp47Tag } from "./locales.js";
 import type {
     ArrayNode,
     AsyncValidationRule,
@@ -15,7 +15,7 @@ import type {
     SelectOption,
     Text,
     ValidationRule,
-} from "./types";
+} from "./types.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);

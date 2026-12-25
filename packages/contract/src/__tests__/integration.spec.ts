@@ -491,6 +491,95 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         });
     });
 
+    test("rejects non-plain objects, counts JSON escapes in contractBytes, and catches second-read getters in detectContract", async () => {
+        const nonPlain = await runContractPipeline({
+            schemaVersion: "0.1",
+            formId: "non-plain",
+            submission: { gates: new Date() },
+            structure: [],
+        });
+        expect(nonPlain.ok).toBe(false);
+        expect(nonPlain.diagnostics[0]?.code).toBe("E_SCHEMA");
+
+        const escaped = {
+            schemaVersion: "0.1",
+            formId: "esc",
+            title: "\u0000".repeat(20),
+            structure: [],
+        };
+        const jsonLen = JSON.stringify(escaped).length;
+        const escRes = await runContractPipeline(escaped, {
+            limits: { contractBytes: jsonLen - 1 },
+        });
+        expect(escRes.ok).toBe(false);
+        expect(escRes.diagnostics[0]?.code).toBe("E_LIMIT_EXCEEDED");
+
+        let reads = 0;
+        const tricky: Record<string, unknown> = { formId: "x", structure: [] };
+        Object.defineProperty(tricky, "schemaVersion", {
+            enumerable: true,
+            get() {
+                reads++;
+                if (reads > 1) {
+                    throw new Error("second read exploded");
+                }
+                return "0.1";
+            },
+        });
+        const getterRes = await runContractPipeline(tricky);
+        expect(getterRes.ok).toBe(false);
+        expect(getterRes.diagnostics[0]?.code).toBe("E_SCHEMA");
+    });
+
+    test("re-checks schemaVersion and newerMinor after custom contractSchema transform", async () => {
+        const bumpMajor: StandardSchemaV1<unknown> = {
+            "~standard": {
+                version: 1,
+                vendor: "test",
+                validate(value) {
+                    return {
+                        value: {
+                            ...(value as Record<string, unknown>),
+                            schemaVersion: "99.0",
+                        },
+                    };
+                },
+            },
+        };
+        const badMajor = await runContractPipeline(
+            { schemaVersion: "0.1", formId: "x", structure: [] },
+            { contractSchema: bumpMajor as StandardSchemaV1<never> },
+        );
+        expect(badMajor.ok).toBe(false);
+        expect(badMajor.diagnostics[0]?.code).toBe("E_UNSUPPORTED_VERSION");
+
+        const bumpMinor: StandardSchemaV1<unknown> = {
+            "~standard": {
+                version: 1,
+                vendor: "test",
+                validate(value) {
+                    return {
+                        value: {
+                            ...(value as Record<string, unknown>),
+                            schemaVersion: "0.9",
+                            futureField: true,
+                        },
+                    };
+                },
+            },
+        };
+        const newerRes = await runContractPipeline(
+            { schemaVersion: "0.1", formId: "x", structure: [] },
+            { contractSchema: bumpMinor as StandardSchemaV1<never> },
+        );
+        expect(newerRes.ok).toBe(true);
+        expect(
+            newerRes.diagnostics.some(
+                (d) => d.code === "W_UNKNOWN_PROPERTY_NEWER_MINOR",
+            ),
+        ).toBe(true);
+    });
+
     test("blocks x-* keys on Expression-only slots and allow.fieldTypes on fallback.fieldType", async () => {
         const xExpr = await runContractPipeline(
             {

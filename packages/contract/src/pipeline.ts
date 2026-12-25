@@ -1,24 +1,20 @@
-import { createDiagnostic, hasErrors, type Diagnostic } from "./diagnostics";
-import { DEFAULT_LIMITS } from "./enums";
+import { createDiagnostic, hasErrors, type Diagnostic } from "./diagnostics.js";
+import { DEFAULT_LIMITS } from "./enums.js";
 import {
     CURRENT_SCHEMA_VERSION,
     parseSchemaVersion,
     runMigrations,
     type ParsedSchemaVersion,
-} from "./migrate";
-import { normalizeContract } from "./normalize";
-import { formatStandardPath } from "./standard-schema";
+} from "./migrate.js";
+import { normalizeContract } from "./normalize.js";
+import { formatStandardPath } from "./standard-schema.js";
 import type {
     ContractLoadPipelineOptions,
     ContractLoadPipelineResult,
     FormContractInput,
     Limits,
-} from "./types";
-import { validateContractCore, validateContractInput } from "./validate";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+} from "./types.js";
+import { validateContractCore, validateContractInput } from "./validate.js";
 
 /**
  * Pure ES2020 UTF-8 byte length calculation (no TextEncoder/Buffer per D24).
@@ -28,6 +24,49 @@ export function utf8ByteLength(str: string): number {
     for (let i = 0; i < str.length; i++) {
         const code = str.charCodeAt(i);
         if (code < 0x80) {
+            bytes += 1;
+        } else if (code < 0x800) {
+            bytes += 2;
+        } else if (code >= 0xd800 && code <= 0xdbff) {
+            const next = str.charCodeAt(i + 1);
+            if (next >= 0xdc00 && next <= 0xdfff) {
+                bytes += 4;
+                i++;
+            } else {
+                bytes += 3;
+            }
+        } else {
+            bytes += 3;
+        }
+    }
+    return bytes;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        return false;
+    }
+    const proto: unknown = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+}
+
+function jsonEncodedStringByteLength(str: string): number {
+    let bytes = 0;
+    for (let i = 0; i < str.length; i++) {
+        const code = str.charCodeAt(i);
+        if (
+            code === 0x22 || // "
+            code === 0x5c || // \
+            code === 0x08 || // \b
+            code === 0x09 || // \t
+            code === 0x0a || // \n
+            code === 0x0c || // \f
+            code === 0x0d // \r
+        ) {
+            bytes += 2;
+        } else if (code < 0x20) {
+            bytes += 6; // \uXXXX
+        } else if (code < 0x80) {
             bytes += 1;
         } else if (code < 0x800) {
             bytes += 2;
@@ -141,7 +180,9 @@ function checkObjectBounds(
             continue;
         }
         if (t === "string") {
-            const err = addBytes(utf8ByteLength(value as string) + 2);
+            const err = addBytes(
+                jsonEncodedStringByteLength(value as string) + 2,
+            );
             if (err) {
                 return err;
             }
@@ -180,7 +221,7 @@ function checkObjectBounds(
             }
             continue;
         }
-        if (isRecord(value)) {
+        if (isPlainRecord(value)) {
             if (active.has(value)) {
                 return createDiagnostic(
                     "E_SCHEMA",
@@ -224,7 +265,7 @@ function checkObjectBounds(
                 if (v === undefined) {
                     continue;
                 }
-                const keyErr = addBytes(utf8ByteLength(k) + 3);
+                const keyErr = addBytes(jsonEncodedStringByteLength(k) + 3);
                 if (keyErr) {
                     return keyErr;
                 }
@@ -237,7 +278,15 @@ function checkObjectBounds(
                     nodeSlot: childNodeSlot,
                 });
             }
+            continue;
         }
+
+        return createDiagnostic(
+            "E_SCHEMA",
+            "detect",
+            "Contract input contains a non-plain object value.",
+            { location: { pointer: "" } },
+        );
     }
 
     return null;
@@ -311,6 +360,8 @@ export function detectContract(
     }
 
     let boundErr: Diagnostic | null;
+    let isPlainRoot = false;
+    let rawVersion: unknown;
     try {
         boundErr = checkObjectBounds(
             parsed,
@@ -318,6 +369,10 @@ export function detectContract(
             maxNodes,
             typeof input === "string" ? undefined : maxBytes,
         );
+        if (isPlainRecord(parsed)) {
+            isPlainRoot = true;
+            rawVersion = parsed["schemaVersion"];
+        }
     } catch (err) {
         const msg =
             err instanceof Error
@@ -336,7 +391,7 @@ export function detectContract(
         return { ok: false, diagnostics: [boundErr] };
     }
 
-    if (!isRecord(parsed)) {
+    if (!isPlainRoot) {
         return {
             ok: false,
             diagnostics: [
@@ -350,7 +405,7 @@ export function detectContract(
         };
     }
 
-    const version = parseSchemaVersion(parsed["schemaVersion"]);
+    const version = parseSchemaVersion(rawVersion);
     if (!version) {
         return {
             ok: false,
@@ -468,9 +523,57 @@ export async function runContractPipeline(
         }
     }
 
+    let candidateVersion: ParsedSchemaVersion | null = detected.version;
+    if (opts.contractSchema || detected.version.major !== current.major) {
+        try {
+            const rawCandidateVersion = isPlainRecord(candidateInput)
+                ? candidateInput["schemaVersion"]
+                : undefined;
+            candidateVersion = parseSchemaVersion(rawCandidateVersion);
+        } catch (err) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_SCHEMA",
+                    "validate-input",
+                    `Failed to inspect transformed contract version: ${err instanceof Error ? err.message : "unknown error"}`,
+                    { location: { pointer: "/schemaVersion" } },
+                ),
+            );
+            return { ok: false, diagnostics };
+        }
+        if (!candidateVersion) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_SCHEMA",
+                    "validate-input",
+                    "Contract 'schemaVersion' must be a 'MAJOR.MINOR' string.",
+                    { location: { pointer: "/schemaVersion" } },
+                ),
+            );
+            return { ok: false, diagnostics };
+        }
+        if (candidateVersion.major !== current.major) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_UNSUPPORTED_VERSION",
+                    "validate-input",
+                    `Contract major schemaVersion ${String(candidateVersion.major)} is not supported (engine requires ${String(current.major)}).`,
+                    {
+                        location: { pointer: "/schemaVersion" },
+                        detail: {
+                            contractVersion: candidateVersion.raw,
+                            supportedMajor: current.major,
+                        },
+                    },
+                ),
+            );
+            return { ok: false, diagnostics };
+        }
+    }
+
     const newerMinor =
-        detected.version.major === current.major &&
-        detected.version.minor > current.minor;
+        candidateVersion.major === current.major &&
+        candidateVersion.minor > current.minor;
     let inputRes: ReturnType<typeof validateContractInput>;
     try {
         inputRes = validateContractInput(candidateInput, {

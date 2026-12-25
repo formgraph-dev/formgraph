@@ -1,4 +1,4 @@
-import type { DiagnosticPhase } from "./enums.ts";
+import type { DiagnosticPhase } from "./enums.js";
 
 export type JsonPrimitive = string | number | boolean | null;
 export type Json = JsonPrimitive | Json[] | { [key: string]: Json };
