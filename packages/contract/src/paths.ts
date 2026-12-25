@@ -730,6 +730,16 @@ export function resolvePathRef(
     }
 
     if (parsed.kind === "index") {
+        if (mode === "write") {
+            return {
+                ok: false,
+                diagnostic: pathError(
+                    "E_READ_ONLY_PATH",
+                    `'$index' is read-only and cannot be used as a write target.`,
+                    opts,
+                ),
+            };
+        }
         const inRow = scopeAncestors.some((s) => s.endsWith("[*]"));
         if (!inRow) {
             return {
@@ -737,16 +747,6 @@ export function resolvePathRef(
                 diagnostic: pathError(
                     "E_ROOT_UNAVAILABLE",
                     `'$index' is only available inside an array row scope.`,
-                    opts,
-                ),
-            };
-        }
-        if (mode === "write") {
-            return {
-                ok: false,
-                diagnostic: pathError(
-                    "E_READ_ONLY_PATH",
-                    `'$index' is read-only and cannot be used as a write target.`,
                     opts,
                 ),
             };

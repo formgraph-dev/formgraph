@@ -118,6 +118,27 @@ function collectHoistedBindings(
     }
 }
 
+function collectFunctionVarBindings(root: tsType.Node, out: Set<string>): void {
+    const walk = (node: tsType.Node): void => {
+        if (
+            node !== root &&
+            (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node))
+        ) {
+            return;
+        }
+        if (
+            ts.isVariableDeclarationList(node) &&
+            (node.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0
+        ) {
+            for (const decl of node.declarations) {
+                collectBindingNames(decl.name, out);
+            }
+        }
+        ts.forEachChild(node, walk);
+    };
+    ts.forEachChild(root, walk);
+}
+
 function isNonReferenceIdentifier(node: tsType.Identifier): boolean {
     const parent = node.parent;
     if (!parent) {
@@ -145,9 +166,14 @@ function isNonReferenceIdentifier(node: tsType.Identifier): boolean {
         return true;
     }
     if (
+        ts.isBindingElement(parent) &&
+        (parent.name === node || parent.propertyName === node)
+    ) {
+        return true;
+    }
+    if (
         (ts.isVariableDeclaration(parent) ||
             ts.isParameter(parent) ||
-            ts.isBindingElement(parent) ||
             ts.isFunctionDeclaration(parent) ||
             ts.isFunctionExpression(parent) ||
             ts.isClassDeclaration(parent) ||
@@ -172,7 +198,7 @@ interface Violation {
     readonly line: number;
 }
 
-function checkFile(filePath: string, sourceText: string): Violation[] {
+export function checkFile(filePath: string, sourceText: string): Violation[] {
     const sf = ts.createSourceFile(
         filePath,
         sourceText,
@@ -205,6 +231,7 @@ function checkFile(filePath: string, sourceText: string): Violation[] {
 
     const topScope = new Set<string>();
     collectHoistedBindings(sf.statements, topScope);
+    collectFunctionVarBindings(sf, topScope);
     scopes.push(topScope);
 
     const visit = (node: tsType.Node): void => {
@@ -245,6 +272,7 @@ function checkFile(filePath: string, sourceText: string): Violation[] {
                 }
                 if ("body" in node && node.body && ts.isBlock(node.body)) {
                     collectHoistedBindings(node.body.statements, scope);
+                    collectFunctionVarBindings(node.body, scope);
                 }
             } else if (ts.isBlock(node)) {
                 collectHoistedBindings(node.statements, scope);
@@ -310,37 +338,39 @@ function checkFile(filePath: string, sourceText: string): Violation[] {
     return violations;
 }
 
-let filesChecked = 0;
-let totalViolations = 0;
+if (import.meta.main) {
+    let filesChecked = 0;
+    let totalViolations = 0;
 
-for (const pkgDir of CORE_PACKAGES) {
-    const distDir = resolve(rootDir, pkgDir, "dist");
-    const files = collectJsFiles(distDir);
-    for (const file of files) {
-        filesChecked++;
-        const source = readFileSync(file, "utf8");
-        const violations = checkFile(file, source);
-        for (const v of violations) {
-            console.error(`[FAIL] ${file}:${String(v.line)}: ${v.message}`);
-            totalViolations++;
+    for (const pkgDir of CORE_PACKAGES) {
+        const distDir = resolve(rootDir, pkgDir, "dist");
+        const files = collectJsFiles(distDir);
+        for (const file of files) {
+            filesChecked++;
+            const source = readFileSync(file, "utf8");
+            const violations = checkFile(file, source);
+            for (const v of violations) {
+                console.error(`[FAIL] ${file}:${String(v.line)}: ${v.message}`);
+                totalViolations++;
+            }
         }
     }
-}
 
-if (filesChecked === 0) {
-    console.error(
-        "No built dist/*.js files found for ES2020 core packages. Run build first.",
+    if (filesChecked === 0) {
+        console.error(
+            "No built dist/*.js files found for ES2020 core packages. Run build first.",
+        );
+        process.exit(1);
+    }
+
+    if (totalViolations > 0) {
+        console.error(
+            `\nES2020/Hermes portability check failed with ${String(totalViolations)} violation(s).`,
+        );
+        process.exit(1);
+    }
+
+    console.log(
+        `ES2020/Hermes portability check passed (${String(filesChecked)} built file(s) verified).`,
     );
-    process.exit(1);
 }
-
-if (totalViolations > 0) {
-    console.error(
-        `\nES2020/Hermes portability check failed with ${String(totalViolations)} violation(s).`,
-    );
-    process.exit(1);
-}
-
-console.log(
-    `ES2020/Hermes portability check passed (${String(filesChecked)} built file(s) verified).`,
-);

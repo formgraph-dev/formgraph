@@ -1226,6 +1226,22 @@ export function compileContract(
         extra?: { allowOptionRoot?: boolean; allowSelectedRoot?: boolean },
     ): SchemaPath | string | null {
         const mappedPtr = mapPointer(pointer, pointers);
+        if (mode === "write" && rawPath === "$index") {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_READ_ONLY_PATH",
+                    "compile",
+                    `'$index' is read-only and cannot be used as a write target.`,
+                    {
+                        location: {
+                            pointer: mappedPtr,
+                            schemaPath: compiledNode.schemaPath,
+                        },
+                    },
+                ),
+            );
+            return null;
+        }
         const parsed = parsePathRef(rawPath, {
             ...(extra?.allowOptionRoot ? { allowOptionRoot: true } : {}),
             ...(extra?.allowSelectedRoot ? { allowSelectedRoot: true } : {}),
@@ -2619,7 +2635,9 @@ export function compileContract(
             set.add(entry.target);
         }
 
+        const reportedBatchCycles = new Set<string>();
         for (const [sender, senderTargets] of targetsBySender.entries()) {
+            const senderKey = graphKey(sender, "value");
             const protectedTargets = new Set<SchemaPath>([
                 sender,
                 ...senderTargets,
@@ -2654,6 +2672,17 @@ export function compileContract(
                 batchGraphEdges,
             );
             for (const cycle of batchCycles) {
+                // Only report cycles that actually involve the current sender's
+                // batch so unrelated certified reverse-fill pairs do not trigger
+                // false positives, while cross-batch return paths still fail.
+                if (!cycle.includes(senderKey)) {
+                    continue;
+                }
+                const dedupKey = [...cycle].sort().join("|");
+                if (reportedBatchCycles.has(dedupKey)) {
+                    continue;
+                }
+                reportedBatchCycles.add(dedupKey);
                 emitCycleDiagnostic(cycle);
             }
         }

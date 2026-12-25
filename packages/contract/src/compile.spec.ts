@@ -803,5 +803,144 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 transitiveRes.diagnostics.some((d) => d.code === "E_CYCLE"),
             ).toBe(true);
         }
+
+        // 6. Effect targeting '$index' reports E_READ_ONLY_PATH (not E_ROOT_UNAVAILABLE)
+        const writeIndex = makeContract([
+            {
+                kind: "array",
+                id: "items",
+                item: {
+                    kind: "field",
+                    id: "name",
+                    fieldType: "text",
+                    effects: [
+                        {
+                            on: "change",
+                            action: "set",
+                            target: "$index",
+                            value: 0,
+                        },
+                    ],
+                },
+            },
+        ]);
+        const writeIndexRes = compileContract(writeIndex);
+        expect(writeIndexRes.ok).toBe(false);
+        if (!writeIndexRes.ok) {
+            expect(
+                writeIndexRes.diagnostics.some(
+                    (d) => d.code === "E_READ_ONLY_PATH",
+                ),
+            ).toBe(true);
+        }
+
+        // 7. Two independent certified reverse-fill pairs compile cleanly without false positives
+        const twoIndependentPairs = makeContract([
+            {
+                kind: "field",
+                id: "country1",
+                fieldType: "choice",
+                options: { source: "static", items: [] },
+            },
+            {
+                kind: "field",
+                id: "city1",
+                fieldType: "choice",
+                options: { source: "map", key: "/country1", map: {} },
+                cascade: { onChange: "clear" },
+                onSelect: [
+                    {
+                        on: "change",
+                        action: "set",
+                        target: "/country1",
+                        value: "US",
+                    },
+                ],
+            },
+            {
+                kind: "field",
+                id: "country2",
+                fieldType: "choice",
+                options: { source: "static", items: [] },
+            },
+            {
+                kind: "field",
+                id: "city2",
+                fieldType: "choice",
+                options: { source: "map", key: "/country2", map: {} },
+                cascade: { onChange: "clear" },
+                onSelect: [
+                    {
+                        on: "change",
+                        action: "set",
+                        target: "/country2",
+                        value: "CA",
+                    },
+                ],
+            },
+        ]);
+        const twoPairsRes = compileContract(twoIndependentPairs);
+        expect(twoPairsRes.ok).toBe(true);
+
+        // 8. Return path crossing through another field's onSelect batch still reports E_CYCLE
+        const crossBatchCycle = makeContract([
+            {
+                kind: "field",
+                id: "country1",
+                fieldType: "choice",
+                options: { source: "static", items: [] },
+            },
+            {
+                kind: "field",
+                id: "bridge",
+                fieldType: "choice",
+                options: { source: "map", key: "/country1", map: {} },
+                cascade: { onChange: "clear" },
+                effects: [
+                    {
+                        on: "change",
+                        action: "set",
+                        target: "/city2",
+                        value: "TOR",
+                    },
+                ],
+            },
+            {
+                kind: "field",
+                id: "city1",
+                fieldType: "choice",
+                options: { source: "map", key: "/country1", map: {} },
+                cascade: { onChange: "clear" },
+                onSelect: [
+                    {
+                        on: "change",
+                        action: "set",
+                        target: "/country1",
+                        value: "US",
+                    },
+                ],
+            },
+            {
+                kind: "field",
+                id: "city2",
+                fieldType: "choice",
+                options: { source: "static", items: [] },
+                onSelect: [
+                    {
+                        on: "change",
+                        action: "set",
+                        target: "/city1",
+                        value: "NYC",
+                    },
+                ],
+            },
+        ]);
+        const crossBatchRes = compileContract(crossBatchCycle);
+        expect(crossBatchRes.ok).toBe(false);
+        if (!crossBatchRes.ok) {
+            expect(
+                crossBatchRes.diagnostics.some((d) => d.code === "E_CYCLE"),
+            ).toBe(true);
+        }
     });
 });
