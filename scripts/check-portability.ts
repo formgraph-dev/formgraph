@@ -212,7 +212,9 @@ export async function checkFile(
         };
 
         const report = (node: Node, message: string): void => {
-            const { line } = sf.getLineAndCharacterOfPosition(node.pos);
+            const { line } = sf.getLineAndCharacterOfPosition(
+                node.getStart(sf),
+            );
             violations.push({ message, line: line + 1 });
         };
 

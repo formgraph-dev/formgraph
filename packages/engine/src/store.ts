@@ -495,7 +495,19 @@ export class FormStore {
         try {
             for (const hook of Array.from(this.#hooks)) {
                 if (hook.onAfterCommit) {
-                    hook.onAfterCommit(tx.entries, origin);
+                    try {
+                        hook.onAfterCommit(tx.entries, origin);
+                    } catch (err) {
+                        // 03 §2.5: post-commit hook exceptions are logged and must not affect other hooks.
+                        const logger = (
+                            globalThis as {
+                                console?: {
+                                    error?: (...args: unknown[]) => void;
+                                };
+                            }
+                        ).console;
+                        logger?.error?.(err);
+                    }
                 }
             }
             this.#notifySubscribers(tx.changedPaths);
@@ -892,6 +904,32 @@ export class FormStore {
                 const val = this.getValue(path);
                 if (val === undefined) {
                     continue;
+                }
+                // Materialize any enclosing array from the composed baseline so acknowledging
+                // a single cell preserves unacknowledged sibling cells and rows (03 §3.2).
+                for (let i = 0; i < segments.length; i++) {
+                    if (typeof segments[i] === "number") {
+                        const arraySegs = segments.slice(0, i);
+                        if (!hasAtPath(this.#state.acknowledged, arraySegs)) {
+                            const baseArr = resolveLayers(
+                                [
+                                    this.#state.acknowledged,
+                                    this.#state.computedBaseline,
+                                    this.#state.loadedLayer,
+                                    this.#state.defaultLayer,
+                                ],
+                                arraySegs,
+                            ).value;
+                            if (Array.isArray(baseArr)) {
+                                this.#state.acknowledged = setAtPath(
+                                    this.#state.acknowledged,
+                                    arraySegs,
+                                    [...baseArr],
+                                ) as Record<string, unknown>;
+                            }
+                        }
+                        break;
+                    }
                 }
                 const prev = getAtPath(this.#state.acknowledged, segments);
                 this.#state.acknowledged = setAtPath(

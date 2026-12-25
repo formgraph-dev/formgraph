@@ -588,5 +588,66 @@ describe("FormStore", () => {
             { name: "b" },
         ]);
         expect(s2.isDirty(asDataPath("items"))).toBe(false);
+
+        // Cell-level acknowledge preserves unacknowledged sibling cells and rows.
+        const s3 = new FormStore({
+            loadedValues: {
+                items: [
+                    { name: "a", qty: 1 },
+                    { name: "b", qty: 2 },
+                ],
+            },
+        });
+        s3.setValue(asDataPath("items[0].name"), "a2", "user");
+        s3.acknowledge([asDataPath("items[0].name")]);
+        expect(s3.getBaselineValue(asDataPath("items"))).toEqual([
+            { name: "a2", qty: 1 },
+            { name: "b", qty: 2 },
+        ]);
+        expect(s3.isDirty(asDataPath("items[0].name"))).toBe(false);
+        expect(s3.isDirty(asDataPath("items[1].qty"))).toBe(false);
+    });
+
+    it("isolates exceptions thrown by onAfterCommit hooks so later hooks, subscribers, and queued writes still run", () => {
+        const g = globalThis as {
+            console?: { error?: (...args: unknown[]) => void };
+        };
+        const errorSpy = g.console?.error
+            ? vi
+                  .spyOn(
+                      g.console as { error: (...args: unknown[]) => void },
+                      "error",
+                  )
+                  .mockImplementation(() => undefined)
+            : undefined;
+        const secondHook = vi.fn<() => void>();
+        const subscriber = vi.fn<() => void>();
+
+        const store = new FormStore({
+            defaultValues: { a: 0, b: 0 },
+            hooks: [
+                {
+                    onAfterCommit: () => {
+                        throw new Error("after-commit failure");
+                    },
+                },
+                {
+                    onAfterCommit: () => {
+                        secondHook();
+                        if (store.getValue(asDataPath("b")) === 0) {
+                            store.setValue(asDataPath("b"), 1, "host");
+                        }
+                    },
+                },
+            ],
+        });
+        const a$ = store.valueReadable(asDataPath("a"));
+        a$.subscribe(subscriber);
+
+        store.setValue(asDataPath("a"), 1, "user");
+        expect(secondHook).toHaveBeenCalled();
+        expect(subscriber).toHaveBeenCalledTimes(1);
+        expect(store.getValue(asDataPath("b"))).toBe(1);
+        errorSpy?.mockRestore();
     });
 });

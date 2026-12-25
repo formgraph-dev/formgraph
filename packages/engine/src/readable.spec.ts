@@ -124,4 +124,36 @@ describe("Readable, observeReads, and untracked", () => {
         expect(store.getValue(asDataPath("a"))).toBe("old");
         expect(a$.get()).toBe("old");
     });
+
+    it("suspends active observer during trackRead so observer can call r.get() safely", () => {
+        const store = new FormStore({ defaultValues: { a: 42 } });
+        const a$ = store.valueReadable(asDataPath("a"));
+        const observedValues: unknown[] = [];
+
+        observeReads(
+            () => a$.get(),
+            (r) => {
+                observedValues.push(r.get());
+            },
+        );
+        expect(observedValues).toEqual([42]);
+    });
+
+    it("does not suppress notification when subscribed inside a rolled-back transaction", () => {
+        const store = new FormStore({ defaultValues: { a: 0 } });
+        const a$ = store.valueReadable(asDataPath("a"));
+        const listener = vi.fn<() => void>();
+
+        expect(() => {
+            store.transact("user", () => {
+                store.setValue(asDataPath("a"), 1);
+                a$.subscribe(listener);
+                throw new Error("rollback");
+            });
+        }).toThrow("rollback");
+
+        expect(a$.get()).toBe(0);
+        store.setValue(asDataPath("a"), 1);
+        expect(listener).toHaveBeenCalledTimes(1);
+    });
 });

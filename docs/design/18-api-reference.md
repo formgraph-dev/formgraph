@@ -162,7 +162,7 @@ interface Readable<T> {                                         // 03 §2.2
 }
 
 // @formgraph/engine/interop: integration points for adapter authors (03 §2.6), not app code
-function observeReads<T>(observer: (r: Readable<unknown>) => void, fn: () => T): T;   // dev: thenable result → W_ASYNC_TRACKED
+function observeReads<T>(fn: () => T, onRead: (r: Readable<unknown>) => void): T;    // dev: thenable result → W_ASYNC_TRACKED
 function untracked<T>(fn: () => T): T;
 
 // @formgraph/engine/reactive: optional, for code without a framework (03 §2.6)

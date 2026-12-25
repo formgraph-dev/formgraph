@@ -36,4 +36,15 @@ export function bad(obj) {
             "forbidden dynamic 'new Function(...)'",
         ]);
     });
+
+    test("reports the offending token's actual line for multiline expressions", async () => {
+        const source = "export const bad =\n  window.location;\n";
+        const violations = await checkFile("multiline.js", source);
+        expect(violations).toEqual([
+            {
+                message: "forbidden ES2020/Hermes global 'window'",
+                line: 2,
+            },
+        ]);
+    });
 });

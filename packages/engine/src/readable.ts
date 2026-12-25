@@ -21,7 +21,7 @@ const observerStack: Array<ReadObserver | null> = [];
 export function trackRead(readable: Readable<unknown>): void {
     const top = observerStack[observerStack.length - 1];
     if (top) {
-        top(readable);
+        untracked(() => top(readable));
     }
 }
 
@@ -134,9 +134,12 @@ export function createMemoReadable<T>(
         },
         subscribe(fn: () => void): () => void {
             if (listeners.size === 0) {
-                // Prime baseline so the first source event diffs against current value.
-                lastNotifiedValue = readCached();
-                hasNotified = true;
+                // Prime baseline only from committed state so rolled-back transactional
+                // writes never suppress future notifications.
+                if (getVersion() >= 0) {
+                    lastNotifiedValue = readCached();
+                    hasNotified = true;
+                }
                 unsubscribeSource = subscribeSource(handleSourceChange);
             }
             listeners.add(fn);
