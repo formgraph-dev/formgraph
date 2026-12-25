@@ -36,7 +36,7 @@ Implement `formgraph` end-to-end from `docs/design/` — starting with the platf
 ## Scope
 
 - **In scope:**
-    - Core packages: `@formgraph/contract`, `@formgraph/expr-jsonlogic`, `@formgraph/engine` (`packages/core` with `.`, `./core`, `./interop`, `./icu`, `./plugins/*`).
+    - Core packages: `@formgraph/contract`, `@formgraph/expr-jsonlogic`, `@formgraph/engine` (`packages/engine` with `.`, `./core`, `./interop`, `./icu`, `./plugins/*`).
     - Ecosystem & integrations: `@formgraph/macros`, `@formgraph/testing`, `@formgraph/react`, `@formgraph/vue`, `@formgraph/solid`, `@formgraph/svelte`, `@formgraph/devtools`, and `apps/docs` (user documentation + live contract playground).
     - CI checks (bundle-size budgets, ES2020/Hermes verification) and contributor doc updates (`CONTRIBUTING.md`, `docs/tooling.md`, `docs/patterns/`).
 - **Out of scope:** Visual form builder/CMS UI, server-side validation execution, styled component kits, and offline sync/conflict resolution (per `docs/design/README.md` Non-goals).
@@ -113,7 +113,7 @@ Every phase PR must follow these repository rules:
 - [x] **Phase 4 — `@formgraph/engine` scaffold, `FormStore`, layers, arrays & `Readable` interop (M1b)**
     - **Est. size:** ~40–55 files | **Depends on:** Phase 2 _(parallelizable with Phase 3)_
     - **Deliverables:**
-        - Scaffold `packages/core` (`@formgraph/engine`, entries: `.`, `./core`, `./interop`; `core` release group, `es2020.json`) + Hatsu sync.
+        - Scaffold `packages/engine` (`@formgraph/engine`, entries: `.`, `./core`, `./interop`; `core` release group, `es2020.json`) + Hatsu sync.
         - Implement presence-based value layers (`current` > `loaded` > `default`, D1), transactional `FormStore` with commit entries & `CommitHooks` (D2), path-indexed `Readable<T>`, structural sharing, stable `rowKey`s & atomic array operations (D4), `observeReads`/`untracked` + `engine.batch` (D27), `ORIGIN_POLICY` table (D3), and core observation boundary with disabled-probe benchmark (D30).
         - Update `docs/patterns/core-runtime.md` replacing "proposed" with real paths.
     - **Check:** Unit + property tests (precedence, array ops) + disabled-probe overhead benchmark + Hatsu checks.
@@ -121,39 +121,39 @@ Every phase PR must follow these repository rules:
 - [ ] **Phase 5 — DAG, scheduler, conditions, hidden policy & sync validation (M1c)**
     - **Est. size:** ~35–45 files | **Depends on:** Phases 3, 4
     - **Deliverables:**
-        - In `packages/core`: dependency graph & cycle detection, batched scheduler (`04 §6`), conditions (`visible`, `disabled`, `readonly`, `required`), hidden/disabled policy (D8), sync validation + implied rules (`01 §3.3.1`), Standard Schema field validators (`06 §2.1`), severity/notices model, `setInputError` (D14), regex safety hook (`06 §2.2`), `content` node controller (D29), full `FieldState` with passthrough text resolver, and tick/graph/validation inspection probes (`22 §8`).
+        - In `packages/engine`: dependency graph & cycle detection, batched scheduler (`04 §6`), conditions (`visible`, `disabled`, `readonly`, `required`), hidden/disabled policy (D8), sync validation + implied rules (`01 §3.3.1`), Standard Schema field validators (`06 §2.1`), severity/notices model, `setInputError` (D14), regex safety hook (`06 §2.2`), `content` node controller (D29), full `FieldState` with passthrough text resolver, and tick/graph/validation inspection probes (`22 §8`).
     - **Check:** Vertical-slice worked example test, starter contract fuzzer, and **1,000-field / 100-row < 1 ms p95 keystroke benchmark** (riskiest assumption gate).
 
 - [ ] **Phase 6 — Typed registries, `defineContract`, `FormEngineWith` & plugin host API (M1d)**
     - **Est. size:** ~30–40 files | **Depends on:** Phase 5
     - **Deliverables:**
-        - In `packages/contract` & `packages/core`: `Registry<E>` typed registration & `registry.extend`, `defineContract(registry, c)`, `loadContract` overloads, `ValuesOf`/`PathsOf`/`PayloadOf`/`FormEngineWith` (D26, `21`), and type-performance benchmark.
+        - In `packages/contract` & `packages/engine`: `Registry<E>` typed registration & `registry.extend`, `defineContract(registry, c)`, `loadContract` overloads, `ValuesOf`/`PathsOf`/`PayloadOf`/`FormEngineWith` (D26, `21`), and type-performance benchmark.
         - Plugin host API (`03 §8.1`, D23, D28): `registry.plugin(factory)`, `PluginStore` vs `PrivilegedPluginStore`, controller extension, submit-hook slots, `E_PLUGIN_MISSING` & `E_PLUGIN_CONFLICT`.
     - **Check:** Runtime + type-level (`expectTypeOf`) tests + type-performance benchmark.
 
 - [ ] **Phase 7 — Option sources, cascading selects & provider async options (M2a)**
     - **Est. size:** ~30–40 files | **Depends on:** Phase 6
     - **Deliverables:**
-        - In `packages/core`: static & map option sources, provider options with pagination/cancellation/generation checks (D9, D17), origin-aware cascade invalidation (D12), async cascade validity checks, reverse fill, `in-options`, `whenEmpty`, auto-select, and multi-select parents with `E_AMBIGUOUS_OPTION` & `groupBy` (`13`).
+        - In `packages/engine`: static & map option sources, provider options with pagination/cancellation/generation checks (D9, D17), origin-aware cascade invalidation (D12), async cascade validity checks, reverse fill, `in-options`, `whenEmpty`, auto-select, and multi-select parents with `E_AMBIGUOUS_OPTION` & `groupBy` (`13`).
     - **Check:** Cascading, cancellation, race-condition, reverse-fill, and `groupBy` integration tests.
 
 - [ ] **Phase 8 — Async validation, loading, submission, conflicts & server-safe mode (M2b)**
     - **Est. size:** ~35–45 files | **Depends on:** Phase 7
     - **Deliverables:**
-        - In `packages/core`: async validation with cancellation/generation checks, `load`/`reload` policies, serialization & submission pipeline, inbound/outbound transformers, external error mapping, plugin submit hooks & `ctx.notices.set`, `applyExternal`/`resolveConflict` (`09 §7`), `EngineState` & server-safe mode, dynamic sub-forms (`08 §5`), and inspection probes for async/load/submit/reconciliation (`22 §8`).
+        - In `packages/engine`: async validation with cancellation/generation checks, `load`/`reload` policies, serialization & submission pipeline, inbound/outbound transformers, external error mapping, plugin submit hooks & `ctx.notices.set`, `applyExternal`/`resolveConflict` (`09 §7`), `EngineState` & server-safe mode, dynamic sub-forms (`08 §5`), and inspection probes for async/load/submit/reconciliation (`22 §8`).
     - **Check:** Load/reload, submit, external error, conflict resolution, dynamic sub-form, and SSR-safe integration tests.
 
 - [ ] **Phase 9 — Effects, computed values & `assets` built-in plugin (M2c + M3a)**
     - **Est. size:** ~30–40 files | **Depends on:** Phase 8
     - **Deliverables:**
-        - In `packages/core`: full computed values & declarative effect actions with origin policies (`07`).
+        - In `packages/engine`: full computed values & declarative effect actions with origin policies (`07`).
         - `@formgraph/engine/plugins/assets`: asset stores, pending-work gate, `toSnapshot` field-type hooks (`08 §2.1`), wired into default `@formgraph/engine` entry.
     - **Check:** Effect/computed/asset upload/pending-gate/submit tests + ≤ 15 kB core / ~1.5 kB `assets` size budgets.
 
 - [ ] **Phase 10 — Localization, core `{name}` formatter & `icu` built-in plugin (M3b)**
     - **Est. size:** ~25–35 files | **Depends on:** Phase 6 _(parallelizable with Phases 7–9)_
     - **Deliverables:**
-        - In `packages/core`: `LocalizableString`, resolver chain (host → contract `locales` → fallback → `default`, D18), BCP 47 normalization, `localeSources`, `setLocale` (no state mutation), core `{name}` formatter, `@formgraph/engine/icu` plugin (`10 §2.1`), and localization inspection probes.
+        - In `packages/engine`: `LocalizableString`, resolver chain (host → contract `locales` → fallback → `default`, D18), BCP 47 normalization, `localeSources`, `setLocale` (no state mutation), core `{name}` formatter, `@formgraph/engine/icu` plugin (`10 §2.1`), and localization inspection probes.
     - **Check:** Locale resolution, fallback, pluralization/ICU tests + ~2 kB `icu` size budget.
 
 - [ ] **Phase 11 — Macro engine (`expandContract`), JSON Schema import/export & `@formgraph/macros` (M3c)**
@@ -166,7 +166,7 @@ Every phase PR must follow these repository rules:
 - [ ] **Phase 12 — Built-in plugins: `history`, `drafts`, `wizard` & `debug` (M4a)**
     - **Est. size:** ~35–45 files | **Depends on:** Phases 8, 9, 10
     - **Deliverables:**
-        - In `packages/core`: `@formgraph/engine/plugins/{history,drafts,wizard,debug}` + `./plugins` barrel.
+        - In `packages/engine`: `@formgraph/engine/plugins/{history,drafts,wizard,debug}` + `./plugins` barrel.
         - Wire `history` (undo/redo, typing coalescing), `drafts` (snapshot/restore + stale-draft conflicts, D22), and `wizard` (`step: true`) into default `@formgraph/engine` entry.
         - Keep `debug` (opt-in read-only inspection, bounded retention, privacy/redaction, versioned DTO protocol, D30) excluded from default entry and barrel.
     - **Check:** Plugin integration tests + ≤ 23 kB default entry & ≤ 6 kB `debug` size budgets.

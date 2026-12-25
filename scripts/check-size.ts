@@ -19,27 +19,27 @@ const KB = 1024;
 const BUDGETS: readonly SizeBudget[] = [
     {
         name: "@formgraph/engine/core",
-        file: "packages/core/dist/core.mjs",
+        file: "packages/engine/dist/core.mjs",
         maxBytes: 15 * KB,
     },
     {
         name: "@formgraph/engine/icu",
-        file: "packages/core/dist/icu.mjs",
+        file: "packages/engine/dist/icu.mjs",
         maxBytes: 2.5 * KB,
     },
     {
         name: "@formgraph/engine/plugins/assets",
-        file: "packages/core/dist/plugins/assets.mjs",
+        file: "packages/engine/dist/plugins/assets.mjs",
         maxBytes: 2 * KB,
     },
     {
         name: "@formgraph/engine",
-        file: "packages/core/dist/index.mjs",
+        file: "packages/engine/dist/index.mjs",
         maxBytes: 23 * KB,
     },
     {
         name: "@formgraph/engine/plugins/debug",
-        file: "packages/core/dist/plugins/debug.mjs",
+        file: "packages/engine/dist/plugins/debug.mjs",
         maxBytes: 6 * KB,
     },
     {

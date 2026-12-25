@@ -10,7 +10,7 @@
     "repository": {
         "type": "git",
         "url": "git+https://github.com/formgraph-dev/formgraph.git",
-        "directory": "packages/core"
+        "directory": "packages/engine"
     },
     "files": [
         "dist"
