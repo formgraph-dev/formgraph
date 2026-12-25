@@ -107,7 +107,10 @@ const MAP_SOURCE_KEYS = new Set(Object.keys(MapSourceSchema.shape));
 const PROVIDER_SOURCE_KEYS = new Set(Object.keys(ProviderSourceSchema.shape));
 const PROVIDER_CACHE_KEYS = new Set(["ttlMs", "key"]);
 
-const FIELD_SCHEMA_BY_TYPE: Record<string, z.ZodObject<z.ZodRawShape>> = {
+const FIELD_SCHEMA_BY_TYPE: Record<
+    string,
+    z.ZodType & { readonly shape: z.ZodRawShape }
+> = {
     text: TextFieldSchema,
     number: NumberFieldSchema,
     boolean: BooleanFieldSchema,
@@ -497,13 +500,34 @@ function filterObjectKeys(
             );
             continue;
         }
-        if (allowedKeys.has(key) || (allowX && key.startsWith("x-"))) {
+        if (allowedKeys.has(key)) {
             out[key] = sanitizeDeepIterative(
                 val,
                 keyPtr,
                 ctx.diagnostics,
                 ancestors,
             );
+            continue;
+        }
+        if (allowX && key.startsWith("x-")) {
+            const sanitizedVal = sanitizeDeepIterative(
+                val,
+                keyPtr,
+                ctx.diagnostics,
+                ancestors,
+            );
+            if (!JsonValueSchema.safeParse(sanitizedVal).success) {
+                ctx.diagnostics.push(
+                    createDiagnostic(
+                        "E_SCHEMA",
+                        "validate-input",
+                        `Extension property '${key}' must be a valid JSON value.`,
+                        { location: { pointer: keyPtr } },
+                    ),
+                );
+                continue;
+            }
+            out[key] = sanitizedVal;
             continue;
         }
         if (isUi) {
@@ -515,12 +539,24 @@ function filterObjectKeys(
                     { location: { pointer: keyPtr } },
                 ),
             );
-            out[key] = sanitizeDeepIterative(
+            const sanitizedVal = sanitizeDeepIterative(
                 val,
                 keyPtr,
                 ctx.diagnostics,
                 ancestors,
             );
+            if (!JsonValueSchema.safeParse(sanitizedVal).success) {
+                ctx.diagnostics.push(
+                    createDiagnostic(
+                        "E_SCHEMA",
+                        "validate-input",
+                        `Unknown UI property '${key}' must be a valid JSON value.`,
+                        { location: { pointer: keyPtr } },
+                    ),
+                );
+                continue;
+            }
+            out[key] = sanitizedVal;
             continue;
         }
         if (ctx.newerMinor) {
@@ -541,12 +577,6 @@ function filterObjectKeys(
                 `Unknown property '${key}'.`,
                 { location: { pointer: keyPtr } },
             ),
-        );
-        out[key] = sanitizeDeepIterative(
-            val,
-            keyPtr,
-            ctx.diagnostics,
-            ancestors,
         );
     }
     return out;
@@ -598,12 +628,11 @@ function sanitizeText(
         ctx,
         ancestors,
     );
-    const parsed = LocalizableStringSchema.safeParse(out);
-    if (parsed.success) {
-        if (parsed.data.key !== undefined) {
-            ctx.referencedTextKeys.add(parsed.data.key);
-        }
-        checkMessage(parsed.data.default, ptr(pointer, "default"), ctx);
+    if (typeof out["key"] === "string" && out["key"].length > 0) {
+        ctx.referencedTextKeys.add(out["key"]);
+    }
+    if (typeof out["default"] === "string") {
+        checkMessage(out["default"], ptr(pointer, "default"), ctx);
     }
     return out;
 }
@@ -848,21 +877,30 @@ function sanitizeNodeCommonSubfields(
             ancestors,
         );
     }
-    if (isRecord(sanitized["min"])) {
-        sanitized["min"] = sanitizeExpression(
-            sanitized["min"],
-            ptr(pointer, "min"),
-            ctx,
-            ancestors,
-        );
-    }
-    if (isRecord(sanitized["max"])) {
-        sanitized["max"] = sanitizeExpression(
-            sanitized["max"],
-            ptr(pointer, "max"),
-            ctx,
-            ancestors,
-        );
+    const nodeKind =
+        typeof sanitized["kind"] === "string" ? sanitized["kind"] : undefined;
+    const nodeFieldType =
+        (nodeKind === "field" || nodeKind === undefined) &&
+        typeof sanitized["fieldType"] === "string"
+            ? sanitized["fieldType"]
+            : undefined;
+    if (nodeFieldType === "date-time") {
+        if (isRecord(sanitized["min"])) {
+            sanitized["min"] = sanitizeExpression(
+                sanitized["min"],
+                ptr(pointer, "min"),
+                ctx,
+                ancestors,
+            );
+        }
+        if (isRecord(sanitized["max"])) {
+            sanitized["max"] = sanitizeExpression(
+                sanitized["max"],
+                ptr(pointer, "max"),
+                ctx,
+                ancestors,
+            );
+        }
     }
     if (isRecord(sanitized["layout"])) {
         const lOut = filterObjectKeys(
@@ -879,7 +917,6 @@ function sanitizeNodeCommonSubfields(
                 ptr(ptr(pointer, "layout"), "span"),
                 ctx,
                 ancestors,
-                { allowX: false },
             );
         }
         sanitized["layout"] = lOut;
@@ -1014,47 +1051,50 @@ function sanitizeNodeCommonSubfields(
         }
         sanitized["computed"] = cOut;
     }
-    if (isRecord(sanitized["cascade"])) {
-        sanitized["cascade"] = filterObjectKeys(
-            sanitized["cascade"],
-            CASCADE_KEYS,
-            ptr(pointer, "cascade"),
-            ctx,
-            ancestors,
-        );
-    }
-    if (safeIsArray(sanitized["onSelect"])) {
-        sanitized["onSelect"] = sanitized["onSelect"].map((eff, idx) => {
-            const ePtr = ptr(ptr(pointer, "onSelect"), idx);
-            if (!isRecord(eff)) {
-                return eff;
-            }
-            const eOut = filterObjectKeys(
-                eff,
-                EFFECT_KEYS,
-                ePtr,
+    if (nodeFieldType === "choice" || nodeFieldType === "multi-choice") {
+        if (isRecord(sanitized["cascade"])) {
+            sanitized["cascade"] = filterObjectKeys(
+                sanitized["cascade"],
+                CASCADE_KEYS,
+                ptr(pointer, "cascade"),
                 ctx,
                 ancestors,
             );
-            if (eOut["when"] !== undefined) {
-                eOut["when"] = sanitizeCondition(
-                    eOut["when"],
-                    ptr(ePtr, "when"),
+        }
+        if (safeIsArray(sanitized["onSelect"])) {
+            sanitized["onSelect"] = sanitized["onSelect"].map((eff, idx) => {
+                const ePtr = ptr(ptr(pointer, "onSelect"), idx);
+                if (!isRecord(eff)) {
+                    return eff;
+                }
+                const eOut = filterObjectKeys(
+                    eff,
+                    EFFECT_KEYS,
+                    ePtr,
                     ctx,
                     ancestors,
                 );
-            }
-            return eOut;
-        });
+                if (eOut["when"] !== undefined) {
+                    eOut["when"] = sanitizeCondition(
+                        eOut["when"],
+                        ptr(ePtr, "when"),
+                        ctx,
+                        ancestors,
+                    );
+                }
+                return eOut;
+            });
+        }
     }
     if (isRecord(sanitized["ui"])) {
         const uiPtr = ptr(pointer, "ui");
-        for (const uiTextKey of [
-            "prefix",
-            "suffix",
-            "addLabel",
-            "emptyText",
-        ] as const) {
+        const uiTextKeys: readonly string[] =
+            nodeFieldType === "text" || nodeFieldType === "number"
+                ? ["prefix", "suffix"]
+                : nodeKind === "array"
+                  ? ["addLabel", "emptyText"]
+                  : [];
+        for (const uiTextKey of uiTextKeys) {
             if (sanitized["ui"][uiTextKey] !== undefined) {
                 sanitized["ui"][uiTextKey] = sanitizeText(
                     sanitized["ui"][uiTextKey],
@@ -1276,7 +1316,9 @@ function validateNode(
                     ...ctx,
                     diagnostics: [],
                 };
-                let fbObj = sanitized["fallback"];
+                let fbObj: Record<string, unknown> = {
+                    ...sanitized["fallback"],
+                };
                 if (ctx.newerMinor) {
                     const fbSchema =
                         FieldFallbackSchemasByType[
@@ -1379,7 +1421,9 @@ function validateNode(
                         ctx.diagnostics.push(d);
                     }
                 }
-                sanitized["fallback"] = fbObj;
+                if (ctx.newerMinor) {
+                    sanitized["fallback"] = fbObj;
+                }
             }
 
             sanitizeNodeCommonSubfields(sanitized, pointer, ctx, ancestors);
@@ -1707,7 +1751,15 @@ export function validateContractInputWithSchemas(
     }
 
     // Validate root shell against the static FormContractInputSchema
-    const rootShell = { ...sanitized, structure: [] };
+    // (structure and inline locale objects are validated individually below so
+    // newer-minor filtering and collect-all diagnostics apply per entry).
+    const rootShell: Record<string, unknown> = {
+        ...sanitized,
+        structure: [],
+    };
+    if (isRecord(sanitized["locales"])) {
+        delete rootShell["locales"];
+    }
     const rootParsed = FormContractInputSchema.safeParse(rootShell);
     if (!rootParsed.success) {
         ctx.diagnostics.push(

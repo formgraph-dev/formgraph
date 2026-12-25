@@ -137,6 +137,10 @@ export type AllowList = Partial<Record<AllowableRegistry, readonly string[]>>;
 
 export interface UiBase extends z.infer<typeof UiBaseSchema>, Extensible {}
 
+type WithUiBase<U, Base> = U extends unknown
+    ? Omit<U, keyof Base> & Base
+    : never;
+
 export interface TextConfig extends z.infer<typeof TextConfigSchema> {}
 
 export interface NumberConfig extends z.infer<typeof NumberConfigSchema> {}
@@ -155,19 +159,23 @@ export interface MultiAssetConfig extends z.infer<
     typeof MultiAssetConfigSchema
 > {}
 
-export interface TextUi extends z.infer<typeof TextUiSchema>, Extensible {}
+export interface TextUi
+    extends UiBase, Omit<z.infer<typeof TextUiSchema>, keyof UiBase> {}
 
-export interface NumberUi extends z.infer<typeof NumberUiSchema>, Extensible {}
+export interface NumberUi
+    extends UiBase, Omit<z.infer<typeof NumberUiSchema>, keyof UiBase> {}
 
 export interface BooleanUi
-    extends z.infer<typeof BooleanUiSchema>, Extensible {}
+    extends UiBase, Omit<z.infer<typeof BooleanUiSchema>, keyof UiBase> {}
 
 export interface DateTimeUi
-    extends z.infer<typeof DateTimeUiSchema>, Extensible {}
+    extends UiBase, Omit<z.infer<typeof DateTimeUiSchema>, keyof UiBase> {}
 
-export interface ChoiceUi extends z.infer<typeof ChoiceUiSchema>, Extensible {}
+export interface ChoiceUi
+    extends UiBase, Omit<z.infer<typeof ChoiceUiSchema>, keyof UiBase> {}
 
-export interface AssetUi extends z.infer<typeof AssetUiSchema>, Extensible {}
+export interface AssetUi
+    extends UiBase, Omit<z.infer<typeof AssetUiSchema>, keyof UiBase> {}
 
 export interface FieldTypeRegistry {
     text: { value: string; config: TextConfig; ui: TextUi };
@@ -242,14 +250,21 @@ export type Field = KnownField | CustomField;
 
 export interface ContentUiBase extends UiBase {}
 
-export type ContentUi = z.infer<typeof ContentUiSchema> & Extensible;
+export type ContentUi = WithUiBase<
+    z.infer<typeof ContentUiSchema>,
+    ContentUiBase
+>;
 
 export interface Content
-    extends z.infer<typeof ContentNodeSchema>, Extensible {}
+    extends Omit<z.infer<typeof ContentNodeSchema>, "ui">, Extensible {
+    ui?: ContentUi;
+}
 
-export interface GroupUi extends z.infer<typeof GroupUiSchema>, Extensible {}
+export interface GroupUi
+    extends UiBase, Omit<z.infer<typeof GroupUiSchema>, keyof UiBase> {}
 
-export interface ArrayUi extends z.infer<typeof ArrayUiSchema>, Extensible {}
+export interface ArrayUi
+    extends UiBase, Omit<z.infer<typeof ArrayUiSchema>, keyof UiBase> {}
 
 export interface Group<N = Node> extends NodeBase {
     kind: "group";
@@ -276,7 +291,9 @@ export interface ArrayNode<N = Node> extends NodeBase {
 }
 
 export interface DynamicGroup
-    extends z.infer<typeof DynamicGroupNodeSchema>, Extensible {}
+    extends Omit<z.infer<typeof DynamicGroupNodeSchema>, "ui">, Extensible {
+    ui?: GroupUi;
+}
 
 export type Node =
     | Field

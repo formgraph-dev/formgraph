@@ -1084,4 +1084,141 @@ describe("validate & normalize", () => {
             globalThis.Function = OrigFunction;
         }
     });
+
+    test("preserves x-* in direct Zod schemas, validates retained x-*/unknown UI as JSON, checks text syntax independently, and preserves custom field config/UI", async () => {
+        const { LocalizableStringSchema } = await import("./schemas.js");
+
+        // 1. Direct Zod parse preserves x-* and rejects ordinary unknown keys
+        const parsedText = LocalizableStringSchema.parse({
+            default: "A",
+            "x-color": "red",
+        });
+        expect(parsedText["x-color"]).toBe("red");
+        expect(
+            LocalizableStringSchema.safeParse({ default: "A", bogus: 1 })
+                .success,
+        ).toBe(false);
+
+        // 2. Retained x-* and unknown UI values reject non-JSON values in validateContractInput
+        const badExt = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "bad-ext",
+            "x-extra": new Date(0),
+            structure: [
+                {
+                    kind: "field",
+                    id: "t",
+                    fieldType: "text",
+                    ui: { unknownUi: new Date(0) },
+                },
+            ],
+        });
+        const schemaPointers = badExt.diagnostics
+            .filter((d) => d.code === "E_SCHEMA")
+            .map((d) => d.location?.pointer);
+        expect(schemaPointers).toEqual([
+            "/x-extra",
+            "/structure/0/ui/unknownUi",
+        ]);
+
+        // No duplicate E_UNKNOWN_PROPERTY diagnostics
+        const dupUnknown = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "dup-unknown",
+            bogusRoot: 1,
+            structure: [],
+        });
+        expect(
+            dupUnknown.diagnostics.filter(
+                (d) => d.code === "E_UNKNOWN_PROPERTY",
+            ),
+        ).toHaveLength(1);
+
+        // Fallback text syntax (ui.prefix) still validated end-to-end
+        const badFbPrefix = await runContractPipeline({
+            schemaVersion: "0.1",
+            formId: "fb-prefix",
+            structure: [
+                {
+                    kind: "field",
+                    id: "m",
+                    fieldType: "x-money",
+                    fallback: {
+                        fieldType: "text",
+                        ui: { prefix: "{unclosed" },
+                    },
+                },
+            ],
+        });
+        expect(badFbPrefix.ok).toBe(false);
+        expect(
+            badFbPrefix.diagnostics.some(
+                (d) =>
+                    d.code === "E_FALLBACK_TARGET" &&
+                    d.location?.pointer === "/structure/0/fallback/ui/prefix",
+            ),
+        ).toBe(true);
+
+        // 3. Malformed params does not suppress E_INVALID_MESSAGE or cause false W_UNUSED_TRANSLATION
+        const badParamsText = validateContractInput({
+            schemaVersion: "0.1",
+            formId: "text-indep",
+            title: { key: "greeting", default: "{bad", params: 5 },
+            locales: { en: { translations: { greeting: "Hello" } } },
+            structure: [],
+        });
+        expect(
+            badParamsText.diagnostics.some(
+                (d) => d.code === "E_INVALID_MESSAGE",
+            ),
+        ).toBe(true);
+        expect(
+            badParamsText.diagnostics.some(
+                (d) => d.code === "W_UNUSED_TRANSLATION",
+            ),
+        ).toBe(false);
+
+        // 4. Custom fields preserve min, max, cascade, onSelect, and ui keys without built-in semantics
+        for (const newerMinor of [false, true]) {
+            const customRes = validateContractInput(
+                {
+                    schemaVersion: newerMinor ? "0.2" : "0.1",
+                    formId: "custom-cfg",
+                    structure: [
+                        {
+                            kind: "field",
+                            id: "price",
+                            fieldType: "x-money",
+                            min: { amount: 1 },
+                            max: { amount: 100 },
+                            cascade: { customCascade: true },
+                            onSelect: [{ customAction: "track" }],
+                            ui: {
+                                prefix: 123,
+                                suffix: { symbol: "USD" },
+                                addLabel: false,
+                                emptyText: [1, 2],
+                            },
+                        },
+                    ],
+                },
+                { newerMinor },
+            );
+            expect(customRes.diagnostics).toEqual([]);
+            const node = customRes.sanitized.structure[0] as unknown as Record<
+                string,
+                unknown
+            >;
+            expect(node["min"]).toEqual({ amount: 1 });
+            expect(node["max"]).toEqual({ amount: 100 });
+            expect(node["cascade"]).toEqual({ customCascade: true });
+            expect(node["onSelect"]).toEqual([{ customAction: "track" }]);
+            expect(node["ui"]).toEqual({
+                prefix: 123,
+                suffix: { symbol: "USD" },
+                addLabel: false,
+                emptyText: [1, 2],
+            });
+        }
+    });
 });

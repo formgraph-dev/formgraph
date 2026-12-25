@@ -42,8 +42,11 @@ describe("generateContractJsonSchema", () => {
         >;
         expect(contentUiBranches?.length).toBeGreaterThanOrEqual(5);
         for (const branch of contentUiBranches) {
-            expect(branch["patternProperties"]).toEqual({ "^x-": {} });
+            expect(branch["additionalProperties"]).toBe(true);
         }
+        expect(defs["TextUi"]?.["additionalProperties"]).toBe(true);
+        expect(defs["GroupUi"]?.["additionalProperties"]).toBe(true);
+        expect(defs["ArrayUi"]?.["additionalProperties"]).toBe(true);
 
         const nodeIdPattern = new RegExp(String(defs["NodeId"]?.["pattern"]));
         expect(nodeIdPattern.test("valid_id")).toBe(true);
@@ -73,5 +76,20 @@ describe("generateContractJsonSchema", () => {
         expect(defs["ProviderCache"]?.["patternProperties"]).toEqual({
             "^x-": {},
         });
+
+        const inputNodeBranches = defs["InputNode"]?.["anyOf"] as Array<
+            Record<string, unknown>
+        >;
+        const customFieldBranch = inputNodeBranches?.find((b) => {
+            const props = b["properties"] as
+                | Record<string, Record<string, unknown>>
+                | undefined;
+            return (
+                typeof props?.["fieldType"]?.["pattern"] === "string" &&
+                props["fieldType"]["pattern"].startsWith("^x-")
+            );
+        });
+        expect(customFieldBranch).toBeDefined();
+        expect(customFieldBranch?.["additionalProperties"]).not.toBe(false);
     });
 });

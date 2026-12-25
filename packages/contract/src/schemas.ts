@@ -146,11 +146,46 @@ type ExtensibleObjectSchema<T extends z.ZodObject<z.ZodRawShape>> = z.ZodType<
 function extensible<T extends z.ZodObject<z.ZodRawShape>>(
     schema: T,
     id?: string,
+    opts?: { openUi?: boolean; title?: string },
 ): ExtensibleObjectSchema<T> {
-    const meta = id
-        ? { id, extensible: true as const }
-        : { extensible: true as const };
-    return schema.meta(meta) as unknown as ExtensibleObjectSchema<T>;
+    const knownKeys = new Set(Object.keys(schema.shape));
+    const openUi = opts?.openUi === true;
+    const meta: Record<string, unknown> = {
+        ...(id ? { id } : {}),
+        ...(opts?.title ? { title: opts.title } : {}),
+        extensible: true,
+        ...(openUi ? { openUi: true } : {}),
+    };
+    const loose = z
+        .looseObject(schema.shape)
+        .superRefine((obj, ctx) => {
+            const unknownKeys: string[] = [];
+            for (const [k, v] of Object.entries(obj)) {
+                if (knownKeys.has(k)) {
+                    continue;
+                }
+                if (k.startsWith("x-") || openUi) {
+                    if (!isValidJsonIterative(v)) {
+                        ctx.addIssue({
+                            code: "custom",
+                            path: [k],
+                            message: `Property '${k}' must be a valid JSON value.`,
+                        });
+                    }
+                    continue;
+                }
+                unknownKeys.push(k);
+            }
+            if (unknownKeys.length > 0) {
+                ctx.addIssue({
+                    code: "unrecognized_keys",
+                    keys: unknownKeys,
+                    message: `Unrecognized key(s) in object: ${unknownKeys.join(", ")}`,
+                });
+            }
+        })
+        .meta(meta);
+    return loose as unknown as ExtensibleObjectSchema<T>;
 }
 
 const built = (() => {
@@ -329,33 +364,29 @@ const built = (() => {
         "ComputedConfig",
     );
 
-    const StaticSourceRawSchema = z
-        .object({
+    const StaticSourceRawSchema = extensible(
+        z.object({
             source: z.literal("static"),
             items: z.array(SelectOptionSchema),
             filter: ExpressionSchema.optional(),
             disableWhen: ExpressionSchema.optional(),
-        })
-        .meta({ id: "StaticSource", extensible: true });
-    const StaticSourceSchema =
-        StaticSourceRawSchema as unknown as ExtensibleObjectSchema<
-            typeof StaticSourceRawSchema
-        >;
+        }),
+        "StaticSource",
+    );
+    const StaticSourceSchema = StaticSourceRawSchema;
 
-    const MapSourceRawSchema = z
-        .object({
+    const MapSourceRawSchema = extensible(
+        z.object({
             source: z.literal("map"),
             key: z.union([PathRefSchema, ExpressionSchema]),
             map: z.record(z.string(), z.array(SelectOptionSchema)),
             fallback: z.array(SelectOptionSchema).optional(),
             disableWhen: ExpressionSchema.optional(),
             groupBy: z.literal("parent").optional(),
-        })
-        .meta({ id: "MapSource", extensible: true });
-    const MapSourceSchema =
-        MapSourceRawSchema as unknown as ExtensibleObjectSchema<
-            typeof MapSourceRawSchema
-        >;
+        }),
+        "MapSource",
+    );
+    const MapSourceSchema = MapSourceRawSchema;
 
     const ProviderCacheSchema = extensible(
         z.object({
@@ -380,20 +411,20 @@ const built = (() => {
         "ProviderOptions",
     );
 
-    const ProviderSourceRawSchema = ProviderOptionsRawSchema.extend({
-        source: z.literal("provider"),
-        disableWhen: ExpressionSchema.optional(),
-    }).meta({ id: "ProviderSource", extensible: true });
-    const ProviderSourceSchema =
-        ProviderSourceRawSchema as unknown as ExtensibleObjectSchema<
-            typeof ProviderSourceRawSchema
-        >;
+    const ProviderSourceRawSchema = extensible(
+        ProviderOptionsRawSchema.extend({
+            source: z.literal("provider"),
+            disableWhen: ExpressionSchema.optional(),
+        }),
+        "ProviderSource",
+    );
+    const ProviderSourceSchema = ProviderSourceRawSchema;
 
     const OptionsSourceSchema = z
         .discriminatedUnion("source", [
-            StaticSourceRawSchema,
-            MapSourceRawSchema,
-            ProviderSourceRawSchema,
+            StaticSourceRawSchema as unknown as z.ZodObject<z.ZodRawShape>,
+            MapSourceRawSchema as unknown as z.ZodObject<z.ZodRawShape>,
+            ProviderSourceRawSchema as unknown as z.ZodObject<z.ZodRawShape>,
         ])
         .meta({ id: "OptionsSource" }) as unknown as z.ZodType<
         | z.output<typeof StaticSourceSchema>
@@ -466,7 +497,9 @@ const built = (() => {
     const UiBaseRawSchema = z.object({
         textFormat: z.string().min(1).optional(),
     });
-    const UiBaseSchema = extensible(UiBaseRawSchema, "UiBase");
+    const UiBaseSchema = extensible(UiBaseRawSchema, "UiBase", {
+        openUi: true,
+    });
 
     const TextUiSchema = extensible(
         UiBaseRawSchema.extend({
@@ -479,6 +512,7 @@ const built = (() => {
             suffix: TextSchema.optional(),
         }),
         "TextUi",
+        { openUi: true },
     );
 
     const NumberUiSchema = extensible(
@@ -491,6 +525,7 @@ const built = (() => {
             suffix: TextSchema.optional(),
         }),
         "NumberUi",
+        { openUi: true },
     );
 
     const BooleanUiSchema = extensible(
@@ -498,6 +533,7 @@ const built = (() => {
             variant: BooleanUiVariantSchema.optional(),
         }),
         "BooleanUi",
+        { openUi: true },
     );
 
     const DateTimeUiSchema = extensible(
@@ -506,6 +542,7 @@ const built = (() => {
             displayFormat: z.string().optional(),
         }),
         "DateTimeUi",
+        { openUi: true },
     );
 
     const ChoiceUiSchema = extensible(
@@ -515,6 +552,7 @@ const built = (() => {
             clearable: z.boolean().optional(),
         }),
         "ChoiceUi",
+        { openUi: true },
     );
 
     const AssetUiSchema = extensible(
@@ -523,6 +561,7 @@ const built = (() => {
             showPreview: z.boolean().optional(),
         }),
         "AssetUi",
+        { openUi: true },
     );
 
     const GroupUiSchema = extensible(
@@ -533,6 +572,7 @@ const built = (() => {
             columns: z.number().finite().min(1).optional(),
         }),
         "GroupUi",
+        { openUi: true },
     );
 
     const ArrayUiSchema = extensible(
@@ -543,6 +583,7 @@ const built = (() => {
             emptyText: TextSchema.optional(),
         }),
         "ArrayUi",
+        { openUi: true },
     );
 
     const ContentUiSchema = z
@@ -551,6 +592,8 @@ const built = (() => {
                 UiBaseRawSchema.extend({
                     variant: z.literal("text").optional(),
                 }),
+                undefined,
+                { openUi: true },
             ),
             extensible(
                 UiBaseRawSchema.extend({
@@ -566,18 +609,26 @@ const built = (() => {
                         ])
                         .optional(),
                 }),
+                undefined,
+                { openUi: true },
             ),
             extensible(
                 UiBaseRawSchema.extend({
                     variant: z.literal("callout"),
                     tone: ContentCalloutToneSchema.optional(),
                 }),
+                undefined,
+                { openUi: true },
             ),
             extensible(
                 UiBaseRawSchema.extend({ variant: z.literal("divider") }),
+                undefined,
+                { openUi: true },
             ),
             extensible(
                 UiBaseRawSchema.extend({ variant: XExtensionStringSchema }),
+                undefined,
+                { openUi: true },
             ),
         ])
         .meta({ id: "ContentUi" });
@@ -746,103 +797,101 @@ const built = (() => {
         fallback: InputFieldFallbackSchema.optional(),
     };
 
-    const TextFieldSchema = z
-        .object({
+    const TextFieldSchema = extensible(
+        z.object({
             ...FieldCommonShape,
             fieldType: z.literal("text"),
             defaultValue: z.union([z.string(), ExpressionSchema]).optional(),
             ...TextConfigSchema.shape,
             ui: TextUiSchema.optional(),
-        })
-        .meta({ extensible: true });
+        }),
+    );
 
-    const NumberFieldSchema = z
-        .object({
+    const NumberFieldSchema = extensible(
+        z.object({
             ...FieldCommonShape,
             fieldType: z.literal("number"),
             ...NumberConfigSchema.shape,
             ui: NumberUiSchema.optional(),
-        })
-        .meta({ extensible: true });
+        }),
+    );
 
-    const BooleanFieldSchema = z
-        .object({
+    const BooleanFieldSchema = extensible(
+        z.object({
             ...FieldCommonShape,
             fieldType: z.literal("boolean"),
             ui: BooleanUiSchema.optional(),
-        })
-        .meta({ extensible: true });
+        }),
+    );
 
-    const DateTimeFieldSchema = z
-        .object({
+    const DateTimeFieldSchema = extensible(
+        z.object({
             ...FieldCommonShape,
             fieldType: z.literal("date-time"),
             ...DateTimeConfigSchema.shape,
             ui: DateTimeUiSchema.optional(),
-        })
-        .meta({ extensible: true });
+        }),
+    );
 
-    const ChoiceFieldSchema = z
-        .object({
+    const ChoiceFieldSchema = extensible(
+        z.object({
             ...FieldCommonShape,
             fieldType: z.literal("choice"),
             ...ChoiceConfigSchema.shape,
             ui: ChoiceUiSchema.optional(),
-        })
-        .meta({ extensible: true });
+        }),
+    );
 
-    const InputChoiceFieldSchema = z
-        .object({
+    const InputChoiceFieldSchema = extensible(
+        z.object({
             ...InputFieldCommonShape,
             fieldType: z.literal("choice"),
             ...InputChoiceConfigSchema.shape,
             ui: ChoiceUiSchema.optional(),
-        })
-        .meta({ extensible: true });
+        }),
+    );
 
-    const MultiChoiceFieldSchema = z
-        .object({
+    const MultiChoiceFieldSchema = extensible(
+        z.object({
             ...FieldCommonShape,
             fieldType: z.literal("multi-choice"),
             ...MultiChoiceConfigSchema.shape,
             ui: ChoiceUiSchema.optional(),
-        })
-        .meta({ extensible: true });
+        }),
+    );
 
-    const InputMultiChoiceFieldSchema = z
-        .object({
+    const InputMultiChoiceFieldSchema = extensible(
+        z.object({
             ...InputFieldCommonShape,
             fieldType: z.literal("multi-choice"),
             ...InputMultiChoiceConfigSchema.shape,
             ui: ChoiceUiSchema.optional(),
-        })
-        .meta({ extensible: true });
+        }),
+    );
 
-    const AssetFieldSchema = z
-        .object({
+    const AssetFieldSchema = extensible(
+        z.object({
             ...FieldCommonShape,
             fieldType: z.literal("asset"),
             ...AssetConfigSchema.shape,
             ui: AssetUiSchema.optional(),
-        })
-        .meta({ extensible: true });
+        }),
+    );
 
-    const MultiAssetFieldSchema = z
-        .object({
+    const MultiAssetFieldSchema = extensible(
+        z.object({
             ...FieldCommonShape,
             fieldType: z.literal("multi-asset"),
             ...MultiAssetConfigSchema.shape,
             ui: AssetUiSchema.optional(),
-        })
-        .meta({ extensible: true });
+        }),
+    );
 
-    const CustomFieldSchema = z
-        .looseObject({
-            ...InputFieldCommonShape,
-            fieldType: XExtensionStringSchema,
-            ui: z.record(z.string(), JsonValueSchema).optional(),
-        })
-        .meta({ extensible: true });
+    const CustomFieldSchema = z.looseObject({
+        ...InputFieldCommonShape,
+        fieldType: XExtensionStringSchema,
+        ui: z.record(z.string(), JsonValueSchema).optional(),
+    });
 
     const ContentNodeSchema = extensible(
         z.object({
@@ -859,18 +908,21 @@ const built = (() => {
         "Content",
     );
 
-    const DynamicGroupNodeSchema = NodeBaseSchema.extend({
-        kind: z.literal("dynamic-group"),
-        discriminator: PathRefSchema,
-        schemaSourceId: z.string().min(1),
-        dataScope: z.boolean().optional(),
-        orphanPolicy: OrphanPolicySchema.optional(),
-        loadingBehavior: LoadingBehaviorSchema.optional(),
-        schemaCache: z.number().finite().min(0).optional(),
-        validations: z.array(ValidationRuleSchema).optional(),
-        serializeAs: z.string().min(1).optional(),
-        ui: GroupUiSchema.optional(),
-    }).meta({ id: "DynamicGroup", extensible: true });
+    const DynamicGroupNodeSchema = extensible(
+        NodeBaseSchema.extend({
+            kind: z.literal("dynamic-group"),
+            discriminator: PathRefSchema,
+            schemaSourceId: z.string().min(1),
+            dataScope: z.boolean().optional(),
+            orphanPolicy: OrphanPolicySchema.optional(),
+            loadingBehavior: LoadingBehaviorSchema.optional(),
+            schemaCache: z.number().finite().min(0).optional(),
+            validations: z.array(ValidationRuleSchema).optional(),
+            serializeAs: z.string().min(1).optional(),
+            ui: GroupUiSchema.optional(),
+        }),
+        "DynamicGroup",
+    );
 
     const MacroNodeSchema = z
         .looseObject({
@@ -900,29 +952,35 @@ const built = (() => {
         )
         .meta({ id: "Node" });
 
-    const GroupNodeSchema = NodeBaseSchema.extend({
-        kind: z.literal("group"),
-        step: z.boolean().optional(),
-        dataScope: z.boolean().optional(),
-        children: z.array(NodeSchema),
-        validations: z.array(ValidationRuleSchema).optional(),
-        serializeAs: z.string().min(1).optional(),
-        ui: GroupUiSchema.optional(),
-    }).meta({ id: "Group", extensible: true });
+    const GroupNodeSchema = extensible(
+        NodeBaseSchema.extend({
+            kind: z.literal("group"),
+            step: z.boolean().optional(),
+            dataScope: z.boolean().optional(),
+            children: z.array(NodeSchema),
+            validations: z.array(ValidationRuleSchema).optional(),
+            serializeAs: z.string().min(1).optional(),
+            ui: GroupUiSchema.optional(),
+        }),
+        "Group",
+    );
 
-    const ArrayNodeSchema = NodeBaseSchema.extend({
-        kind: z.literal("array"),
-        item: NodeSchema,
-        defaultValue: z.array(JsonValueSchema).optional(),
-        newItem: z.union([ExpressionSchema, JsonValueSchema]).optional(),
-        minItems: z.number().finite().min(0).optional(),
-        maxItems: z.number().finite().min(0).optional(),
-        reorderable: z.boolean().optional(),
-        identityKey: z.string().min(1).optional(),
-        validations: z.array(ValidationRuleSchema).optional(),
-        serializeAs: z.string().min(1).optional(),
-        ui: ArrayUiSchema.optional(),
-    }).meta({ id: "ArrayNode", extensible: true });
+    const ArrayNodeSchema = extensible(
+        NodeBaseSchema.extend({
+            kind: z.literal("array"),
+            item: NodeSchema,
+            defaultValue: z.array(JsonValueSchema).optional(),
+            newItem: z.union([ExpressionSchema, JsonValueSchema]).optional(),
+            minItems: z.number().finite().min(0).optional(),
+            maxItems: z.number().finite().min(0).optional(),
+            reorderable: z.boolean().optional(),
+            identityKey: z.string().min(1).optional(),
+            validations: z.array(ValidationRuleSchema).optional(),
+            serializeAs: z.string().min(1).optional(),
+            ui: ArrayUiSchema.optional(),
+        }),
+        "ArrayNode",
+    );
 
     const InputNodeSchema: z.ZodType<unknown> = z
         .lazy(() =>
@@ -945,29 +1003,33 @@ const built = (() => {
         )
         .meta({ id: "InputNode" });
 
-    const InputGroupNodeSchema = NodeBaseSchema.extend({
-        kind: z.literal("group"),
-        step: z.boolean().optional(),
-        dataScope: z.boolean().optional(),
-        children: z.array(InputNodeSchema),
-        validations: z.array(ValidationRuleSchema).optional(),
-        serializeAs: z.string().min(1).optional(),
-        ui: GroupUiSchema.optional(),
-    }).meta({ extensible: true });
+    const InputGroupNodeSchema = extensible(
+        NodeBaseSchema.extend({
+            kind: z.literal("group"),
+            step: z.boolean().optional(),
+            dataScope: z.boolean().optional(),
+            children: z.array(InputNodeSchema),
+            validations: z.array(ValidationRuleSchema).optional(),
+            serializeAs: z.string().min(1).optional(),
+            ui: GroupUiSchema.optional(),
+        }),
+    );
 
-    const InputArrayNodeSchema = NodeBaseSchema.extend({
-        kind: z.literal("array"),
-        item: InputNodeSchema,
-        defaultValue: z.array(JsonValueSchema).optional(),
-        newItem: z.union([ExpressionSchema, JsonValueSchema]).optional(),
-        minItems: z.number().finite().min(0).optional(),
-        maxItems: z.number().finite().min(0).optional(),
-        reorderable: z.boolean().optional(),
-        identityKey: z.string().min(1).optional(),
-        validations: z.array(ValidationRuleSchema).optional(),
-        serializeAs: z.string().min(1).optional(),
-        ui: ArrayUiSchema.optional(),
-    }).meta({ extensible: true });
+    const InputArrayNodeSchema = extensible(
+        NodeBaseSchema.extend({
+            kind: z.literal("array"),
+            item: InputNodeSchema,
+            defaultValue: z.array(JsonValueSchema).optional(),
+            newItem: z.union([ExpressionSchema, JsonValueSchema]).optional(),
+            minItems: z.number().finite().min(0).optional(),
+            maxItems: z.number().finite().min(0).optional(),
+            reorderable: z.boolean().optional(),
+            identityKey: z.string().min(1).optional(),
+            validations: z.array(ValidationRuleSchema).optional(),
+            serializeAs: z.string().min(1).optional(),
+            ui: ArrayUiSchema.optional(),
+        }),
+    );
 
     const FormContractBaseShape = {
         $schema: z.string().optional(),
@@ -983,26 +1045,23 @@ const built = (() => {
         localeSourceId: z.string().min(1).optional(),
     };
 
-    const FormContractSchema = z
-        .object({
+    const FormContractSchema = extensible(
+        z.object({
             ...FormContractBaseShape,
             structure: z.array(NodeSchema),
-        })
-        .meta({
-            id: "FormContract",
-            title: "FormContract",
-            extensible: true,
-        });
+        }),
+        "FormContract",
+        { title: "FormContract" },
+    );
 
-    const FormContractInputSchema = z
-        .object({
+    const FormContractInputSchema = extensible(
+        z.object({
             ...FormContractBaseShape,
             structure: z.array(InputNodeSchema),
-        })
-        .meta({
-            title: "FormContractInput",
-            extensible: true,
-        });
+        }),
+        undefined,
+        { title: "FormContractInput" },
+    );
 
     return {
         JsonValueSchema,

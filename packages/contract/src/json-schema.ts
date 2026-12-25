@@ -14,8 +14,13 @@ export function generateContractJsonSchema(): JsonSchema {
         unrepresentable: "any",
         override(ctx) {
             const jsonSchema = ctx.jsonSchema as Record<string, unknown>;
-            if (jsonSchema["extensible"] === true) {
+            if (jsonSchema["openUi"] === true) {
+                delete jsonSchema["openUi"];
                 delete jsonSchema["extensible"];
+                jsonSchema["additionalProperties"] = true;
+            } else if (jsonSchema["extensible"] === true) {
+                delete jsonSchema["extensible"];
+                jsonSchema["additionalProperties"] = false;
                 jsonSchema["patternProperties"] = { "^x-": {} };
             }
         },
