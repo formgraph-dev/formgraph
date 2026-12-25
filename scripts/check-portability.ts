@@ -6,34 +6,22 @@
 // names, or locally bound identifiers.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 
-import type * as tsType from "@typescript/typescript6";
+import {
+    NodeFlags,
+    SyntaxKind,
+    type BindingName,
+    type Expression,
+    type Identifier,
+    type Node,
+    type NodeArray,
+    type Statement,
+} from "typescript/ast";
+import * as ts from "typescript/ast/is";
+import { API, ScriptKind, ScriptTarget } from "typescript/async";
 
 const rootDir = resolve(import.meta.dirname, "..");
-
-function loadTypeScript(): typeof tsType {
-    const requireFromRoot = createRequire(resolve(rootDir, "package.json"));
-    for (const specifier of ["@typescript/typescript6", "typescript"]) {
-        try {
-            const mod = requireFromRoot(specifier) as typeof tsType;
-            if (
-                typeof mod?.createSourceFile === "function" &&
-                mod?.ScriptTarget
-            ) {
-                return mod;
-            }
-        } catch {
-            // try next specifier
-        }
-    }
-    throw new Error(
-        "Unable to resolve a TypeScript Compiler API parser ('@typescript/typescript6' or 'typescript') for ES2020/Hermes portability check.",
-    );
-}
-
-const ts = loadTypeScript();
 
 const CORE_PACKAGES = [
     "packages/contract",
@@ -76,7 +64,7 @@ function collectJsFiles(dir: string): string[] {
     return results;
 }
 
-function collectBindingNames(name: tsType.BindingName, out: Set<string>): void {
+function collectBindingNames(name: BindingName, out: Set<string>): void {
     if (ts.isIdentifier(name)) {
         out.add(name.text);
         return;
@@ -89,7 +77,7 @@ function collectBindingNames(name: tsType.BindingName, out: Set<string>): void {
 }
 
 function collectHoistedBindings(
-    statements: tsType.NodeArray<tsType.Statement>,
+    statements: NodeArray<Statement>,
     out: Set<string>,
 ): void {
     for (const stmt of statements) {
@@ -119,8 +107,8 @@ function collectHoistedBindings(
     }
 }
 
-function collectFunctionVarBindings(root: tsType.Node, out: Set<string>): void {
-    const walk = (node: tsType.Node): void => {
+function collectFunctionVarBindings(root: Node, out: Set<string>): void {
+    const walk = (node: Node): void => {
         if (
             node !== root &&
             (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node))
@@ -129,18 +117,18 @@ function collectFunctionVarBindings(root: tsType.Node, out: Set<string>): void {
         }
         if (
             ts.isVariableDeclarationList(node) &&
-            (node.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0
+            (node.flags & (NodeFlags.Let | NodeFlags.Const)) === 0
         ) {
             for (const decl of node.declarations) {
                 collectBindingNames(decl.name, out);
             }
         }
-        ts.forEachChild(node, walk);
+        node.forEachChild(walk);
     };
-    ts.forEachChild(root, walk);
+    root.forEachChild(walk);
 }
 
-function isNonReferenceIdentifier(node: tsType.Identifier): boolean {
+function isNonReferenceIdentifier(node: Identifier): boolean {
     const parent = node.parent;
     if (!parent) {
         return false;
@@ -174,7 +162,7 @@ function isNonReferenceIdentifier(node: tsType.Identifier): boolean {
     }
     if (
         (ts.isVariableDeclaration(parent) ||
-            ts.isParameter(parent) ||
+            ts.isParameterDeclaration(parent) ||
             ts.isFunctionDeclaration(parent) ||
             ts.isFunctionExpression(parent) ||
             ts.isClassDeclaration(parent) ||
@@ -199,162 +187,195 @@ interface Violation {
     readonly line: number;
 }
 
-export function checkFile(filePath: string, sourceText: string): Violation[] {
-    const sf = ts.createSourceFile(
-        filePath,
-        sourceText,
-        ts.ScriptTarget.ESNext,
-        true,
-        ts.ScriptKind.JS,
-    );
+export async function checkFile(
+    filePath: string,
+    sourceText: string,
+    sharedApi?: API,
+): Promise<Violation[]> {
+    const api = sharedApi ?? new API();
+    const retained = await api.createSourceFile(filePath, sourceText, {
+        scriptTarget: ScriptTarget.ESNext,
+        scriptKind: ScriptKind.JS,
+    });
+    const sf = retained.sourceFile;
     const violations: Violation[] = [];
-    const scopes: Set<string>[] = [];
+    try {
+        const scopes: Set<string>[] = [];
 
-    const isBound = (name: string): boolean => {
-        for (let i = scopes.length - 1; i >= 0; i--) {
-            if (scopes[i]?.has(name)) {
-                return true;
+        const isBound = (name: string): boolean => {
+            for (let i = scopes.length - 1; i >= 0; i--) {
+                if (scopes[i]?.has(name)) {
+                    return true;
+                }
             }
-        }
-        return false;
-    };
+            return false;
+        };
 
-    const report = (node: tsType.Node, message: string): void => {
-        const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
-        violations.push({ message, line: line + 1 });
-    };
+        const report = (node: Node, message: string): void => {
+            const { line } = sf.getLineAndCharacterOfPosition(node.pos);
+            violations.push({ message, line: line + 1 });
+        };
 
-    const checkSpecifier = (spec: tsType.Expression): void => {
-        if (ts.isStringLiteralLike(spec) && spec.text.startsWith("node:")) {
-            report(spec, `forbidden 'node:' specifier '${spec.text}'`);
-        }
-    };
-
-    const topScope = new Set<string>();
-    collectHoistedBindings(sf.statements, topScope);
-    collectFunctionVarBindings(sf, topScope);
-    scopes.push(topScope);
-
-    const visit = (node: tsType.Node): void => {
-        if (ts.isImportDeclaration(node)) {
-            checkSpecifier(node.moduleSpecifier);
-            return;
-        }
-        if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
-            checkSpecifier(node.moduleSpecifier);
-            return;
-        }
-        if (
-            ts.isCallExpression(node) &&
-            node.expression.kind === ts.SyntaxKind.ImportKeyword
-        ) {
-            const firstArg = node.arguments[0];
-            if (firstArg) {
-                checkSpecifier(firstArg);
-            }
-        }
-
-        if (
-            ts.isFunctionLike(node) ||
-            ts.isBlock(node) ||
-            ts.isForStatement(node) ||
-            ts.isForInStatement(node) ||
-            ts.isForOfStatement(node) ||
-            ts.isCatchClause(node) ||
-            ts.isClassLike(node)
-        ) {
-            const scope = new Set<string>();
-            if (ts.isFunctionLike(node)) {
-                if ("name" in node && node.name && ts.isIdentifier(node.name)) {
-                    scope.add(node.name.text);
-                }
-                for (const param of node.parameters) {
-                    collectBindingNames(param.name, scope);
-                }
-                if ("body" in node && node.body && ts.isBlock(node.body)) {
-                    collectHoistedBindings(node.body.statements, scope);
-                    collectFunctionVarBindings(node.body, scope);
-                }
-            } else if (ts.isBlock(node)) {
-                collectHoistedBindings(node.statements, scope);
-            } else if (ts.isCatchClause(node) && node.variableDeclaration) {
-                collectBindingNames(node.variableDeclaration.name, scope);
-            } else if (ts.isClassLike(node) && node.name) {
-                scope.add(node.name.text);
-            } else if (
-                (ts.isForStatement(node) ||
-                    ts.isForInStatement(node) ||
-                    ts.isForOfStatement(node)) &&
-                node.initializer &&
-                ts.isVariableDeclarationList(node.initializer)
+        const checkSpecifier = (spec: Expression): void => {
+            if (
+                (ts.isStringLiteral(spec) ||
+                    ts.isNoSubstitutionTemplateLiteral(spec)) &&
+                spec.text.startsWith("node:")
             ) {
-                for (const decl of node.initializer.declarations) {
-                    collectBindingNames(decl.name, scope);
+                report(spec, `forbidden 'node:' specifier '${spec.text}'`);
+            }
+        };
+
+        const topScope = new Set<string>();
+        collectHoistedBindings(sf.statements, topScope);
+        collectFunctionVarBindings(sf, topScope);
+        scopes.push(topScope);
+
+        const visit = (node: Node): void => {
+            if (ts.isImportDeclaration(node)) {
+                checkSpecifier(node.moduleSpecifier);
+                return;
+            }
+            if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
+                checkSpecifier(node.moduleSpecifier);
+                return;
+            }
+            if (
+                ts.isCallExpression(node) &&
+                node.expression.kind === SyntaxKind.ImportKeyword
+            ) {
+                const firstArg = node.arguments[0];
+                if (firstArg) {
+                    checkSpecifier(firstArg);
                 }
             }
-            scopes.push(scope);
-            ts.forEachChild(node, visit);
-            scopes.pop();
-            return;
-        }
 
-        if (ts.isIdentifier(node) && !isNonReferenceIdentifier(node)) {
-            const name = node.text;
-            if (!isBound(name)) {
-                if (FORBIDDEN_GLOBALS.has(name)) {
-                    report(node, `forbidden ES2020/Hermes global '${name}'`);
+            if (
+                ts.isFunctionLike(node) ||
+                ts.isBlock(node) ||
+                ts.isForStatement(node) ||
+                ts.isForInStatement(node) ||
+                ts.isForOfStatement(node) ||
+                ts.isCatchClause(node) ||
+                ts.isClassDeclaration(node) ||
+                ts.isClassExpression(node)
+            ) {
+                const scope = new Set<string>();
+                if (ts.isFunctionLike(node)) {
+                    if (
+                        "name" in node &&
+                        node.name &&
+                        ts.isIdentifier(node.name)
+                    ) {
+                        scope.add(node.name.text);
+                    }
+                    for (const param of node.parameters) {
+                        collectBindingNames(param.name, scope);
+                    }
+                    if ("body" in node && node.body && ts.isBlock(node.body)) {
+                        collectHoistedBindings(node.body.statements, scope);
+                        collectFunctionVarBindings(node.body, scope);
+                    }
+                } else if (ts.isBlock(node)) {
+                    collectHoistedBindings(node.statements, scope);
+                } else if (ts.isCatchClause(node) && node.variableDeclaration) {
+                    collectBindingNames(node.variableDeclaration.name, scope);
                 } else if (
-                    name === "process" &&
-                    ts.isPropertyAccessExpression(node.parent) &&
-                    node.parent.expression === node &&
-                    FORBIDDEN_PROCESS_PROPS.has(node.parent.name.text)
+                    (ts.isClassDeclaration(node) ||
+                        ts.isClassExpression(node)) &&
+                    node.name
                 ) {
-                    report(
-                        node.parent,
-                        `forbidden Node global 'process.${node.parent.name.text}'`,
-                    );
+                    scope.add(node.name.text);
                 } else if (
-                    name === "eval" &&
-                    ts.isCallExpression(node.parent) &&
-                    node.parent.expression === node
+                    (ts.isForStatement(node) ||
+                        ts.isForInStatement(node) ||
+                        ts.isForOfStatement(node)) &&
+                    node.initializer &&
+                    ts.isVariableDeclarationList(node.initializer)
                 ) {
-                    report(node.parent, "forbidden dynamic 'eval(...)'");
-                } else if (
-                    name === "Function" &&
-                    ts.isNewExpression(node.parent) &&
-                    node.parent.expression === node
-                ) {
-                    report(
-                        node.parent,
-                        "forbidden dynamic 'new Function(...)'",
-                    );
+                    for (const decl of node.initializer.declarations) {
+                        collectBindingNames(decl.name, scope);
+                    }
+                }
+                scopes.push(scope);
+                node.forEachChild(visit);
+                scopes.pop();
+                return;
+            }
+
+            if (ts.isIdentifier(node) && !isNonReferenceIdentifier(node)) {
+                const name = node.text;
+                if (!isBound(name)) {
+                    if (FORBIDDEN_GLOBALS.has(name)) {
+                        report(
+                            node,
+                            `forbidden ES2020/Hermes global '${name}'`,
+                        );
+                    } else if (
+                        name === "process" &&
+                        ts.isPropertyAccessExpression(node.parent) &&
+                        node.parent.expression === node &&
+                        FORBIDDEN_PROCESS_PROPS.has(node.parent.name.text)
+                    ) {
+                        report(
+                            node.parent,
+                            `forbidden Node global 'process.${node.parent.name.text}'`,
+                        );
+                    } else if (
+                        name === "eval" &&
+                        ts.isCallExpression(node.parent) &&
+                        node.parent.expression === node
+                    ) {
+                        report(node.parent, "forbidden dynamic 'eval(...)'");
+                    } else if (
+                        name === "Function" &&
+                        ts.isNewExpression(node.parent) &&
+                        node.parent.expression === node
+                    ) {
+                        report(
+                            node.parent,
+                            "forbidden dynamic 'new Function(...)'",
+                        );
+                    }
                 }
             }
+
+            node.forEachChild(visit);
+        };
+
+        sf.forEachChild(visit);
+        return violations;
+    } finally {
+        await retained[Symbol.asyncDispose]?.();
+        if (!sharedApi) {
+            await api.close();
         }
-
-        ts.forEachChild(node, visit);
-    };
-
-    ts.forEachChild(sf, visit);
-    return violations;
+    }
 }
 
 if (import.meta.main) {
     let filesChecked = 0;
     let totalViolations = 0;
+    const api = new API();
 
-    for (const pkgDir of CORE_PACKAGES) {
-        const distDir = resolve(rootDir, pkgDir, "dist");
-        const files = collectJsFiles(distDir);
-        for (const file of files) {
-            filesChecked++;
-            const source = readFileSync(file, "utf8");
-            const violations = checkFile(file, source);
-            for (const v of violations) {
-                console.error(`[FAIL] ${file}:${String(v.line)}: ${v.message}`);
-                totalViolations++;
+    try {
+        for (const pkgDir of CORE_PACKAGES) {
+            const distDir = resolve(rootDir, pkgDir, "dist");
+            const files = collectJsFiles(distDir);
+            for (const file of files) {
+                filesChecked++;
+                const source = readFileSync(file, "utf8");
+                const violations = await checkFile(file, source, api);
+                for (const v of violations) {
+                    console.error(
+                        `[FAIL] ${file}:${String(v.line)}: ${v.message}`,
+                    );
+                    totalViolations++;
+                }
             }
         }
+    } finally {
+        await api.close();
     }
 
     if (filesChecked === 0) {
