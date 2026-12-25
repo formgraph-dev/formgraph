@@ -126,7 +126,7 @@ The core doesn't ship its own signal system. Fine-grained frameworks (Solid, Vue
 ```ts
 // @formgraph/engine/interop — for adapter authors, not app code
 type ReadObserver = (r: Readable<unknown>) => void;
-function observeReads<T>(observer: ReadObserver, fn: () => T): T;   // runs fn with observer active; a stack, so nesting and two frameworks on one page are safe
+function observeReads<T>(fn: () => T, onRead: ReadObserver): T;      // runs fn with onRead active; a stack, so nesting and two frameworks on one page are safe
 function untracked<T>(fn: () => T): T;                               // runs fn with no observer
 ```
 
@@ -159,11 +159,11 @@ The [TC39 Signals proposal](https://github.com/tc39/proposal-signals) is at Stag
 
    ```ts
    const states = new WeakMap<Readable<unknown>, Signal.State<unknown>>();
-   observeReads((r) => {
+   observeReads(fn, (r) => {
      let s = states.get(r);
-     if (!s) { s = new Signal.State(r.get()); r.subscribe(v => s!.set(v)); states.set(r, s); }
+     if (!s) { s = new Signal.State(r.get()); r.subscribe(() => s!.set(r.get())); states.set(r, s); }
      s.get();
-   }, fn);
+   });
    ```
 
 2. **Native backing in the core (feature-detected).** When `globalThis.Signal` exists, the `Readable` module backs each handle with native signals; otherwise it keeps the current implementation (D24: Hermes and older engines will lag).

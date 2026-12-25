@@ -14,7 +14,7 @@
     },
     "scripts": {
         "build:packages": "bun packages/release/src/build-packages.ts",
-        "check:es2020": "bun scripts/check-es2020.ts",
+        "check:portability": "bun scripts/check-portability.ts",
         "check:size": "bun scripts/check-size.ts",
         "hooks:install": "sh -c 'node \"$(realpath node_modules/.bin/hatsu)\" hooks install --command \"node \\$(realpath node_modules/.bin/hatsu)\"'"
     },
@@ -25,6 +25,7 @@
         "oxfmt": "catalog:",
         "oxlint": "catalog:",
         "oxlint-tsgolint": "catalog:",
+        "typescript": "catalog:",
         "vitest": "catalog:"
     },
     "devDependencies": {
@@ -44,7 +45,7 @@
         "vite": "^8.4.3",
         "unplugin-dts": "^1.1.2",
         "rolldown": "^1.6.0",
-        "typescript": "7.1.0-beta",
+        "typescript": "^7.1.2",
         "@typescript/typescript6": "^6.0.2",
         "@types/node": "^26.6.12",
         "commander": "^15.1.0",

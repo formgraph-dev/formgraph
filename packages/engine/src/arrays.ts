@@ -1,0 +1,55 @@
+import type { DataPath, RowKey } from "@formgraph/contract";
+
+import type { WriteOrigin } from "./origins.js";
+import type { Readable } from "./readable.js";
+
+/**
+ * Baseline row keys captured for an array at load/default initialization
+ * (docs/design/03-state-model.md §7).
+ */
+export interface BaselineRowKeys {
+    readonly keys: readonly RowKey[];
+    readonly unresolved?: boolean;
+}
+
+/**
+ * Monotonic RowKey allocator (`#k1`, `#k2`, ...). Keys are never reused
+ * within a form instance, even across `reset()` and `load()`.
+ */
+export class RowKeyAllocator {
+    #counter = 0;
+
+    next(): RowKey {
+        this.#counter += 1;
+        return `#k${this.#counter}` as RowKey;
+    }
+
+    allocate(count: number): RowKey[] {
+        const keys: RowKey[] = [];
+        for (let i = 0; i < count; i++) {
+            keys.push(this.next());
+        }
+        return keys;
+    }
+
+    get currentCounter(): number {
+        return this.#counter;
+    }
+}
+
+/**
+ * Atomic handle for array mutations that keep `values` and `meta.rows` in
+ * lockstep within a single store transaction (docs/design/03-state-model.md §7).
+ */
+export interface ArrayHandle {
+    readonly path: DataPath;
+    rows(): readonly RowKey[];
+    rowsReadable(): Readable<readonly RowKey[]>;
+    keyAt(index: number): RowKey | undefined;
+    indexOf(key: RowKey): number;
+    insert(index: number, item: unknown, origin?: WriteOrigin): RowKey;
+    remove(index: number, origin?: WriteOrigin): void;
+    move(from: number, to: number, origin?: WriteOrigin): void;
+    set(index: number, item: unknown, origin?: WriteOrigin): void;
+    replace(items: readonly unknown[], origin?: WriteOrigin): readonly RowKey[];
+}

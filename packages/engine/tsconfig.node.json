@@ -1,0 +1,8 @@
+{
+    "extends": ["@formgraph/tsconfig/node.json"],
+    "include": [
+        "vite.config.ts",
+        "vitest.config.unit.ts",
+        "vitest.config.integration.ts"
+    ]
+}

@@ -5,6 +5,7 @@ const CORE_NPM_PACKAGES: ReadonlyArray<{ name: string; dir: string }> = [
     { name: "@formgraph/contract", dir: "packages/contract" },
     { name: "@formgraph/expr-jsonlogic", dir: "packages/expr-jsonlogic" },
     { name: "@formgraph/expr-fn", dir: "packages/expr-fn" },
+    { name: "@formgraph/engine", dir: "packages/engine" },
     // @anchor:new-core-npm-package
 ];
 
@@ -75,7 +76,8 @@ export default defineConfig(githubActions(), {
                     include: [
                         "packages/contract/**",
                         "packages/expr-jsonlogic/**",
-              "packages/expr-fn/**",
+                        "packages/expr-fn/**",
+                        "packages/engine/**",
                         // @anchor:new-core-trigger
                     ],
                 },
@@ -90,7 +92,8 @@ export default defineConfig(githubActions(), {
                         path: "packages/expr-jsonlogic/package.json",
                         kind: "manifest",
                     },
-          { path: "packages/expr-fn/package.json", kind: "manifest" },
+                    { path: "packages/expr-fn/package.json", kind: "manifest" },
+                    { path: "packages/engine/package.json", kind: "manifest" },
                     // @anchor:new-core-manifest
                     {
                         path: "bun.lock",

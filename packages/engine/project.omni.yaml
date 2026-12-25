@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/omni-oss/json-schemas/refs/heads/main/project.json
+name: "@formgraph/engine"
+
+extends:
+  - "@workspace/omni/presets/ts-vite-lib.omni.yaml"
+
+dependencies:
+  append:
+    - "@formgraph/contract"
+    - "@formgraph/tsconfig"
+    - "@formgraph/vite-config"
+    - "@formgraph/vitest-config"
+
+tasks:
+  test:unit:
+    enabled: true
+
+  test:integration:
+    enabled: true
+
+  test:
+    enabled: true
+
+  build:
+    enabled: true
+
+  publish:
+    enabled: true
+
+meta:
+  publish: true

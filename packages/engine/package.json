@@ -1,0 +1,67 @@
+{
+    "name": "@formgraph/engine",
+    "version": "0.0.0",
+    "description": "Platform-agnostic dynamic forms runtime engine for Formgraph",
+    "homepage": "https://github.com/formgraph-dev/formgraph#readme",
+    "bugs": {
+        "url": "https://github.com/formgraph-dev/formgraph/issues"
+    },
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/formgraph-dev/formgraph.git",
+        "directory": "packages/engine"
+    },
+    "files": [
+        "dist"
+    ],
+    "type": "module",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "import": {
+                "types": "./dist/index.d.ts",
+                "default": "./dist/index.mjs"
+            },
+            "require": {
+                "types": "./dist/index.d.cts",
+                "default": "./dist/index.cjs"
+            }
+        },
+        "./core": {
+            "import": {
+                "types": "./dist/core.d.ts",
+                "default": "./dist/core.mjs"
+            },
+            "require": {
+                "types": "./dist/core.d.cts",
+                "default": "./dist/core.cjs"
+            }
+        },
+        "./interop": {
+            "import": {
+                "types": "./dist/interop.d.ts",
+                "default": "./dist/interop.mjs"
+            },
+            "require": {
+                "types": "./dist/interop.d.cts",
+                "default": "./dist/interop.cjs"
+            }
+        }
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "dependencies": {
+        "@formgraph/contract": "workspace:^"
+    },
+    "devDependencies": {
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    }
+}

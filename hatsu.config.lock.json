@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "source": "hatsu.config.ts",
     "env": {},
-    "configHash": "sha256-d6947e8cac791afb027771db254c1fa216d7132f4d5e5702d6051a85dbc4e58a",
+    "configHash": "sha256-ae2f38b5583c359a35fc97abe751522d75865e49eacaf001d923f64970413456",
     "config": {
         "schemaVersion": 1,
         "repository": {
@@ -81,6 +81,10 @@
                             "kind": "manifest"
                         },
                         {
+                            "path": "packages/engine/package.json",
+                            "kind": "manifest"
+                        },
+                        {
                             "path": "bun.lock",
                             "kind": "lockfile",
                             "refresh": [
@@ -101,7 +105,8 @@
                         "include": [
                             "packages/contract/**",
                             "packages/expr-jsonlogic/**",
-                            "packages/expr-fn/**"
+                            "packages/expr-fn/**",
+                            "packages/engine/**"
                         ]
                     },
                     "tag": "v{{version}}"
@@ -158,6 +163,10 @@
                             {
                                 "name": "@formgraph/expr-fn",
                                 "dir": "packages/expr-fn"
+                            },
+                            {
+                                "name": "@formgraph/engine",
+                                "dir": "packages/engine"
                             }
                         ]
                     }

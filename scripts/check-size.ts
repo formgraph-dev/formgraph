@@ -4,7 +4,7 @@
 // created yet are skipped; any built entry exceeding its budget fails CI.
 
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 
 interface SizeBudget {
@@ -19,27 +19,27 @@ const KB = 1024;
 const BUDGETS: readonly SizeBudget[] = [
     {
         name: "@formgraph/engine/core",
-        file: "packages/core/dist/core.mjs",
+        file: "packages/engine/dist/core.mjs",
         maxBytes: 15 * KB,
     },
     {
         name: "@formgraph/engine/icu",
-        file: "packages/core/dist/icu.mjs",
+        file: "packages/engine/dist/icu.mjs",
         maxBytes: 2.5 * KB,
     },
     {
         name: "@formgraph/engine/plugins/assets",
-        file: "packages/core/dist/plugins/assets.mjs",
+        file: "packages/engine/dist/plugins/assets.mjs",
         maxBytes: 2 * KB,
     },
     {
         name: "@formgraph/engine",
-        file: "packages/core/dist/index.mjs",
+        file: "packages/engine/dist/index.mjs",
         maxBytes: 23 * KB,
     },
     {
         name: "@formgraph/engine/plugins/debug",
-        file: "packages/core/dist/plugins/debug.mjs",
+        file: "packages/engine/dist/plugins/debug.mjs",
         maxBytes: 6 * KB,
     },
     {
@@ -74,18 +74,78 @@ const BUDGETS: readonly SizeBudget[] = [
     },
 ];
 
+function isDeclaredExport(pkgDir: string, relDistFile: string): boolean {
+    const pkgJsonPath = resolve(pkgDir, "package.json");
+    if (!existsSync(pkgJsonPath)) {
+        return false;
+    }
+    const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as {
+        exports?: Record<
+            string,
+            string | { import?: string; default?: string }
+        >;
+    };
+    const exportsField = pkg.exports;
+    if (!exportsField || typeof exportsField !== "object") {
+        return false;
+    }
+    const target = `./${relDistFile}`;
+    for (const entry of Object.values(exportsField)) {
+        if (typeof entry === "string" && entry === target) {
+            return true;
+        }
+        if (
+            entry &&
+            typeof entry === "object" &&
+            (entry.import === target || entry.default === target)
+        ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function collectReachableChunks(entryAbsPath: string): Buffer {
+    const visited = new Set<string>();
+    const chunks: Buffer[] = [];
+    const visit = (filePath: string): void => {
+        if (visited.has(filePath) || !existsSync(filePath)) {
+            return;
+        }
+        visited.add(filePath);
+        const buf = readFileSync(filePath);
+        chunks.push(buf);
+        const text = buf.toString("utf8");
+        const dir = dirname(filePath);
+        const importPattern =
+            /(?:import|export)\s*(?:[^"'`]*?from\s*)?["'](\.\.?\/[^"'`]+\.(?:m?js))["']/g;
+        const imports: string[] = [];
+        for (const match of text.matchAll(importPattern)) {
+            const rel = match[1];
+            if (rel) {
+                imports.push(resolve(dir, rel));
+            }
+        }
+        for (const target of imports) {
+            visit(target);
+        }
+    };
+    visit(entryAbsPath);
+    return Buffer.concat(chunks);
+}
+
 const rootDir = resolve(import.meta.dirname, "..");
 let checked = 0;
 let failed = 0;
 
 for (const budget of BUDGETS) {
     const absPath = resolve(rootDir, budget.file);
-    const pkgDistDir = resolve(
-        rootDir,
-        budget.file.slice(0, budget.file.indexOf("/dist/") + "/dist".length),
-    );
+    const distIdx = budget.file.indexOf("/dist/");
+    const pkgDir = resolve(rootDir, budget.file.slice(0, distIdx));
+    const relDistFile = budget.file.slice(distIdx + 1);
+    const pkgDistDir = resolve(pkgDir, "dist");
     if (!existsSync(absPath)) {
-        if (existsSync(pkgDistDir)) {
+        if (existsSync(pkgDistDir) && isDeclaredExport(pkgDir, relDistFile)) {
             console.error(
                 `[FAIL] ${budget.name}: expected built entry '${budget.file}' is missing.`,
             );
@@ -94,7 +154,7 @@ for (const budget of BUDGETS) {
         continue;
     }
     checked++;
-    const raw = readFileSync(absPath);
+    const raw = collectReachableChunks(absPath);
     const gz = gzipSync(raw, { level: 9 });
     const gzKb = (gz.byteLength / KB).toFixed(2);
     const maxKb = (budget.maxBytes / KB).toFixed(2);
