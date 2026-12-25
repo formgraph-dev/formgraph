@@ -688,56 +688,72 @@ const built = (() => {
     });
 
     // Core field fallback schemas (01 §3.5)
-    const TextFallbackSchema = TextConfigSchema.extend({
-        fieldType: z.literal("text"),
-        readOnly: z.boolean().optional(),
-        ui: TextUiSchema.optional(),
-    });
+    const TextFallbackSchema = extensible(
+        TextConfigSchema.extend({
+            fieldType: z.literal("text"),
+            readOnly: z.boolean().optional(),
+            ui: TextUiSchema.optional(),
+        }),
+    );
 
-    const NumberFallbackSchema = NumberConfigSchema.extend({
-        fieldType: z.literal("number"),
-        readOnly: z.boolean().optional(),
-        ui: NumberUiSchema.optional(),
-    });
+    const NumberFallbackSchema = extensible(
+        NumberConfigSchema.extend({
+            fieldType: z.literal("number"),
+            readOnly: z.boolean().optional(),
+            ui: NumberUiSchema.optional(),
+        }),
+    );
 
-    const BooleanFallbackSchema = z.object({
-        fieldType: z.literal("boolean"),
-        readOnly: z.boolean().optional(),
-        ui: BooleanUiSchema.optional(),
-    });
+    const BooleanFallbackSchema = extensible(
+        z.object({
+            fieldType: z.literal("boolean"),
+            readOnly: z.boolean().optional(),
+            ui: BooleanUiSchema.optional(),
+        }),
+    );
 
-    const DateTimeFallbackSchema = DateTimeConfigSchema.extend({
-        fieldType: z.literal("date-time"),
-        readOnly: z.boolean().optional(),
-        ui: DateTimeUiSchema.optional(),
-    });
+    const DateTimeFallbackSchema = extensible(
+        DateTimeConfigSchema.extend({
+            fieldType: z.literal("date-time"),
+            readOnly: z.boolean().optional(),
+            ui: DateTimeUiSchema.optional(),
+        }),
+    );
 
-    const ChoiceFallbackSchema = ChoiceConfigSchema.extend({
-        fieldType: z.literal("choice"),
-        readOnly: z.boolean().optional(),
-        ui: ChoiceUiSchema.optional(),
-    });
+    const ChoiceFallbackSchema = extensible(
+        ChoiceConfigSchema.extend({
+            fieldType: z.literal("choice"),
+            readOnly: z.boolean().optional(),
+            ui: ChoiceUiSchema.optional(),
+        }),
+    );
 
-    const InputChoiceFallbackSchema = InputChoiceConfigSchema.extend({
-        fieldType: z.literal("choice"),
-        readOnly: z.boolean().optional(),
-        ui: ChoiceUiSchema.optional(),
-    });
+    const InputChoiceFallbackSchema = extensible(
+        InputChoiceConfigSchema.extend({
+            fieldType: z.literal("choice"),
+            readOnly: z.boolean().optional(),
+            ui: ChoiceUiSchema.optional(),
+        }),
+    );
 
-    const MultiChoiceFallbackSchema = MultiChoiceConfigSchema.extend({
-        fieldType: z.literal("multi-choice"),
-        readOnly: z.boolean().optional(),
-        ui: ChoiceUiSchema.optional(),
-    });
+    const MultiChoiceFallbackSchema = extensible(
+        MultiChoiceConfigSchema.extend({
+            fieldType: z.literal("multi-choice"),
+            readOnly: z.boolean().optional(),
+            ui: ChoiceUiSchema.optional(),
+        }),
+    );
 
-    const InputMultiChoiceFallbackSchema = InputMultiChoiceConfigSchema.extend({
-        fieldType: z.literal("multi-choice"),
-        readOnly: z.boolean().optional(),
-        ui: ChoiceUiSchema.optional(),
-    });
+    const InputMultiChoiceFallbackSchema = extensible(
+        InputMultiChoiceConfigSchema.extend({
+            fieldType: z.literal("multi-choice"),
+            readOnly: z.boolean().optional(),
+            ui: ChoiceUiSchema.optional(),
+        }),
+    );
 
     const FieldFallbackSchema = z
-        .discriminatedUnion("fieldType", [
+        .union([
             TextFallbackSchema,
             NumberFallbackSchema,
             BooleanFallbackSchema,
@@ -748,7 +764,7 @@ const built = (() => {
         .meta({ id: "FieldFallback" });
 
     const InputFieldFallbackSchema = z
-        .discriminatedUnion("fieldType", [
+        .union([
             TextFallbackSchema,
             NumberFallbackSchema,
             BooleanFallbackSchema,
@@ -760,7 +776,7 @@ const built = (() => {
 
     const FieldFallbackSchemasByType: Record<
         CoreFieldType,
-        z.ZodObject<z.ZodRawShape>
+        z.ZodType & { readonly shape: Record<string, z.ZodType> }
     > = {
         text: TextFallbackSchema,
         number: NumberFallbackSchema,

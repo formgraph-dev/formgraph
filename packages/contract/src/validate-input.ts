@@ -1344,7 +1344,10 @@ function validateNode(
                         ancestors,
                     );
                 }
-                if (isRecord(fbObj["cascade"])) {
+                if (
+                    (targetFt === "choice" || targetFt === "multi-choice") &&
+                    isRecord(fbObj["cascade"])
+                ) {
                     fbObj["cascade"] = filterObjectKeys(
                         fbObj["cascade"],
                         CASCADE_KEYS,
@@ -1353,7 +1356,10 @@ function validateNode(
                         ancestors,
                     );
                 }
-                if (safeIsArray(fbObj["onSelect"])) {
+                if (
+                    (targetFt === "choice" || targetFt === "multi-choice") &&
+                    safeIsArray(fbObj["onSelect"])
+                ) {
                     fbObj["onSelect"] = fbObj["onSelect"].map((e, i) => {
                         const ePtr = ptr(ptr(fbPtr, "onSelect"), i);
                         if (!isRecord(e)) {
@@ -1377,7 +1383,7 @@ function validateNode(
                         return eOut;
                     });
                 }
-                if (isRecord(fbObj["min"])) {
+                if (targetFt === "date-time" && isRecord(fbObj["min"])) {
                     fbObj["min"] = sanitizeExpression(
                         fbObj["min"],
                         ptr(fbPtr, "min"),
@@ -1385,7 +1391,7 @@ function validateNode(
                         ancestors,
                     );
                 }
-                if (isRecord(fbObj["max"])) {
+                if (targetFt === "date-time" && isRecord(fbObj["max"])) {
                     fbObj["max"] = sanitizeExpression(
                         fbObj["max"],
                         ptr(fbPtr, "max"),
@@ -1393,15 +1399,13 @@ function validateNode(
                         ancestors,
                     );
                 }
-                if (isRecord(fbObj["ui"])) {
+                if (
+                    (targetFt === "text" || targetFt === "number") &&
+                    isRecord(fbObj["ui"])
+                ) {
                     const uiPtr = ptr(fbPtr, "ui");
                     const fbUi: Record<string, unknown> = { ...fbObj["ui"] };
-                    for (const uiTextKey of [
-                        "prefix",
-                        "suffix",
-                        "addLabel",
-                        "emptyText",
-                    ] as const) {
+                    for (const uiTextKey of ["prefix", "suffix"] as const) {
                         if (fbUi[uiTextKey] !== undefined) {
                             fbUi[uiTextKey] = sanitizeText(
                                 fbUi[uiTextKey],

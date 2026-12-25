@@ -2,7 +2,11 @@ import { describe, expect, test } from "vitest";
 
 import { normalizeContract } from "./normalize";
 import { runContractPipeline } from "./pipeline";
-import { FormContractInputSchema } from "./schemas";
+import {
+    FieldFallbackSchema,
+    FormContractInputSchema,
+    InputFieldFallbackSchema,
+} from "./schemas";
 import type { FormContractInput } from "./types";
 import {
     contractInputSchema,
@@ -1220,5 +1224,51 @@ describe("validate & normalize", () => {
                 emptyText: [1, 2],
             });
         }
+
+        // 5. FieldFallbackSchema / InputFieldFallbackSchema preserve x-* keys and reject unknown keys
+        for (const schema of [FieldFallbackSchema, InputFieldFallbackSchema]) {
+            const parsedFb = schema.safeParse({
+                fieldType: "text",
+                "x-fb": { ok: true },
+            });
+            expect(parsedFb.success).toBe(true);
+            if (parsedFb.success) {
+                expect(parsedFb.data["x-fb"]).toEqual({ ok: true });
+            }
+            const badFb = schema.safeParse({
+                fieldType: "text",
+                unknownKey: 1,
+            });
+            expect(badFb.success).toBe(false);
+        }
+
+        // 6. Boolean fallback with newerMinor: true preserves non-text ui.prefix without stripping
+        const boolFbRes = validateContractInput(
+            {
+                schemaVersion: "0.2",
+                formId: "bool-fb",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "flag",
+                        fieldType: "x-toggle",
+                        fallback: {
+                            fieldType: "boolean",
+                            ui: { prefix: { symbol: "USD" } },
+                        },
+                    },
+                ],
+            },
+            { newerMinor: true },
+        );
+        const boolFbNode = boolFbRes.sanitized
+            .structure[0] as unknown as Record<string, unknown>;
+        expect(
+            (
+                (boolFbNode["fallback"] as Record<string, unknown>)[
+                    "ui"
+                ] as Record<string, unknown>
+            )["prefix"],
+        ).toEqual({ symbol: "USD" });
     });
 });
