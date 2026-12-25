@@ -1,0 +1,23 @@
+import { createConfig } from "@formgraph/vite-config/library";
+
+import packageJson from "./package.json" with { type: "json" };
+
+export default createConfig({
+    package: packageJson,
+
+    overrides: {
+        build: {
+            lib: {
+                entry: {
+                    index: "src/index.ts",
+                    core: "src/core.ts",
+                    interop: "src/interop.ts",
+                },
+                formats: ["es"],
+                fileName: (format, entryName) =>
+                    `${entryName || "engine"}.${format === "cjs" ? "cjs" : "mjs"}`,
+                name: "Engine",
+            },
+        },
+    },
+});

@@ -1,0 +1,471 @@
+import { asDataPath, ROOT_DATA_PATH } from "@formgraph/contract";
+import { describe, expect, it, vi } from "vitest";
+
+import type { CoreProbeEvent } from "./inspection.js";
+import { EngineDiagnosticError } from "./origins.js";
+import { FormStore } from "./store.js";
+
+function createPrng(seed: number): () => number {
+    let s = seed >>> 0;
+    return () => {
+        s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+        return s / 0x100000000;
+    };
+}
+
+describe("FormStore", () => {
+    it("resolves layers by key presence (current > loaded > default), never nullishness", () => {
+        const store = new FormStore({
+            defaultValues: {
+                a: "default-a",
+                b: "default-b",
+                nested: { x: 1, y: 2 },
+                items: [{ name: "d", extra: true }],
+            },
+            loadedValues: {
+                a: "loaded-a",
+                nested: { x: 10 },
+            },
+        });
+
+        expect(store.getValue(asDataPath("a"))).toBe("loaded-a");
+        expect(store.getValue(asDataPath("b"))).toBe("default-b");
+        expect(store.getValue(asDataPath("nested"))).toEqual({ x: 10, y: 2 });
+
+        // null in current shadows non-null in loaded/default.
+        store.setValue(asDataPath("a"), null);
+        expect(store.getValue(asDataPath("a"))).toBeNull();
+        expect(store.hasValue(asDataPath("a"))).toBe(true);
+
+        // Atomic array in current shadows lower-layer array fields.
+        store.setValue(asDataPath("items"), [{ name: "c" }]);
+        expect(store.getValue(asDataPath("items[0].name"))).toBe("c");
+        expect(store.getValue(asDataPath("items[0].extra"))).toBeUndefined();
+
+        // Higher-layer plain object over lower-layer non-plain-object (null) does not crash.
+        const nullBase = new FormStore({ loadedValues: { a: null } });
+        nullBase.setValue(asDataPath("a.b"), 1);
+        expect(nullBase.getValue(asDataPath("a"))).toEqual({ b: 1 });
+
+        // undefined is rejected with E_UNDEFINED_VALUE.
+        let undefinedErrCode: string | undefined;
+        try {
+            store.setValue(asDataPath("a"), undefined);
+        } catch (err) {
+            if (err instanceof EngineDiagnosticError) {
+                undefinedErrCode = err.diagnostic.code;
+            }
+        }
+        expect(undefinedErrCode).toBe("E_UNDEFINED_VALUE");
+    });
+
+    it("tracks per-leaf dirty bits and O(1) ancestor dirty counts against baseline", () => {
+        const store = new FormStore({
+            defaultValues: { user: { name: "Ada", age: 30 } },
+        });
+        expect(store.isDirty()).toBe(false);
+        expect(store.isDirty(asDataPath("user"))).toBe(false);
+
+        store.setValue(asDataPath("user.name"), "Grace");
+        expect(store.isDirty(asDataPath("user.name"))).toBe(true);
+        expect(store.isDirty(asDataPath("user"))).toBe(true);
+        expect(store.isDirty(ROOT_DATA_PATH)).toBe(true);
+        expect(store.isDirty(asDataPath("user.age"))).toBe(false);
+
+        // Editing back to baseline clears dirty at leaf and ancestors.
+        store.setValue(asDataPath("user.name"), "Ada");
+        expect(store.isDirty(asDataPath("user.name"))).toBe(false);
+        expect(store.isDirty(asDataPath("user"))).toBe(false);
+        expect(store.isDirty()).toBe(false);
+
+        // Acknowledge promotes current value to baseline.
+        store.setValue(asDataPath("user.name"), "Grace");
+        expect(store.isDirty()).toBe(true);
+        store.acknowledge([asDataPath("user.name")]);
+        expect(store.isDirty(asDataPath("user.name"))).toBe(false);
+        expect(store.isDirty()).toBe(false);
+    });
+
+    it("supports nested transactions, atomic rollback on throw, and abort via onBeforeCommit", () => {
+        const store = new FormStore({
+            defaultValues: { a: 1, b: 2 },
+        });
+
+        // Rollback on throw.
+        expect(() => {
+            store.transact("user", () => {
+                store.setValue(asDataPath("a"), 10);
+                store.transact("host", () => {
+                    store.setValue(asDataPath("b"), 20);
+                    throw new Error("boom");
+                });
+            });
+        }).toThrow("boom");
+
+        expect(store.getValue(asDataPath("a"))).toBe(1);
+        expect(store.getValue(asDataPath("b"))).toBe(2);
+        expect(store.getVersion()).toBe(0);
+        expect(store.getRevision()).toBe(0);
+
+        // Abort via onBeforeCommit.
+        const unhook = store.addCommitHook({
+            onBeforeCommit: () => "abort",
+        });
+        store.setValue(asDataPath("a"), 99);
+        expect(store.getValue(asDataPath("a"))).toBe(1);
+        expect(store.getVersion()).toBe(0);
+        unhook();
+    });
+
+    it("queues re-entrant writes from listeners/hooks after notification completes", () => {
+        const store = new FormStore({ defaultValues: { a: 0, b: 0 } });
+        const observed: number[] = [];
+        const a$ = store.valueReadable(asDataPath("a"));
+
+        a$.subscribe(() => {
+            const val = a$.get() as number;
+            observed.push(val);
+            if (val === 1) {
+                store.setValue(asDataPath("b"), 100, "effect");
+            }
+        });
+
+        store.setValue(asDataPath("a"), 1);
+        expect(observed).toEqual([1]);
+        expect(store.getValue(asDataPath("b"))).toBe(100);
+    });
+
+    it("bumps revision only on current/rows/stash diffs and never resets revision on reset()", () => {
+        const store = new FormStore({ defaultValues: { a: 1 } });
+        expect(store.getRevision()).toBe(0);
+
+        store.setTouched(asDataPath("a"), true);
+        expect(store.getVersion()).toBe(1);
+        expect(store.getRevision()).toBe(0);
+
+        store.setValue(asDataPath("a"), 2);
+        expect(store.getRevision()).toBe(1);
+
+        store.setStash("draftKey", "abc");
+        expect(store.getRevision()).toBe(2);
+
+        store.reset();
+        expect(store.getValue(asDataPath("a"))).toBe(1);
+        expect(store.isTouched(asDataPath("a"))).toBe(false);
+        expect(store.getRevision()).toBe(3);
+    });
+
+    it("exposes inspection probe host with disabled fast path and fault isolation", () => {
+        const store = new FormStore({ defaultValues: { a: 1 } });
+        expect(store.inspection.hasActiveProbes()).toBe(false);
+        store.setValue(asDataPath("a"), 2);
+
+        const events: CoreProbeEvent[] = [];
+        const detach1 = store.inspection.attachProbe((e) => events.push(e));
+        const detach2 = store.inspection.attachProbe(() => {
+            throw new Error("faulty probe");
+        });
+        expect(store.inspection.hasActiveProbes()).toBe(true);
+
+        store.setValue(asDataPath("a"), 3);
+        expect(events).toHaveLength(1);
+        expect(events[0]?.type).toBe("commit");
+        expect(events[0]?.origin).toBe("user");
+
+        detach1();
+        detach2();
+        expect(store.inspection.hasActiveProbes()).toBe(false);
+        store.setValue(asDataPath("a"), 4);
+        expect(events).toHaveLength(1);
+    });
+
+    it("satisfies layer precedence & revert invariants under randomized writes (property test)", () => {
+        const rand = createPrng(0xabcdef01);
+        const keys = ["a", "b", "c", "nested.x", "nested.y"] as const;
+        const defaults: Record<string, unknown> = {
+            a: 0,
+            b: "init",
+            nested: { x: 1, y: 2 },
+        };
+        const loaded: Record<string, unknown> = {
+            a: 10,
+            nested: { x: 100 },
+        };
+        const store = new FormStore({
+            defaultValues: defaults,
+            loadedValues: loaded,
+        });
+
+        const baseMap: Record<string, unknown> = {
+            a: 10,
+            b: "init",
+            c: undefined,
+            "nested.x": 100,
+            "nested.y": 2,
+        };
+        const currentOverrides = new Map<string, unknown>();
+
+        for (let step = 0; step < 200; step++) {
+            const key = keys[Math.floor(rand() * keys.length)]!;
+            const path = asDataPath(key);
+            const action = Math.floor(rand() * 3);
+            if (action === 0) {
+                const val = rand() < 0.2 ? null : Math.floor(rand() * 50);
+                store.setValue(path, val);
+                currentOverrides.set(key, val);
+            } else if (action === 1) {
+                store.revert(path);
+                currentOverrides.delete(key);
+            } else {
+                store.reset();
+                currentOverrides.clear();
+            }
+
+            let anyDirty = false;
+            for (const k of keys) {
+                const expected = currentOverrides.has(k)
+                    ? currentOverrides.get(k)
+                    : baseMap[k];
+                const actual = store.getValue(asDataPath(k));
+                expect(actual).toEqual(expected);
+                const expectedDirty = !Object.is(actual, baseMap[k]);
+                expect(store.isDirty(asDataPath(k))).toBe(expectedDirty);
+                if (expectedDirty) {
+                    anyDirty = true;
+                }
+            }
+            expect(store.isDirty()).toBe(anyDirty);
+        }
+    });
+
+    it("clears array dirty state when descendant edits restore array to baseline", () => {
+        const store = new FormStore({
+            loadedValues: { items: [{ name: "a" }, { name: "b" }] },
+        });
+        store.array(asDataPath("items")).move(0, 1);
+        expect(store.isDirty(asDataPath("items"))).toBe(true);
+
+        store.setValue(asDataPath("items[0].name"), "a");
+        store.setValue(asDataPath("items[1].name"), "b");
+        expect(store.isDirty(asDataPath("items"))).toBe(false);
+        expect(store.isDirty()).toBe(false);
+    });
+
+    it("reconciles meta.rows when deleting an array override via deleteValue", () => {
+        const store = new FormStore({ loadedValues: { items: [10] } });
+        store.array(asDataPath("items")).insert(1, 20);
+        expect(store.getRows(asDataPath("items"))).toHaveLength(2);
+
+        store.deleteValue(asDataPath("items"), "user");
+        expect(store.getValue(asDataPath("items"))).toEqual([10]);
+        expect(store.getRows(asDataPath("items"))).toHaveLength(1);
+    });
+
+    it("exposes uncommitted state to onBeforeCommit without poisoning Readable caches on abort", () => {
+        const store = new FormStore({ defaultValues: { a: "initial" } });
+        // Prime cachedSnapshot before transaction.
+        expect(store.snapshot().values.default["a"]).toBe("initial");
+        const a$ = store.valueReadable(asDataPath("a"));
+
+        let seenInHook: unknown;
+        let snapInHook: unknown;
+        const unhook = store.addCommitHook({
+            onBeforeCommit: () => {
+                seenInHook = a$.get();
+                snapInHook = store.snapshot().values.current["a"];
+                return "abort";
+            },
+        });
+
+        store.setValue(asDataPath("a"), "aborted");
+        unhook();
+
+        expect(seenInHook).toBe("aborted");
+        expect(snapInHook).toBe("aborted");
+        expect(store.getValue(asDataPath("a"))).toBe("initial");
+        expect(a$.get()).toBe("initial");
+    });
+
+    it("preserves active meta.rows when lower-layer external write is shadowed by current", () => {
+        const store = new FormStore({ loadedValues: { items: ["a"] } });
+        store.array(asDataPath("items")).insert(1, "b");
+        expect(store.getRows(asDataPath("items"))).toHaveLength(2);
+
+        store.setValue(asDataPath("items"), ["x", "y", "z"], "external");
+        expect(store.getValue(asDataPath("items"))).toEqual(["a", "b"]);
+        expect(store.getRows(asDataPath("items"))).toHaveLength(2);
+
+        store.setValue(asDataPath("items"), null, "external");
+        expect(store.getValue(asDataPath("items"))).toEqual(["a", "b"]);
+        expect(store.getRows(asDataPath("items"))).toHaveLength(2);
+    });
+
+    it("reconciles meta.rows for root external writes, merged plain objects, and dropped arrays", () => {
+        const rootStore = new FormStore();
+        rootStore.setValue(ROOT_DATA_PATH, { items: ["a", "b"] }, "external");
+        expect(rootStore.getRows(asDataPath("items"))).toHaveLength(2);
+
+        const mergedStore = new FormStore({
+            loadedValues: { section: { title: "old" } },
+        });
+        mergedStore.setValue(asDataPath("section.title"), "edited", "user");
+        mergedStore.setValue(
+            asDataPath("section"),
+            { title: "old", items: ["a", "b"] },
+            "external",
+        );
+        expect(mergedStore.getValue(asDataPath("section.title"))).toBe(
+            "edited",
+        );
+        expect(mergedStore.getRows(asDataPath("section.items"))).toHaveLength(
+            2,
+        );
+
+        const dropStore = new FormStore();
+        dropStore.setValue(asDataPath("section"), { items: ["a", "b"] });
+        expect(dropStore.getRows(asDataPath("section.items"))).toHaveLength(2);
+        dropStore.setValue(asDataPath("section"), { title: "only" });
+        expect(dropStore.getRows(asDataPath("section.items"))).toHaveLength(0);
+    });
+
+    it("recomputes dirty state for nested writes performed inside onBeforeCommit", () => {
+        const store = new FormStore({ defaultValues: { a: 1, b: 2 } });
+        const unhook = store.addCommitHook({
+            onBeforeCommit: (entries) => {
+                if (entries.some((e) => e.path === "a")) {
+                    store.setValue(asDataPath("b"), 20, "effect");
+                }
+            },
+        });
+        store.setValue(asDataPath("a"), 10, "user");
+        unhook();
+
+        expect(store.getValue(asDataPath("b"))).toBe(20);
+        expect(store.isDirty(asDataPath("b"))).toBe(true);
+    });
+
+    it("reconciles meta.rows on revert/delete of plain objects, nested arrays, array elements, and shadowed lower layers", () => {
+        // 1. revert plain object containing an overridden array
+        const s1 = new FormStore({ loadedValues: { group: { items: [1] } } });
+        s1.setValue(asDataPath("group.items"), [1, 2, 3]);
+        s1.revert(asDataPath("group"));
+        expect(s1.getValue(asDataPath("group.items"))).toEqual([1]);
+        expect(s1.getRows(asDataPath("group.items"))).toHaveLength(1);
+
+        // 2. revert array with nested arrays + revert array descendant cell that is an array
+        const s2 = new FormStore({
+            loadedValues: { groups: [{ tags: ["a"] }] },
+        });
+        s2.setValue(asDataPath("groups[0].tags"), ["a", "b", "c"]);
+        s2.array(asDataPath("groups")).insert(1, { tags: ["d"] });
+        s2.revert(asDataPath("groups[0].tags"));
+        expect(s2.getValue(asDataPath("groups[0].tags"))).toEqual(["a"]);
+        expect(s2.getRows(asDataPath("groups[0].tags"))).toHaveLength(1);
+        s2.revert(asDataPath("groups"));
+        expect(s2.getRows(asDataPath("groups[0].tags"))).toHaveLength(1);
+        expect(s2.getRows(asDataPath("groups[1].tags"))).toHaveLength(0);
+
+        // 3. deleteValue on an array element shrinks enclosing meta.rows
+        const s3 = new FormStore();
+        s3.setValue(asDataPath("items"), ["a", "b"]);
+        s3.deleteValue(asDataPath("items[0]"));
+        expect(s3.getValue(asDataPath("items"))).toEqual(["b"]);
+        expect(s3.getRows(asDataPath("items"))).toHaveLength(1);
+
+        // 4. deleteValue on lower layer shadowed by current preserves active rows and prunes baselineRows
+        const s4 = new FormStore({
+            loadedValues: { group: { items: [1, 2] } },
+        });
+        s4.setValue(asDataPath("group.items"), [1, 2, 3], "user");
+        const activeKeys = s4.getRows(asDataPath("group.items"));
+        s4.deleteValue(asDataPath("group"), "external");
+        expect(s4.getRows(asDataPath("group.items"))).toEqual(activeKeys);
+        expect(s4.getBaselineRows(asDataPath("group.items"))).toBeUndefined();
+    });
+
+    it("preserves row-key invariants for nested array mutations, moved-row reverts, array-element deletes, object merges, and preserveCurrent load", () => {
+        // 1. Nested array mutation materializes enclosing array from loadedLayer without dropping siblings
+        const s1 = new FormStore({
+            loadedValues: {
+                groups: [
+                    { name: "g0", tags: ["a"] },
+                    { name: "g1", tags: ["c"] },
+                ],
+            },
+        });
+        s1.array(asDataPath("groups[0].tags")).insert(1, "b");
+        expect(s1.getValue(asDataPath("groups"))).toEqual([
+            { name: "g0", tags: ["a", "b"] },
+            { name: "g1", tags: ["c"] },
+        ]);
+        expect(s1.getRows(asDataPath("groups"))).toHaveLength(2);
+
+        // 2. Reverting nested array inside a moved row uses baselineIndex, avoiding duplicate live RowKeys
+        const s2 = new FormStore({
+            loadedValues: {
+                groups: [
+                    { name: "g0", tags: ["a", "b"] },
+                    { name: "g1", tags: ["c", "d"] },
+                ],
+            },
+        });
+        const origG0TagKeys = s2.getRows(asDataPath("groups[0].tags"));
+        const origG1TagKeys = s2.getRows(asDataPath("groups[1].tags"));
+        s2.array(asDataPath("groups")).move(0, 1);
+        s2.setValue(asDataPath("groups[1].tags"), ["x", "y", "z"]);
+        s2.revert(asDataPath("groups[1].tags"));
+        expect(s2.getRows(asDataPath("groups[0].tags"))).toEqual(origG1TagKeys);
+        expect(s2.getRows(asDataPath("groups[1].tags"))).toEqual(origG0TagKeys);
+
+        // 3. deleteValue on current array element preserves surviving row keys instead of reassigning baseline keys
+        const s3 = new FormStore({ loadedValues: { items: [{ name: "a" }] } });
+        s3.array(asDataPath("items")).insert(1, { name: "b" });
+        const [, secondKey] = s3.getRows(asDataPath("items"));
+        s3.deleteValue(asDataPath("items[0]"), "host");
+        expect(s3.getValue(asDataPath("items"))).toEqual([{ name: "b" }]);
+        expect(s3.getRows(asDataPath("items"))).toEqual([secondKey]);
+
+        // 4. setValue on plain object leaves untouched lower-layer arrays' RowKeys intact
+        const s4 = new FormStore({
+            loadedValues: { group: { items: [{ name: "a" }] } },
+        });
+        const origItemKeys = s4.getRows(asDataPath("group.items"));
+        s4.setValue(asDataPath("group"), { title: "hello" }, "user");
+        expect(s4.getRows(asDataPath("group.items"))).toEqual(origItemKeys);
+        s4.setValue(asDataPath("group.items[0].name"), "modified", "user");
+        s4.revert(asDataPath("group.items[0].name"));
+        expect(s4.getValue(asDataPath("group.items[0].name"))).toBe("a");
+
+        // 5. load(..., { preserveCurrent: true }) builds baselineRows from baseline and keeps preserved meta.rows
+        const s5 = new FormStore({ loadedValues: { items: ["l0"] } });
+        s5.array(asDataPath("items")).insert(1, "u1");
+        s5.array(asDataPath("items")).insert(2, "u2");
+        const preservedKeys = s5.getRows(asDataPath("items"));
+        s5.load({ items: ["new-l0"] }, { preserveCurrent: true });
+        expect(s5.getRows(asDataPath("items"))).toEqual(preservedKeys);
+        expect(s5.getBaselineRows(asDataPath("items"))?.keys).toHaveLength(1);
+        expect(s5.getBaselineRows(asDataPath("items"))?.unresolved).toBe(true);
+
+        // 6. deleteValue on baseline-updating array element keeps meta.rows and meta.baselineRows in sync
+        const s6 = new FormStore({
+            loadedValues: { items: [{ name: "a" }, { name: "b" }] },
+        });
+        s6.deleteValue(asDataPath("items[0]"), "external");
+        expect(s6.getBaselineRows(asDataPath("items"))?.keys).toEqual(
+            s6.getRows(asDataPath("items")),
+        );
+        s6.setValue(asDataPath("items[0].name"), "edited", "user");
+        s6.revert(asDataPath("items[0].name"));
+        expect(s6.getValue(asDataPath("items[0].name"))).toBe("b");
+    });
+
+    it("notifies onAfterCommit with committed entries", () => {
+        const afterSpy = vi.fn<() => void>();
+        const store = new FormStore({
+            defaultValues: { a: 1 },
+            hooks: [{ onAfterCommit: afterSpy }],
+        });
+        store.setValue(asDataPath("a"), 2);
+        expect(afterSpy).toHaveBeenCalledTimes(1);
+    });
+});

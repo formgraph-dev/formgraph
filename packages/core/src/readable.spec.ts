@@ -1,0 +1,127 @@
+import { asDataPath, type Diagnostic } from "@formgraph/contract";
+import { describe, expect, it, vi } from "vitest";
+
+import { observeReads, type Readable, untracked } from "./interop.js";
+import { FormStore } from "./store.js";
+
+describe("Readable, observeReads, and untracked", () => {
+    it("tracks synchronous reads, supports nested observers, and isolates untracked", () => {
+        const store = new FormStore({
+            defaultValues: { a: 1, b: 2, c: 3 },
+        });
+        const a$ = store.valueReadable(asDataPath("a"));
+        const b$ = store.valueReadable(asDataPath("b"));
+        const c$ = store.valueReadable(asDataPath("c"));
+
+        const outerReads: Readable<unknown>[] = [];
+        const innerReads: Readable<unknown>[] = [];
+
+        observeReads(
+            () => {
+                expect(a$.get()).toBe(1);
+                observeReads(
+                    () => {
+                        expect(b$.get()).toBe(2);
+                    },
+                    (r) => innerReads.push(r),
+                );
+                untracked(() => {
+                    expect(c$.get()).toBe(3);
+                });
+            },
+            (r) => outerReads.push(r),
+        );
+
+        expect(outerReads).toEqual([a$]);
+        expect(innerReads).toEqual([b$]);
+    });
+
+    it("emits W_ASYNC_TRACKED when observeReads callback returns a thenable", async () => {
+        const warnings: Diagnostic[] = [];
+        const p = observeReads(
+            async () => 42,
+            () => {},
+            (diag) => warnings.push(diag),
+        );
+        expect(await p).toBe(42);
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]?.code).toBe("W_ASYNC_TRACKED");
+    });
+
+    it("notifies only matching path/ancestor/descendant subscribers and skips unchanged values", () => {
+        const store = new FormStore({
+            defaultValues: {
+                user: { name: "Ada", age: 30 },
+                other: "x",
+            },
+        });
+
+        const nameSpy = vi.fn<() => void>();
+        const userSpy = vi.fn<() => void>();
+        const otherSpy = vi.fn<() => void>();
+
+        const name$ = store.valueReadable(asDataPath("user.name"));
+        const user$ = store.valueReadable(asDataPath("user"));
+        const other$ = store.valueReadable(asDataPath("other"));
+
+        const unsub1 = name$.subscribe(nameSpy);
+        const unsub2 = user$.subscribe(userSpy);
+        const unsub3 = other$.subscribe(otherSpy);
+
+        store.setValue(asDataPath("user.name"), "Grace");
+        expect(nameSpy).toHaveBeenCalledTimes(1);
+        expect(userSpy).toHaveBeenCalledTimes(1);
+        expect(otherSpy).toHaveBeenCalledTimes(0);
+
+        // Replacing parent container notifies descendant listener when value changes.
+        store.setValue(asDataPath("user"), { name: "Linus", age: 30 });
+        expect(nameSpy).toHaveBeenCalledTimes(2);
+        expect(name$.get()).toBe("Linus");
+        expect(otherSpy).toHaveBeenCalledTimes(0);
+
+        // Writing the exact same value does not re-notify nameSpy.
+        store.setValue(asDataPath("user.name"), "Linus");
+        expect(nameSpy).toHaveBeenCalledTimes(2);
+
+        unsub1();
+        unsub2();
+        unsub3();
+    });
+
+    it("still notifies path subscribers when .get() is called earlier in the same commit", () => {
+        const store = new FormStore({ defaultValues: { a: "old" } });
+        const a$ = store.valueReadable(asDataPath("a"));
+        const form$ = store.selectForm((snap) => snap.version);
+        let aNotified = 0;
+
+        const unsubForm = form$.subscribe(() => {
+            a$.get();
+        });
+        const unsubA = a$.subscribe(() => {
+            aNotified += 1;
+        });
+
+        store.setValue(asDataPath("a"), "new");
+        expect(aNotified).toBe(1);
+        expect(a$.get()).toBe("new");
+
+        unsubForm();
+        unsubA();
+    });
+
+    it("does not cache uncommitted values across transaction rollback", () => {
+        const store = new FormStore({ defaultValues: { a: "old" } });
+        const a$ = store.valueReadable(asDataPath("a"));
+
+        expect(() => {
+            store.transact("user", () => {
+                store.setValue(asDataPath("a"), "rolled-back");
+                expect(a$.get()).toBe("rolled-back");
+                throw new Error("boom");
+            });
+        }).toThrow("boom");
+
+        expect(store.getValue(asDataPath("a"))).toBe("old");
+        expect(a$.get()).toBe("old");
+    });
+});
