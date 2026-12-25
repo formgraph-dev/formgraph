@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "source": "hatsu.config.ts",
     "env": {},
-    "configHash": "sha256-a3a622e4de05114c2a40472867687028fd4f35294ebe033368560ea315d39b1f",
+    "configHash": "sha256-f694e492c1fd6ae836a424f63a96efa1e01c6877ceb5b201707f1d0e4eb08ddb",
     "config": {
         "schemaVersion": 1,
         "repository": {
@@ -27,6 +27,10 @@
                     "patch"
                 ],
                 "targets": {
+                    "npm": {
+                        "exact": true,
+                        "tag": "next"
+                    },
                     "github-release": {
                         "exact": true
                     }
@@ -44,6 +48,10 @@
                     "patch"
                 ],
                 "targets": {
+                    "npm": {
+                        "exact": true,
+                        "tag": "latest"
+                    },
                     "github-release": {
                         "exact": true
                     }
@@ -58,6 +66,10 @@
                     "files": [
                         {
                             "path": "package.json",
+                            "kind": "manifest"
+                        },
+                        {
+                            "path": "packages/contract/package.json",
                             "kind": "manifest"
                         },
                         {
@@ -78,7 +90,9 @@
                     "versionSource": "package.json",
                     "trigger": {
                         "from": "paths",
-                        "include": []
+                        "include": [
+                            "packages/contract/**"
+                        ]
                     },
                     "tag": "v{{version}}"
                 }
@@ -113,6 +127,23 @@
                 ]
             ],
             "publishers": [
+                {
+                    "id": "npm",
+                    "adapter": "npm",
+                    "order": 1,
+                    "groups": [
+                        "core"
+                    ],
+                    "options": {
+                        "provenance": true,
+                        "packages": [
+                            {
+                                "name": "@formgraph/contract",
+                                "dir": "packages/contract"
+                            }
+                        ]
+                    }
+                },
                 {
                     "id": "github-release",
                     "adapter": "github-release",
