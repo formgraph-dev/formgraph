@@ -635,4 +635,250 @@ describe("declarative effects", () => {
         expect(engine.field("items[0].lineTotal").get().overridden).toBe(false);
         expect(engine.field("items[0].lineTotal").get().dirty).toBe(false);
     });
+
+    it("compiles and runs wildcard effect targets", () => {
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "wildcard-effect-target",
+            structure: [
+                {
+                    kind: "field",
+                    id: "clearAll",
+                    fieldType: "boolean",
+                    effects: [
+                        {
+                            on: "change",
+                            action: "set",
+                            target: "/items[*].discount",
+                            when: {
+                                lang: "jsonlogic",
+                                expr: { var: "/clearAll" },
+                            },
+                            value: 0,
+                        },
+                    ],
+                },
+                {
+                    kind: "array",
+                    id: "items",
+                    item: {
+                        kind: "group",
+                        id: "item",
+                        children: [
+                            {
+                                kind: "field",
+                                id: "discount",
+                                fieldType: "number",
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({
+            schema,
+            registry: baseRegistry(),
+            values: { items: [{ discount: 10 }, { discount: 25 }] },
+        });
+
+        engine.setValue("clearAll", true);
+        expect(engine.getValue("items[0].discount")).toBe(0);
+        expect(engine.getValue("items[1].discount")).toBe(0);
+    });
+
+    it("evaluates zero-dependency derived fields before dependents and materializes computed group ancestors", () => {
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "derived-topo-and-group-overlay",
+            structure: [
+                {
+                    kind: "field",
+                    id: "a",
+                    fieldType: "number",
+                    computed: {
+                        expr: {
+                            lang: "jsonlogic",
+                            expr: { "+": [{ var: "/b" }, 1] },
+                        },
+                    },
+                },
+                {
+                    kind: "field",
+                    id: "b",
+                    fieldType: "number",
+                    computed: {
+                        expr: { lang: "jsonlogic", expr: 10 },
+                    },
+                },
+                {
+                    kind: "group",
+                    id: "summary",
+                    dataScope: true,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "total",
+                            fieldType: "number",
+                            computed: {
+                                expr: {
+                                    lang: "jsonlogic",
+                                    expr: { "*": [{ var: "/a" }, 2] },
+                                },
+                            },
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const engine = createFormEngine({ schema, registry: baseRegistry() });
+        expect(engine.getValue("b")).toBe(10);
+        expect(engine.getValue("a")).toBe(11);
+        expect(engine.getValue("summary.total")).toBe(22);
+        expect(engine.getValues()).toEqual({
+            b: 10,
+            a: 11,
+            summary: { total: 22 },
+        });
+    });
+
+    it("refreshes cached field state on same-value override writes and baseline-only dirty changes", () => {
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "override-state-invalidation",
+            structure: [
+                {
+                    kind: "field",
+                    id: "qty",
+                    fieldType: "number",
+                    defaultValue: 2,
+                },
+                {
+                    kind: "field",
+                    id: "total",
+                    fieldType: "number",
+                    computed: {
+                        overridable: true,
+                        expr: {
+                            lang: "jsonlogic",
+                            expr: { "*": [{ var: "/qty" }, 10] },
+                        },
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({ schema, registry: baseRegistry() });
+        const totalField = engine.field("total");
+        expect(totalField.get().value).toBe(20);
+        expect(totalField.get().overridden).toBe(false);
+
+        // Same-value write marks overridden and invalidates cached field state.
+        engine.setValue("total", 20);
+        expect(totalField.get().overridden).toBe(true);
+        expect(totalField.get().dirty).toBe(false);
+
+        // Override to 30 -> dirty=true, then change qty to 3 so computed baseline becomes 30 -> dirty=false.
+        engine.setValue("total", 30);
+        expect(totalField.get().dirty).toBe(true);
+        engine.setValue("qty", 3);
+        expect(totalField.get().value).toBe(30);
+        expect(totalField.get().dirty).toBe(false);
+    });
+
+    it("runs array lifecycle defaults and computeds for effect-written arrays", () => {
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "effect-array-lifecycle",
+            structure: [
+                {
+                    kind: "field",
+                    id: "seed",
+                    fieldType: "boolean",
+                    effects: [
+                        {
+                            on: "change",
+                            action: "set",
+                            target: "/items",
+                            when: {
+                                lang: "jsonlogic",
+                                expr: { var: "/seed" },
+                            },
+                            value: [{ qty: 4 }],
+                        },
+                    ],
+                },
+                {
+                    kind: "array",
+                    id: "items",
+                    item: {
+                        kind: "group",
+                        id: "item",
+                        children: [
+                            { kind: "field", id: "qty", fieldType: "number" },
+                            {
+                                kind: "field",
+                                id: "unit",
+                                fieldType: "number",
+                                defaultValue: {
+                                    lang: "jsonlogic",
+                                    expr: 5,
+                                },
+                            },
+                            {
+                                kind: "field",
+                                id: "total",
+                                fieldType: "number",
+                                computed: {
+                                    expr: {
+                                        lang: "jsonlogic",
+                                        expr: {
+                                            "*": [
+                                                { var: "./qty" },
+                                                { var: "./unit" },
+                                            ],
+                                        },
+                                    },
+                                },
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({ schema, registry: baseRegistry() });
+        engine.setValue("seed", true);
+        expect(engine.getValue("items[0].unit")).toBe(5);
+        expect(engine.getValue("items[0].total")).toBe(20);
+    });
+
+    it("preserves defaultCells across exportState and resume", () => {
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "resume-default-cells",
+            structure: [
+                {
+                    kind: "field",
+                    id: "country",
+                    fieldType: "text",
+                    defaultValue: "US",
+                },
+            ],
+        };
+
+        const engine1 = createFormEngine({ schema, registry: baseRegistry() });
+        expect(engine1.getValue("country")).toBe("US");
+        expect(engine1.field("country").get().dirty).toBe(false);
+
+        const snap = engine1.exportState();
+        const engine2 = createFormEngine({
+            schema,
+            registry: baseRegistry(),
+            resume: snap,
+        });
+        expect(engine2.getValue("country")).toBe("US");
+        expect(engine2.field("country").get().dirty).toBe(false);
+    });
 });

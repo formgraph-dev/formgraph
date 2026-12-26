@@ -665,6 +665,8 @@ function appendSegments(
 export interface ResolvePathOptions {
     /** `"read"` (default) or `"write"` (rejects read-only targets with `E_READ_ONLY_PATH`). */
     readonly mode?: "read" | "write";
+    /** Permits wildcard write targets (used by declarative effect targets). */
+    readonly allowWildcardWrite?: boolean;
     readonly pointer?: string;
     readonly schemaPath?: SchemaPath;
     /** Set of valid schema paths for data-bearing nodes (excludes `content` nodes). */
@@ -809,7 +811,7 @@ export function resolvePathRef(
     );
 
     if (mode === "write") {
-        if (parsed.readOnly || parsed.hasWildcard) {
+        if (parsed.hasWildcard ? !opts?.allowWildcardWrite : parsed.readOnly) {
             return {
                 ok: false,
                 diagnostic: pathError(

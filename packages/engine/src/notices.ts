@@ -149,6 +149,23 @@ export class SeverityRegistry {
         return ea.rank - eb.rank;
     }
 
+    customEntries(): Array<readonly [string, SeverityConfig]> {
+        const out: Array<readonly [string, SeverityConfig]> = [];
+        for (const [k, v] of this._entries) {
+            if (k.startsWith("x-")) {
+                out.push([
+                    k,
+                    {
+                        extends: v.base,
+                        rank: v.rank,
+                        ...(v.gate !== undefined ? { gate: v.gate } : {}),
+                    },
+                ]);
+            }
+        }
+        return out;
+    }
+
     clone(): SeverityRegistry {
         const copy = new SeverityRegistry();
         for (const [k, v] of this._entries) {

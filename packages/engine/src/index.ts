@@ -13,6 +13,7 @@ export {
 } from "./plugins/assets.js";
 
 import type {
+    AllowList,
     CompiledSchema,
     CoreRegistryEntries,
     FormSchemaInput,
@@ -21,6 +22,7 @@ import type {
     PathsOf,
     PayloadOf,
     RegistryEntries,
+    StandardSchemaV1,
     TypedSchema,
     ValuesOf,
 } from "@formgraph/schema";
@@ -40,10 +42,127 @@ import {
     type PluginOptionsOf,
     type Registry,
     type RegistryInit,
+    type TextFormat,
 } from "./core.js";
 import type { RequiredPluginNames } from "./plugins.js";
 import { assetsPlugin } from "./plugins/assets.js";
 import type { AnyRegistry, EntriesFromInit } from "./registry.js";
+
+function isCompiledSchemaInput(input: unknown): input is CompiledSchema {
+    return (
+        typeof input === "object" &&
+        input !== null &&
+        "nodes" in input &&
+        (input as { nodes?: unknown }).nodes instanceof Map &&
+        "topoOrder" in input &&
+        Array.isArray((input as { topoOrder?: unknown }).topoOrder)
+    );
+}
+
+function wrapPlainRegistryWithAssets(plain: EngineRegistry): AnyRegistry {
+    const wrapped = coreCreateRegistry();
+    if (plain.evaluators) {
+        for (const [id, ev] of plain.evaluators) wrapped.evaluator(id, ev);
+    }
+    if (plain.validators) {
+        for (const id of plain.validators.names()) {
+            const v = plain.validators.get(id);
+            if (v) wrapped.validator(id, v);
+        }
+    }
+    if (plain.severities) {
+        for (const [id, cfg] of plain.severities.customEntries()) {
+            wrapped.severity(id, cfg);
+        }
+    }
+    if (plain.regex) wrapped.regex(plain.regex);
+    if (plain.providers) {
+        for (const [id, p] of plain.providers) {
+            if (typeof p === "function") {
+                wrapped.provider(id, p);
+            } else {
+                wrapped.provider(id, p.fn, { varies: p.varies });
+            }
+        }
+    }
+    if (plain.queryTransformers) {
+        for (const [id, fn] of plain.queryTransformers) {
+            wrapped.queryTransformer(id, fn);
+        }
+    }
+    if (plain.resultTransformers) {
+        for (const [id, fn] of plain.resultTransformers) {
+            wrapped.resultTransformer(id, fn);
+        }
+    }
+    if (plain.selectedResolvers) {
+        for (const [id, r] of plain.selectedResolvers) {
+            if (typeof r === "function") {
+                wrapped.selectedResolver(id, r);
+            } else {
+                wrapped.selectedResolver(id, r.fn, { varies: r.varies });
+            }
+        }
+    }
+    if (plain.sources) {
+        for (const [id, s] of plain.sources) {
+            if (typeof s === "function") {
+                wrapped.source(id, s);
+            } else {
+                wrapped.source(id, s.fn, {
+                    cacheSize: s.cacheSize,
+                    ...(s.cacheTtlMs !== undefined
+                        ? { cacheTtlMs: s.cacheTtlMs }
+                        : {}),
+                });
+            }
+        }
+    }
+    if (plain.schemaSources) {
+        for (const [id, fn] of plain.schemaSources)
+            wrapped.schemaSource(id, fn);
+    }
+    if (plain.entitySources) {
+        for (const [id, fn] of plain.entitySources)
+            wrapped.entitySource(id, fn);
+    }
+    if (plain.submitTargets) {
+        for (const [id, fn] of plain.submitTargets)
+            wrapped.submitTarget(id, fn);
+    }
+    if (plain.inboundTransformers) {
+        for (const [id, fn] of plain.inboundTransformers) {
+            wrapped.inboundTransformer(id, fn);
+        }
+    }
+    if (plain.outboundTransformers) {
+        for (const [id, fn] of plain.outboundTransformers) {
+            wrapped.outboundTransformer(id, fn);
+        }
+    }
+    if (plain.effectHandlers) {
+        for (const [id, fn] of plain.effectHandlers) {
+            wrapped.effectHandler(id as `x-${string}`, fn);
+        }
+    }
+    if (plain.fieldTypes) {
+        for (const [id, def] of plain.fieldTypes) {
+            wrapped.fieldType(id, def);
+        }
+    }
+    if (plain.assetStores) {
+        for (const [id, store] of plain.assetStores) {
+            wrapped.assetStore(id, store);
+        }
+    }
+    if (plain.textResolver) {
+        Object.assign(wrapped, { textResolver: plain.textResolver });
+    }
+    if (!wrapped.plugins.has("assets")) {
+        wrapped.plugin(assetsPlugin);
+    }
+    return wrapped;
+}
 
 function withDefaultAssets(
     reg: AnyRegistry | EngineRegistry | undefined,
@@ -60,18 +179,7 @@ function withDefaultAssets(
         if (reg.plugins.has("assets")) return reg;
         return reg.extend().plugin(assetsPlugin);
     }
-    if (reg.fieldTypes?.has("asset") && reg.fieldTypes.has("multi-asset")) {
-        return reg;
-    }
-    const fieldTypes = new Map(reg.fieldTypes ?? []);
-    if (assetsPlugin.registers?.fieldTypes) {
-        for (const [k, v] of Object.entries(
-            assetsPlugin.registers.fieldTypes,
-        )) {
-            if (!fieldTypes.has(k)) fieldTypes.set(k, v);
-        }
-    }
-    return { ...reg, fieldTypes };
+    return wrapPlainRegistryWithAssets(reg);
 }
 
 export function createRegistry(): Registry<CoreRegistryEntries>;
@@ -151,13 +259,20 @@ export function createFormEngineFrom<
     input: TypedSchema<E, C, L> | CompiledSchema<C>,
     options: Omit<CreateFormEngineOptions<R, C, O>, "schema"> & {
         readonly registry: R;
+        readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
+        readonly textFormat?: TextFormat;
+        readonly allow?: AllowList;
     } & ([RequiredPluginNames<R>] extends [never]
             ? Record<never, never>
             : { readonly plugins: O & PluginOptionsOf<R> }),
 ): Promise<FormEngineWith<R, ValuesOf<C>, O, PayloadOf<C>, PatchPayloadOf<C>>>;
 export function createFormEngineFrom<C = unknown>(
     input: string | FormSchemaInput | CompiledSchema<C> | unknown,
-    options?: Omit<CreateFormEngineOptions<EngineRegistry, C>, "schema">,
+    options?: Omit<CreateFormEngineOptions<EngineRegistry, C>, "schema"> & {
+        readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
+        readonly textFormat?: TextFormat;
+        readonly allow?: AllowList;
+    },
 ): Promise<
     FormEngine<
         ValuesOf<C>,
@@ -168,12 +283,25 @@ export function createFormEngineFrom<C = unknown>(
 >;
 export function createFormEngineFrom(
     input: unknown,
-    options?: Omit<CreateFormEngineOptions, "schema">,
+    options?: Omit<CreateFormEngineOptions, "schema"> & {
+        readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
+        readonly textFormat?: TextFormat;
+        readonly allow?: AllowList;
+    },
 ): Promise<FormEngine> {
     const registry = withDefaultAssets(
         options?.registry,
         options?.plugins as Readonly<Record<string, unknown>> | undefined,
     );
+    if (isCompiledSchemaInput(input)) {
+        return Promise.resolve(
+            coreCreateFormEngine({
+                ...options,
+                schema: input,
+                registry: registry as EngineRegistry,
+            }) as FormEngine,
+        );
+    }
     return coreCreateFormEngineFrom(
         input as string,
         {

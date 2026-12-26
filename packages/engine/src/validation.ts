@@ -647,6 +647,9 @@ export function runSyncValidation(
 
         // Built-in validators.
         if (ruleType === "required") {
+            if (param === false) {
+                continue;
+            }
             const missing = customIsEmpty
                 ? customIsEmpty(value)
                 : node.fieldType === "boolean"

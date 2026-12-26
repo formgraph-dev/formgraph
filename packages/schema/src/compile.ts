@@ -1248,7 +1248,11 @@ export function compileSchema(
         compiledNode: MutableCompiledNode,
         pointer: string,
         mode: "read" | "write",
-        extra?: { allowOptionRoot?: boolean; allowSelectedRoot?: boolean },
+        extra?: {
+            allowOptionRoot?: boolean;
+            allowSelectedRoot?: boolean;
+            allowWildcardWrite?: boolean;
+        },
     ): SchemaPath | string | null {
         const mappedPtr = mapPointer(pointer, pointers);
         if (mode === "write" && rawPath === "$index") {
@@ -1282,6 +1286,9 @@ export function compileSchema(
             compiledNode.scopeAncestors,
             {
                 mode,
+                ...(extra?.allowWildcardWrite
+                    ? { allowWildcardWrite: true }
+                    : {}),
                 pointer: mappedPtr,
                 schemaPath: compiledNode.schemaPath,
                 knownPaths: dataPaths,
@@ -1966,6 +1973,7 @@ export function compileSchema(
                 compiledNode,
                 `${effPtr}/target`,
                 "write",
+                { allowWildcardWrite: true },
             );
 
             const extraDeps: string[] = [];

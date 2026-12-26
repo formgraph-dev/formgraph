@@ -469,7 +469,7 @@ describe("assets plugin", () => {
         expect(ctrl.items()[0]?.error).toBeUndefined();
     });
 
-    it("loads asset schemas via plain EngineRegistry objects with assetStores", async () => {
+    it("loads asset schemas via plain EngineRegistry objects with assetStores and installs assetsPlugin", async () => {
         const plainRegistry = {
             assetStores: new Map([
                 [
@@ -484,5 +484,184 @@ describe("assets plugin", () => {
             registry: plainRegistry,
         });
         expect(loaded.ok).toBe(true);
+        if (!loaded.ok) return;
+
+        const engine = createFormEngine({
+            schema: loaded.schema,
+            registry: plainRegistry,
+        });
+        const ctrl = engine.field("avatar").plugins?.assets as
+            | AssetController
+            | undefined;
+        expect(ctrl).toBeDefined();
+    });
+
+    it("preserves ref-only saved assets, populates top-level file metadata, and avoids ID collisions after restore", async () => {
+        const gallerySchema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "gallery-form",
+            structure: [
+                {
+                    kind: "field",
+                    id: "gallery",
+                    fieldType: "multi-asset",
+                    storeId: "s3",
+                },
+            ],
+        };
+        const store: AssetStore = {
+            upload: async (file) => ({ ref: `s3://${file.name}` }),
+        };
+        const registry = createRegistry({ assetStores: { s3: store } });
+
+        const engine = createFormEngine({
+            schema: gallerySchema,
+            registry,
+            values: {
+                gallery: [
+                    {
+                        ref: "s3://saved.png",
+                        name: "saved.png",
+                        size: 42,
+                        mime: "image/png",
+                    },
+                    {
+                        id: "asset-1",
+                        status: "ready",
+                        ref: "s3://restored.png",
+                        name: "restored.png",
+                        size: 99,
+                        mime: "image/png",
+                    },
+                ],
+            },
+        });
+
+        const ctrl = engine.field("gallery").plugins
+            ?.assets as unknown as AssetController;
+        expect(ctrl.items()).toHaveLength(2);
+        expect(ctrl.items()[0]?.ref).toBe("s3://saved.png");
+        expect(ctrl.items()[0]?.status).toBe("ready");
+
+        const file: AssetFile = {
+            name: "new.png",
+            size: 128,
+            type: "image/png",
+        };
+        ctrl.add(file);
+        await flushMicrotasks();
+
+        const items = ctrl.items();
+        expect(items).toHaveLength(3);
+        const added = items[2]!;
+        expect(added.id).not.toBe("asset-1");
+        expect(added.name).toBe("new.png");
+        expect(added.size).toBe(128);
+        expect(added.mime).toBe("image/png");
+
+        const snap = engine.exportState();
+        const snapGallery = (snap.layers.current as { gallery?: unknown[] })
+            .gallery;
+        expect(snapGallery).toHaveLength(3);
+        expect((snapGallery?.[0] as { ref?: string })?.ref).toBe(
+            "s3://saved.png",
+        );
+        expect((snapGallery?.[2] as { size?: number })?.size).toBe(128);
+    });
+
+    it("releases queue capacity when a cancelled upload never settles", async () => {
+        const gallerySchema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "gallery-cancel-form",
+            structure: [
+                {
+                    kind: "field",
+                    id: "gallery",
+                    fieldType: "multi-asset",
+                    storeId: "s3",
+                },
+            ],
+        };
+        const started: string[] = [];
+        const store: AssetStore = {
+            upload: (file) => {
+                started.push(file.name);
+                if (file.name === "hang.png") {
+                    return {
+                        promise: new Promise<AssetUploadResult>(() => {}),
+                        abort: () => {},
+                    };
+                }
+                return Promise.resolve({ ref: `s3://${file.name}` });
+            },
+        };
+        const registry = createRegistry({ assetStores: { s3: store } });
+
+        const engine = createFormEngine({
+            schema: gallerySchema,
+            registry,
+            plugins: { assets: { concurrency: 1 } },
+        });
+        const ctrl = engine.field("gallery").plugins
+            ?.assets as unknown as AssetController;
+        ctrl.add([
+            { name: "hang.png", size: 10, type: "image/png" },
+            { name: "next.png", size: 20, type: "image/png" },
+        ]);
+        await flushMicrotasks();
+        expect(started).toEqual(["hang.png"]);
+
+        const hangId = ctrl.items()[0]!.id;
+        ctrl.remove(hangId);
+        await flushMicrotasks();
+
+        expect(started).toEqual(["hang.png", "next.png"]);
+        expect(ctrl.items()).toHaveLength(1);
+        expect(ctrl.items()[0]?.status).toBe("ready");
+        expect(ctrl.items()[0]?.ref).toBe("s3://next.png");
+    });
+
+    it("does not delete stored assets when remove() is rejected during an in-flight submit", async () => {
+        const removedRefs: string[] = [];
+        const targetDeferred = makeDeferred<{ readonly ok: true }>();
+        const store: AssetStore = {
+            upload: async (file) => ({ ref: `s3://${file.name}` }),
+            remove: async (ref) => {
+                removedRefs.push(ref);
+            },
+        };
+        const schema: FormSchema = {
+            ...singleAssetSchema,
+            submission: { targetId: "save" },
+        };
+        const registry = createRegistry({
+            assetStores: { s3: store },
+        }).submitTarget("save", () => targetDeferred.promise);
+
+        const engine = createFormEngine({
+            schema,
+            registry,
+            values: {
+                avatar: {
+                    id: "asset-1",
+                    status: "ready",
+                    ref: "s3://keep.png",
+                },
+            },
+        });
+        const ctrl = engine.field("avatar").plugins
+            ?.assets as unknown as AssetController;
+        const submitPromise = engine.submit();
+        await flushMicrotasks();
+
+        expect(() => ctrl.remove("asset-1")).toThrow(
+            "Cannot mutate form state while submission is in flight.",
+        );
+        await flushMicrotasks();
+        expect(removedRefs).toEqual([]);
+        expect(ctrl.items()[0]?.ref).toBe("s3://keep.png");
+
+        targetDeferred.resolve({ ok: true });
+        await submitPromise;
     });
 });

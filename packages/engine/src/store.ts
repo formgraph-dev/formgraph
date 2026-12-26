@@ -71,6 +71,7 @@ export interface MetaSnapshot {
     readonly overridden: ReadonlySet<DataPath>;
     readonly acknowledged: Readonly<Record<string, unknown>>;
     readonly computedBaseline: Readonly<Record<string, unknown>>;
+    readonly defaultCells: Readonly<Record<string, unknown>>;
     readonly rows: Readonly<Record<DataPath, readonly RowKey[]>>;
     readonly baselineRows: Readonly<Record<DataPath, BaselineRowKeys>>;
     readonly stash: Readonly<Record<string, unknown>>;
@@ -298,6 +299,7 @@ export class FormStore {
                 overridden: this.#state.overridden,
                 acknowledged: this.#state.acknowledged,
                 computedBaseline: this.#state.computedBaseline,
+                defaultCells: this.#state.defaultCells,
                 rows: this.#state.rows,
                 baselineRows: this.#state.baselineRows,
                 stash: this.#state.stash,
@@ -377,8 +379,9 @@ export class FormStore {
             return { present: true, value: dc[path] };
         }
         if (
-            !base.present ||
-            (!isPlainObject(base.value) && !Array.isArray(base.value))
+            base.present &&
+            !isPlainObject(base.value) &&
+            !Array.isArray(base.value)
         ) {
             return base;
         }
@@ -387,7 +390,8 @@ export class FormStore {
         if (cbKeys.length === 0 && dcKeys.length === 0) {
             return base;
         }
-        let out: unknown = base.value;
+        let out: unknown = base.present ? base.value : {};
+        let overlaid = false;
         const isStrictDescendant = (cellPath: string): boolean => {
             if (cellPath === path) return false;
             if (path === ROOT_DATA_PATH) return cellPath.length > 0;
@@ -409,8 +413,12 @@ export class FormStore {
                         return false;
                     }
                     cur = cur[seg];
-                } else if (isPlainObject(cur) && Object.hasOwn(cur, seg)) {
-                    cur = cur[seg];
+                } else if (cur === undefined) {
+                    // Missing object ancestor can be created as long as no
+                    // deeper segment expects an array index.
+                    cur = undefined;
+                } else if (isPlainObject(cur)) {
+                    cur = Object.hasOwn(cur, seg) ? cur[seg] : undefined;
                 } else {
                     return false;
                 }
@@ -419,7 +427,7 @@ export class FormStore {
             if (typeof last === "number") {
                 return Array.isArray(cur) && last >= 0 && last < cur.length;
             }
-            return isPlainObject(cur);
+            return cur === undefined || isPlainObject(cur);
         };
         for (const cellPath of dcKeys) {
             if (!isStrictDescendant(cellPath)) continue;
@@ -428,6 +436,7 @@ export class FormStore {
             if (!canOverlayInto(out, relSegs)) continue;
             if (hasAtPath(out, relSegs)) continue;
             out = setAtPath(out, relSegs, dc[cellPath]);
+            overlaid = true;
         }
         for (const cellPath of cbKeys) {
             if (!isStrictDescendant(cellPath)) continue;
@@ -438,6 +447,10 @@ export class FormStore {
             const relSegs = cellSegs.slice(segments.length);
             if (!canOverlayInto(out, relSegs)) continue;
             out = setAtPath(out, relSegs, cb[cellPath]);
+            overlaid = true;
+        }
+        if (!base.present && !overlaid) {
+            return base;
         }
         return { present: true, value: out };
     }
@@ -904,10 +917,7 @@ export class FormStore {
                             );
                         }
                     }
-                } else if (
-                    !overridable &&
-                    hasAtPath(this.#state.currentLayer, segments)
-                ) {
+                } else if (hasAtPath(this.#state.currentLayer, segments)) {
                     const del = deleteAtPath(
                         this.#state.currentLayer,
                         segments,
@@ -1977,6 +1987,56 @@ export class FormStore {
             this.#clearConflictsUnder(path, origin);
             this.#clearOverriddenUnder(path, origin);
 
+            // Prune virtual cell maps (computedBaseline & defaultCells) under `path`.
+            const cbKeys = Object.keys(this.#state.computedBaseline);
+            if (cbKeys.length > 0) {
+                let cbChanged = false;
+                const nextCb: Record<string, unknown> = {};
+                for (const k of cbKeys) {
+                    if (isAncestorOrSelf(path, k as DataPath)) {
+                        cbChanged = true;
+                        continue;
+                    }
+                    nextCb[k] = this.#state.computedBaseline[k];
+                }
+                if (cbChanged) {
+                    const prevCb = this.#state.computedBaseline;
+                    this.#state.computedBaseline = nextCb;
+                    this.#recordEntry(
+                        "meta.computedBaseline",
+                        path,
+                        prevCb,
+                        nextCb,
+                        origin,
+                        false,
+                    );
+                }
+            }
+            const dcKeys = Object.keys(this.#state.defaultCells);
+            if (dcKeys.length > 0) {
+                let dcChanged = false;
+                const nextDc: Record<string, unknown> = {};
+                for (const k of dcKeys) {
+                    if (isAncestorOrSelf(path, k as DataPath)) {
+                        dcChanged = true;
+                        continue;
+                    }
+                    nextDc[k] = this.#state.defaultCells[k];
+                }
+                if (dcChanged) {
+                    const prevDc = this.#state.defaultCells;
+                    this.#state.defaultCells = nextDc;
+                    this.#recordEntry(
+                        "values.default",
+                        path,
+                        prevDc,
+                        nextDc,
+                        origin,
+                        false,
+                    );
+                }
+            }
+
             // Prune touched paths under `path`.
             let nextTouched: Set<DataPath> | null = null;
             for (const tp of this.#state.touched) {
@@ -2079,6 +2139,7 @@ export class FormStore {
         readonly loadedBaselineRows?: Readonly<
             Record<DataPath, BaselineRowKeys>
         >;
+        readonly defaultCells?: Readonly<Record<string, unknown>>;
         readonly revision?: number;
     }): void {
         assertNoUndefined(input.defaultLayer, ROOT_DATA_PATH);
@@ -2093,7 +2154,9 @@ export class FormStore {
                 ? { ...input.acknowledged }
                 : {};
             this.#state.computedBaseline = {};
-            this.#state.defaultCells = {};
+            this.#state.defaultCells = input.defaultCells
+                ? { ...input.defaultCells }
+                : {};
             this.#state.touched = new Set(input.touched ?? []);
             this.#state.overridden = new Set(input.overridden ?? []);
             this.#state.stash = input.stash
@@ -4153,9 +4216,14 @@ export class FormStore {
             );
         }
 
-        // Prune row-descendant conflicts under replaced/removed arrays so stale
-        // row conflicts cannot linger and block submission after whole-array writes.
+        // Prune row-descendant conflicts, virtual cells, and override flags under
+        // replaced/removed arrays so stale row state cannot leak onto new rows.
         if (replacedArrayPaths.length > 0) {
+            const matchesReplaced = (p: string): boolean =>
+                replacedArrayPaths.some((arrPath) =>
+                    p.startsWith(`${arrPath}[`),
+                );
+
             const conflictKeys = Object.keys(
                 this.#state.conflict,
             ) as DataPath[];
@@ -4166,10 +4234,7 @@ export class FormStore {
                     Conflict
                 >;
                 for (const cp of conflictKeys) {
-                    const isStaleRowConflict = replacedArrayPaths.some(
-                        (arrPath) => cp.startsWith(`${arrPath}[`),
-                    );
-                    if (isStaleRowConflict) {
+                    if (matchesReplaced(cp)) {
                         conflictChanged = true;
                         continue;
                     }
@@ -4183,6 +4248,80 @@ export class FormStore {
                         path,
                         prevConflict,
                         nextConflict,
+                        origin,
+                        false,
+                    );
+                }
+            }
+
+            if (this.#state.overridden.size > 0) {
+                let overriddenChanged = false;
+                const nextOverridden = new Set<DataPath>();
+                for (const op of this.#state.overridden) {
+                    if (matchesReplaced(op)) {
+                        overriddenChanged = true;
+                        continue;
+                    }
+                    nextOverridden.add(op);
+                }
+                if (overriddenChanged) {
+                    const prevOverridden = this.#state.overridden;
+                    this.#state.overridden = nextOverridden;
+                    this.#recordEntry(
+                        "meta.overridden",
+                        path,
+                        prevOverridden,
+                        nextOverridden,
+                        origin,
+                        false,
+                    );
+                }
+            }
+
+            const cbKeys = Object.keys(this.#state.computedBaseline);
+            if (cbKeys.length > 0) {
+                let cbChanged = false;
+                const nextCb: Record<string, unknown> = {};
+                for (const k of cbKeys) {
+                    if (matchesReplaced(k)) {
+                        cbChanged = true;
+                        continue;
+                    }
+                    nextCb[k] = this.#state.computedBaseline[k];
+                }
+                if (cbChanged) {
+                    const prevCb = this.#state.computedBaseline;
+                    this.#state.computedBaseline = nextCb;
+                    this.#recordEntry(
+                        "meta.computedBaseline",
+                        path,
+                        prevCb,
+                        nextCb,
+                        origin,
+                        false,
+                    );
+                }
+            }
+
+            const dcKeys = Object.keys(this.#state.defaultCells);
+            if (dcKeys.length > 0) {
+                let dcChanged = false;
+                const nextDc: Record<string, unknown> = {};
+                for (const k of dcKeys) {
+                    if (matchesReplaced(k)) {
+                        dcChanged = true;
+                        continue;
+                    }
+                    nextDc[k] = this.#state.defaultCells[k];
+                }
+                if (dcChanged) {
+                    const prevDc = this.#state.defaultCells;
+                    this.#state.defaultCells = nextDc;
+                    this.#recordEntry(
+                        "values.default",
+                        path,
+                        prevDc,
+                        nextDc,
                         origin,
                         false,
                     );

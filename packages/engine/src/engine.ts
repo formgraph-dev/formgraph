@@ -297,6 +297,7 @@ export interface EngineState {
         readonly rows: Record<DataPath, readonly RowKey[]>;
         readonly baselineRows: Record<DataPath, BaselineRowKeys>;
         readonly loadedBaselineRows?: Record<DataPath, BaselineRowKeys>;
+        readonly defaultCells?: Record<string, Json>;
     };
     readonly subSchemas?: Record<string, ExportedSubSchema>;
     readonly plugins?: Record<string, Json>;
@@ -830,6 +831,12 @@ export class FormEngine<
         }
 
         if (typedReg) {
+            const wrappedTextResolver = (
+                typedReg as unknown as { readonly textResolver?: TextResolver }
+            ).textResolver;
+            if (wrappedTextResolver) {
+                this._textResolver = wrappedTextResolver;
+            }
             this._validators = new ValidatorRegistry();
             for (const [id, fn] of typedReg.validators.entries()) {
                 const owner = typedReg.getValidatorOwner(id);
@@ -1938,6 +1945,7 @@ export class FormEngine<
             }
         }
 
+        const prevOverridden = this.store.isOverridden(dp);
         this.store.setValue(dp, value, origin);
         const next = this.store.getValue(dp);
         if (origin === "user") {
@@ -1949,12 +1957,15 @@ export class FormEngine<
             }
         }
         if (prev === next) {
+            const overriddenChanged =
+                prevOverridden !== this.store.isOverridden(dp);
             if (this._batchDepth > 0) {
                 this._pendingClearNoticePaths.add(dp);
                 this._pendingChangedPaths.add(dp);
             } else {
                 const rk = this._toRowKeyPath(dp);
-                if (this._notices.setSource(rk, "input", [])) {
+                const cleared = this._notices.setSource(rk, "input", []);
+                if (cleared || overriddenChanged) {
                     this._invalidateNode(dp);
                     this._notifyNode(dp);
                     this._notifyForm();
@@ -3141,6 +3152,34 @@ export class FormEngine<
                 chain: [dp],
             });
         }
+        this._reconcileArrayLifecycle(
+            dp,
+            sp,
+            (descDp, descSp) => {
+                this._addSeed(descDp, descSp, "value", invalidate);
+                this._pendingChangedPaths.add(descDp);
+            },
+            (emptySp) => {
+                this._addSeed(dp, emptySp, "value", invalidate);
+            },
+            (staleDp) => {
+                this._pendingChangedPaths.add(staleDp);
+            },
+        );
+
+        this._addSeed(dp, sp, "value", invalidate);
+        this._pendingChangedPaths.add(dp);
+        this._pendingValidatePaths.add(dp);
+        this._flushIfNotBatched();
+    }
+
+    private _reconcileArrayLifecycle(
+        dp: DataPath,
+        sp: SchemaPath,
+        onDescendant: (descDp: DataPath, descSp: SchemaPath) => void,
+        onEmptyDescendant: (descSp: SchemaPath) => void,
+        onStalePath: (staleDp: DataPath) => void,
+    ): void {
         const prefix = `${dp}[`;
 
         // Clear stale index-keyed flags & snapshots under this array.
@@ -3152,7 +3191,7 @@ export class FormEngine<
         for (const key of Array.from(this._fieldSnapshots.keys())) {
             if (key.startsWith(prefix)) {
                 this._fieldSnapshots.delete(key);
-                this._pendingChangedPaths.add(key);
+                onStalePath(key);
             }
         }
         for (const key of Array.from(this._scopeSnapshots.keys())) {
@@ -3167,7 +3206,7 @@ export class FormEngine<
         }
         for (const key of this._fieldSubs.keys()) {
             if (key.startsWith(prefix)) {
-                this._pendingChangedPaths.add(key);
+                onStalePath(key);
             }
         }
         // Release busy tokens belonging to removed rows.
@@ -3225,22 +3264,17 @@ export class FormEngine<
                     matchedUnderEditedArray += 1;
                     this._options.initializeField(descDp, descNode);
                     this._evaluateNodeFlags(descNode, descDp);
-                    this._addSeed(descDp, descSp, "value", invalidate);
-                    this._pendingChangedPaths.add(descDp);
+                    onDescendant(descDp, descSp);
                 }
             }
             if (matchedUnderEditedArray === 0) {
                 // Seed schema path even when this edited array is empty (including when a
                 // sibling parent row still has descendants) so aggregate readers re-evaluate.
-                this._addSeed(dp, descSp, "value", invalidate);
+                onEmptyDescendant(descSp);
             }
         }
 
-        this._addSeed(dp, sp, "value", invalidate);
-        this._pendingChangedPaths.add(dp);
-        this._pendingValidatePaths.add(dp);
         this._invalidateArray(dp);
-        this._flushIfNotBatched();
     }
 
     private _addSeed(
@@ -3511,10 +3545,16 @@ export class FormEngine<
                     ) {
                         if (!evaluatedComputeds.has(target.dataPath)) {
                             evaluatedComputeds.add(target.dataPath);
+                            const prevDirty = this.store.isDirty(
+                                target.dataPath,
+                            );
                             const changed = this._evaluateComputedForPath(
                                 target.dataPath,
                                 node,
                             );
+                            const dirtyChanged =
+                                prevDirty !==
+                                this.store.isDirty(target.dataPath);
                             this._emitProbe({
                                 type: "facet:eval",
                                 tickId,
@@ -3542,6 +3582,8 @@ export class FormEngine<
                                         );
                                     }
                                 }
+                            } else if (dirtyChanged) {
+                                touchedFields.add(target.dataPath);
                             }
                         }
                         if (
@@ -3593,7 +3635,7 @@ export class FormEngine<
                                 const beforeClear = this.store.getValue(
                                     target.dataPath,
                                 );
-                                const emptyVal = emptyValueForFieldType(
+                                const emptyVal = this._emptyValueForFieldType(
                                     node.fieldType,
                                 );
                                 this.store.setValue(
@@ -3700,7 +3742,7 @@ export class FormEngine<
                             );
                             this.store.setValue(
                                 target.dataPath,
-                                emptyValueForFieldType(node.fieldType),
+                                this._emptyValueForFieldType(node.fieldType),
                                 "effect",
                             );
                             const afterClear = this.store.getValue(
@@ -3898,49 +3940,108 @@ export class FormEngine<
         return cur;
     }
 
+    private _emptyValueForFieldType(fieldType: string | undefined): Json {
+        if (fieldType) {
+            const ft = this._fieldTypes.get(fieldType);
+            if (ft && ft.empty !== undefined) {
+                return cloneJson(ft.empty as Json);
+            }
+        }
+        return emptyValueForFieldType(fieldType);
+    }
+
     private _evaluateAllExpressionDefaultsAndComputeds(prefix?: string): void {
         const getRowCount = (arrPath: DataPath): number =>
             this.store.getRows(arrPath).length;
-        const seenDefault = new Set<DataPath>();
-        const seenComputed = new Set<DataPath>();
 
-        // Walk compiled topoOrder first so dependencies evaluate before dependents.
-        for (const key of this.schema.topoOrder) {
-            const sep = key.lastIndexOf("::");
-            if (sep <= 0) continue;
-            const sp = key.slice(0, sep) as SchemaPath;
-            const facet = key.slice(sep + 2);
-            if (facet !== "default" && facet !== "computed") continue;
-            const node = this.graph.getNode(sp);
-            if (!node || node.kind !== "field") continue;
-            for (const dp of expandSchemaPath(sp, [], getRowCount)) {
-                if (prefix && !dp.startsWith(prefix)) continue;
-                const effNode = this._getEffectiveNodeForDataPath(dp) ?? node;
-                if (facet === "default" && !seenDefault.has(dp)) {
-                    seenDefault.add(dp);
-                    this._evaluateExpressionDefaultForPath(dp, effNode);
-                } else if (facet === "computed" && !seenComputed.has(dp)) {
-                    seenComputed.add(dp);
-                    this._evaluateComputedForPath(dp, effNode);
-                }
-            }
-        }
-
-        // Catch any expression-default or computed nodes with zero dependencies
-        // (e.g. context-only or constant expressions) that may not have edges.
+        // Build topological order over ALL derived field facets (including
+        // zero-dependency constant/context expressions and dynamic sub-schema
+        // nodes) so dependencies always evaluate before their dependents.
+        type DerivedFacet = "default" | "computed";
+        const derivedNodes = new Map<
+            string,
+            { readonly sp: SchemaPath; readonly facet: DerivedFacet }
+        >();
+        const hasDefault = new Set<SchemaPath>();
+        const hasComputed = new Set<SchemaPath>();
         for (const sp of this.graph.nodeOrder) {
             const node = this.graph.getNode(sp);
             if (!node || node.kind !== "field") continue;
-            if (!node.facets.default && !node.facets.computed) continue;
-            for (const dp of expandSchemaPath(sp, [], getRowCount)) {
+            if (node.facets.default) {
+                hasDefault.add(sp);
+                derivedNodes.set(`${sp}::default`, { sp, facet: "default" });
+            }
+            if (node.facets.computed) {
+                hasComputed.add(sp);
+                derivedNodes.set(`${sp}::computed`, { sp, facet: "computed" });
+            }
+        }
+        if (derivedNodes.size === 0) return;
+
+        const adj = new Map<string, Set<string>>();
+        const inDegree = new Map<string, number>();
+        for (const key of derivedNodes.keys()) {
+            adj.set(key, new Set());
+            inDegree.set(key, 0);
+        }
+        const addDep = (fromKey: string, toKey: string): void => {
+            if (fromKey === toKey) return;
+            const outs = adj.get(fromKey);
+            if (!outs || outs.has(toKey) || !inDegree.has(toKey)) return;
+            outs.add(toKey);
+            inDegree.set(toKey, (inDegree.get(toKey) ?? 0) + 1);
+        };
+        for (const sp of hasDefault) {
+            if (hasComputed.has(sp)) {
+                addDep(`${sp}::default`, `${sp}::computed`);
+            }
+        }
+        for (const edge of this.schema.edges) {
+            if (edge.toFacet !== "default" && edge.toFacet !== "computed") {
+                continue;
+            }
+            const toKey = `${edge.to}::${edge.toFacet}`;
+            if (!derivedNodes.has(toKey)) continue;
+            const fromSp = edge.from as SchemaPath;
+            if (hasDefault.has(fromSp)) {
+                addDep(`${fromSp}::default`, toKey);
+            }
+            if (hasComputed.has(fromSp)) {
+                addDep(`${fromSp}::computed`, toKey);
+            }
+        }
+
+        const queue: string[] = [];
+        for (const [key, deg] of inDegree) {
+            if (deg === 0) queue.push(key);
+        }
+        const ordered: string[] = [];
+        for (let i = 0; i < queue.length; i++) {
+            const k = queue[i]!;
+            ordered.push(k);
+            for (const nxt of adj.get(k) ?? []) {
+                const d = (inDegree.get(nxt) ?? 0) - 1;
+                inDegree.set(nxt, d);
+                if (d === 0) queue.push(nxt);
+            }
+        }
+        if (ordered.length < derivedNodes.size) {
+            const seen = new Set(ordered);
+            for (const key of derivedNodes.keys()) {
+                if (!seen.has(key)) ordered.push(key);
+            }
+        }
+
+        for (const key of ordered) {
+            const entry = derivedNodes.get(key)!;
+            const node = this.graph.getNode(entry.sp);
+            if (!node || node.kind !== "field") continue;
+            for (const dp of expandSchemaPath(entry.sp, [], getRowCount)) {
                 if (prefix && !dp.startsWith(prefix)) continue;
                 const effNode = this._getEffectiveNodeForDataPath(dp) ?? node;
-                if (effNode.facets.default && !seenDefault.has(dp)) {
-                    seenDefault.add(dp);
+                if (entry.facet === "default") {
                     this._evaluateExpressionDefaultForPath(dp, effNode);
-                }
-                if (effNode.facets.computed && !seenComputed.has(dp)) {
-                    seenComputed.add(dp);
+                } else {
                     this._evaluateComputedForPath(dp, effNode);
                 }
             }
@@ -4120,6 +4221,31 @@ export class FormEngine<
             }
             if (!deepEqual(before, after)) {
                 const targetSp = dataPathToSchemaPath(targetDp);
+                const targetNode = this._getEffectiveNodeForDataPath(targetDp);
+                if (targetNode?.kind === "array") {
+                    this._reconcileArrayLifecycle(
+                        targetDp,
+                        targetSp,
+                        (descDp, descSp) => {
+                            cascadeSeeds.push({
+                                dataPath: descDp,
+                                schemaPath: descSp,
+                                facet: "value",
+                            });
+                            touchedFields.add(descDp);
+                        },
+                        (emptySp) => {
+                            cascadeSeeds.push({
+                                dataPath: targetDp,
+                                schemaPath: emptySp,
+                                facet: "value",
+                            });
+                        },
+                        (staleDp) => {
+                            touchedFields.add(staleDp);
+                        },
+                    );
+                }
                 cascadeSeeds.push({
                     dataPath: targetDp,
                     schemaPath: targetSp,
@@ -4204,7 +4330,7 @@ export class FormEngine<
                 if (effect.action === "clear") {
                     const emptyVal =
                         targetNode?.kind === "field"
-                            ? emptyValueForFieldType(targetNode.fieldType)
+                            ? this._emptyValueForFieldType(targetNode.fieldType)
                             : targetNode?.kind === "array"
                               ? ([] as Json)
                               : null;
@@ -4248,7 +4374,7 @@ export class FormEngine<
                                 defaultVal =
                                     targetNode.facets.default(targetScope);
                             } catch {
-                                defaultVal = emptyValueForFieldType(
+                                defaultVal = this._emptyValueForFieldType(
                                     targetNode.fieldType,
                                 );
                             }
@@ -4263,7 +4389,7 @@ export class FormEngine<
                                 (targetNode.node as Field).defaultValue as Json,
                             );
                         } else {
-                            defaultVal = emptyValueForFieldType(
+                            defaultVal = this._emptyValueForFieldType(
                                 targetNode.fieldType,
                             );
                         }
@@ -4312,8 +4438,10 @@ export class FormEngine<
                             const cn = this._getEffectiveNodeForDataPath(cp);
                             const ev =
                                 cn?.kind === "field"
-                                    ? emptyValueForFieldType(cn.fieldType)
-                                    : null;
+                                    ? this._emptyValueForFieldType(cn.fieldType)
+                                    : cn?.kind === "array"
+                                      ? ([] as Json)
+                                      : null;
                             applyEffectSetValue(cp, ev);
                         },
                         validate: (p) => {
@@ -4430,8 +4558,10 @@ export class FormEngine<
         if (!hasToSnapshot) return layer;
 
         const cloned = cloneJson(layer) as Record<string, Json>;
-        const getRowCount = (arrPath: DataPath): number =>
-            this.store.getRows(arrPath).length;
+        const getRowCount = (arrPath: DataPath): number => {
+            const val = this._readFromLayer(cloned, arrPath);
+            return Array.isArray(val) ? val.length : 0;
+        };
         for (const sp of this.graph.nodeOrder) {
             const baseNode = this.graph.getNode(sp);
             if (!baseNode || baseNode.kind !== "field") continue;
@@ -6733,52 +6863,64 @@ export class FormEngine<
                     reason: this._submitAbortReason ?? "cancelled",
                 });
             }
-            if (subCfg?.awaitAsync === false) {
-                if (this._asyncValidation.hasPending()) {
-                    return failWith({
-                        status: "skipped",
-                        reason: "validating",
-                    });
-                }
-            } else {
-                // If `setContext()` / `clearCache()` invalidated in-flight async
-                // rules while we were awaiting them, re-run submit validation so
-                // submission never proceeds without a completed validation pass.
-                let asyncValidationSettled = false;
-                for (let attempt = 0; attempt < 5; attempt++) {
-                    const asyncWait = await raceAbort(
-                        this._asyncValidation.awaitPending(abortCtrl.signal),
-                    );
-                    if (
-                        asyncWait === ABORT_SENTINEL ||
-                        abortCtrl.signal.aborted
-                    ) {
+            const settleAsyncValidation =
+                async (): Promise<SubmitResult<Payload> | null> => {
+                    if (subCfg?.awaitAsync === false) {
+                        if (this._asyncValidation.hasPending()) {
+                            return failWith({
+                                status: "skipped",
+                                reason: "validating",
+                            });
+                        }
+                        return null;
+                    }
+                    // If `setContext()` / `clearCache()` invalidated in-flight async
+                    // rules while we were awaiting them, re-run submit validation so
+                    // submission never proceeds without a completed validation pass.
+                    let asyncValidationSettled = false;
+                    for (let attempt = 0; attempt < 5; attempt++) {
+                        const asyncWait = await raceAbort(
+                            this._asyncValidation.awaitPending(
+                                abortCtrl.signal,
+                            ),
+                        );
+                        if (
+                            asyncWait === ABORT_SENTINEL ||
+                            abortCtrl.signal.aborted
+                        ) {
+                            return failWith({
+                                status: "aborted",
+                                reason: this._submitAbortReason ?? "cancelled",
+                            });
+                        }
+                        const nextEpoch = this._asyncValidation.getCacheEpoch();
+                        if (nextEpoch === asyncEpoch) {
+                            asyncValidationSettled = true;
+                            break;
+                        }
+                        asyncEpoch = nextEpoch;
+                        if (attempt < 4) {
+                            this._validateSyncForSubmit();
+                        }
+                    }
+                    if (!asyncValidationSettled) {
                         return failWith({
                             status: "aborted",
-                            reason: this._submitAbortReason ?? "cancelled",
+                            reason: "cancelled",
                         });
                     }
-                    const nextEpoch = this._asyncValidation.getCacheEpoch();
-                    if (nextEpoch === asyncEpoch) {
-                        asyncValidationSettled = true;
-                        break;
-                    }
-                    asyncEpoch = nextEpoch;
-                    if (attempt < 4) {
-                        this._validateSyncForSubmit();
-                    }
-                }
-                if (!asyncValidationSettled) {
-                    return failWith({
-                        status: "aborted",
-                        reason: "cancelled",
-                    });
-                }
+                    return null;
+                };
+
+            const initialAsyncResult = await settleAsyncValidation();
+            if (initialAsyncResult !== null) {
+                return initialAsyncResult;
             }
 
             // 3b. Field-type pending work gate (08 §2.1 — e.g. uploading/failed assets).
             if (this._fieldTypes.size > 0) {
                 let pendingScan = this._scanPendingFields();
+                let waitedOnPending = false;
                 if (pendingScan.busy.length > 0) {
                     if (subCfg?.awaitAsync === false) {
                         this._awaitingPendingFields = false;
@@ -6797,6 +6939,7 @@ export class FormEngine<
                             reason: this._submitAbortReason ?? "cancelled",
                         });
                     }
+                    waitedOnPending = true;
                     pendingScan = this._scanPendingFields();
                 }
                 this._awaitingPendingFields = false;
@@ -6816,6 +6959,18 @@ export class FormEngine<
                         status: "invalid",
                         notices: [...allExisting, ...failedNotices],
                     });
+                }
+                // Pending field completions (e.g. finished asset uploads) write
+                // through `setValue()`, which may change validity or start new
+                // async rules. Re-run validation and settle before step 4.
+                if (waitedOnPending) {
+                    asyncEpoch = this._asyncValidation.getCacheEpoch();
+                    this._validateSyncForSubmit();
+                    const postPendingAsyncResult =
+                        await settleAsyncValidation();
+                    if (postPendingAsyncResult !== null) {
+                        return postPendingAsyncResult;
+                    }
                 }
             }
             this._awaitingPendingFields = false;
@@ -7484,11 +7639,57 @@ export class FormEngine<
             }
         }
 
+        // Rebuild composite topological order so dynamic-schema facets participate.
+        const topoVerts = new Set<string>(this._baseSchema.topoOrder);
+        const topoAdj = new Map<string, Set<string>>();
+        const topoDeg = new Map<string, number>();
+        for (const e of mergedEdges) {
+            const fromK = `${e.from}::${e.fromFacet}`;
+            const toK = `${e.to}::${e.toFacet}`;
+            topoVerts.add(fromK);
+            topoVerts.add(toK);
+        }
+        for (const v of topoVerts) {
+            topoAdj.set(v, new Set());
+            topoDeg.set(v, 0);
+        }
+        for (const e of mergedEdges) {
+            const fromK = `${e.from}::${e.fromFacet}`;
+            const toK = `${e.to}::${e.toFacet}`;
+            if (fromK === toK) continue;
+            const outs = topoAdj.get(fromK)!;
+            if (!outs.has(toK)) {
+                outs.add(toK);
+                topoDeg.set(toK, (topoDeg.get(toK) ?? 0) + 1);
+            }
+        }
+        const topoQ: string[] = [];
+        for (const [v, d] of topoDeg) {
+            if (d === 0) topoQ.push(v);
+        }
+        const mergedTopo: string[] = [];
+        for (let i = 0; i < topoQ.length; i++) {
+            const v = topoQ[i]!;
+            mergedTopo.push(v);
+            for (const nxt of topoAdj.get(v) ?? []) {
+                const nd = (topoDeg.get(nxt) ?? 0) - 1;
+                topoDeg.set(nxt, nd);
+                if (nd === 0) topoQ.push(nxt);
+            }
+        }
+        if (mergedTopo.length < topoVerts.size) {
+            const seen = new Set(mergedTopo);
+            for (const v of topoVerts) {
+                if (!seen.has(v)) mergedTopo.push(v);
+            }
+        }
+
         this.schema = {
             ...this._baseSchema,
             nodes: mergedNodes,
             dataPaths: mergedDataPaths,
             edges: mergedEdges,
+            topoOrder: mergedTopo as CompiledSchema["topoOrder"],
         };
         this.graph = new RuntimeGraph(this.schema);
 
@@ -7625,10 +7826,9 @@ export class FormEngine<
                 ),
                 ...(Object.keys(snap.meta.acknowledged).length > 0
                     ? {
-                          acknowledged: snap.meta.acknowledged as Record<
-                              string,
-                              Json
-                          >,
+                          acknowledged: this._applyFieldTypeSnapshots(
+                              snap.meta.acknowledged as Record<string, Json>,
+                          ),
                       }
                     : {}),
             },
@@ -7647,6 +7847,14 @@ export class FormEngine<
                         DataPath,
                         BaselineRowKeys
                     >,
+                ...(Object.keys(snap.meta.defaultCells).length > 0
+                    ? {
+                          defaultCells: snap.meta.defaultCells as Record<
+                              string,
+                              Json
+                          >,
+                      }
+                    : {}),
             },
             ...(Object.keys(subSchemas).length > 0 ? { subSchemas } : {}),
             ...(Object.keys(pluginStates).length > 0
@@ -7692,6 +7900,9 @@ export class FormEngine<
             baselineRows: state.meta.baselineRows,
             ...(state.meta.loadedBaselineRows
                 ? { loadedBaselineRows: state.meta.loadedBaselineRows }
+                : {}),
+            ...(state.meta.defaultCells
+                ? { defaultCells: state.meta.defaultCells }
                 : {}),
             revision: state.revision,
         });

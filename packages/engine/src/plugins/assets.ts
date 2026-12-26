@@ -57,6 +57,9 @@ export interface AssetItem {
     readonly status: AssetItemStatus;
     readonly progress?: number;
     readonly ref?: string;
+    readonly name?: string;
+    readonly size?: number;
+    readonly mime?: string;
     readonly error?: string;
     readonly meta?: Record<string, Json>;
     readonly file?: AssetFile;
@@ -85,6 +88,43 @@ function isAssetItem(v: unknown): v is AssetItem {
     );
 }
 
+interface StoredAssetRef {
+    readonly ref: string;
+    readonly id?: string;
+    readonly name?: string;
+    readonly size?: number;
+    readonly mime?: string;
+    readonly meta?: Record<string, Json>;
+}
+
+function isStoredAssetRef(v: unknown): v is StoredAssetRef {
+    return (
+        Boolean(v) &&
+        typeof v === "object" &&
+        typeof (v as StoredAssetRef).ref === "string" &&
+        (v as StoredAssetRef).ref.length > 0
+    );
+}
+
+function normalizeAssetItem(v: unknown, index: number): AssetItem | null {
+    if (isAssetItem(v)) return v;
+    if (isStoredAssetRef(v)) {
+        return {
+            id:
+                typeof v.id === "string" && v.id.length > 0
+                    ? v.id
+                    : `ref:${v.ref}:${index}`,
+            status: "ready",
+            ref: v.ref,
+            ...(typeof v.name === "string" ? { name: v.name } : {}),
+            ...(typeof v.size === "number" ? { size: v.size } : {}),
+            ...(typeof v.mime === "string" ? { mime: v.mime } : {}),
+            ...(v.meta ? { meta: v.meta } : {}),
+        };
+    }
+    return null;
+}
+
 const stdSchema = <T>(
     validate: (value: unknown) => StandardSchemaV1.Result<T>,
 ): StandardSchemaV1<T, T> => ({
@@ -93,23 +133,28 @@ const stdSchema = <T>(
 
 const invalid = { issues: [{ message: "Invalid" }] };
 const assetValueSchema = stdSchema<AssetItem | null>((v) =>
-    v == null || isAssetItem(v)
+    v == null || isAssetItem(v) || isStoredAssetRef(v)
         ? { value: (v ?? null) as AssetItem | null }
         : invalid,
 );
 
 const multiAssetValueSchema = stdSchema<AssetItem[]>((v) =>
-    Array.isArray(v) && v.every(isAssetItem)
+    Array.isArray(v) && v.every((it) => isAssetItem(it) || isStoredAssetRef(it))
         ? { value: v as AssetItem[] }
         : invalid,
 );
 
 function toItems(value: unknown): readonly AssetItem[] {
-    return Array.isArray(value)
-        ? value.filter(isAssetItem)
-        : isAssetItem(value)
-          ? [value]
-          : [];
+    if (Array.isArray(value)) {
+        const out: AssetItem[] = [];
+        for (let i = 0; i < value.length; i++) {
+            const item = normalizeAssetItem(value[i], i);
+            if (item) out.push(item);
+        }
+        return out;
+    }
+    const one = normalizeAssetItem(value, 0);
+    return one ? [one] : [];
 }
 
 function pendingItems(value: unknown): FieldPendingState {
@@ -127,6 +172,9 @@ function snapshotItem(item: AssetItem): Json | undefined {
         id: item.id,
         status: "ready",
         ref: item.ref,
+        ...(item.name !== undefined ? { name: item.name } : {}),
+        ...(item.size !== undefined ? { size: item.size } : {}),
+        ...(item.mime !== undefined ? { mime: item.mime } : {}),
         ...(item.meta ? { meta: item.meta } : {}),
     } as Json;
 }
@@ -195,7 +243,10 @@ const assetRegisters: PluginRegisters = {
             empty: null,
             isEmpty: (v) => v == null,
             pending: pendingItems,
-            toSnapshot: (v) => (isAssetItem(v) ? snapshotItem(v) : undefined),
+            toSnapshot: (v) => {
+                const one = normalizeAssetItem(v, 0);
+                return one ? snapshotItem(one) : undefined;
+            },
         },
         "multi-asset": {
             value: multiAssetValueSchema as StandardSchemaV1<unknown, unknown>,
@@ -368,11 +419,20 @@ export const assetsPlugin: PluginFactory<
                 const ac = createAbort();
                 let handleAbort: (() => void) | undefined;
                 let cancelled = false;
+                let settled = false;
+                const releaseSlot = (): void => {
+                    if (settled) return;
+                    settled = true;
+                    inflight.delete(task.id);
+                    activeCount -= 1;
+                };
                 const cancel = (): void => {
                     if (cancelled) return;
                     cancelled = true;
                     ac.abort();
                     handleAbort?.();
+                    releaseSlot();
+                    pump();
                 };
                 inflight.set(task.id, cancel);
 
@@ -398,8 +458,8 @@ export const assetsPlugin: PluginFactory<
                 }
 
                 const finish = (patch: Partial<AssetItem>): void => {
-                    inflight.delete(task.id);
-                    activeCount -= 1;
+                    if (settled) return;
+                    releaseSlot();
                     try {
                         if (!cancelled && !disposed) {
                             patchItem(
@@ -464,21 +524,40 @@ export const assetsPlugin: PluginFactory<
                             : [input as AssetFile];
                         if (!files.length) return;
                         const dp = getPath();
-                        const cur = readItems(dp);
-                        if (!isMulti) {
-                            for (const old of cur) cancelId(old.id);
-                            cur.length = 0;
-                        }
+                        const existing = readItems(dp);
+                        const usedIds = new Set<string>(ownedIds);
+                        for (const it of existing) usedIds.add(it.id);
+                        const nextId = (): string => {
+                            let id: string;
+                            do {
+                                id = `asset-${++seq}`;
+                            } while (usedIds.has(id));
+                            usedIds.add(id);
+                            return id;
+                        };
                         const created: AssetItem[] = (
                             isMulti ? files : [files[0]!]
-                        ).map((file) => {
-                            const id = `asset-${++seq}`;
-                            ownedIds.add(id);
-                            return { id, status: "queued", progress: 0, file };
-                        });
-                        writeItems(dp, isMulti, [...cur, ...created], "user");
-                        for (const item of created)
+                        ).map((file) => ({
+                            id: nextId(),
+                            status: "queued",
+                            progress: 0,
+                            name: file.name,
+                            size: file.size,
+                            mime: file.type,
+                            file,
+                        }));
+                        const nextItems = isMulti
+                            ? [...existing, ...created]
+                            : created;
+                        // Write first so submit-lock rejection aborts before side effects.
+                        writeItems(dp, isMulti, nextItems, "user");
+                        if (!isMulti) {
+                            for (const old of existing) cancelId(old.id);
+                        }
+                        for (const item of created) {
+                            ownedIds.add(item.id);
                             enqueue(item.id, item.file!);
+                        }
                         pump();
                     },
                     retry(id) {
@@ -496,12 +575,19 @@ export const assetsPlugin: PluginFactory<
                         pump();
                     },
                     remove(id) {
-                        cancelId(id);
-                        ownedIds.delete(id);
                         const dp = getPath();
                         const cur = readItems(dp);
                         const item = cur.find((it) => it.id === id);
                         if (!item) return;
+                        // Write first so submit-lock rejection aborts before cancelling/deleting.
+                        writeItems(
+                            dp,
+                            isMulti,
+                            cur.filter((it) => it.id !== id),
+                            "user",
+                        );
+                        cancelId(id);
+                        ownedIds.delete(id);
                         if (item.ref) {
                             Promise.resolve()
                                 .then(() =>
@@ -509,12 +595,6 @@ export const assetsPlugin: PluginFactory<
                                 )
                                 .catch(() => {});
                         }
-                        writeItems(
-                            dp,
-                            isMulti,
-                            cur.filter((it) => it.id !== id),
-                            "user",
-                        );
                     },
                 };
 
