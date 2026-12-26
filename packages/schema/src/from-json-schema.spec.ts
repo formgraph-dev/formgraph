@@ -182,4 +182,73 @@ describe("fromJsonSchema", () => {
             }),
         ).toThrow(/Recursive \$ref/);
     });
+
+    it("handles const, $ref sibling merge, array default, invalid IDs, and conditional refinements", () => {
+        const res = fromJsonSchema({
+            type: "object",
+            $defs: {
+                Score: { type: "number", minimum: 0 },
+            },
+            properties: {
+                country: { type: "string", const: "US" },
+                score: { $ref: "#/$defs/Score", maximum: 100 },
+                tags: {
+                    type: "array",
+                    items: { type: "string" },
+                    default: ["a"],
+                },
+                "bad.id": { type: "string" },
+                flag: { type: "boolean" },
+                note: { type: "string" },
+            },
+            dependentRequired: {
+                flag: ["note"],
+            },
+            if: { properties: { country: { const: "US" } } },
+            // oxlint-disable-next-line unicorn/no-thenable
+            then: {
+                properties: {
+                    note: { minLength: 3 },
+                },
+            },
+        });
+
+        const byId = new Map(
+            res.schema.structure.map((n) => ["id" in n ? n.id : "", n]),
+        );
+        // Scalar const -> single-option choice
+        const country = byId.get("country");
+        expect(country && "fieldType" in country ? country.fieldType : "").toBe(
+            "choice",
+        );
+        // $ref + sibling keywords merged
+        const score = byId.get("score");
+        expect(score && "min" in score ? score.min : undefined).toBe(0);
+        expect(score && "max" in score ? score.max : undefined).toBe(100);
+        // Array default preserved
+        const tags = byId.get("tags");
+        expect(
+            tags && "defaultValue" in tags ? tags.defaultValue : undefined,
+        ).toEqual(["a"]);
+        // Invalid ID skipped and reported
+        expect(byId.has("bad.id")).toBe(false);
+        expect(res.unsupported.some((u) => u.pointer.includes("bad.id"))).toBe(
+            true,
+        );
+        // dependentRequired uses !== null and existing base prop note is not hidden by `then`
+        const note = byId.get("note") as
+            | {
+                  kind?: string;
+                  conditions?: { visible?: unknown; required?: unknown };
+                  validations?: unknown[];
+              }
+            | undefined;
+        expect(note?.kind).toBe("field");
+        expect(note?.conditions?.visible).toBeUndefined();
+        expect(note?.conditions?.required).toEqual({
+            lang: "json-logic",
+            expr: { "!==": [{ var: "./flag" }, null] },
+        });
+        expect(note?.validations?.length ?? 0).toBeGreaterThan(0);
+    });
 });

@@ -450,4 +450,139 @@ describe("expandContract", () => {
         );
         expect(handDiag?.location?.source).toBeUndefined();
     });
+
+    it("enforces allow, nested versions, and limits on cache hits, and validates malformed output", async () => {
+        const innerV1: Macro = {
+            id: "x-inner",
+            version: "1.0.0",
+            args: anyArgs,
+            expand(node) {
+                return { kind: "field", id: node.id, fieldType: "text" };
+            },
+        };
+        const innerV2: Macro = {
+            id: "x-inner",
+            version: "2.0.0",
+            args: anyArgs,
+            expand(node) {
+                return {
+                    kind: "field",
+                    id: `${node.id}_v2`,
+                    fieldType: "text",
+                };
+            },
+        };
+        const outer: Macro = {
+            id: "x-outer",
+            version: "1.0.0",
+            args: anyArgs,
+            expand(node, ctx) {
+                return ctx.expand({ macro: "x-inner", id: node.id });
+            },
+        };
+
+        const cache = new Map<string, CachedMacroExpansion>();
+        const input: FormSchemaInput = {
+            schemaVersion: "1.0",
+            formId: "cache-policy",
+            structure: [{ macro: "x-outer", id: "f" }],
+        };
+        const r1 = expandContract(input, {
+            macros: createMacroRegistry([outer, innerV1]),
+            cache,
+        });
+        expect(hasErrors(r1.diagnostics)).toBe(false);
+
+        // Nested macro disallowed on second load must fail despite warm cache
+        const rBlocked = expandContract(input, {
+            macros: createMacroRegistry([outer, innerV1]),
+            allow: { macros: ["x-outer"] },
+            cache,
+        });
+        expect(hasErrors(rBlocked.diagnostics)).toBe(true);
+
+        // Nested macro version upgrade must invalidate cache hit
+        const rV2 = expandContract(input, {
+            macros: createMacroRegistry([outer, innerV2]),
+            cache,
+        });
+        expect(hasErrors(rV2.diagnostics)).toBe(false);
+        expect(
+            "id" in (rV2.schema.structure[0] ?? {})
+                ? (rV2.schema.structure[0] as { id: string }).id
+                : "",
+        ).toBe("f_v2");
+
+        // Tighter call depth limit on second load must still trigger E_MACRO_CALL_DEPTH
+        const rDepth = expandContract(input, {
+            macros: createMacroRegistry([outer, innerV2]),
+            limits: { macroCallDepth: 1 },
+            cache,
+        });
+        expect(
+            rDepth.diagnostics.some((d) => d.code === "E_MACRO_CALL_DEPTH"),
+        ).toBe(true);
+
+        // Shared object references are counted per occurrence
+        const sharedRef: Macro = {
+            id: "x-shared",
+            version: "1.0.0",
+            args: anyArgs,
+            expand() {
+                const leaf = {
+                    kind: "field" as const,
+                    id: "dup",
+                    fieldType: "text" as const,
+                };
+                return [leaf, leaf, leaf, leaf];
+            },
+        };
+        const rShared = expandContract(
+            {
+                schemaVersion: "1.0",
+                formId: "shared-ref",
+                structure: [{ macro: "x-shared", id: "s" }],
+            },
+            {
+                macros: createMacroRegistry([sharedRef]),
+                limits: { macroOutputNodes: 2 },
+            },
+        );
+        expect(
+            rShared.diagnostics.some((d) => d.code === "E_LIMIT_EXCEEDED"),
+        ).toBe(true);
+
+        // Malformed custom macro output is caught by pipeline structural validation
+        const badOut: Macro = {
+            id: "x-bad-out",
+            version: "1.0.0",
+            args: anyArgs,
+            expand() {
+                return [
+                    {
+                        kind: "field",
+                        id: "bad",
+                        fieldType: "number",
+                        min: "not-a-number",
+                    } as unknown as {
+                        kind: "field";
+                        id: string;
+                        fieldType: "number";
+                    },
+                ];
+            },
+        };
+        const pipeBad = await runSchemaPipeline(
+            {
+                schemaVersion: "0.1",
+                formId: "bad-out",
+                structure: [{ macro: "x-bad-out", id: "b" }],
+            },
+            { registry: { macros: createMacroRegistry([badOut]) } },
+        );
+        expect(pipeBad.ok).toBe(false);
+        expect(pipeBad.diagnostics.some((d) => d.code === "E_SCHEMA")).toBe(
+            true,
+        );
+    });
 });

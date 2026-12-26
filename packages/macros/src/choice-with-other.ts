@@ -19,6 +19,7 @@ const SelectOptionArgSchema: z.ZodType<SelectOption> = z.object({
     label: TextArgSchema,
     disabled: z.boolean().optional(),
     group: TextArgSchema.optional(),
+    meta: z.record(z.string(), z.unknown()).optional(),
 }) as z.ZodType<SelectOption>;
 
 const ChoiceWithOtherArgsSchema = z
@@ -77,7 +78,7 @@ export const choiceWithOther: Macro = defineBuiltinMacro({
 
         const isOtherSelected = {
             lang: "json-logic" as const,
-            expr: { "==": [{ var: `./${args.id}` }, otherValue] },
+            expr: { "===": [{ var: `./${args.id}` }, otherValue] },
         };
 
         const choiceNode: MacroOutputNode = {

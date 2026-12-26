@@ -116,17 +116,144 @@ function resolveLocalRef(
     return cur;
 }
 
+const NODE_ID_REGEX =
+    /^(?!(__proto__|constructor|prototype)$)[A-Za-z_][A-Za-z0-9_-]*$/;
+
+function consumeSafeEscape(
+    source: string,
+    index: number,
+    inCharClass: boolean,
+): number {
+    if (index + 1 >= source.length) {
+        return -1;
+    }
+    const next = source[index + 1]!;
+    if (
+        next === "d" ||
+        next === "D" ||
+        next === "w" ||
+        next === "W" ||
+        next === "s" ||
+        next === "S" ||
+        next === "t" ||
+        next === "n" ||
+        next === "r" ||
+        next === "f" ||
+        next === "v"
+    ) {
+        return index + 2;
+    }
+    if (
+        next === "\\" ||
+        next === "/" ||
+        next === "." ||
+        next === "-" ||
+        next === "^" ||
+        next === "$" ||
+        next === "*" ||
+        next === "+" ||
+        next === "?" ||
+        next === "(" ||
+        next === ")" ||
+        next === "[" ||
+        next === "]" ||
+        next === "{" ||
+        next === "}" ||
+        next === "|"
+    ) {
+        return index + 2;
+    }
+    if (!inCharClass && next === "0") {
+        return index + 2;
+    }
+    return -1;
+}
+
 /**
- * Basic regex safety check matching 06 §3: rejects overly long patterns,
- * invalid Unicode regexes, and obvious nested quantifiers.
+ * Matches the default engine's safe regex grammar (`packages/engine/src/regex.ts`)
+ * so every imported pattern can be loaded by the default engine without `E_UNSAFE_PATTERN`.
  */
 function isSafeImportedPattern(pattern: string, maxLength: number): boolean {
     if (pattern.length > maxLength) {
         return false;
     }
-    // Reject obvious nested quantifiers like (a+)+, (a*)*, (a+)*
-    if (/\([^)]*[+*][^)]*\)[+*?]/.test(pattern)) {
-        return false;
+    let i = 0;
+    const len = pattern.length;
+    if (i < len && pattern[i] === "^") {
+        i++;
+    }
+    let effectiveEnd = len;
+    if (effectiveEnd > i && pattern[effectiveEnd - 1] === "$") {
+        let backslashes = 0;
+        let k = effectiveEnd - 2;
+        while (k >= i && pattern[k] === "\\") {
+            backslashes++;
+            k--;
+        }
+        if (backslashes % 2 === 0) {
+            effectiveEnd = len - 1;
+        }
+    }
+    while (i < effectiveEnd) {
+        const ch = pattern[i]!;
+        if (
+            ch === "(" ||
+            ch === ")" ||
+            ch === "|" ||
+            ch === "*" ||
+            ch === "+" ||
+            ch === "?" ||
+            ch === "{" ||
+            ch === "}" ||
+            ch === "^" ||
+            ch === "$" ||
+            ch === "]"
+        ) {
+            return false;
+        }
+        if (ch === "\\") {
+            const nextPos = consumeSafeEscape(pattern, i, false);
+            if (nextPos === -1 || nextPos > effectiveEnd) {
+                return false;
+            }
+            i = nextPos;
+            continue;
+        }
+        if (ch === "[") {
+            i++;
+            if (i < effectiveEnd && pattern[i] === "^") {
+                i++;
+            }
+            if (i >= effectiveEnd || pattern[i] === "]") {
+                return false;
+            }
+            let closed = false;
+            while (i < effectiveEnd) {
+                const c = pattern[i]!;
+                if (c === "]") {
+                    i++;
+                    closed = true;
+                    break;
+                }
+                if (c === "[") {
+                    return false;
+                }
+                if (c === "\\") {
+                    const nextPos = consumeSafeEscape(pattern, i, true);
+                    if (nextPos === -1 || nextPos > effectiveEnd) {
+                        return false;
+                    }
+                    i = nextPos;
+                    continue;
+                }
+                i++;
+            }
+            if (!closed) {
+                return false;
+            }
+            continue;
+        }
+        i++;
     }
     try {
         new RegExp(pattern, "u");
@@ -138,7 +265,25 @@ function isSafeImportedPattern(pattern: string, maxLength: number): boolean {
 
 function extractConstOptions(
     schema: Record<string, unknown>,
+    schemaPtr: string,
+    unsupported: UnsupportedJsonSchemaFeature[],
 ): SelectOption[] | null {
+    if ("const" in schema) {
+        const v = schema["const"];
+        if (
+            typeof v === "string" ||
+            typeof v === "number" ||
+            typeof v === "boolean"
+        ) {
+            return [{ value: v, label: String(v) }];
+        }
+        unsupported.push({
+            pointer: joinPtr(schemaPtr, "const"),
+            keyword: "const",
+            reason: "Non-scalar 'const' constraints cannot be represented as a Formgraph option.",
+        });
+        return null;
+    }
     if (Array.isArray(schema["enum"])) {
         const items: SelectOption[] = [];
         for (const v of schema["enum"]) {
@@ -313,6 +458,76 @@ const KNOWN_KEYWORDS = new Set([
     "additionalProperties",
 ]);
 
+function mergeRefSchemas(
+    target: Record<string, unknown>,
+    siblings: Record<string, unknown>,
+    schemaPtr: string,
+    unsupported: UnsupportedJsonSchemaFeature[],
+): Record<string, unknown> {
+    const merged: Record<string, unknown> = { ...target };
+    for (const [k, sibVal] of Object.entries(siblings)) {
+        if (!(k in merged) || merged[k] === undefined) {
+            merged[k] = sibVal;
+            continue;
+        }
+        const tgtVal = merged[k];
+        if (k === "minimum" || k === "minLength" || k === "minItems") {
+            if (typeof tgtVal === "number" && typeof sibVal === "number") {
+                merged[k] = Math.max(tgtVal, sibVal);
+                continue;
+            }
+        } else if (k === "maximum" || k === "maxLength" || k === "maxItems") {
+            if (typeof tgtVal === "number" && typeof sibVal === "number") {
+                merged[k] = Math.min(tgtVal, sibVal);
+                continue;
+            }
+        } else if (k === "required") {
+            if (Array.isArray(tgtVal) && Array.isArray(sibVal)) {
+                merged[k] = Array.from(new Set([...tgtVal, ...sibVal]));
+                continue;
+            }
+        } else if (k === "properties") {
+            if (isRecord(tgtVal) && isRecord(sibVal)) {
+                const combinedProps: Record<string, unknown> = { ...tgtVal };
+                for (const [pk, pv] of Object.entries(sibVal)) {
+                    if (isRecord(combinedProps[pk]) && isRecord(pv)) {
+                        combinedProps[pk] = mergeRefSchemas(
+                            combinedProps[pk],
+                            pv,
+                            joinPtr(joinPtr(schemaPtr, "properties"), pk),
+                            unsupported,
+                        );
+                    } else {
+                        combinedProps[pk] = pv;
+                    }
+                }
+                merged[k] = combinedProps;
+                continue;
+            }
+        } else if (
+            k === "title" ||
+            k === "description" ||
+            k === "default" ||
+            k === "$comment"
+        ) {
+            // Annotations / default: sibling overrides target
+            merged[k] = sibVal;
+            continue;
+        } else if (tgtVal === sibVal) {
+            continue;
+        } else {
+            unsupported.push({
+                pointer: joinPtr(schemaPtr, k),
+                keyword: k,
+                reason: `Cannot combine '${k}' on both $ref target and referring schema; keeping target constraint.`,
+            });
+            continue;
+        }
+        merged[k] = sibVal;
+    }
+    return merged;
+}
+
 // ---------------------------------------------------------------------------
 // Core converter
 // ---------------------------------------------------------------------------
@@ -330,7 +545,7 @@ function convertSchemaNode(
     maxRegexLength: number,
 ): InputNode {
     // Resolve local $ref chains (preserving target $ref across hops and
-    // detecting both direct self-recursion and multi-hop cycles).
+    // combining Draft 2020-12 sibling constraints without overwriting target).
     let schema = rawSchema;
     const pushedRefs: string[] = [];
     try {
@@ -349,7 +564,7 @@ function convertSchemaNode(
             visitingRefs.add(ref);
             pushedRefs.push(ref);
             const { $ref: _dropped, ...siblings } = schema;
-            schema = { ...target, ...siblings };
+            schema = mergeRefSchemas(target, siblings, schemaPtr, unsupported);
         }
 
         // Flag unsupported keywords
@@ -384,7 +599,11 @@ function convertSchemaNode(
         }
 
         // 1. Enum or oneOf[const] -> choice
-        const constOptions = extractConstOptions(schema);
+        const constOptions = extractConstOptions(
+            schema,
+            schemaPtr,
+            unsupported,
+        );
         if (constOptions) {
             const node: Record<string, unknown> = {
                 kind: "field",
@@ -449,7 +668,11 @@ function convertSchemaNode(
             const itemsSchema = isRecord(schema["items"])
                 ? schema["items"]
                 : {};
-            const itemConstOptions = extractConstOptions(itemsSchema);
+            const itemConstOptions = extractConstOptions(
+                itemsSchema,
+                joinPtr(schemaPtr, "items"),
+                unsupported,
+            );
             if (itemConstOptions) {
                 const mc: Record<string, unknown> = {
                     kind: "field",
@@ -495,6 +718,9 @@ function convertSchemaNode(
                 id,
                 ...(label !== undefined ? { label } : {}),
                 ...(description !== undefined ? { description } : {}),
+                ...(Array.isArray(schema["default"])
+                    ? { defaultValue: schema["default"] }
+                    : {}),
                 ...(typeof schema["minItems"] === "number"
                     ? { minItems: schema["minItems"] }
                     : {}),
@@ -656,6 +882,7 @@ function convertObjectProperties(
     );
 
     const nodesById = new Map<string, InputNode>();
+    const propSchemasById = new Map<string, Record<string, unknown>>();
     const order: string[] = [];
 
     for (const [propName, propSchema] of Object.entries(props)) {
@@ -664,6 +891,14 @@ function convertObjectProperties(
             joinPtr(schemaPtr, "properties"),
             propName,
         );
+        if (!NODE_ID_REGEX.test(propName)) {
+            unsupported.push({
+                pointer: propSchemaPtr,
+                keyword: "properties",
+                reason: `Property name '${propName}' is not a valid Formgraph node id and was skipped.`,
+            });
+            continue;
+        }
         const propDataPtr = joinPtr(dataPtr, propName);
         const node = convertSchemaNode(
             propName,
@@ -678,8 +913,41 @@ function convertObjectProperties(
             maxRegexLength,
         );
         nodesById.set(propName, node);
+        propSchemasById.set(propName, propSchema);
         order.push(propName);
     }
+
+    const makePresenceTriggerExpr = (
+        trigger: string,
+        keyword: "dependentRequired" | "dependentSchemas",
+    ): Expression | null => {
+        if (!NODE_ID_REGEX.test(trigger)) {
+            unsupported.push({
+                pointer: joinPtr(joinPtr(schemaPtr, keyword), trigger),
+                keyword,
+                reason: `Dependency trigger '${trigger}' is not a valid Formgraph node id.`,
+            });
+            return null;
+        }
+        const triggerSchema = propSchemasById.get(trigger);
+        const triggerType = triggerSchema?.["type"];
+        const allowsNull =
+            triggerType === "null" ||
+            (Array.isArray(triggerType) && triggerType.includes("null"));
+        if (allowsNull) {
+            unsupported.push({
+                pointer: joinPtr(joinPtr(schemaPtr, keyword), trigger),
+                keyword,
+                reason: `Dependency trigger '${trigger}' allows null; Formgraph cannot distinguish a present null value from an absent property.`,
+            });
+        }
+        // In JSON Logic `var`, absent properties evaluate to `null`, while
+        // present `false`, `0`, and `""` remain non-null.
+        return {
+            lang: "json-logic",
+            expr: { "!==": [{ var: `./${trigger}` }, null] },
+        };
+    };
 
     // Apply dependentRequired (01 §8)
     if (isRecord(schema["dependentRequired"])) {
@@ -687,10 +955,11 @@ function convertObjectProperties(
             schema["dependentRequired"],
         )) {
             if (!Array.isArray(deps)) continue;
-            const triggerExpr: Expression = {
-                lang: "json-logic",
-                expr: { "!!": [{ var: `./${trigger}` }] },
-            };
+            const triggerExpr = makePresenceTriggerExpr(
+                trigger,
+                "dependentRequired",
+            );
+            if (!triggerExpr) continue;
             for (const dep of deps) {
                 if (typeof dep !== "string") continue;
                 const targetNode = nodesById.get(dep);
@@ -713,10 +982,11 @@ function convertObjectProperties(
             schema["dependentSchemas"],
         )) {
             if (!isRecord(depSchema)) continue;
-            const triggerExpr: Expression = {
-                lang: "json-logic",
-                expr: { "!!": [{ var: `./${trigger}` }] },
-            };
+            const triggerExpr = makePresenceTriggerExpr(
+                trigger,
+                "dependentSchemas",
+            );
+            if (!triggerExpr) continue;
             applyConditionalBranch(
                 depSchema,
                 triggerExpr,
@@ -842,13 +1112,22 @@ function applyConditionalBranch(
             branch["properties"],
         )) {
             if (!isRecord(propSchema)) continue;
-            let node = nodesById.get(propName);
-            if (!node) {
-                node = convertSchemaNode(
+            const propPtr = joinPtr(joinPtr(branchPtr, "properties"), propName);
+            if (!NODE_ID_REGEX.test(propName)) {
+                unsupported.push({
+                    pointer: propPtr,
+                    keyword: "properties",
+                    reason: `Property name '${propName}' is not a valid Formgraph node id and was skipped.`,
+                });
+                continue;
+            }
+            const existing = nodesById.get(propName);
+            if (!existing) {
+                const node = convertSchemaNode(
                     propName,
                     propSchema,
                     root,
-                    joinPtr(joinPtr(branchPtr, "properties"), propName),
+                    propPtr,
                     joinPtr(dataPtr, propName),
                     false,
                     opts,
@@ -858,12 +1137,112 @@ function applyConditionalBranch(
                 );
                 nodesById.set(propName, node);
                 order.push(propName);
-            }
-            if (!("macro" in node)) {
-                const conds: Conditions = { ...node.conditions };
-                conds.visible = combineConditionsExpr(conds.visible, condExpr);
-                (node as unknown as Record<string, unknown>)["conditions"] =
-                    conds;
+                // Only fields introduced by this branch get branch visibility.
+                if (!("macro" in node)) {
+                    const conds: Conditions = { ...node.conditions };
+                    conds.visible = combineConditionsExpr(
+                        conds.visible,
+                        condExpr,
+                    );
+                    (node as unknown as Record<string, unknown>)["conditions"] =
+                        conds;
+                }
+            } else if (!("macro" in existing) && existing.kind === "field") {
+                // Base property refined inside a conditional branch: keep its
+                // existing visibility and attach conditional validation rules.
+                const existingValidations = Array.isArray(
+                    (existing as unknown as Record<string, unknown>)[
+                        "validations"
+                    ],
+                )
+                    ? [
+                          ...((existing as unknown as Record<string, unknown>)[
+                              "validations"
+                          ] as ValidationRule[]),
+                      ]
+                    : [];
+                let addedRule = false;
+                for (const [k, v] of Object.entries(propSchema)) {
+                    if (
+                        k === "title" ||
+                        k === "description" ||
+                        k === "$comment"
+                    ) {
+                        continue;
+                    }
+                    if (k === "minimum" && typeof v === "number") {
+                        existingValidations.push({
+                            type: "min",
+                            value: v,
+                            when: condExpr,
+                        });
+                        addedRule = true;
+                    } else if (k === "maximum" && typeof v === "number") {
+                        existingValidations.push({
+                            type: "max",
+                            value: v,
+                            when: condExpr,
+                        });
+                        addedRule = true;
+                    } else if (k === "minLength" && typeof v === "number") {
+                        existingValidations.push({
+                            type: "min-length",
+                            value: v,
+                            when: condExpr,
+                        });
+                        addedRule = true;
+                    } else if (k === "maxLength" && typeof v === "number") {
+                        existingValidations.push({
+                            type: "max-length",
+                            value: v,
+                            when: condExpr,
+                        });
+                        addedRule = true;
+                    } else if (k === "format" && v === "email") {
+                        existingValidations.push({
+                            type: "email",
+                            when: condExpr,
+                        });
+                        addedRule = true;
+                    } else if (
+                        k === "pattern" &&
+                        typeof v === "string" &&
+                        isSafeImportedPattern(v, maxRegexLength)
+                    ) {
+                        existingValidations.push({
+                            type: "pattern",
+                            value: v,
+                            when: condExpr,
+                        });
+                        addedRule = true;
+                    } else {
+                        unsupported.push({
+                            pointer: joinPtr(propPtr, k),
+                            keyword: k,
+                            reason: `Conditional refinement '${k}' on existing property '${propName}' cannot be represented.`,
+                        });
+                    }
+                }
+                if (addedRule) {
+                    (existing as unknown as Record<string, unknown>)[
+                        "validations"
+                    ] = existingValidations;
+                }
+            } else {
+                for (const k of Object.keys(propSchema)) {
+                    if (
+                        k === "title" ||
+                        k === "description" ||
+                        k === "$comment"
+                    ) {
+                        continue;
+                    }
+                    unsupported.push({
+                        pointer: joinPtr(propPtr, k),
+                        keyword: k,
+                        reason: `Conditional refinement '${k}' on non-field property '${propName}' cannot be represented.`,
+                    });
+                }
             }
         }
     }
@@ -913,7 +1292,7 @@ export function fromJsonSchema(
             visitingRefs.add(ref);
             pushedRootRefs.push(ref);
             const { $ref: _dropped, ...siblings } = effectiveRoot;
-            effectiveRoot = { ...target, ...siblings };
+            effectiveRoot = mergeRefSchemas(target, siblings, "", unsupported);
         }
 
         // Flag unsupported keywords on the root schema

@@ -61,11 +61,11 @@ describe("@formgraph/macros unit tests", () => {
         expect(other.whenHidden).toBe("clear");
         expect(other.conditions?.visible).toEqual({
             lang: "json-logic",
-            expr: { "==": [{ var: "./source" }, "other"] },
+            expr: { "===": [{ var: "./source" }, "other"] },
         });
         expect(other.conditions?.required).toEqual({
             lang: "json-logic",
-            expr: { "==": [{ var: "./source" }, "other"] },
+            expr: { "===": [{ var: "./source" }, "other"] },
         });
     });
 
@@ -386,5 +386,110 @@ describe("@formgraph/macros unit tests", () => {
         expect(res.diagnostics.some((d) => d.code === "E_MACRO_ARGS")).toBe(
             true,
         );
+    });
+
+    it("preserves option meta and handles hierarchy edge cases", () => {
+        const metaRes = expand([
+            {
+                macro: "choice-with-other",
+                id: "src",
+                options: [{ value: "a", label: "A", meta: { icon: "star" } }],
+            },
+        ]);
+        expect(hasErrors(metaRes.diagnostics)).toBe(false);
+        const srcChoice = metaRes.schema.structure[0] as FieldOf<"choice">;
+        const srcOpts = srcChoice.options;
+        expect(
+            srcOpts && !Array.isArray(srcOpts) && srcOpts.source === "static"
+                ? srcOpts.items[0]?.meta
+                : undefined,
+        ).toEqual({ icon: "star" });
+
+        // Multi-char separator ambiguity ("a:" + "b" vs "a" + ":b" with "::")
+        const sepAmb = expand([
+            {
+                macro: "hierarchy",
+                id: "amb",
+                keySeparator: "::",
+                levels: [{ id: "l1" }, { id: "l2" }, { id: "l3" }],
+                tree: [
+                    {
+                        value: "a:",
+                        label: "A:",
+                        children: [
+                            {
+                                value: "b",
+                                label: "B",
+                                children: [{ value: "c1", label: "C1" }],
+                            },
+                        ],
+                    },
+                    {
+                        value: "a",
+                        label: "A",
+                        children: [
+                            {
+                                value: ":b",
+                                label: ":B",
+                                children: [{ value: "c2", label: "C2" }],
+                            },
+                        ],
+                    },
+                ],
+            },
+        ]);
+        expect(
+            sepAmb.diagnostics.some((d) => d.code === "E_MACRO_SEPARATOR"),
+        ).toBe(true);
+
+        // Single-choice above multi-choice allows duplicate values at the multi-choice level itself
+        const multiAtLeaf = expand([
+            {
+                macro: "hierarchy",
+                id: "loc",
+                levels: [{ id: "country" }, { id: "city", multi: true }],
+                tree: [
+                    {
+                        value: "us",
+                        label: "US",
+                        children: [{ value: "paris", label: "Paris, TX" }],
+                    },
+                    {
+                        value: "fr",
+                        label: "FR",
+                        children: [{ value: "paris", label: "Paris, FR" }],
+                    },
+                ],
+            },
+        ]);
+        expect(hasErrors(multiAtLeaf.diagnostics)).toBe(false);
+
+        // __proto__ as parent key survives as an own property on options.map
+        const protoRes = expand([
+            {
+                macro: "hierarchy",
+                id: "proto",
+                levels: [{ id: "p" }, { id: "c" }],
+                tree: [
+                    {
+                        value: "__proto__",
+                        label: "Proto",
+                        children: [{ value: "child", label: "Child" }],
+                    },
+                ],
+            },
+        ]);
+        expect(hasErrors(protoRes.diagnostics)).toBe(false);
+        const childField = protoRes.schema.structure[1] as FieldOf<"choice">;
+        const childOpts = childField.options;
+        expect(
+            childOpts &&
+                !Array.isArray(childOpts) &&
+                childOpts.source === "map" &&
+                Object.prototype.hasOwnProperty.call(
+                    childOpts.map,
+                    "__proto__",
+                ),
+        ).toBe(true);
     });
 });

@@ -13,6 +13,8 @@ const FieldNodeInputSchema = z
         id: z.string().min(1),
         fieldType: z.string().min(1),
         effects: z.array(z.record(z.string(), z.unknown())).optional(),
+        validations: z.array(z.record(z.string(), z.unknown())).optional(),
+        conditions: z.record(z.string(), z.unknown()).optional(),
     })
     .passthrough();
 

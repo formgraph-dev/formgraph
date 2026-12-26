@@ -621,6 +621,58 @@ export async function runSchemaPipeline(
         return { ok: false, diagnostics };
     }
 
+    // Step 5b: structural validation of macro-expanded nodes against core-node & slot rules
+    if (expanded.sources.size > 0) {
+        const postExpandRes = validateSchemaInput(expanded.schema, {
+            newerMinor,
+            ...(opts.textFormat ? { textFormat: opts.textFormat } : {}),
+        });
+        for (const diag of postExpandRes.diagnostics) {
+            const rawPtr = diag.location?.pointer ?? "";
+            let attributedSource = expanded.sources.get(rawPtr);
+            if (!attributedSource && rawPtr.length > 0) {
+                let ptr = rawPtr;
+                while (ptr.length > 0) {
+                    const hit = expanded.sources.get(ptr);
+                    if (hit) {
+                        attributedSource = hit;
+                        break;
+                    }
+                    const slash = ptr.lastIndexOf("/");
+                    if (slash <= 0) break;
+                    ptr = ptr.slice(0, slash);
+                }
+            }
+            let mappedPtr = expanded.pointers.get(rawPtr);
+            if (mappedPtr === undefined && rawPtr.length > 0) {
+                let ptr = rawPtr;
+                while (ptr.length > 0) {
+                    const hit = expanded.pointers.get(ptr);
+                    if (hit !== undefined) {
+                        mappedPtr = `${hit}${rawPtr.slice(ptr.length)}`;
+                        break;
+                    }
+                    const slash = ptr.lastIndexOf("/");
+                    if (slash <= 0) break;
+                    ptr = ptr.slice(0, slash);
+                }
+            }
+            diagnostics.push({
+                ...diag,
+                location: {
+                    ...diag.location,
+                    pointer: attributedSource
+                        ? attributedSource.pointer
+                        : (mappedPtr ?? rawPtr),
+                    ...(attributedSource ? { source: attributedSource } : {}),
+                },
+            });
+        }
+        if (hasErrors(diagnostics, strict)) {
+            return { ok: false, diagnostics };
+        }
+    }
+
     // Step 6: validate-core
     const coreDiagnostics = await validateSchemaCore(expanded.schema, {
         ...(opts.registry ? { registry: opts.registry } : {}),

@@ -18,6 +18,7 @@ const SelectOptionArgSchema: z.ZodType<SelectOption> = z.object({
     label: TextArgSchema,
     disabled: z.boolean().optional(),
     group: TextArgSchema.optional(),
+    meta: z.record(z.string(), z.unknown()).optional(),
 }) as z.ZodType<SelectOption>;
 
 const CarryForwardArgsSchema = z

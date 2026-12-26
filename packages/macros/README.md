@@ -30,7 +30,9 @@ Run them with omni, for example `omni run test -p @formgraph/macros`.
 | Task               | What it does                                       |
 | ------------------ | -------------------------------------------------- |
 | `build`            | Vite build into `dist/`.                           |
-| `check`            | Format, lint, and type checks.                     |
+| `check:format`     | Format check (`oxfmt --check`).                    |
+| `check:lint`       | Lint check (`oxlint`).                             |
+| `check:types`      | TypeScript type check (`tsc --noEmit`).            |
 | `test:unit`        | Unit tests: `src/**/*.spec.*`.                     |
 | `test:integration` | Integration tests: `src/**/__tests__/**/*.spec.*`. |
 | `publish`          | Publish to the registry (public).                  |

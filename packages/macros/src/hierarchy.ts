@@ -46,6 +46,9 @@ const HierarchyLevelSchema = z
         fieldType: z.enum(["choice", "multi-choice"]).optional(),
         groupBy: z.union([z.literal("parent"), z.literal(false)]).optional(),
         cascade: z.record(z.string(), z.unknown()).optional(),
+        validations: z.array(z.record(z.string(), z.unknown())).optional(),
+        conditions: z.record(z.string(), z.unknown()).optional(),
+        effects: z.array(z.record(z.string(), z.unknown())).optional(),
     })
     .passthrough();
 
@@ -99,6 +102,9 @@ export const hierarchy: Macro = defineBuiltinMacro({
             () => Object.create(null) as Record<string, SelectOption[]>,
         );
         const levelWideSeen: Array<Set<string>> = levels.map(() => new Set());
+        const levelCompoundPaths: Array<Map<string, string>> = levels.map(
+            () => new Map<string, string>(),
+        );
         let totalNodes = 0;
 
         const walk = (
@@ -128,6 +134,20 @@ export const hierarchy: Macro = defineBuiltinMacro({
                     : useCompoundKey
                       ? ancestorStrings.join(sep)
                       : (ancestorStrings[ancestorStrings.length - 1] ?? "");
+
+            if (depth > 0 && useCompoundKey) {
+                const canonicalAncestors = JSON.stringify(ancestorStrings);
+                const seenPaths = levelCompoundPaths[depth];
+                const prev = seenPaths?.get(mapKey);
+                if (prev !== undefined && prev !== canonicalAncestors) {
+                    throw new MacroExpansionError(
+                        "E_MACRO_SEPARATOR",
+                        `Ambiguous compound key '${mapKey}' at level '${levels[depth]?.id ?? String(depth)}' with keySeparator '${sep}'.`,
+                        { mapKey, keySeparator: sep, depth },
+                    );
+                }
+                seenPaths?.set(mapKey, canonicalAncestors);
+            }
 
             const bucket: SelectOption[] = [];
 
@@ -163,11 +183,11 @@ export const hierarchy: Macro = defineBuiltinMacro({
                 }
                 siblingSeen.add(valStr);
 
-                // Levels at or below a multi-select level must have unique
+                // Levels strictly below a multi-select level must have unique
                 // values across the entire level when keyed by immediate parent
                 if (
                     firstMultiIdx >= 0 &&
-                    depth >= firstMultiIdx &&
+                    depth > firstMultiIdx &&
                     levelWideSeen[depth]?.has(valStr)
                 ) {
                     throw new MacroExpansionError(
@@ -244,13 +264,19 @@ export const hierarchy: Macro = defineBuiltinMacro({
                     key = `./${levels[depth - 1]?.id ?? ""}`;
                 }
 
-                // Convert null-prototype map to plain object
-                const plainMap: Record<string, SelectOption[]> = {};
-                const rawMap = levelMaps[depth] ?? {};
-                for (const k of Object.keys(rawMap)) {
-                    const items = rawMap[k];
-                    if (items) {
-                        plainMap[k] = items;
+                // Preserve null-prototype dictionary so keys like "__proto__"
+                // remain own data properties without invoking Object.prototype setter.
+                const safeMap = Object.create(null) as Record<
+                    string,
+                    SelectOption[]
+                >;
+                const rawMap = levelMaps[depth];
+                if (rawMap) {
+                    for (const k of Object.keys(rawMap)) {
+                        const items = rawMap[k];
+                        if (items) {
+                            safeMap[k] = items;
+                        }
                     }
                 }
 
@@ -261,7 +287,7 @@ export const hierarchy: Macro = defineBuiltinMacro({
                 options = {
                     source: "map",
                     key: key as never,
-                    map: plainMap,
+                    map: safeMap,
                     ...(emitGroupBy ? { groupBy: "parent" as const } : {}),
                 } as unknown as OptionsSource;
             }

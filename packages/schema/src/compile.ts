@@ -2917,7 +2917,11 @@ export function compileSchema(
         }
         for (let i = 0; i < diagnostics.length; i++) {
             const diag = diagnostics[i];
-            if (!diag?.location || diag.location.source !== undefined) {
+            if (
+                !diag?.location ||
+                diag.location.source !== undefined ||
+                diag.code === "E_DUPLICATE_DATA_KEY"
+            ) {
                 continue;
             }
             let attributed: MacroSource | undefined;

@@ -26,7 +26,16 @@ const ListArgsSchema = z
         itemFieldType: z
             .enum(["text", "number", "boolean", "date-time", "choice"])
             .optional(),
-        itemConfig: z.record(z.string(), z.unknown()).optional(),
+        itemConfig: z
+            .object({
+                validations: z
+                    .array(z.record(z.string(), z.unknown()))
+                    .optional(),
+                conditions: z.record(z.string(), z.unknown()).optional(),
+                effects: z.array(z.record(z.string(), z.unknown())).optional(),
+            })
+            .passthrough()
+            .optional(),
         itemValidations: z.array(z.record(z.string(), z.unknown())).optional(),
         minItems: z.number().int().min(0).optional(),
         maxItems: z.number().int().min(0).optional(),

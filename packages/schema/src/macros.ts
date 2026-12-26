@@ -72,6 +72,9 @@ export interface MacroExpansionProbeEvent {
 export interface CachedMacroExpansion {
     readonly nodes: readonly Node[];
     readonly chains: ReadonlyMap<string, readonly string[]>;
+    readonly maxDepth: number;
+    readonly outputNodeCount: number;
+    readonly dependencies: ReadonlyMap<string, string>;
 }
 
 export interface ExpandContractOptions {
@@ -338,9 +341,17 @@ function cloneNodeDeep<T>(value: T): T {
     if (Array.isArray(value)) {
         return value.map((item) => cloneNodeDeep(item)) as unknown as T;
     }
-    const out: Record<string, unknown> = {};
+    const out: Record<string, unknown> =
+        Object.getPrototypeOf(value) === null
+            ? (Object.create(null) as Record<string, unknown>)
+            : {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        out[k] = cloneNodeDeep(v);
+        Object.defineProperty(out, k, {
+            value: cloneNodeDeep(v),
+            writable: true,
+            enumerable: true,
+            configurable: true,
+        });
     }
     return out as T;
 }
@@ -353,61 +364,84 @@ class LimitAbortError extends Error {
     }
 }
 
+interface ExpansionRunState {
+    count: number;
+    maxDepth: number;
+    dependencies: Map<string, string>;
+}
+
 function countAndValidateOutputNodes(
     nodes: readonly unknown[],
-    state: { count: number; seen: WeakSet<object> },
+    state: ExpansionRunState,
     maxOutputNodes: number,
     macroInPtr: string,
     source: MacroSource,
     diagnostics: Diagnostic[],
 ): boolean {
     let ok = true;
+    const activePath = new Set<object>();
     const walk = (n: unknown): void => {
         if (!isRecord(n)) {
             return;
         }
-        if (!state.seen.has(n)) {
-            state.seen.add(n);
-            state.count++;
-            if (state.count > maxOutputNodes) {
-                throw new LimitAbortError(
-                    createDiagnostic(
-                        "E_LIMIT_EXCEEDED",
-                        "expand",
-                        `Macro expansion exceeded output node limit (${String(maxOutputNodes)}).`,
-                        {
-                            location: { pointer: macroInPtr, source },
-                            detail: {
-                                limit: "macroOutputNodes",
-                                max: maxOutputNodes,
-                                actual: state.count,
-                            },
-                        },
-                    ),
-                );
-            }
-        }
-        if (isMacroNode(n)) {
+        if (activePath.has(n)) {
             diagnostics.push(
                 createDiagnostic(
-                    "E_MACRO_NESTED",
+                    "E_SCHEMA",
                     "expand",
-                    `Macro '${source.chain[source.chain.length - 1] ?? ""}' returned a nested macro node '${n.macro}'; use ctx.expand() instead.`,
+                    `Macro '${source.chain[source.chain.length - 1] ?? ""}' returned a cyclic node graph.`,
                     {
                         location: { pointer: macroInPtr, source },
-                        detail: { nestedMacro: n.macro },
                     },
                 ),
             );
             ok = false;
             return;
         }
-        if (n["kind"] === "group" && Array.isArray(n["children"])) {
-            for (const child of n["children"]) {
-                walk(child);
+        state.count++;
+        if (state.count > maxOutputNodes) {
+            throw new LimitAbortError(
+                createDiagnostic(
+                    "E_LIMIT_EXCEEDED",
+                    "expand",
+                    `Macro expansion exceeded output node limit (${String(maxOutputNodes)}).`,
+                    {
+                        location: { pointer: macroInPtr, source },
+                        detail: {
+                            limit: "macroOutputNodes",
+                            max: maxOutputNodes,
+                            actual: state.count,
+                        },
+                    },
+                ),
+            );
+        }
+        activePath.add(n);
+        try {
+            if (isMacroNode(n)) {
+                diagnostics.push(
+                    createDiagnostic(
+                        "E_MACRO_NESTED",
+                        "expand",
+                        `Macro '${source.chain[source.chain.length - 1] ?? ""}' returned a nested macro node '${n.macro}'; use ctx.expand() instead.`,
+                        {
+                            location: { pointer: macroInPtr, source },
+                            detail: { nestedMacro: n.macro },
+                        },
+                    ),
+                );
+                ok = false;
+                return;
             }
-        } else if (n["kind"] === "array" && isRecord(n["item"])) {
-            walk(n["item"]);
+            if (n["kind"] === "group" && Array.isArray(n["children"])) {
+                for (const child of n["children"]) {
+                    walk(child);
+                }
+            } else if (n["kind"] === "array" && isRecord(n["item"])) {
+                walk(n["item"]);
+            }
+        } finally {
+            activePath.delete(n);
         }
     };
     for (const n of nodes) {
@@ -474,47 +508,65 @@ function checkScopedIdCollisions(
     return ok;
 }
 
-function remapSubtreePointers(
-    node: InputNode,
-    oldBasePtr: string,
-    newBasePtr: string,
-    inputPointers: ReadonlyMap<string, string>,
-    outPointers: Map<string, string>,
-): void {
-    const resolved = inputPointers.get(oldBasePtr) ?? oldBasePtr;
-    outPointers.set(newBasePtr, resolved);
-
-    // Remap any nested pointer entries that start with `${oldBasePtr}/`
-    const prefix = `${oldBasePtr}/`;
-    for (const [k, v] of inputPointers.entries()) {
-        if (k.startsWith(prefix)) {
-            outPointers.set(`${newBasePtr}${k.slice(oldBasePtr.length)}`, v);
+/**
+ * Indexes `basePointers` once by owning node pointer (e.g. `/structure/0`,
+ * `/structure/0/children/2`, `/structure/0/item`) so per-node pointer
+ * remapping is O(entries for that node) instead of O(total pointers).
+ */
+function buildNodePointerIndex(
+    basePointers: ReadonlyMap<string, string>,
+): Map<string, Array<readonly [string, string]>> {
+    const index = new Map<string, Array<readonly [string, string]>>();
+    for (const [k, v] of basePointers.entries()) {
+        if (!k.startsWith("/structure/")) {
+            continue;
         }
-    }
-
-    if (node.kind === "group" && Array.isArray(node.children)) {
-        const children = node.children as unknown[];
-        for (let i = 0; i < children.length; i++) {
-            const child = children[i];
-            if (isRecord(child)) {
-                remapSubtreePointers(
-                    child as InputNode,
-                    joinPtr(joinPtr(oldBasePtr, "children"), i),
-                    joinPtr(joinPtr(newBasePtr, "children"), i),
-                    inputPointers,
-                    outPointers,
-                );
+        const segments = k.slice(1).split("/");
+        let i = 2; // after ["structure", "<idx>"]
+        while (i < segments.length) {
+            if (segments[i] === "children" && i + 1 < segments.length) {
+                i += 2;
+            } else if (segments[i] === "item") {
+                i += 1;
+            } else {
+                break;
             }
         }
-    } else if (node.kind === "array" && isRecord(node.item)) {
-        remapSubtreePointers(
-            node.item as InputNode,
-            joinPtr(oldBasePtr, "item"),
-            joinPtr(newBasePtr, "item"),
-            inputPointers,
-            outPointers,
-        );
+        const ownerPtr = `/${segments.slice(0, i).join("/")}`;
+        let bucket = index.get(ownerPtr);
+        if (!bucket) {
+            bucket = [];
+            index.set(ownerPtr, bucket);
+        }
+        bucket.push([k, v]);
     }
+    return index;
+}
+
+function hasAnyMacroNode(nodes: readonly InputNode[]): boolean {
+    for (const node of nodes) {
+        if (isMacroNode(node)) {
+            return true;
+        }
+        if (node.kind === "group" && hasAnyMacroNode(node.children)) {
+            return true;
+        }
+        if (node.kind === "array") {
+            if (isMacroNode(node.item)) {
+                return true;
+            }
+            if (
+                node.item.kind === "group" &&
+                hasAnyMacroNode(node.item.children)
+            ) {
+                return true;
+            }
+            if (node.item.kind === "array" && hasAnyMacroNode([node.item])) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -546,6 +598,19 @@ export function expandContract(
         basePointers = opts.pointers ?? norm.pointers;
     }
 
+    const sources = new Map<string, MacroSource>();
+    const diagnostics: Diagnostic[] = [];
+
+    // Fast path: when no macros exist in the schema, avoid rescanning pointers.
+    if (!hasAnyMacroNode(workingSchema.structure)) {
+        return {
+            schema: workingSchema as unknown as FormSchema,
+            pointers: new Map(basePointers),
+            sources,
+            diagnostics,
+        };
+    }
+
     const outPointers = new Map<string, string>();
     // Preserve non-structure top-level pointer entries (title, locales, etc.)
     for (const [k, v] of basePointers.entries()) {
@@ -553,17 +618,19 @@ export function expandContract(
             outPointers.set(k, v);
         }
     }
-    const sources = new Map<string, MacroSource>();
-    const diagnostics: Diagnostic[] = [];
+    const nodePointerIndex = buildNodePointerIndex(basePointers);
 
     const expandSingleMacro = (
         macroNode: MacroNode,
         macroInPtr: string,
         chain: readonly string[],
         depth: number,
-        outputState: { count: number; seen: WeakSet<object> },
+        outputState: ExpansionRunState,
         isTopLevel: boolean,
     ): Node[] | null => {
+        if (depth > outputState.maxDepth) {
+            outputState.maxDepth = depth;
+        }
         const nextChain = [...chain, macroNode.macro];
         const currentSource: MacroSource = {
             pointer: macroInPtr,
@@ -632,45 +699,121 @@ export function expandContract(
             return null;
         }
 
+        outputState.dependencies.set(macro.id, macro.version ?? "");
+
         // Top-level purity cache check (15 §5 rule 2)
         const cacheKey =
             isTopLevel && opts.cache ? makeCacheKey(macroNode, macro) : null;
         if (cacheKey !== null && opts.cache) {
             const cached = opts.cache.get(cacheKey);
             if (cached) {
-                const cloned = cached.nodes.map((n) => cloneNodeDeep(n));
-                // Re-apply cached source chains onto cloned nodes so final pointer pass records them
-                const applyCachedChains = (n: unknown, relPtr: string) => {
-                    if (!isRecord(n)) return;
-                    const c = cached.chains.get(relPtr);
-                    if (c) {
-                        (n as Record<symbol, unknown>)[SOURCE_CHAIN_SYMBOL] = [
-                            ...c,
-                        ];
+                // Validate all nested macro dependencies still match current registry & allow-list
+                let depsValid = true;
+                for (const [depId, depVer] of cached.dependencies.entries()) {
+                    if (!isAllowedMacro(depId, opts.allow)) {
+                        depsValid = false;
+                        break;
                     }
-                    if (n["kind"] === "group" && Array.isArray(n["children"])) {
-                        const kids = n["children"] as unknown[];
-                        for (let i = 0; i < kids.length; i++) {
+                    const currentDep = macroMap.get(depId);
+                    if (!currentDep || (currentDep.version ?? "") !== depVer) {
+                        depsValid = false;
+                        break;
+                    }
+                }
+                if (depsValid) {
+                    if (cached.maxDepth > maxCallDepth) {
+                        diagnostics.push(
+                            createDiagnostic(
+                                "E_MACRO_CALL_DEPTH",
+                                "expand",
+                                `Macro call depth exceeded limit (${String(maxCallDepth)}).`,
+                                {
+                                    location: {
+                                        pointer: macroInPtr,
+                                        source: currentSource,
+                                    },
+                                    detail: {
+                                        limit: "macroCallDepth",
+                                        max: maxCallDepth,
+                                        actual: cached.maxDepth,
+                                    },
+                                },
+                            ),
+                        );
+                        return null;
+                    }
+                    if (cached.outputNodeCount > maxOutputNodes) {
+                        diagnostics.push(
+                            createDiagnostic(
+                                "E_LIMIT_EXCEEDED",
+                                "expand",
+                                `Macro expansion exceeded output node limit (${String(maxOutputNodes)}).`,
+                                {
+                                    location: {
+                                        pointer: macroInPtr,
+                                        source: currentSource,
+                                    },
+                                    detail: {
+                                        limit: "macroOutputNodes",
+                                        max: maxOutputNodes,
+                                        actual: cached.outputNodeCount,
+                                    },
+                                },
+                            ),
+                        );
+                        return null;
+                    }
+                    outputState.count = cached.outputNodeCount;
+                    outputState.maxDepth = cached.maxDepth;
+                    for (const [
+                        depId,
+                        depVer,
+                    ] of cached.dependencies.entries()) {
+                        outputState.dependencies.set(depId, depVer);
+                    }
+                    const cloned = cached.nodes.map((n) => cloneNodeDeep(n));
+                    // Re-apply cached source chains onto cloned nodes so final pointer pass records them
+                    const applyCachedChains = (n: unknown, relPtr: string) => {
+                        if (!isRecord(n)) return;
+                        const c = cached.chains.get(relPtr);
+                        if (c) {
+                            (n as Record<symbol, unknown>)[
+                                SOURCE_CHAIN_SYMBOL
+                            ] = [...c];
+                        }
+                        if (
+                            n["kind"] === "group" &&
+                            Array.isArray(n["children"])
+                        ) {
+                            const kids = n["children"] as unknown[];
+                            for (let i = 0; i < kids.length; i++) {
+                                applyCachedChains(
+                                    kids[i],
+                                    joinPtr(joinPtr(relPtr, "children"), i),
+                                );
+                            }
+                        } else if (
+                            n["kind"] === "array" &&
+                            isRecord(n["item"])
+                        ) {
                             applyCachedChains(
-                                kids[i],
-                                joinPtr(joinPtr(relPtr, "children"), i),
+                                n["item"],
+                                joinPtr(relPtr, "item"),
                             );
                         }
-                    } else if (n["kind"] === "array" && isRecord(n["item"])) {
-                        applyCachedChains(n["item"], joinPtr(relPtr, "item"));
+                    };
+                    for (let i = 0; i < cloned.length; i++) {
+                        applyCachedChains(cloned[i], `/${String(i)}`);
                     }
-                };
-                for (let i = 0; i < cloned.length; i++) {
-                    applyCachedChains(cloned[i], `/${String(i)}`);
+                    opts.onProbe?.({
+                        macroId: macro.id,
+                        pointer: macroInPtr,
+                        chain: nextChain,
+                        outputNodeCount: cached.outputNodeCount,
+                        cached: true,
+                    });
+                    return cloned;
                 }
-                opts.onProbe?.({
-                    macroId: macro.id,
-                    pointer: macroInPtr,
-                    chain: nextChain,
-                    outputNodeCount: cached.chains.size,
-                    cached: true,
-                });
-                return cloned;
             }
         }
 
@@ -851,23 +994,41 @@ export function expandContract(
         // Re-normalize macro output so short forms (bare string Text, bare options array) are expanded (15 §4)
         const tempPointers = new Map<string, string>();
         const normalizedNodes: Node[] = [];
-        for (let i = 0; i < list.length; i++) {
-            const rawItem = list[i];
-            const preservedChain = getSourceChain(rawItem);
-            const normalized = normalizeNode(
-                rawItem as InputNode,
-                `/${String(i)}`,
-                macroInPtr,
-                tempPointers,
-            ) as Node;
-            // Re-attach preserved chain from nested ctx.expand if normalizeNode shallow-copied the object
-            if (preservedChain) {
-                (normalized as unknown as Record<symbol, unknown>)[
-                    SOURCE_CHAIN_SYMBOL
-                ] = preservedChain;
+        try {
+            for (let i = 0; i < list.length; i++) {
+                const rawItem = list[i];
+                const preservedChain = getSourceChain(rawItem);
+                const normalized = normalizeNode(
+                    rawItem as InputNode,
+                    `/${String(i)}`,
+                    macroInPtr,
+                    tempPointers,
+                ) as Node;
+                // Re-attach preserved chain from nested ctx.expand if normalizeNode shallow-copied the object
+                if (preservedChain) {
+                    (normalized as unknown as Record<symbol, unknown>)[
+                        SOURCE_CHAIN_SYMBOL
+                    ] = preservedChain;
+                }
+                tagSourceChain(normalized, [macro.id]);
+                normalizedNodes.push(normalized);
             }
-            tagSourceChain(normalized, [macro.id]);
-            normalizedNodes.push(normalized);
+        } catch (err) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_SCHEMA",
+                    "expand",
+                    `Macro '${macro.id}' returned malformed node output that failed normalization: ${err instanceof Error ? err.message : String(err)}`,
+                    {
+                        location: {
+                            pointer: macroInPtr,
+                            source: currentSource,
+                        },
+                        detail: { macroId: macro.id },
+                    },
+                ),
+            );
+            return null;
         }
 
         if (isTopLevel) {
@@ -906,7 +1067,11 @@ export function expandContract(
             const inNodePtr = basePointers.get(oldNodePtr) ?? oldNodePtr;
 
             if (isMacroNode(node)) {
-                const outputState = { count: 0, seen: new WeakSet<object>() };
+                const outputState: ExpansionRunState = {
+                    count: 0,
+                    maxDepth: 0,
+                    dependencies: new Map(),
+                };
                 const expanded = expandSingleMacro(
                     node,
                     inNodePtr,
@@ -956,6 +1121,9 @@ export function expandContract(
                     opts.cache.set(cacheKey, {
                         nodes: cachedNodes,
                         chains: relativeChains,
+                        maxDepth: outputState.maxDepth,
+                        outputNodeCount: outputState.count,
+                        dependencies: outputState.dependencies,
                     });
                 }
                 continue;
@@ -982,15 +1150,13 @@ export function expandContract(
         outPointers.set(newPtr, inPtr);
 
         // Preserve non-child pointer mappings (label, validations, options, etc.)
-        const prefix = `${oldPtr}/`;
-        for (const [k, v] of basePointers.entries()) {
-            if (
-                k.startsWith(prefix) &&
-                !k.startsWith(`${oldPtr}/children/`) &&
-                k !== `${oldPtr}/item` &&
-                !k.startsWith(`${oldPtr}/item/`)
-            ) {
-                outPointers.set(`${newPtr}${k.slice(oldPtr.length)}`, v);
+        // using the pre-built O(1) node pointer index.
+        const ownedEntries = nodePointerIndex.get(oldPtr);
+        if (ownedEntries) {
+            for (const [k, v] of ownedEntries) {
+                if (k !== oldPtr) {
+                    outPointers.set(`${newPtr}${k.slice(oldPtr.length)}`, v);
+                }
             }
         }
 
@@ -1012,7 +1178,11 @@ export function expandContract(
             const inItemPtr = basePointers.get(oldItemPtr) ?? oldItemPtr;
 
             if (isMacroNode(node.item)) {
-                const outputState = { count: 0, seen: new WeakSet<object>() };
+                const outputState: ExpansionRunState = {
+                    count: 0,
+                    maxDepth: 0,
+                    dependencies: new Map(),
+                };
                 const expanded = expandSingleMacro(
                     node.item,
                     inItemPtr,
@@ -1080,8 +1250,7 @@ export function expandContract(
             };
         }
 
-        // Field, DynamicGroup, Content: already normalized, just keep pointer mappings
-        remapSubtreePointers(node, oldPtr, newPtr, basePointers, outPointers);
+        // Field, DynamicGroup, Content: already normalized, owned pointers already remapped above
         return node as Node;
     };
 

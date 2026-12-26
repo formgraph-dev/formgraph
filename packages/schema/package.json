@@ -30,11 +30,11 @@
         },
         "./json-schema": {
             "import": {
-                "types": "./dist/json-schema.d.ts",
+                "types": "./dist/json-schema-entry.d.ts",
                 "default": "./dist/json-schema.mjs"
             },
             "require": {
-                "types": "./dist/json-schema.d.cts",
+                "types": "./dist/json-schema-entry.d.cts",
                 "default": "./dist/json-schema.cjs"
             }
         }

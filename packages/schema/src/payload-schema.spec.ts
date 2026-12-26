@@ -319,4 +319,126 @@ describe("toPayloadSchema", () => {
         ).toEqual({ type: "string" });
         expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
     });
+
+    it("respects severity, replacement semantics, required:false, validateHidden, container serializeAs, and transparent dynamic-group", () => {
+        const schema = baseSchema([
+            {
+                kind: "field",
+                id: "warnOnly",
+                fieldType: "text",
+                minLength: 5,
+                validations: [
+                    { type: "min-length", value: 2, severity: "warning" },
+                    { type: "required", value: false },
+                ],
+            },
+            {
+                kind: "field",
+                id: "hiddenKept",
+                fieldType: "text",
+                minLength: 4,
+                whenHidden: "keep",
+                validateHidden: false,
+                conditions: { visible: false, required: true },
+            },
+            {
+                kind: "group",
+                id: "grp",
+                dataScope: true,
+                serializeAs: "custom.grp",
+                children: [
+                    {
+                        kind: "field",
+                        id: "x",
+                        fieldType: "text",
+                        conditions: { required: true },
+                    },
+                ],
+            },
+            {
+                kind: "field",
+                id: "kind",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [{ value: "a", label: { default: "A" } }],
+                },
+            },
+            {
+                kind: "dynamic-group",
+                id: "flat",
+                schemaSourceId: "flat-src",
+                discriminator: "./kind",
+            },
+            {
+                kind: "dynamic-group",
+                id: "emptyScoped",
+                schemaSourceId: "empty-src",
+                dataScope: true,
+                discriminator: "./kind",
+            },
+        ]);
+
+        const out = toPayloadSchema(schema, {
+            dynamicSubSchemas: new Map([
+                [
+                    "flat",
+                    [
+                        {
+                            discriminator: "a",
+                            schema: baseSchema([
+                                {
+                                    kind: "field",
+                                    id: "extra",
+                                    fieldType: "text",
+                                },
+                            ]),
+                        },
+                    ],
+                ],
+                [
+                    "emptyScoped",
+                    [
+                        {
+                            discriminator: "a",
+                            schema: baseSchema([
+                                {
+                                    kind: "field",
+                                    id: "gone",
+                                    fieldType: "text",
+                                    whenHidden: "exclude",
+                                    conditions: { visible: false },
+                                },
+                            ]),
+                        },
+                    ],
+                ],
+            ]),
+        });
+
+        const props = out["properties"] as Record<
+            string,
+            Record<string, unknown>
+        >;
+        // Explicit warning min-length suppresses implied minLength: 5; required: false is not required
+        expect(props["warnOnly"]).toEqual({ type: "string" });
+        expect((out["required"] as string[] | undefined) ?? []).not.toContain(
+            "warnOnly",
+        );
+        // Retained hidden field with validateHidden: false skips validation constraints
+        expect(props["hiddenKept"]).toEqual({ type: "string" });
+        expect((out["required"] as string[] | undefined) ?? []).not.toContain(
+            "hiddenKept",
+        );
+        // Container serializeAs routes to custom.grp
+        expect(props["custom"]).toBeDefined();
+        expect(props["grp"]).toBeUndefined();
+        // Transparent dynamic-group flattens into parent without wrapping under `flat`
+        expect(props["flat"]).toBeUndefined();
+        expect(props["extra"]).toEqual({ type: "string" });
+        // Data-scoped dynamic-group with empty variant is not required
+        expect((out["required"] as string[] | undefined) ?? []).not.toContain(
+            "emptyScoped",
+        );
+    });
 });

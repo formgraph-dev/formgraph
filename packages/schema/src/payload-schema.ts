@@ -65,7 +65,7 @@ const ASSET_ITEM_SCHEMA: JsonSchema = {
         name: { type: "string" },
         size: { type: "number" },
         mime: { type: "string" },
-        meta: { type: "object" },
+        meta: {},
     },
     required: ["ref", "name", "size", "mime"],
     additionalProperties: false,
@@ -147,11 +147,71 @@ function isStepAligned(step: number, min: number | undefined): boolean {
     return Math.abs(ratio - Math.round(ratio)) < 1e-9;
 }
 
+function isBlockingRule(rule: ValidationRule): boolean {
+    return rule.severity === undefined || rule.severity === "error";
+}
+
 function hasRule(
     rules: readonly ValidationRule[] | undefined,
     type: string,
 ): ValidationRule | undefined {
-    return rules?.find((r) => r.type === type && r.when === undefined);
+    return rules?.find(
+        (r) => r.type === type && r.when === undefined && isBlockingRule(r),
+    );
+}
+
+function hasAnyRuleOfType(
+    rules: readonly ValidationRule[] | undefined,
+    type: string,
+): boolean {
+    return rules?.some((r) => r.type === type) ?? false;
+}
+
+function hasActiveRequiredRule(
+    rules: readonly ValidationRule[] | undefined,
+): boolean {
+    return (
+        rules?.some(
+            (r) =>
+                r.type === "required" &&
+                r.when === undefined &&
+                isBlockingRule(r) &&
+                r.value !== false,
+        ) ?? false
+    );
+}
+
+/**
+ * Resolves a numeric validation bound with compiler replacement semantics
+ * (packages/schema/src/compile.ts): any explicit rule of `type` (even
+ * conditional or non-blocking) suppresses the field's implied property bound.
+ */
+function resolveNumericBound(
+    rules: readonly ValidationRule[] | undefined,
+    type: string,
+    implied: number | undefined,
+    combine: "max" | "min",
+): number | undefined {
+    if (hasAnyRuleOfType(rules, type)) {
+        let resolved: number | undefined;
+        for (const r of rules ?? []) {
+            if (
+                r.type === type &&
+                r.when === undefined &&
+                isBlockingRule(r) &&
+                typeof r.value === "number"
+            ) {
+                resolved =
+                    resolved === undefined
+                        ? r.value
+                        : combine === "max"
+                          ? Math.max(resolved, r.value)
+                          : Math.min(resolved, r.value);
+            }
+        }
+        return resolved;
+    }
+    return implied;
 }
 
 function buildFieldSchema(
@@ -160,6 +220,7 @@ function buildFieldSchema(
     opts: ToPayloadSchemaOptions,
     unexported: string[],
     staticallyRequired: boolean,
+    skipValidationConstraints = false,
 ): JsonSchema {
     const rules = field.validations ?? [];
 
@@ -191,25 +252,28 @@ function buildFieldSchema(
         }
     }
 
+    const effRequired = !skipValidationConstraints && staticallyRequired;
+
     switch (field.fieldType) {
         case "text": {
             const tf = field as TextField;
+            if (skipValidationConstraints) {
+                return { type: "string" };
+            }
             const nonEmpty: JsonSchema = { type: "string" };
 
-            let minLength = tf.minLength;
-            const minLenRule = hasRule(rules, "min-length");
-            if (typeof minLenRule?.value === "number") {
-                const v = minLenRule.value;
-                minLength =
-                    minLength !== undefined ? Math.max(minLength, v) : v;
-            }
-            let maxLength = tf.maxLength;
-            const maxLenRule = hasRule(rules, "max-length");
-            if (typeof maxLenRule?.value === "number") {
-                const v = maxLenRule.value;
-                maxLength =
-                    maxLength !== undefined ? Math.min(maxLength, v) : v;
-            }
+            const minLength = resolveNumericBound(
+                rules,
+                "min-length",
+                tf.minLength,
+                "max",
+            );
+            const maxLength = resolveNumericBound(
+                rules,
+                "max-length",
+                tf.maxLength,
+                "min",
+            );
             let pattern: string | undefined;
             const patRule = hasRule(rules, "pattern");
             if (typeof patRule?.value === "string") {
@@ -222,7 +286,7 @@ function buildFieldSchema(
                 pattern !== undefined ||
                 emailRule !== undefined;
 
-            if (staticallyRequired) {
+            if (effRequired) {
                 const effMin = Math.max(1, minLength ?? 1);
                 nonEmpty["minLength"] = effMin;
                 if (maxLength !== undefined) nonEmpty["maxLength"] = maxLength;
@@ -249,26 +313,20 @@ function buildFieldSchema(
 
         case "number": {
             const nf = field as NumberField;
+            if (skipValidationConstraints) {
+                return { type: ["number", "null"] };
+            }
             const out: JsonSchema = {
-                type: staticallyRequired ? "number" : ["number", "null"],
+                type: effRequired ? "number" : ["number", "null"],
             };
-            let min = nf.min;
-            const minRule = hasRule(rules, "min");
-            if (typeof minRule?.value === "number") {
-                const v = minRule.value;
-                min = min !== undefined ? Math.max(min, v) : v;
-            }
-            let max = nf.max;
-            const maxRule = hasRule(rules, "max");
-            if (typeof maxRule?.value === "number") {
-                const v = maxRule.value;
-                max = max !== undefined ? Math.min(max, v) : v;
-            }
+            const min = resolveNumericBound(rules, "min", nf.min, "max");
+            const max = resolveNumericBound(rules, "max", nf.max, "min");
+            const step = resolveNumericBound(rules, "step", nf.step, "max");
             if (min !== undefined) out["minimum"] = min;
             if (max !== undefined) out["maximum"] = max;
-            if (nf.step !== undefined) {
-                if (isStepAligned(nf.step, min)) {
-                    out["multipleOf"] = nf.step;
+            if (step !== undefined) {
+                if (isStepAligned(step, min)) {
+                    out["multipleOf"] = step;
                 } else {
                     unexported.push(
                         `${dataPath}: step relative to non-aligned min`,
@@ -279,7 +337,7 @@ function buildFieldSchema(
         }
 
         case "boolean": {
-            if (staticallyRequired) {
+            if (effRequired) {
                 return { const: true };
             }
             return { type: "boolean" };
@@ -287,6 +345,9 @@ function buildFieldSchema(
 
         case "date-time": {
             const df = field as DateTimeField;
+            if (skipValidationConstraints) {
+                return { type: "string" };
+            }
             const granularity = df.granularity ?? "date";
             const timezone = df.timezone ?? "utc";
             const nonEmpty: JsonSchema = { type: "string" };
@@ -322,7 +383,7 @@ function buildFieldSchema(
                 }
             }
 
-            if (staticallyRequired) {
+            if (effRequired) {
                 nonEmpty["minLength"] = 1;
                 return nonEmpty;
             }
@@ -336,25 +397,34 @@ function buildFieldSchema(
 
         case "choice": {
             const cf = field as ChoiceField;
+            if (skipValidationConstraints) {
+                return { type: ["string", "number", "boolean", "null"] };
+            }
             const values =
                 cf.validateInOptions === false
                     ? null
                     : collectOptionValues(cf.options, dataPath, unexported);
             if (values !== null) {
-                const enumVals: Json[] = staticallyRequired
+                const enumVals: Json[] = effRequired
                     ? values
                     : values.some((v) => v === null)
                       ? values
                       : [...values, null];
                 return { enum: enumVals };
             }
-            return staticallyRequired
+            return effRequired
                 ? { type: ["string", "number", "boolean"] }
                 : { type: ["string", "number", "boolean", "null"] };
         }
 
         case "multi-choice": {
             const mf = field as MultiChoiceField;
+            if (skipValidationConstraints) {
+                return {
+                    type: "array",
+                    items: { type: ["string", "number", "boolean"] },
+                };
+            }
             const values =
                 mf.validateInOptions === false
                     ? null
@@ -368,30 +438,28 @@ function buildFieldSchema(
                 items,
                 uniqueItems: true,
             };
-            let minSelected = mf.minSelected;
-            const minItemsRule = hasRule(rules, "min-items");
-            if (typeof minItemsRule?.value === "number") {
-                const v = minItemsRule.value;
-                minSelected =
-                    minSelected !== undefined ? Math.max(minSelected, v) : v;
-            }
-            if (staticallyRequired) {
+            let minSelected = resolveNumericBound(
+                rules,
+                "min-items",
+                mf.minSelected,
+                "max",
+            );
+            if (effRequired) {
                 minSelected = Math.max(1, minSelected ?? 1);
             }
             if (minSelected !== undefined) out["minItems"] = minSelected;
-            let maxSelected = mf.maxSelected;
-            const maxItemsRule = hasRule(rules, "max-items");
-            if (typeof maxItemsRule?.value === "number") {
-                const v = maxItemsRule.value;
-                maxSelected =
-                    maxSelected !== undefined ? Math.min(maxSelected, v) : v;
-            }
+            const maxSelected = resolveNumericBound(
+                rules,
+                "max-items",
+                mf.maxSelected,
+                "min",
+            );
             if (maxSelected !== undefined) out["maxItems"] = maxSelected;
             return out;
         }
 
         case "asset": {
-            if (staticallyRequired) {
+            if (effRequired) {
                 return { ...ASSET_ITEM_SCHEMA };
             }
             return {
@@ -404,7 +472,7 @@ function buildFieldSchema(
                 type: "array",
                 items: { ...ASSET_ITEM_SCHEMA },
             };
-            if (staticallyRequired) {
+            if (effRequired) {
                 out["minItems"] = 1;
             }
             return out;
@@ -552,6 +620,26 @@ function canBeExcludedDynamically(
     return false;
 }
 
+function wrapAtWirePath(wirePath: string, leafSchema: JsonSchema): JsonSchema {
+    const segments = wirePath.split(".").filter((s) => s.length > 0);
+    if (
+        segments.length === 0 ||
+        segments.some((s) => UNSAFE_WIRE_SEGMENTS.has(s))
+    ) {
+        return leafSchema;
+    }
+    let current: JsonSchema = leafSchema;
+    for (let i = segments.length - 1; i >= 0; i--) {
+        const seg = segments[i]!;
+        current = {
+            properties: {
+                [seg]: current,
+            },
+        };
+    }
+    return current;
+}
+
 function buildNodesIntoTarget(
     nodes: readonly Node[],
     target: ObjectTarget,
@@ -562,6 +650,8 @@ function buildNodesIntoTarget(
     parentHidden: boolean,
     parentDisabled: boolean,
     parentMayBeExcluded: boolean,
+    parentMayBeHidden: boolean,
+    parentMayBeDisabled: boolean,
     opts: ToPayloadSchemaOptions,
     unexported: string[],
     isPatch: boolean,
@@ -585,18 +675,33 @@ function buildNodesIntoTarget(
             parentHidden || isStaticFalse(node.conditions?.visible);
         const nodeDisabled =
             parentDisabled || isStaticTrue(node.conditions?.disabled);
+        const nodeMayBeHidden =
+            parentMayBeHidden ||
+            nodeHidden ||
+            isConditionalExpr(node.conditions?.visible);
+        const nodeMayBeDisabled =
+            parentMayBeDisabled ||
+            nodeDisabled ||
+            isConditionalExpr(node.conditions?.disabled);
         const mayBeExcluded =
             parentMayBeExcluded ||
             canBeExcludedDynamically(node.conditions, policies);
+        const maySkipValidation =
+            (nodeMayBeHidden &&
+                policies.whenHidden === "keep" &&
+                !policies.validateHidden) ||
+            (nodeMayBeDisabled &&
+                policies.whenDisabled === "keep" &&
+                !policies.validateDisabled);
 
         if (node.kind === "field") {
             const dataPath = prefixPath ? `${prefixPath}.${node.id}` : node.id;
             const hasSerializeAs = node.serializeAs !== undefined;
             const wirePath = hasSerializeAs ? node.serializeAs! : node.id;
-            const hasStaticReqRule =
-                hasRule(node.validations, "required") !== undefined;
+            const hasStaticReqRule = hasActiveRequiredRule(node.validations);
             const staticallyRequired =
                 !mayBeExcluded &&
+                !maySkipValidation &&
                 (isStaticTrue(node.conditions?.required) || hasStaticReqRule);
             const fieldSchema = buildFieldSchema(
                 node,
@@ -604,6 +709,7 @@ function buildNodesIntoTarget(
                 opts,
                 unexported,
                 staticallyRequired,
+                maySkipValidation,
             );
             // Outside an array, `serializeAs` replaces the full wire path from root
             // (matching packages/engine/src/serialization.ts).
@@ -639,6 +745,8 @@ function buildNodesIntoTarget(
                     nodeHidden,
                     nodeDisabled,
                     mayBeExcluded,
+                    nodeMayBeHidden,
+                    nodeMayBeDisabled,
                     opts,
                     unexported,
                     isPatch,
@@ -646,7 +754,18 @@ function buildNodesIntoTarget(
                 const grpSchema = finalizeObjectTarget(childTarget, isPatch);
                 const grpRequired =
                     !mayBeExcluded && childTarget.required.size > 0;
-                setAtWirePath(target, grp.id, grpSchema, grpRequired, isPatch);
+                const grpWirePath = grp.serializeAs ?? grp.id;
+                const grpWriteTarget =
+                    grp.serializeAs !== undefined && !inArray
+                        ? rootTarget
+                        : target;
+                setAtWirePath(
+                    grpWriteTarget,
+                    grpWirePath,
+                    grpSchema,
+                    grpRequired,
+                    isPatch,
+                );
             } else {
                 buildNodesIntoTarget(
                     grp.children,
@@ -658,6 +777,8 @@ function buildNodesIntoTarget(
                     nodeHidden,
                     nodeDisabled,
                     mayBeExcluded,
+                    nodeMayBeHidden,
+                    nodeMayBeDisabled,
                     opts,
                     unexported,
                     isPatch,
@@ -672,14 +793,16 @@ function buildNodesIntoTarget(
             let itemSchema: JsonSchema;
             if (arr.item.kind === "field") {
                 const itemReq =
-                    isStaticTrue(arr.item.conditions?.required) ||
-                    hasRule(arr.item.validations, "required") !== undefined;
+                    !maySkipValidation &&
+                    (isStaticTrue(arr.item.conditions?.required) ||
+                        hasActiveRequiredRule(arr.item.validations));
                 itemSchema = buildFieldSchema(
                     arr.item,
                     `${arrPath}[]`,
                     opts,
                     unexported,
                     itemReq,
+                    maySkipValidation,
                 );
             } else if (arr.item.kind === "group") {
                 const rowTarget: ObjectTarget = {
@@ -696,6 +819,8 @@ function buildNodesIntoTarget(
                     nodeHidden,
                     nodeDisabled,
                     false,
+                    nodeMayBeHidden,
+                    nodeMayBeDisabled,
                     opts,
                     unexported,
                     isPatch,
@@ -709,28 +834,46 @@ function buildNodesIntoTarget(
                 type: "array",
                 items: itemSchema,
             };
-            if (arr.minItems !== undefined) {
-                arrSchema["minItems"] = arr.minItems;
-            }
-            if (arr.maxItems !== undefined) {
-                arrSchema["maxItems"] = arr.maxItems;
+            if (!maySkipValidation) {
+                if (arr.minItems !== undefined) {
+                    arrSchema["minItems"] = arr.minItems;
+                }
+                if (arr.maxItems !== undefined) {
+                    arrSchema["maxItems"] = arr.maxItems;
+                }
             }
             const arrRequired =
                 !mayBeExcluded &&
+                !maySkipValidation &&
                 (isStaticTrue(arr.conditions?.required) ||
                     (arr.minItems !== undefined && arr.minItems > 0));
-            setAtWirePath(target, arr.id, arrSchema, arrRequired, isPatch);
+            const arrWirePath = arr.serializeAs ?? arr.id;
+            const arrWriteTarget =
+                arr.serializeAs !== undefined && !inArray ? rootTarget : target;
+            setAtWirePath(
+                arrWriteTarget,
+                arrWirePath,
+                arrSchema,
+                arrRequired,
+                isPatch,
+            );
             continue;
         }
 
         if (node.kind === "dynamic-group") {
             const dg = node as DynamicGroup;
             const dgPath = prefixPath ? `${prefixPath}.${dg.id}` : dg.id;
+            const isDataScoped = dg.dataScope === true;
+            const dgWirePath = dg.serializeAs ?? dg.id;
+            const dgWriteTarget =
+                dg.serializeAs !== undefined && !inArray ? rootTarget : target;
             const variants = opts.dynamicSubSchemas?.get(dgPath);
             if (variants && variants.length > 0) {
                 const branches: Array<{
                     readonly discriminator: Json;
                     readonly schema: JsonSchema;
+                    readonly subTarget: ObjectTarget;
+                    readonly hasEmittedFields: boolean;
                 }> = variants.map((variant) => {
                     const subTarget: ObjectTarget = {
                         properties: {},
@@ -741,11 +884,13 @@ function buildNodesIntoTarget(
                         subTarget,
                         rootTarget,
                         inArray,
-                        dgPath,
+                        isDataScoped ? dgPath : prefixPath,
                         policies,
                         nodeHidden,
                         nodeDisabled,
-                        false,
+                        mayBeExcluded,
+                        nodeMayBeHidden,
+                        nodeMayBeDisabled,
                         opts,
                         unexported,
                         isPatch,
@@ -753,6 +898,9 @@ function buildNodesIntoTarget(
                     return {
                         discriminator: variant.discriminator,
                         schema: finalizeObjectTarget(subTarget, isPatch),
+                        subTarget,
+                        hasEmittedFields:
+                            Object.keys(subTarget.properties).length > 0,
                     };
                 });
 
@@ -768,15 +916,60 @@ function buildNodesIntoTarget(
                         ? dg.discriminator.slice(2)
                         : null;
 
+                if (!isDataScoped) {
+                    // Transparent dynamic-group: fields live directly in parent scope.
+                    for (const branch of branches) {
+                        for (const [k, v] of Object.entries(
+                            branch.subTarget.properties,
+                        )) {
+                            if (!(k in target.properties)) {
+                                target.properties[k] = v;
+                            }
+                        }
+                    }
+                    if (
+                        siblingDiscKey !== null &&
+                        !UNSAFE_WIRE_SEGMENTS.has(siblingDiscKey)
+                    ) {
+                        target.allOf ??= [];
+                        for (const branch of branches) {
+                            target.allOf.push({
+                                if: {
+                                    properties: {
+                                        [siblingDiscKey]: {
+                                            const: branch.discriminator,
+                                        },
+                                    },
+                                    required: [siblingDiscKey],
+                                },
+                                // oxlint-disable-next-line unicorn/no-thenable
+                                then: branch.schema,
+                            });
+                        }
+                    } else {
+                        target.allOf ??= [];
+                        target.allOf.push({
+                            anyOf: branches.map((b) => b.schema),
+                        });
+                    }
+                    continue;
+                }
+
+                // Data-scoped dynamic-group: container is required only when
+                // every variant emits at least one serialized field and cannot be excluded.
+                const dgRequired =
+                    !mayBeExcluded && branches.every((b) => b.hasEmittedFields);
+
                 if (
                     siblingDiscKey !== null &&
-                    !UNSAFE_WIRE_SEGMENTS.has(siblingDiscKey)
+                    !UNSAFE_WIRE_SEGMENTS.has(siblingDiscKey) &&
+                    dgWriteTarget === target
                 ) {
                     setAtWirePath(
-                        target,
-                        dg.id,
+                        dgWriteTarget,
+                        dgWirePath,
                         { type: "object" },
-                        !mayBeExcluded,
+                        dgRequired,
                         isPatch,
                     );
                     target.allOf ??= [];
@@ -791,19 +984,15 @@ function buildNodesIntoTarget(
                                 required: [siblingDiscKey],
                             },
                             // oxlint-disable-next-line unicorn/no-thenable
-                            then: {
-                                properties: {
-                                    [dg.id]: branch.schema,
-                                },
-                            },
+                            then: wrapAtWirePath(dgWirePath, branch.schema),
                         });
                     }
                 } else {
                     setAtWirePath(
-                        target,
-                        dg.id,
+                        dgWriteTarget,
+                        dgWirePath,
                         { anyOf: branches.map((b) => b.schema) },
-                        !mayBeExcluded,
+                        dgRequired,
                         isPatch,
                     );
                 }
@@ -811,13 +1000,15 @@ function buildNodesIntoTarget(
                 unexported.push(
                     `${dgPath}: dynamic-group sub-schemas not known statically`,
                 );
-                setAtWirePath(
-                    target,
-                    dg.id,
-                    { type: "object", additionalProperties: true },
-                    false,
-                    isPatch,
-                );
+                if (isDataScoped) {
+                    setAtWirePath(
+                        dgWriteTarget,
+                        dgWirePath,
+                        { type: "object", additionalProperties: true },
+                        false,
+                        isPatch,
+                    );
+                }
             }
         }
     }
@@ -855,6 +1046,8 @@ export function toPayloadSchema(
         false,
         "",
         defaultPolicies,
+        false,
+        false,
         false,
         false,
         false,
