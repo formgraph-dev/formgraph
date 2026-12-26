@@ -668,18 +668,46 @@ describe("drafts plugin", () => {
         providerCalls.length = 0;
 
         const observedCountryInSub: unknown[] = [];
-        // Prime _fieldSnapshots so a missing cache invalidation would serve stale "US".
+        const observedRegionOptsInSub: (readonly unknown[])[] = [];
+        // Prime field & options caches so a missing invalidation would serve stale "US"/"NY".
         expect(engine.field("country").get().value).toBe("US");
-        const unsub = engine.field("country").subscribe(() => {
+        expect(
+            engine
+                .field("region")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["NY"]);
+        const unsubCountry = engine.field("country").subscribe(() => {
             observedCountryInSub.push(engine.field("country").get().value);
         });
+        const unsubRegionOpts = engine
+            .field("region")
+            .options!.subscribe(() => {
+                observedRegionOptsInSub.push(
+                    engine
+                        .field("region")
+                        .options!.get()
+                        .items.map((o) => o.value),
+                );
+            });
 
         await engine.restore(draft, { onStale: "keep-draft" });
         await Promise.resolve();
 
-        expect(observedCountryInSub).toContain("CA");
+        expect(observedCountryInSub.length).toBeGreaterThan(0);
+        expect(observedCountryInSub.every((v) => v === "CA")).toBe(true);
+        expect(observedRegionOptsInSub).toContainEqual(["ON"]);
         expect(providerCalls).toContain("CA");
-        unsub();
+        expect(
+            engine
+                .field("region")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["ON"]);
+        expect(engine.field("region").get().value).toBe("ON");
+        expect(engine.field("region").get().errors).toEqual([]);
+        unsubCountry();
+        unsubRegionOpts();
         engine.dispose();
     });
 

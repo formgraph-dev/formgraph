@@ -413,28 +413,75 @@ describe("history plugin", () => {
         await engine.ready;
 
         engine.field("country").set("CA");
+        engine.field("region").set("ON");
         await Promise.resolve();
         providerCalls.length = 0;
 
         const observed: unknown[] = [];
-        // Prime _fieldSnapshots so a missing cache invalidation would serve stale "CA".
+        const observedRegionOpts: (readonly unknown[])[] = [];
+        // Prime field & options caches so a missing invalidation would serve stale "CA"/"ON".
         expect(engine.field("country").get().value).toBe("CA");
-        const unsub = engine.field("country").subscribe(() => {
+        expect(
+            engine
+                .field("region")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["ON"]);
+        const unsubCountry = engine.field("country").subscribe(() => {
             observed.push(engine.field("country").get().value);
         });
+        const unsubRegionOpts = engine
+            .field("region")
+            .options!.subscribe(() => {
+                observedRegionOpts.push(
+                    engine
+                        .field("region")
+                        .options!.get()
+                        .items.map((o) => o.value),
+                );
+            });
 
+        // Undo `region` ("ON" -> "NY") then `country` ("CA" -> "US").
+        expect(engine.history.undo()).toBe(true);
+        observed.length = 0;
+        observedRegionOpts.length = 0;
         expect(engine.history.undo()).toBe(true);
         await Promise.resolve();
-        expect(observed[observed.length - 1]).toBe("US");
+        expect(observed.length).toBeGreaterThan(0);
+        expect(observed.every((v) => v === "US")).toBe(true);
+        expect(observedRegionOpts).toContainEqual(["NY"]);
         expect(providerCalls).toContain("US");
+        expect(
+            engine
+                .field("region")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["NY"]);
+        expect(engine.field("region").get().value).toBe("NY");
+        expect(engine.field("region").get().errors).toEqual([]);
 
         providerCalls.length = 0;
+        observed.length = 0;
+        observedRegionOpts.length = 0;
         expect(engine.history.redo()).toBe(true);
         await Promise.resolve();
-        expect(observed[observed.length - 1]).toBe("CA");
+        expect(observed.length).toBeGreaterThan(0);
+        expect(observed.every((v) => v === "CA")).toBe(true);
+        expect(observedRegionOpts).toContainEqual(["ON"]);
         expect(providerCalls).toContain("CA");
+        expect(
+            engine
+                .field("region")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["ON"]);
+        expect(engine.history.redo()).toBe(true);
+        await Promise.resolve();
+        expect(engine.field("region").get().value).toBe("ON");
+        expect(engine.field("region").get().errors).toEqual([]);
 
-        unsub();
+        unsubCountry();
+        unsubRegionOpts();
         engine.dispose();
     });
 
