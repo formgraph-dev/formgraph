@@ -657,6 +657,39 @@ export async function runAdapterConformance(
                 ? options.createEngine(engineOpts)
                 : createFormEngine(engineOpts);
 
+            const registeredByPath = new Map<string, Set<unknown>>();
+            const origField = engine.field.bind(engine);
+            (engine as { field: typeof engine.field }).field = ((
+                path: string,
+            ) => {
+                const ctrl = origField(path);
+                if (
+                    !(ctrl as { __fgFocusWrapped?: boolean }).__fgFocusWrapped
+                ) {
+                    const origReg = ctrl.registerElement.bind(ctrl);
+                    (
+                        ctrl as {
+                            registerElement: typeof ctrl.registerElement;
+                        }
+                    ).registerElement = (el: unknown) => {
+                        let set = registeredByPath.get(ctrl.path);
+                        if (!set) {
+                            set = new Set();
+                            registeredByPath.set(ctrl.path, set);
+                        }
+                        set.add(el);
+                        const unreg = origReg(el);
+                        return () => {
+                            set!.delete(el);
+                            unreg();
+                        };
+                    };
+                    (ctrl as { __fgFocusWrapped?: boolean }).__fgFocusWrapped =
+                        true;
+                }
+                return ctrl;
+            }) as typeof engine.field;
+
             await withMounted(
                 engine,
                 () =>
@@ -678,22 +711,13 @@ export async function runAdapterConformance(
                         focused.length >= 1,
                         "Expected adapter's default onSubmitFailed to focus the first invalid field element.",
                     );
-                    const alphaEl = mounted.getElement?.("alpha");
+                    const alphaHandles = registeredByPath.get("alpha");
                     const lastFocused = focused[focused.length - 1];
-                    if (alphaEl !== undefined && alphaEl !== null) {
-                        assertCheck(
-                            lastFocused === alphaEl,
-                            "Expected focus to target the first invalid field ('alpha').",
-                        );
-                    } else {
-                        assertCheck(
-                            typeof lastFocused === "object" &&
-                                lastFocused !== null &&
-                                (lastFocused as { path?: unknown }).path ===
-                                    "alpha",
-                            "Expected focus to target the first invalid field ('alpha').",
-                        );
-                    }
+                    assertCheck(
+                        alphaHandles !== undefined &&
+                            alphaHandles.has(lastFocused),
+                        "Expected focus to target an element registered for the first invalid field ('alpha').",
+                    );
                 },
             );
         },
@@ -979,10 +1003,16 @@ export async function runAdapterConformance(
                         asDataPath("alpha"),
                     );
                     let runs = 0;
+                    let stopped = false;
                     const stop = mounted.mountEffect!(() => {
                         runs += 1;
                         void alphaValue.get();
                     });
+                    const stopOnce = (): void => {
+                        if (stopped) return;
+                        stopped = true;
+                        stop();
+                    };
                     try {
                         await flushAdapter(mounted);
                         const afterInitial = runs;
@@ -993,7 +1023,7 @@ export async function runAdapterConformance(
                             "Reactive effect did not re-run when tracked Readable changed.",
                         );
                         const afterChange = runs;
-                        stop();
+                        stopOnce();
                         engine.field("alpha").set("v2");
                         await flushAdapter(mounted);
                         assertCheck(
@@ -1001,7 +1031,7 @@ export async function runAdapterConformance(
                             "Reactive effect continued firing after cleanup.",
                         );
                     } finally {
-                        stop();
+                        stopOnce();
                     }
                 },
             );
