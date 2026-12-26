@@ -45,6 +45,7 @@ import {
     type Readable,
     type WarningHandler,
 } from "./readable.js";
+import type { Conflict } from "./serialization.js";
 
 export interface CommitHooks {
     readonly onBeforeCommit?: (
@@ -73,6 +74,7 @@ export interface MetaSnapshot {
     readonly rows: Readonly<Record<DataPath, readonly RowKey[]>>;
     readonly baselineRows: Readonly<Record<DataPath, BaselineRowKeys>>;
     readonly stash: Readonly<Record<string, unknown>>;
+    readonly conflict: Readonly<Record<DataPath, Conflict>>;
 }
 
 export interface FormSnapshot {
@@ -106,6 +108,7 @@ interface StoreState {
     baselineRows: Record<DataPath, BaselineRowKeys>;
     loadedBaselineRows: Record<DataPath, BaselineRowKeys>;
     stash: Record<string, unknown>;
+    conflict: Record<DataPath, Conflict>;
     derived: Record<string, unknown>;
     asyncState: Record<string, unknown>;
     plugins: Record<string, unknown>;
@@ -171,6 +174,7 @@ function cloneState(state: StoreState): StoreState {
         baselineRows: { ...state.baselineRows },
         loadedBaselineRows: { ...state.loadedBaselineRows },
         stash: copyDict(state.stash),
+        conflict: copyDict(state.conflict) as Record<DataPath, Conflict>,
         derived: { ...state.derived },
         asyncState: { ...state.asyncState },
         plugins: { ...state.plugins },
@@ -237,6 +241,7 @@ export class FormStore {
             baselineRows: {} as Record<DataPath, BaselineRowKeys>,
             loadedBaselineRows: {} as Record<DataPath, BaselineRowKeys>,
             stash: createNullDict(),
+            conflict: createNullDict<Conflict>() as Record<DataPath, Conflict>,
             derived: {},
             asyncState: {},
             plugins: {},
@@ -293,6 +298,7 @@ export class FormStore {
                 rows: this.#state.rows,
                 baselineRows: this.#state.baselineRows,
                 stash: this.#state.stash,
+                conflict: this.#state.conflict,
             }),
             derived: this.#state.derived,
             async: this.#state.asyncState,
@@ -945,6 +951,12 @@ export class FormStore {
                     false,
                 );
             }
+            if (
+                !options?.preserveCurrent &&
+                Object.keys(this.#state.conflict).length > 0
+            ) {
+                this.clearAllConflicts("load");
+            }
 
             // Re-initialize baseline row keys from the baseline (loaded/default) layers,
             // preserving active `meta.rows` for arrays shadowed by `current` when `preserveCurrent` is set.
@@ -1211,6 +1223,9 @@ export class FormStore {
                     false,
                 );
             }
+            if (Object.keys(this.#state.conflict).length > 0) {
+                this.clearAllConflicts("reset");
+            }
             if (this.#state.focused !== null) {
                 const prev = this.#state.focused;
                 this.#state.focused = null;
@@ -1332,6 +1347,245 @@ export class FormStore {
                 undefined,
                 origin,
                 false,
+            );
+        });
+    }
+
+    getConflict(path: DataPath): Conflict | null {
+        return Object.hasOwn(this.#state.conflict, path)
+            ? this.#state.conflict[path]!
+            : null;
+    }
+
+    getAllConflicts(): Readonly<Record<DataPath, Conflict>> {
+        return this.#state.conflict;
+    }
+
+    getConflictCount(): number {
+        return Object.keys(this.#state.conflict).length;
+    }
+
+    setConflict(
+        path: DataPath,
+        conflict: Conflict,
+        origin: WriteOrigin = "external",
+    ): void {
+        this.origins.resolve(origin);
+        this.transact(origin, () => {
+            const prev = Object.hasOwn(this.#state.conflict, path)
+                ? this.#state.conflict[path]
+                : undefined;
+            const next = copyDict(this.#state.conflict) as Record<
+                DataPath,
+                Conflict
+            >;
+            next[path] = conflict;
+            this.#state.conflict = next;
+            this.#recordEntry(
+                "meta.conflict",
+                path,
+                prev,
+                conflict,
+                origin,
+                false,
+            );
+        });
+    }
+
+    clearConflict(path: DataPath, origin: WriteOrigin = "host"): void {
+        this.origins.resolve(origin);
+        this.transact(origin, () => {
+            if (!Object.hasOwn(this.#state.conflict, path)) {
+                return;
+            }
+            const prev = this.#state.conflict[path];
+            const next = createNullDict<Conflict>() as Record<
+                DataPath,
+                Conflict
+            >;
+            for (const k of Object.keys(this.#state.conflict) as DataPath[]) {
+                if (k !== path) {
+                    next[k] = this.#state.conflict[k]!;
+                }
+            }
+            this.#state.conflict = next;
+            this.#recordEntry(
+                "meta.conflict",
+                path,
+                prev,
+                undefined,
+                origin,
+                false,
+            );
+        });
+    }
+
+    clearAllConflicts(origin: WriteOrigin = "host"): void {
+        this.origins.resolve(origin);
+        this.transact(origin, () => {
+            if (Object.keys(this.#state.conflict).length === 0) {
+                return;
+            }
+            const prev = this.#state.conflict;
+            this.#state.conflict = createNullDict<Conflict>() as Record<
+                DataPath,
+                Conflict
+            >;
+            this.#recordEntry(
+                "meta.conflict",
+                ROOT_DATA_PATH,
+                prev,
+                this.#state.conflict,
+                origin,
+                false,
+            );
+        });
+    }
+
+    /**
+     * Removes `path` from all value layers (`default`, `loaded`, `current`,
+     * `acknowledged`) and clears associated metadata (used by dynamic-group
+     * `orphanPolicy: "discard" | "stash"`).
+     */
+    deleteFromAllLayers(path: DataPath, origin: WriteOrigin = "host"): void {
+        this.origins.resolve(origin);
+        const segments = parseDataPath(path);
+        if (segments.length === 0) return;
+        this.transact(origin, () => {
+            const prev = this.getValue(path);
+            const defRes = deleteAtPath(this.#state.defaultLayer, segments);
+            if (defRes.deleted) {
+                this.#state.defaultLayer = defRes.root as Record<
+                    string,
+                    unknown
+                >;
+            }
+            const loadedRes = deleteAtPath(this.#state.loadedLayer, segments);
+            if (loadedRes.deleted) {
+                this.#state.loadedLayer = loadedRes.root as Record<
+                    string,
+                    unknown
+                >;
+            }
+            const curRes = deleteAtPath(this.#state.currentLayer, segments);
+            if (curRes.deleted) {
+                this.#state.currentLayer = curRes.root as Record<
+                    string,
+                    unknown
+                >;
+            }
+            const ackRes = deleteAtPath(this.#state.acknowledged, segments);
+            if (ackRes.deleted) {
+                this.#state.acknowledged = ackRes.root as Record<
+                    string,
+                    unknown
+                >;
+            }
+            this.clearConflict(path, origin);
+            this.#recordEntry(
+                "values.current",
+                path,
+                prev,
+                undefined,
+                origin,
+                true,
+            );
+        });
+    }
+
+    /**
+     * Atomically installs a serialized `EngineState` snapshot inside an
+     * `origin: "resume"` transaction (docs/design/09-loading-and-submission.md §7).
+     */
+    installResumeState(input: {
+        readonly defaultLayer: Record<string, unknown>;
+        readonly loadedLayer: Record<string, unknown>;
+        readonly currentLayer: Record<string, unknown>;
+        readonly acknowledged?: Record<string, unknown>;
+        readonly touched?: readonly DataPath[];
+        readonly overridden?: readonly DataPath[];
+        readonly stash?: Readonly<Record<string, unknown>>;
+        readonly conflict?: Readonly<Record<DataPath, Conflict>>;
+        readonly rows?: Readonly<Record<DataPath, readonly RowKey[]>>;
+        readonly baselineRows?: Readonly<Record<DataPath, BaselineRowKeys>>;
+        readonly revision?: number;
+    }): void {
+        assertNoUndefined(input.defaultLayer, ROOT_DATA_PATH);
+        assertNoUndefined(input.loadedLayer, ROOT_DATA_PATH);
+        assertNoUndefined(input.currentLayer, ROOT_DATA_PATH);
+
+        this.transact("resume", () => {
+            this.#state.defaultLayer = { ...input.defaultLayer };
+            this.#state.loadedLayer = { ...input.loadedLayer };
+            this.#state.currentLayer = { ...input.currentLayer };
+            this.#state.acknowledged = input.acknowledged
+                ? { ...input.acknowledged }
+                : {};
+            this.#state.touched = new Set(input.touched ?? []);
+            this.#state.overridden = new Set(input.overridden ?? []);
+            this.#state.stash = input.stash
+                ? copyDict(input.stash)
+                : createNullDict();
+            this.#state.conflict = input.conflict
+                ? (copyDict(input.conflict) as Record<DataPath, Conflict>)
+                : (createNullDict<Conflict>() as Record<DataPath, Conflict>);
+            this.#state.focused = null;
+
+            if (input.rows) {
+                this.#state.rows = { ...input.rows };
+                for (const keys of Object.values(input.rows)) {
+                    this.#rowKeys.observeKeys(keys);
+                }
+            }
+            if (input.baselineRows) {
+                this.#state.baselineRows = { ...input.baselineRows };
+                this.#state.loadedBaselineRows = { ...input.baselineRows };
+                for (const entry of Object.values(input.baselineRows)) {
+                    this.#rowKeys.observeKeys(entry.keys);
+                }
+            }
+            if (!input.rows) {
+                const resolved = this.getValue(ROOT_DATA_PATH);
+                this.#initRowsForSubtree(resolved, ROOT_DATA_PATH, true);
+            }
+
+            if (
+                typeof input.revision === "number" &&
+                Number.isInteger(input.revision) &&
+                input.revision > this.#revision
+            ) {
+                this.#revision = input.revision;
+            }
+
+            // Mark all leaf paths across layers as dirty candidates so dirty set is exact.
+            const candidates = new Set<DataPath>();
+            collectLeafPaths(
+                this.#state.defaultLayer,
+                ROOT_DATA_PATH,
+                candidates,
+            );
+            collectLeafPaths(
+                this.#state.loadedLayer,
+                ROOT_DATA_PATH,
+                candidates,
+            );
+            collectLeafPaths(
+                this.#state.currentLayer,
+                ROOT_DATA_PATH,
+                candidates,
+            );
+            if (this.#activeTx) {
+                for (const p of candidates) {
+                    this.#activeTx.dirtyCandidatePaths.add(p);
+                }
+            }
+            this.#recordEntry(
+                "values.current",
+                ROOT_DATA_PATH,
+                undefined,
+                this.#state.currentLayer,
+                "resume",
+                true,
             );
         });
     }

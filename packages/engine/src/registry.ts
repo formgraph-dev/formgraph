@@ -14,6 +14,13 @@ import type {
     ValidatorEntry,
 } from "@formgraph/schema";
 
+import {
+    DEFAULT_VALIDATION_CACHE_SIZE,
+    type ValidationSource,
+    type ValidationSourceOptions,
+    type ValidationSourceRegistration,
+} from "./async-validation.js";
+import type { SchemaSource } from "./dynamic-groups.js";
 import type { SeverityConfig } from "./notices.js";
 import {
     DEFAULT_PROVIDER_VARIES,
@@ -31,6 +38,11 @@ import type {
     PluginFactory,
     PluginRegisters,
 } from "./plugins.js";
+import type {
+    EntitySource,
+    InboundTransformer,
+    SubmitTarget,
+} from "./serialization.js";
 import type { ValidatorRegistration } from "./validation.js";
 
 // ---------------------------------------------------------------------------
@@ -329,7 +341,7 @@ export interface RegistryInit {
     readonly outboundTransformers?: Readonly<
         Record<string, OutboundTransformerFn<any, any>>
     >;
-    readonly inboundTransformers?: Readonly<Record<string, unknown>>;
+    readonly inboundTransformers?: Readonly<Record<string, InboundTransformer>>;
     readonly providers?: Readonly<
         Record<string, OptionsProvider | ProviderRegistration>
     >;
@@ -338,10 +350,12 @@ export interface RegistryInit {
     readonly selectedResolvers?: Readonly<
         Record<string, SelectedResolver | SelectedResolverRegistration>
     >;
-    readonly sources?: Readonly<Record<string, unknown>>;
-    readonly schemaSources?: Readonly<Record<string, unknown>>;
-    readonly entitySources?: Readonly<Record<string, unknown>>;
-    readonly submitTargets?: Readonly<Record<string, unknown>>;
+    readonly sources?: Readonly<
+        Record<string, ValidationSource | ValidationSourceRegistration>
+    >;
+    readonly schemaSources?: Readonly<Record<string, SchemaSource>>;
+    readonly entitySources?: Readonly<Record<string, EntitySource>>;
+    readonly submitTargets?: Readonly<Record<string, SubmitTarget>>;
     readonly localeSources?: Readonly<Record<string, unknown>>;
     readonly assetStores?: Readonly<Record<string, unknown>>;
     readonly functions?: Readonly<Record<string, (...args: Json[]) => Json>>;
@@ -675,15 +689,15 @@ export class Registry<
     readonly outboundTransformers: KeyedRegistry<
         OutboundTransformerFn<any, any>
     >;
-    readonly inboundTransformers: KeyedRegistry<unknown>;
+    readonly inboundTransformers: KeyedRegistry<InboundTransformer>;
     readonly providers: KeyedRegistry<ProviderRegistration>;
     readonly queryTransformers: KeyedRegistry<QueryTransformer>;
     readonly resultTransformers: KeyedRegistry<ResultTransformer>;
     readonly selectedResolvers: KeyedRegistry<SelectedResolverRegistration>;
-    readonly sources: KeyedRegistry<unknown>;
-    readonly schemaSources: KeyedRegistry<unknown>;
-    readonly entitySources: KeyedRegistry<unknown>;
-    readonly submitTargets: KeyedRegistry<unknown>;
+    readonly sources: KeyedRegistry<ValidationSourceRegistration>;
+    readonly schemaSources: KeyedRegistry<SchemaSource>;
+    readonly entitySources: KeyedRegistry<EntitySource>;
+    readonly submitTargets: KeyedRegistry<SubmitTarget>;
     readonly localeSources: KeyedRegistry<unknown>;
     readonly assetStores: KeyedRegistry<unknown>;
     readonly functions: KeyedRegistry<(...args: Json[]) => Json>;
@@ -905,7 +919,7 @@ export class Registry<
 
     inboundTransformer<const Id extends string>(
         id: Id,
-        fn: unknown,
+        fn: InboundTransformer,
     ): Registry<
         MergeEntryField<E, "inboundTransformers", E["inboundTransformers"] | Id>
     > {
@@ -979,9 +993,16 @@ export class Registry<
 
     source<const Id extends string>(
         id: Id,
-        fn: unknown,
+        fn: ValidationSource,
+        opts?: ValidationSourceOptions,
     ): Registry<MergeEntryField<E, "sources", E["sources"] | Id>> {
-        this.sources.register(id, fn);
+        this.sources.register(id, {
+            fn,
+            cacheSize: opts?.cacheSize ?? DEFAULT_VALIDATION_CACHE_SIZE,
+            ...(opts?.cacheTtlMs !== undefined
+                ? { cacheTtlMs: opts.cacheTtlMs }
+                : {}),
+        });
         return this as unknown as Registry<
             MergeEntryField<E, "sources", E["sources"] | Id>
         >;
@@ -989,7 +1010,7 @@ export class Registry<
 
     schemaSource<const Id extends string>(
         id: Id,
-        fn: unknown,
+        fn: SchemaSource,
     ): Registry<MergeEntryField<E, "schemaSources", E["schemaSources"] | Id>> {
         this.schemaSources.register(id, fn);
         return this as unknown as Registry<
@@ -999,7 +1020,7 @@ export class Registry<
 
     entitySource<const Id extends string>(
         id: Id,
-        fn: unknown,
+        fn: EntitySource,
     ): Registry<MergeEntryField<E, "entitySources", E["entitySources"] | Id>> {
         this.entitySources.register(id, fn);
         return this as unknown as Registry<
@@ -1009,7 +1030,7 @@ export class Registry<
 
     submitTarget<const Id extends string>(
         id: Id,
-        fn: unknown,
+        fn: SubmitTarget,
     ): Registry<MergeEntryField<E, "submitTargets", E["submitTargets"] | Id>> {
         this.submitTargets.register(id, fn);
         return this as unknown as Registry<
@@ -1199,8 +1220,12 @@ function applyRegistryInit(
         }
     }
     if (init.sources) {
-        for (const [id, fn] of Object.entries(init.sources)) {
-            reg.sources.register(id, fn);
+        for (const [id, entry] of Object.entries(init.sources)) {
+            const normalized: ValidationSourceRegistration =
+                typeof entry === "function"
+                    ? { fn: entry, cacheSize: DEFAULT_VALIDATION_CACHE_SIZE }
+                    : entry;
+            reg.sources.register(id, normalized);
         }
     }
     if (init.schemaSources) {

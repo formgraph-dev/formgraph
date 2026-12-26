@@ -32,6 +32,21 @@ export class RowKeyAllocator {
         return keys;
     }
 
+    /**
+     * Advances the counter past any previously allocated `#kN` keys (e.g. when
+     * resuming persisted `EngineState`), preventing duplicate key allocation.
+     */
+    observeKeys(keys: Iterable<RowKey>): void {
+        for (const key of keys) {
+            const match = /^#k(\d+)$/.exec(key);
+            if (!match) continue;
+            const n = Number(match[1]);
+            if (Number.isInteger(n) && n > this.#counter) {
+                this.#counter = n;
+            }
+        }
+    }
+
     get currentCounter(): number {
         return this.#counter;
     }
