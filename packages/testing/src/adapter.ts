@@ -657,7 +657,7 @@ export async function runAdapterConformance(
                 ? options.createEngine(engineOpts)
                 : createFormEngine(engineOpts);
 
-            const registeredByPath = new Map<string, Set<unknown>>();
+            const registeredByPath = new Map<string, Map<unknown, number>>();
             const origField = engine.field.bind(engine);
             (engine as { field: typeof engine.field }).field = ((
                 path: string,
@@ -672,15 +672,23 @@ export async function runAdapterConformance(
                             registerElement: typeof ctrl.registerElement;
                         }
                     ).registerElement = (el: unknown) => {
-                        let set = registeredByPath.get(ctrl.path);
-                        if (!set) {
-                            set = new Set();
-                            registeredByPath.set(ctrl.path, set);
+                        let counts = registeredByPath.get(ctrl.path);
+                        if (!counts) {
+                            counts = new Map();
+                            registeredByPath.set(ctrl.path, counts);
                         }
-                        set.add(el);
+                        counts.set(el, (counts.get(el) ?? 0) + 1);
                         const unreg = origReg(el);
+                        let unregistered = false;
                         return () => {
-                            set!.delete(el);
+                            if (unregistered) return;
+                            unregistered = true;
+                            const next = (counts!.get(el) ?? 0) - 1;
+                            if (next <= 0) {
+                                counts!.delete(el);
+                            } else {
+                                counts!.set(el, next);
+                            }
                             unreg();
                         };
                     };
@@ -718,6 +726,19 @@ export async function runAdapterConformance(
                             alphaHandles.has(lastFocused),
                         "Expected focus to target an element registered for the first invalid field ('alpha').",
                     );
+                    if (mounted.getElement) {
+                        const alphaEl = mounted.getElement("alpha");
+                        assertCheck(
+                            alphaEl !== null,
+                            "Expected 'alpha' element to be mounted.",
+                        );
+                        if (alphaHandles!.has(alphaEl)) {
+                            assertCheck(
+                                lastFocused === alphaEl,
+                                "Expected focus to target the mounted 'alpha' element.",
+                            );
+                        }
+                    }
                 },
             );
         },
@@ -905,12 +926,14 @@ export async function runAdapterConformance(
                     }),
                 async (mounted) => {
                     await flushAdapter(mounted);
-                    if (mounted.getElement) {
-                        assertCheck(
-                            mounted.getElement("unknownWidget") !== null,
-                            "Expected adapter built-in fallback to render 'unknownWidget' when no fallback renderer is supplied.",
-                        );
-                    }
+                    assertCheck(
+                        typeof mounted.getElement === "function",
+                        "Adapter conformance requires MountedAdapter.getElement to verify built-in fallback rendering.",
+                    );
+                    assertCheck(
+                        mounted.getElement!("unknownWidget") !== null,
+                        "Expected adapter built-in fallback to render 'unknownWidget' when no fallback renderer is supplied.",
+                    );
                     assertCheck(
                         warnings2.some((w) => w.code === "W_NO_RENDERER"),
                         "Expected W_NO_RENDERER warning when using built-in fallback.",
@@ -944,33 +967,29 @@ export async function runAdapterConformance(
                 async (mounted) => {
                     await flushAdapter(mounted);
 
-                    if (mounted.getElement) {
-                        const alphaEl = mounted.getElement("alpha");
-                        assertCheck(
-                            alphaEl?.testId === "form:alpha",
-                            `Expected testId 'form:alpha', got '${String(alphaEl?.testId)}'.`,
-                        );
-                        const row1Before = mounted.getElement("items[1].name");
-                        assertCheck(
-                            row1Before?.testId === "form:items.1.name",
-                            `Expected testId 'form:items.1.name', got '${String(row1Before?.testId)}'.`,
-                        );
+                    assertCheck(
+                        typeof mounted.getElement === "function",
+                        "Adapter conformance requires MountedAdapter.getElement to verify rendered testId propagation and row-move updates.",
+                    );
+                    const alphaEl = mounted.getElement!("alpha");
+                    assertCheck(
+                        alphaEl?.testId === "form:alpha",
+                        `Expected testId 'form:alpha', got '${String(alphaEl?.testId)}'.`,
+                    );
+                    const row1Before = mounted.getElement!("items[1].name");
+                    assertCheck(
+                        row1Before?.testId === "form:items.1.name",
+                        `Expected testId 'form:items.1.name', got '${String(row1Before?.testId)}'.`,
+                    );
 
-                        engine.array("items").move(1, 0);
-                        await flushAdapter(mounted);
+                    engine.array("items").move(1, 0);
+                    await flushAdapter(mounted);
 
-                        const row0After = mounted.getElement("items[0].name");
-                        assertCheck(
-                            row0After?.testId === "form:items.0.name",
-                            `Expected moved row testId 'form:items.0.name', got '${String(row0After?.testId)}'.`,
-                        );
-                    } else {
-                        assertCheck(
-                            engine.field("items[0].name").get().testId ===
-                                "form:items.0.name",
-                            "Expected engine testId 'form:items.0.name'.",
-                        );
-                    }
+                    const row0After = mounted.getElement!("items[0].name");
+                    assertCheck(
+                        row0After?.testId === "form:items.0.name",
+                        `Expected moved row testId 'form:items.0.name', got '${String(row0After?.testId)}'.`,
+                    );
                 },
             );
         },
