@@ -300,6 +300,7 @@ const assetRegisters: PluginRegisters = {
 };
 
 interface QueuedTask {
+    readonly key: string;
     readonly id: string;
     readonly file: AssetFile;
     readonly getPath: () => DataPath;
@@ -323,6 +324,7 @@ export const assetsPlugin: PluginFactory<
     ): void {
         const concurrency = Math.max(1, opts?.concurrency ?? 3);
         let seq = 0;
+        let fieldSeq = 0;
         let activeCount = 0;
         let disposed = false;
         const queue: QueuedTask[] = [];
@@ -358,10 +360,11 @@ export const assetsPlugin: PluginFactory<
 
         const deferred = new Map<
             string,
-            [() => DataPath, boolean, Partial<AssetItem>]
+            [() => DataPath, boolean, string, Partial<AssetItem>]
         >();
 
         const patchItem = (
+            key: string,
             getPath: () => DataPath,
             isMulti: boolean,
             id: string,
@@ -377,11 +380,12 @@ export const assetsPlugin: PluginFactory<
             try {
                 writeItems(dp, isMulti, cur, "host");
             } catch {
-                const prev = deferred.get(id);
-                deferred.set(id, [
+                const prev = deferred.get(key);
+                deferred.set(key, [
                     getPath,
                     isMulti,
-                    prev ? { ...prev[2], ...patch } : patch,
+                    id,
+                    prev ? { ...prev[3], ...patch } : patch,
                 ]);
             }
             return true;
@@ -389,9 +393,9 @@ export const assetsPlugin: PluginFactory<
 
         const unsubForm = eng.subscribeForm(() => {
             if (!deferred.size || eng.getFormState().submitting) return;
-            for (const [id, d] of [...deferred]) {
-                deferred.delete(id);
-                patchItem(d[0], d[1], id, d[2]);
+            for (const [key, d] of [...deferred]) {
+                deferred.delete(key);
+                patchItem(key, d[0], d[1], d[2], d[3]);
             }
         });
 
@@ -401,14 +405,14 @@ export const assetsPlugin: PluginFactory<
                 const task = queue.shift()!;
                 const store = getStore(task.storeId);
                 if (!store?.upload) {
-                    patchItem(task.getPath, task.isMulti, task.id, {
+                    patchItem(task.key, task.getPath, task.isMulti, task.id, {
                         status: "error",
                         error: `No store '${task.storeId}'`,
                     });
                     continue;
                 }
                 if (
-                    !patchItem(task.getPath, task.isMulti, task.id, {
+                    !patchItem(task.key, task.getPath, task.isMulti, task.id, {
                         status: "uploading",
                         progress: 0,
                     })
@@ -423,7 +427,7 @@ export const assetsPlugin: PluginFactory<
                 const releaseSlot = (): void => {
                     if (settled) return;
                     settled = true;
-                    inflight.delete(task.id);
+                    inflight.delete(task.key);
                     activeCount -= 1;
                 };
                 const cancel = (): void => {
@@ -434,7 +438,7 @@ export const assetsPlugin: PluginFactory<
                     releaseSlot();
                     pump();
                 };
-                inflight.set(task.id, cancel);
+                inflight.set(task.key, cancel);
 
                 let uploadPromise: Promise<AssetUploadResult>;
                 try {
@@ -442,9 +446,15 @@ export const assetsPlugin: PluginFactory<
                         signal: ac.signal,
                         onProgress: (p) => {
                             if (cancelled || disposed) return;
-                            patchItem(task.getPath, task.isMulti, task.id, {
-                                progress: p,
-                            });
+                            patchItem(
+                                task.key,
+                                task.getPath,
+                                task.isMulti,
+                                task.id,
+                                {
+                                    progress: p,
+                                },
+                            );
                         },
                     });
                     if (res && "promise" in res) {
@@ -463,6 +473,7 @@ export const assetsPlugin: PluginFactory<
                     try {
                         if (!cancelled && !disposed) {
                             patchItem(
+                                task.key,
                                 task.getPath,
                                 task.isMulti,
                                 task.id,
@@ -490,16 +501,20 @@ export const assetsPlugin: PluginFactory<
             }
         };
 
-        const cancelId = (id: string): void => {
-            const qIdx = queue.findIndex((t) => t.id === id);
+        const cancelTask = (key: string): void => {
+            const qIdx = queue.findIndex((t) => t.key === key);
             if (qIdx >= 0) queue.splice(qIdx, 1);
-            deferred.delete(id);
-            inflight.get(id)?.();
-            inflight.delete(id);
+            deferred.delete(key);
+            inflight.get(key)?.();
+            inflight.delete(key);
         };
 
         ctx.controllers.extend(
             (controller: FieldController<Json>) => {
+                const fieldInstanceId = ++fieldSeq;
+                const taskKey = (id: string): string =>
+                    `${String(fieldInstanceId)}:${id}`;
+                const cancelId = (id: string): void => cancelTask(taskKey(id));
                 const getPath = (): DataPath => controller.get().path;
                 const fieldNode = eng.graph.getNode(controller.get().schemaPath)
                     ?.node as
@@ -513,7 +528,14 @@ export const assetsPlugin: PluginFactory<
                 const ownedIds = new Set<string>();
 
                 const enqueue = (id: string, file: AssetFile): void => {
-                    queue.push({ id, file, getPath, isMulti, storeId });
+                    queue.push({
+                        key: taskKey(id),
+                        id,
+                        file,
+                        getPath,
+                        isMulti,
+                        storeId,
+                    });
                 };
 
                 const members: AssetController = {
@@ -567,7 +589,7 @@ export const assetsPlugin: PluginFactory<
                         if (!item || item.status !== "error" || !item.file) {
                             return;
                         }
-                        patchItem(getPath, isMulti, id, {
+                        patchItem(taskKey(id), getPath, isMulti, id, {
                             status: "queued",
                             progress: 0,
                         });

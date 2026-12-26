@@ -626,6 +626,7 @@ export class FormEngine<
     private _lastSubmitError: unknown = null;
     private _submitLocked = false;
     private _awaitingPendingFields = false;
+    private _pendingFieldWroteDuringSubmit = false;
     private _submitAbort: EngineAbortControllerLike | null = null;
     private _submitAbortReason: "cancelled" | "timeout" | "disposed" | null =
         null;
@@ -1901,6 +1902,8 @@ export class FormEngine<
                 );
             if (!isPendingPluginWrite) {
                 this._assertNotSubmitLocked();
+            } else {
+                this._pendingFieldWroteDuringSubmit = true;
             }
         }
         const runEffects = opts?.runEffects !== false;
@@ -6688,6 +6691,7 @@ export class FormEngine<
         this._submitting = true;
         this._submitLocked = true;
         this._awaitingPendingFields = true;
+        this._pendingFieldWroteDuringSubmit = false;
         this._phase = "submitting";
         this._lastSubmitError = null;
         this._formSnapshot = null;
@@ -6961,9 +6965,16 @@ export class FormEngine<
                     });
                 }
                 // Pending field completions (e.g. finished asset uploads) write
-                // through `setValue()`, which may change validity or start new
-                // async rules. Re-run validation and settle before step 4.
-                if (waitedOnPending) {
+                // through `setValue()`, including completions that landed during
+                // the initial async validation wait before the scan above. Now
+                // that pending-field writes are disabled, re-run validation and
+                // settle any triggered async rules before step 4.
+                if (
+                    waitedOnPending ||
+                    this._pendingFieldWroteDuringSubmit ||
+                    this._asyncValidation.hasPending()
+                ) {
+                    this._pendingFieldWroteDuringSubmit = false;
                     asyncEpoch = this._asyncValidation.getCacheEpoch();
                     this._validateSyncForSubmit();
                     const postPendingAsyncResult =
@@ -6974,6 +6985,7 @@ export class FormEngine<
                 }
             }
             this._awaitingPendingFields = false;
+            this._pendingFieldWroteDuringSubmit = false;
 
             // 4. Re-check notices, unresolved conflicts, and confirmation gates.
             const metrics = this._notices.computeFormMetrics((rk) =>

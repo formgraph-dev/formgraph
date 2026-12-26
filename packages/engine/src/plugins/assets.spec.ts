@@ -664,4 +664,145 @@ describe("assets plugin", () => {
         targetDeferred.resolve({ ok: true });
         await submitPromise;
     });
+
+    it("scopes upload cancellation per field so removing a restored asset-1 in field B does not cancel field A", async () => {
+        const uploadDeferred = makeDeferred<AssetUploadResult>();
+        let aborted = false;
+        const store: AssetStore = {
+            upload: (_file, { signal }) => {
+                signal.addEventListener?.("abort", () => {
+                    aborted = true;
+                });
+                return {
+                    promise: uploadDeferred.promise,
+                    abort: () => {
+                        aborted = true;
+                    },
+                };
+            },
+        };
+        const registry = createRegistry({ assetStores: { s3: store } });
+        const engine = createFormEngine({
+            schema: singleAssetSchema,
+            registry,
+            values: {
+                docs: [
+                    {
+                        id: "asset-1",
+                        status: "ready",
+                        ref: "s3://doc-1.png",
+                    },
+                ],
+            },
+        });
+
+        const avatarCtrl = engine.field("avatar").plugins
+            ?.assets as unknown as AssetController;
+        const docsCtrl = engine.field("docs").plugins
+            ?.assets as unknown as AssetController;
+
+        // Upload in field A gets "asset-1", matching restored ID in field B.
+        avatarCtrl.add({ name: "a.png", size: 10, type: "image/png" });
+        expect(avatarCtrl.items()[0]?.id).toBe("asset-1");
+        expect(avatarCtrl.items()[0]?.status).toBe("uploading");
+
+        // Removing "asset-1" from field B must not abort field A's upload.
+        docsCtrl.remove("asset-1");
+        expect(aborted).toBe(false);
+
+        uploadDeferred.resolve({ ref: "s3://a.png" });
+        await flushMicrotasks();
+        expect(avatarCtrl.items()[0]?.status).toBe("ready");
+        expect(avatarCtrl.items()[0]?.ref).toBe("s3://a.png");
+    });
+
+    it("settles async validation triggered by an upload that finishes during the initial async validation wait", async () => {
+        const titleCheck = makeDeferred<true>();
+        const avatarCheck = makeDeferred<{
+            readonly severity: "error";
+            readonly message: string;
+        }>();
+        const uploadDeferred = makeDeferred<AssetUploadResult>();
+        const targetFn = vi.fn<() => Promise<{ readonly ok: true }>>(
+            async () => ({ ok: true as const }),
+        );
+
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "submit-race-form",
+            validation: { mode: "change" },
+            submission: { targetId: "save" },
+            structure: [
+                {
+                    kind: "field",
+                    id: "title",
+                    fieldType: "text",
+                    asyncValidations: [
+                        {
+                            sourceId: "checkTitle",
+                            debounceMs: 0,
+                            trigger: "change",
+                        },
+                    ],
+                },
+                {
+                    kind: "field",
+                    id: "avatar",
+                    fieldType: "asset",
+                    storeId: "s3",
+                    asyncValidations: [
+                        {
+                            sourceId: "checkAvatar",
+                            debounceMs: 0,
+                            trigger: "change",
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const registry = createRegistry({
+            assetStores: {
+                s3: { upload: () => uploadDeferred.promise },
+            },
+        })
+            .source("checkTitle", () => titleCheck.promise)
+            .source("checkAvatar", ({ value }) => {
+                const ref = (value as { ref?: string } | null)?.ref;
+                if (!ref) return true;
+                return avatarCheck.promise;
+            })
+            .submitTarget("save", targetFn);
+
+        const engine = createFormEngine({
+            schema,
+            registry,
+            values: { title: "hello" },
+        });
+        const avatarCtrl = engine.field("avatar").plugins
+            ?.assets as unknown as AssetController;
+        avatarCtrl.add({ name: "a.png", size: 10, type: "image/png" });
+
+        // Start submit() -> initial async validation waits on checkTitle.
+        const submitPromise = engine.submit();
+        await flushMicrotasks();
+
+        // Upload finishes BEFORE checkTitle resolves, starting checkAvatar while
+        // the pending-field scan hasn't even run yet.
+        uploadDeferred.resolve({ ref: "s3://bad.png" });
+        await flushMicrotasks();
+        titleCheck.resolve(true);
+        await flushMicrotasks();
+
+        // Target must NOT have run yet because checkAvatar is still pending.
+        expect(targetFn).not.toHaveBeenCalled();
+
+        avatarCheck.resolve({
+            severity: "error",
+            message: "Image rejected",
+        });
+        const result = await submitPromise;
+        expect(result.status).toBe("invalid");
+        expect(targetFn).not.toHaveBeenCalled();
+    });
 });
