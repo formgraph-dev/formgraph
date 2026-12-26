@@ -60,7 +60,7 @@ import { debug } from '@formgraph/engine/plugins/debug';
 
 const registry = createRegistry().plugin(debug);
 const result = await loadSchema(json, { registry });
-if (!result.ok) throw new ContractLoadError(result.diagnostics);
+if (!result.ok) throw new SchemaLoadError(result.diagnostics);
 const engine = createFormEngine({
   schema: result.schema, registry,
   plugins: { debug: { capture: { values: false } } },   // metadata-only is the default

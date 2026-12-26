@@ -8726,7 +8726,7 @@ export class FormEngine<
             schema: this.schema,
             formId: this._baseSchema.formId,
             version: this._baseSchema.schemaVersion,
-            contractHash: this._schemaHash,
+            schemaHash: this._schemaHash,
             fieldTypes: this._fieldTypes,
             now: () => Date.now(),
             scheduleMicrotask: (fn) => {
@@ -9115,7 +9115,7 @@ export class FormEngine<
                 return {
                     formId: this._baseSchema.formId,
                     version: this._baseSchema.schemaVersion,
-                    contractHash: this._schemaHash,
+                    schemaHash: this._schemaHash,
                     revision: this.store.snapshot().revision,
                     dirty: this.store.isDirty(),
                     valid: metrics.counts.error === 0,

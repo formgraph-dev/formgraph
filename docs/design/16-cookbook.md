@@ -135,7 +135,7 @@ const key = rows.keyAt(index);                  // capture identity and value to
 if (!key) throw new Error('Row no longer exists');
 const rowValue = engine.getValues(`addresses[${index}]` as DataPath);
 const loadedRow = await loadSchema(rowSchema, { registry });
-if (!loadedRow.ok) throw new ContractLoadError(loadedRow.diagnostics);
+if (!loadedRow.ok) throw new SchemaLoadError(loadedRow.diagnostics);
 const rowEngine = createFormEngine({
   schema: loadedRow.schema, registry,
   context: { parent: engine.getValues() },   // whatever the row's expressions read as $context.parent

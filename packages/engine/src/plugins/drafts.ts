@@ -19,7 +19,7 @@ import type { Conflict } from "../serialization.js";
 export interface Snapshot {
     readonly formId: string;
     readonly version: string;
-    readonly contractHash: string;
+    readonly schemaHash: string;
     readonly revision: number;
     readonly takenAt: number;
     readonly current: Record<string, Json>;
@@ -294,7 +294,7 @@ function isValidSnapshotShape(v: unknown): v is Snapshot {
     if (
         typeof v.formId !== "string" ||
         typeof v.version !== "string" ||
-        typeof v.contractHash !== "string" ||
+        typeof v.schemaHash !== "string" ||
         typeof v.revision !== "number" ||
         typeof v.takenAt !== "number" ||
         !isPlainObject(v.current) ||
@@ -487,7 +487,7 @@ export const drafts: PluginFactory<
                 return {
                     formId: internals.formId,
                     version: internals.version,
-                    contractHash: internals.contractHash,
+                    schemaHash: internals.schemaHash,
                     revision: snap.revision,
                     takenAt: internals.now(),
                     current,
@@ -559,7 +559,7 @@ export const drafts: PluginFactory<
                 const conflictPaths: DataPath[] = [];
                 const nextConflicts: Record<DataPath, Conflict> = {};
 
-                let stale = snapshot.contractHash !== internals.contractHash;
+                let stale = snapshot.schemaHash !== internals.schemaHash;
 
                 const isStaleDropped = (dp: DataPath): boolean => {
                     if (onStale !== "drop") return false;

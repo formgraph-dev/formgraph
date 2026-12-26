@@ -1,6 +1,6 @@
 import {
     createMacroRegistry,
-    expandContract,
+    expandSchema,
     hasErrors,
     type ArrayNode,
     type FieldOf,
@@ -12,7 +12,7 @@ import { registerStandardMacros, standardMacros } from "./index.js";
 
 function expand(structure: FormSchemaInput["structure"]) {
     const reg = registerStandardMacros(createMacroRegistry());
-    return expandContract(
+    return expandSchema(
         {
             schemaVersion: "1.0",
             formId: "std-macros-unit",

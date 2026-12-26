@@ -55,7 +55,7 @@
 
 ### M3: Behavior and authoring
 - Computed values and effects with origins, in full.
-- Macro registry and `expandContract`: normalization, expansion, `ctx.expand` with the depth and output limits, and the `sources` side map ([15](./15-macros.md)). The `hierarchy` macro ships as the reference macro ([15 §7.1](./15-macros.md#71-hierarchy)). `@formgraph/macros` standard library, each macro tested against its cookbook long form ([16](./16-cookbook.md)).
+- Macro registry and `expandSchema`: normalization, expansion, `ctx.expand` with the depth and output limits, and the `sources` side map ([15](./15-macros.md)). The `hierarchy` macro ships as the reference macro ([15 §7.1](./15-macros.md#71-hierarchy)). `@formgraph/macros` standard library, each macro tested against its cookbook long form ([16](./16-cookbook.md)).
 - `toPayloadSchema` ([09 §6](./09-loading-and-submission.md#6-json-schema-export-of-the-submitted-data)).
 - `fromJsonSchema` importer ([01 §8](./01-schema-contract.md#8-json-schema-import)).
 - Inspection instrumentation for macro expansion/source maps and localization ([22 §8](./22-debugging-and-devtools.md#8-delivery-and-acceptance)).

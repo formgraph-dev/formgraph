@@ -77,7 +77,7 @@ export interface CachedMacroExpansion {
     readonly dependencies: ReadonlyMap<string, string>;
 }
 
-export interface ExpandContractOptions {
+export interface ExpandSchemaOptions {
     readonly macros?:
         | MacroRegistry
         | ReadonlyMap<string, Macro>
@@ -218,7 +218,7 @@ function joinPtr(base: string, segment: string | number): string {
 }
 
 function resolveMacroMap(
-    source: ExpandContractOptions["macros"],
+    source: ExpandSchemaOptions["macros"],
 ): ReadonlyMap<string, Macro> {
     if (!source) {
         return new Map();
@@ -570,16 +570,16 @@ function hasAnyMacroNode(nodes: readonly InputNode[]): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// expandContract (docs/design/15-macros.md §4, §5, §8)
+// expandSchema (docs/design/15-macros.md §4, §5, §8)
 // ---------------------------------------------------------------------------
 
 /**
  * Runs pipeline steps 4–5 (normalization + macro expansion + output re-normalization)
  * without requiring an engine (15 §8).
  */
-export function expandContract(
+export function expandSchema(
     input: FormSchemaInput,
-    opts: ExpandContractOptions = {},
+    opts: ExpandSchemaOptions = {},
 ): ExpandResult {
     const macroMap = resolveMacroMap(opts.macros);
     const maxCallDepth =

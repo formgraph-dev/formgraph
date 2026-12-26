@@ -119,7 +119,7 @@ All packages publish under the `@formgraph` npm scope (for example `@formgraph/s
 
 ```
 packages/
-  schema/        # types + JSON Schema + migrations (internal-only deps allowed if non-architectural; e.g. default Standard Schema validator); macro expansion (expandContract) added in M3
+  schema/        # types + JSON Schema + migrations (internal-only deps allowed if non-architectural; e.g. default Standard Schema validator); macro expansion (expandSchema) added in M3
   macros/          # optional standard macro library
   engine/          # @formgraph/engine (deps: contract only). Entries:
                    #   @formgraph/engine        batteries-included: core + history, drafts, wizard, icu, assets (03 §8)

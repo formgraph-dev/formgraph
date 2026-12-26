@@ -316,7 +316,7 @@ if ((await wiz.next()).ok) await drafts.put(key, engine.snapshot());
 The core is platform-agnostic (D24); everything platform-specific lives in adapters or host code.
 
 **What the core may use.** ES2020 plus `Promise`, `Map`/`WeakMap`, `AbortController`/`AbortSignal` (constructor, `abort()`, `aborted`, `addEventListener` only; no `AbortSignal.any`/`timeout`), and `RegExp` with the `u` flag. It never *requires* `window`, `document`, DOM types, `requestAnimationFrame`, `structuredClone`, `TextEncoder`, `crypto`, `Blob`/`File` at runtime, Node built-ins, or `Intl`. The only globals it reads are the guarded `Platform` defaults below (`Date.now`, timers, `requestAnimationFrame` if present, and the `__DEV__` / `process.env.NODE_ENV` probes), and the lint rule allows exactly that set:
-- `schemaBytes` counts UTF-8 bytes with a small loop; hashes (`contractHash`, cache keys, sub-schema hashes) are a bundled pure-JS hash.
+- `schemaBytes` counts UTF-8 bytes with a small loop; hashes (`schemaHash`, cache keys, sub-schema hashes) are a bundled pure-JS hash.
 - Asset inputs (`Blob | PlatformFile`, [08 §2.1](./08-async-data-and-registries.md#21-asset-stores)) are passed through to the host's store untouched.
 - The `icu` plugin needs `Intl.PluralRules`/`NumberFormat` and checks for them at install and throws a plain error naming the missing API; Hermes ships them. Core `{name}` formatting needs nothing.
 

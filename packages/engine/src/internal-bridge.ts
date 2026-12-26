@@ -55,7 +55,7 @@ export interface FieldDebugSnapshot {
 export interface FormDebugSnapshot {
     readonly formId: string;
     readonly version: string;
-    readonly contractHash: string;
+    readonly schemaHash: string;
     readonly revision: number;
     readonly dirty: boolean;
     readonly valid: boolean;
@@ -72,7 +72,7 @@ export interface EngineInternals {
     readonly schema: CompiledSchema;
     readonly formId: string;
     readonly version: string;
-    readonly contractHash: string;
+    readonly schemaHash: string;
     readonly fieldTypes: ReadonlyMap<string, FieldTypePluginRegistration>;
     now(): number;
     scheduleMicrotask(fn: () => void): void;

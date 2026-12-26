@@ -174,7 +174,7 @@ Includes (reusable sub-contracts) are **not** a macro, because they need I/O. Th
 
 ## 8. Tooling
 
-- `expandContract(input, { macros })` is exported from `@formgraph/schema` for CMS previews, tests, and snapshot diffs. It runs normalization and expansion (pipeline steps 4–5, including normalization of macro output) and needs no engine:
+- `expandSchema(input, { macros })` is exported from `@formgraph/schema` for CMS previews, tests, and snapshot diffs. It runs normalization and expansion (pipeline steps 4–5, including normalization of macro output) and needs no engine:
 
 ```ts
 interface ExpandResult {

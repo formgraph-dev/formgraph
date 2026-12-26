@@ -7,7 +7,7 @@ import {
     assertValidMacroId,
     createMacroRegistry,
     defineBuiltinMacro,
-    expandContract,
+    expandSchema,
     MacroExpansionError,
     type CachedMacroExpansion,
     type Macro,
@@ -67,7 +67,7 @@ describe("MacroRegistry & assertValidMacroId", () => {
     });
 });
 
-describe("expandContract", () => {
+describe("expandSchema", () => {
     const xPair: Macro = {
         id: "x-pair",
         version: "1.0.0",
@@ -107,7 +107,7 @@ describe("expandContract", () => {
             ],
         };
 
-        const res = expandContract(input, {
+        const res = expandSchema(input, {
             macros: createMacroRegistry([xPair]),
         });
         expect(hasErrors(res.diagnostics)).toBe(false);
@@ -131,7 +131,7 @@ describe("expandContract", () => {
     });
 
     it("emits E_UNKNOWN_MACRO for unregistered macro ids", () => {
-        const res = expandContract({
+        const res = expandSchema({
             schemaVersion: "1.0",
             formId: "unknown-macro",
             structure: [{ macro: "x-missing", id: "a" }],
@@ -142,7 +142,7 @@ describe("expandContract", () => {
 
     it("emits E_NOT_ALLOWED when allow.macros does not include the macro", () => {
         const reg = createMacroRegistry([xPair]);
-        const res = expandContract(
+        const res = expandSchema(
             {
                 schemaVersion: "1.0",
                 formId: "not-allowed",
@@ -156,7 +156,7 @@ describe("expandContract", () => {
 
     it("emits E_MACRO_ARGS when Standard Schema args validation fails", () => {
         const reg = createMacroRegistry([xPair]);
-        const res = expandContract(
+        const res = expandSchema(
             {
                 schemaVersion: "1.0",
                 formId: "bad-args",
@@ -182,7 +182,7 @@ describe("expandContract", () => {
             },
         };
         const reg = createMacroRegistry([rawNested, xPair]);
-        const res = expandContract(
+        const res = expandSchema(
             {
                 schemaVersion: "1.0",
                 formId: "raw-nested",
@@ -196,7 +196,7 @@ describe("expandContract", () => {
 
     it("emits E_MACRO_ITEM_ARITY when an array.item macro returns != 1 node", () => {
         const reg = createMacroRegistry([xPair]);
-        const res = expandContract(
+        const res = expandSchema(
             {
                 schemaVersion: "1.0",
                 formId: "item-arity",
@@ -227,7 +227,7 @@ describe("expandContract", () => {
             },
         };
         const reg = createMacroRegistry([dupHint]);
-        const res = expandContract(
+        const res = expandSchema(
             {
                 schemaVersion: "1.0",
                 formId: "dup-hint",
@@ -261,7 +261,7 @@ describe("expandContract", () => {
             },
         };
         const reg = createMacroRegistry([inner, outer]);
-        const okRes = expandContract(
+        const okRes = expandSchema(
             {
                 schemaVersion: "1.0",
                 formId: "nested-ok",
@@ -284,7 +284,7 @@ describe("expandContract", () => {
             },
         };
         const recReg = createMacroRegistry([recursive]);
-        const depthRes = expandContract(
+        const depthRes = expandSchema(
             {
                 schemaVersion: "1.0",
                 formId: "depth-exceeded",
@@ -310,7 +310,7 @@ describe("expandContract", () => {
             },
         };
         const reg = createMacroRegistry([many]);
-        const res = expandContract(
+        const res = expandSchema(
             {
                 schemaVersion: "1.0",
                 formId: "too-many",
@@ -342,12 +342,12 @@ describe("expandContract", () => {
             structure: [{ macro: "x-cached", id: "a" }],
         };
 
-        const r1 = expandContract(input, {
+        const r1 = expandSchema(input, {
             macros: reg,
             cache,
             onProbe: (e) => probes.push(e),
         });
-        const r2 = expandContract(input, {
+        const r2 = expandSchema(input, {
             macros: reg,
             cache,
             onProbe: (e) => probes.push(e),
@@ -487,14 +487,14 @@ describe("expandContract", () => {
             formId: "cache-policy",
             structure: [{ macro: "x-outer", id: "f" }],
         };
-        const r1 = expandContract(input, {
+        const r1 = expandSchema(input, {
             macros: createMacroRegistry([outer, innerV1]),
             cache,
         });
         expect(hasErrors(r1.diagnostics)).toBe(false);
 
         // Nested macro disallowed on second load must fail despite warm cache
-        const rBlocked = expandContract(input, {
+        const rBlocked = expandSchema(input, {
             macros: createMacroRegistry([outer, innerV1]),
             allow: { macros: ["x-outer"] },
             cache,
@@ -502,7 +502,7 @@ describe("expandContract", () => {
         expect(hasErrors(rBlocked.diagnostics)).toBe(true);
 
         // Nested macro version upgrade must invalidate cache hit
-        const rV2 = expandContract(input, {
+        const rV2 = expandSchema(input, {
             macros: createMacroRegistry([outer, innerV2]),
             cache,
         });
@@ -514,7 +514,7 @@ describe("expandContract", () => {
         ).toBe("f_v2");
 
         // Tighter call depth limit on second load must still trigger E_MACRO_CALL_DEPTH
-        const rDepth = expandContract(input, {
+        const rDepth = expandSchema(input, {
             macros: createMacroRegistry([outer, innerV2]),
             limits: { macroCallDepth: 1 },
             cache,
@@ -537,7 +537,7 @@ describe("expandContract", () => {
                 return [leaf, leaf, leaf, leaf];
             },
         };
-        const rShared = expandContract(
+        const rShared = expandSchema(
             {
                 schemaVersion: "1.0",
                 formId: "shared-ref",
