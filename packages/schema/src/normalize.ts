@@ -269,7 +269,7 @@ function normalizeUiTextSlots(
     return next;
 }
 
-function normalizeNode(
+export function normalizeNode(
     node: InputNode,
     outPointer: string,
     inPointer: string,

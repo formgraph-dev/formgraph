@@ -1,5 +1,6 @@
 import { createDiagnostic, hasErrors, type Diagnostic } from "./diagnostics.js";
 import { DEFAULT_LIMITS } from "./enums.js";
+import { expandContract } from "./macros.js";
 import {
     CURRENT_SCHEMA_VERSION,
     parseSchemaVersion,
@@ -602,14 +603,85 @@ export async function runSchemaPipeline(
     // Step 4: normalize
     const normalized = normalizeSchema(validatedInput);
 
+    // Step 5: expand macros (+ normalize macro outputs)
+    const expanded = expandContract(
+        normalized.schema as unknown as FormSchemaInput,
+        {
+            ...(opts.registry?.macros ? { macros: opts.registry.macros } : {}),
+            ...(opts.limits ? { limits: opts.limits } : {}),
+            ...(opts.allow ? { allow: opts.allow } : {}),
+            ...(opts.macroCache ? { cache: opts.macroCache } : {}),
+            ...(opts.onMacroProbe ? { onProbe: opts.onMacroProbe } : {}),
+            pointers: normalized.pointers,
+            alreadyNormalized: true,
+        },
+    );
+    diagnostics.push(...expanded.diagnostics);
+    if (hasErrors(diagnostics, strict)) {
+        return { ok: false, diagnostics };
+    }
+
+    // Step 5b: structural validation of macro-expanded nodes against core-node & slot rules
+    if (expanded.sources.size > 0) {
+        const postExpandRes = validateSchemaInput(expanded.schema, {
+            newerMinor,
+            ...(opts.textFormat ? { textFormat: opts.textFormat } : {}),
+        });
+        for (const diag of postExpandRes.diagnostics) {
+            const rawPtr = diag.location?.pointer ?? "";
+            let attributedSource = expanded.sources.get(rawPtr);
+            if (!attributedSource && rawPtr.length > 0) {
+                let ptr = rawPtr;
+                while (ptr.length > 0) {
+                    const hit = expanded.sources.get(ptr);
+                    if (hit) {
+                        attributedSource = hit;
+                        break;
+                    }
+                    const slash = ptr.lastIndexOf("/");
+                    if (slash <= 0) break;
+                    ptr = ptr.slice(0, slash);
+                }
+            }
+            let mappedPtr = expanded.pointers.get(rawPtr);
+            if (mappedPtr === undefined && rawPtr.length > 0) {
+                let ptr = rawPtr;
+                while (ptr.length > 0) {
+                    const hit = expanded.pointers.get(ptr);
+                    if (hit !== undefined) {
+                        mappedPtr = `${hit}${rawPtr.slice(ptr.length)}`;
+                        break;
+                    }
+                    const slash = ptr.lastIndexOf("/");
+                    if (slash <= 0) break;
+                    ptr = ptr.slice(0, slash);
+                }
+            }
+            diagnostics.push({
+                ...diag,
+                location: {
+                    ...diag.location,
+                    pointer: attributedSource
+                        ? attributedSource.pointer
+                        : (mappedPtr ?? rawPtr),
+                    ...(attributedSource ? { source: attributedSource } : {}),
+                },
+            });
+        }
+        if (hasErrors(diagnostics, strict)) {
+            return { ok: false, diagnostics };
+        }
+    }
+
     // Step 6: validate-core
-    const coreDiagnostics = await validateSchemaCore(normalized.schema, {
+    const coreDiagnostics = await validateSchemaCore(expanded.schema, {
         ...(opts.registry ? { registry: opts.registry } : {}),
         ...(opts.limits ? { limits: opts.limits } : {}),
         ...(opts.allow ? { allow: opts.allow } : {}),
         ...(opts.textFormat ? { textFormat: opts.textFormat } : {}),
         newerMinor,
-        pointers: normalized.pointers,
+        pointers: expanded.pointers,
+        sources: expanded.sources,
     });
     diagnostics.push(...coreDiagnostics);
     if (hasErrors(diagnostics, strict)) {
@@ -618,8 +690,9 @@ export async function runSchemaPipeline(
 
     return {
         ok: true,
-        schema: normalized.schema,
-        pointers: normalized.pointers,
+        schema: expanded.schema,
+        pointers: expanded.pointers,
+        sources: expanded.sources,
         diagnostics,
     };
 }

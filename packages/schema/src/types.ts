@@ -1,7 +1,13 @@
 import type { z } from "zod";
 
-import type { Diagnostic, Json } from "./diagnostics.js";
+import type { Diagnostic, Json, MacroSource } from "./diagnostics.js";
 import type { AllowableRegistry, CoreFieldType } from "./enums.js";
+import type {
+    CachedMacroExpansion,
+    Macro,
+    MacroExpansionProbeEvent,
+    MacroRegistry,
+} from "./macros.js";
 import type {
     ArrayUiSchema,
     AssetConfigSchema,
@@ -361,6 +367,10 @@ export interface SchemaPipelineRegistry {
     readonly fieldTypes?: ReadonlyMap<string, FieldTypeSchemaEntry>;
     readonly severities?: ReadonlySet<string>;
     readonly migrations?: ReadonlyArray<Migration>;
+    readonly macros?:
+        | MacroRegistry
+        | ReadonlyMap<string, Macro>
+        | Readonly<Record<string, Macro>>;
 }
 
 export interface TextFormatChecker {
@@ -381,6 +391,8 @@ export interface SchemaLoadPipelineOptions {
     readonly textFormat?: TextFormatChecker;
     readonly migrationOptions?: Record<string, Json>;
     readonly currentVersion?: `${number}.${number}`;
+    readonly macroCache?: Map<string, CachedMacroExpansion>;
+    readonly onMacroProbe?: (event: MacroExpansionProbeEvent) => void;
 }
 
 export type SchemaLoadPipelineResult =
@@ -388,6 +400,7 @@ export type SchemaLoadPipelineResult =
           readonly ok: true;
           readonly schema: FormSchema;
           readonly pointers: ReadonlyMap<string, string>;
+          readonly sources: ReadonlyMap<string, MacroSource>;
           readonly diagnostics: Diagnostic[];
       }
     | {

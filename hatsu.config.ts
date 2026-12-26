@@ -14,6 +14,7 @@ const FOLLOWER_NPM_GROUPS: ReadonlyArray<{
     group: string;
     dir: string;
 }> = [
+  { id: "npm-macros", group: "@formgraph/macros", dir: "packages/macros" },
     // @anchor:new-follower-npm-package
 ];
 
@@ -78,6 +79,7 @@ export default defineConfig(githubActions(), {
                         "packages/expr-jsonlogic/**",
                         "packages/expr-fn/**",
                         "packages/engine/**",
+              "packages/macros/**",
                         // @anchor:new-core-trigger
                     ],
                 },
@@ -103,6 +105,17 @@ export default defineConfig(githubActions(), {
                 ],
                 changelog: { path: "CHANGELOG.md", rollup: true },
             },
+  "@formgraph/macros": {
+      role: "follower",
+      follows: "core",
+      tag: "{{groupBaseName}}-v{{version}}",
+      files: [{ path: "packages/macros/package.json", kind: "manifest" }],
+      changelog: {
+          path: "packages/macros/CHANGELOG.md",
+          scope: ["packages/macros/**"],
+          rollup: true,
+      },
+  },
             // @anchor:new-follower-package
             // @anchor:new-binding-package
             // @anchor:new-tooling-package

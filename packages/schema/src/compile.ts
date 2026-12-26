@@ -2906,6 +2906,58 @@ export function compileSchema(
         }
     }
 
+    if (sources && sources.size > 0) {
+        // Index macro sources by their *input* pointer for diagnostics that
+        // lack a schemaPath (never mix input pointers with expanded pointers).
+        const inputMacroSources = new Map<string, MacroSource>();
+        for (const src of sources.values()) {
+            if (!inputMacroSources.has(src.pointer)) {
+                inputMacroSources.set(src.pointer, src);
+            }
+        }
+        for (let i = 0; i < diagnostics.length; i++) {
+            const diag = diagnostics[i];
+            if (
+                !diag?.location ||
+                diag.location.source !== undefined ||
+                diag.code === "E_DUPLICATE_DATA_KEY"
+            ) {
+                continue;
+            }
+            let attributed: MacroSource | undefined;
+            if (diag.location.schemaPath !== undefined) {
+                // Ground truth: only macro-generated nodes carry `.source`.
+                // Never fall back to pointer lookup for known hand-written nodes.
+                attributed = nodes.get(
+                    diag.location.schemaPath as SchemaPath,
+                )?.source;
+            } else {
+                let ptr = diag.location.pointer;
+                while (ptr.length > 0) {
+                    const hit = inputMacroSources.get(ptr);
+                    if (hit !== undefined) {
+                        attributed = hit;
+                        break;
+                    }
+                    const slash = ptr.lastIndexOf("/");
+                    if (slash <= 0) {
+                        break;
+                    }
+                    ptr = ptr.slice(0, slash);
+                }
+            }
+            if (attributed !== undefined) {
+                diagnostics[i] = {
+                    ...diag,
+                    location: {
+                        ...diag.location,
+                        source: attributed,
+                    },
+                };
+            }
+        }
+    }
+
     if (hasErrors(diagnostics, strict)) {
         return { ok: false, diagnostics };
     }
