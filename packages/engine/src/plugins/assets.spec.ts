@@ -954,4 +954,79 @@ describe("assets plugin", () => {
         expect(result.status).toBe("invalid");
         expect(targetFn).not.toHaveBeenCalled();
     });
+
+    it("re-runs component validation during submit when an upload completes while a component validator is resolving or rejecting", async () => {
+        for (const mode of ["resolve", "reject"] as const) {
+            const uploadDeferred = makeDeferred<AssetUploadResult>();
+            const firstValidate = makeDeferred<void>();
+            const targetFn = vi.fn<() => Promise<{ readonly ok: true }>>(
+                async () => ({ ok: true as const }),
+            );
+            let validatorCalls = 0;
+
+            const schema: FormSchema = {
+                schemaVersion: "0.1",
+                formId: `submit-comp-validator-race-${mode}`,
+                submission: { targetId: "save" },
+                structure: [
+                    {
+                        kind: "field",
+                        id: "avatar",
+                        fieldType: "asset",
+                        storeId: "s3",
+                    },
+                ],
+            };
+            const registry = createRegistry({
+                assetStores: {
+                    s3: { upload: () => uploadDeferred.promise },
+                },
+            }).submitTarget("save", targetFn);
+
+            const engine = createFormEngine({ schema, registry });
+            const avatarCtrl = engine.field("avatar").plugins
+                ?.assets as unknown as AssetController;
+            const unreg = engine
+                .field("avatar")
+                .onValidate("widget", async () => {
+                    validatorCalls += 1;
+                    if (validatorCalls === 1) {
+                        await firstValidate.promise;
+                        if (mode === "reject") {
+                            throw new Error("stale-validator-error");
+                        }
+                        return [];
+                    }
+                    const current = engine.field("avatar").get().value as {
+                        ref?: string;
+                    } | null;
+                    if (current?.ref === "s3://bad-image.png") {
+                        return [
+                            {
+                                severity: "error",
+                                message: "Disallowed image ref",
+                            },
+                        ];
+                    }
+                    return [];
+                });
+
+            avatarCtrl.add({ name: "bad.png", size: 10, type: "image/png" });
+            const submitPromise = engine.submit();
+            await flushMicrotasks();
+            expect(validatorCalls).toBe(1);
+
+            // Upload completes while the first component validator call is in flight.
+            uploadDeferred.resolve({ ref: "s3://bad-image.png" });
+            await flushMicrotasks();
+            firstValidate.resolve(undefined);
+
+            const result = await submitPromise;
+            expect(validatorCalls).toBeGreaterThanOrEqual(2);
+            expect(result.status).toBe("invalid");
+            expect(targetFn).not.toHaveBeenCalled();
+            unreg();
+            engine.dispose();
+        }
+    });
 });

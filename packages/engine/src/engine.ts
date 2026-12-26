@@ -2724,13 +2724,14 @@ export class FormEngine<
         signal: AbortSignalLike,
         targetFilter?: (dp: DataPath) => boolean,
         trigger: "submit" | "next" | "validate" = "submit",
-    ): Promise<void> {
+    ): Promise<boolean> {
         const allTargets = this._allConcreteDataPaths();
         const targets = targetFilter
             ? allTargets.filter(targetFilter)
             : allTargets;
         const tasks: Array<Promise<void>> = [];
         const touchedPaths: DataPath[] = [];
+        let staleDiscarded = false;
 
         for (const dp of targets) {
             const rk = this._toRowKeyPath(dp);
@@ -2764,14 +2765,16 @@ export class FormEngine<
                                 trigger,
                                 signal,
                             });
+                            if (signal.aborted || this._disposed) {
+                                return;
+                            }
                             if (
-                                signal.aborted ||
-                                this._disposed ||
                                 !deepEqual(
                                     this.store.getValue(dp),
                                     valueAtStart,
                                 )
                             ) {
+                                staleDiscarded = true;
                                 return;
                             }
                             if (!list || list.length === 0) {
@@ -2813,14 +2816,16 @@ export class FormEngine<
                                 this._notifyForm();
                             }
                         } catch (err) {
+                            if (signal.aborted || this._disposed) {
+                                return;
+                            }
                             if (
-                                signal.aborted ||
-                                this._disposed ||
                                 !deepEqual(
                                     this.store.getValue(dp),
                                     valueAtStart,
                                 )
                             ) {
+                                staleDiscarded = true;
                                 return;
                             }
                             const msg =
@@ -2868,6 +2873,7 @@ export class FormEngine<
             }
             this._notifyForm();
         }
+        return staleDiscarded;
     }
 
     firstInvalid(): DataPath | null {
@@ -7155,14 +7161,38 @@ export class FormEngine<
             // 2. Run sync validation, trigger eligible async rules, and run component validators.
             let asyncEpoch = this._asyncValidation.getCacheEpoch();
             this._validateSyncForSubmit();
-            const compWait = await raceAbort(
-                this._runAsyncComponentValidators(abortCtrl.signal),
-            );
-            if (compWait === ABORT_SENTINEL || abortCtrl.signal.aborted) {
-                return failWith({
-                    status: "aborted",
-                    reason: this._submitAbortReason ?? "cancelled",
-                });
+            const settleComponentValidation =
+                async (): Promise<SubmitResult<Payload> | null> => {
+                    let compSettled = false;
+                    for (let attempt = 0; attempt < 5; attempt++) {
+                        const compWait = await raceAbort(
+                            this._runAsyncComponentValidators(abortCtrl.signal),
+                        );
+                        if (
+                            compWait === ABORT_SENTINEL ||
+                            abortCtrl.signal.aborted
+                        ) {
+                            return failWith({
+                                status: "aborted",
+                                reason: this._submitAbortReason ?? "cancelled",
+                            });
+                        }
+                        if (!compWait) {
+                            compSettled = true;
+                            break;
+                        }
+                    }
+                    if (!compSettled) {
+                        return failWith({
+                            status: "aborted",
+                            reason: "cancelled",
+                        });
+                    }
+                    return null;
+                };
+            const initialCompResult = await settleComponentValidation();
+            if (initialCompResult !== null) {
+                return initialCompResult;
             }
 
             // 3. Await pending option validity and handle async validation per `awaitAsync`.
@@ -7285,6 +7315,11 @@ export class FormEngine<
                     this._pendingFieldWroteDuringSubmit = false;
                     asyncEpoch = this._asyncValidation.getCacheEpoch();
                     this._validateSyncForSubmit();
+                    const postPendingCompResult =
+                        await settleComponentValidation();
+                    if (postPendingCompResult !== null) {
+                        return postPendingCompResult;
+                    }
                     const postPendingAsyncResult =
                         await settleAsyncValidation();
                     if (postPendingAsyncResult !== null) {

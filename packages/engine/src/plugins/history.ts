@@ -652,6 +652,8 @@ export const history = definePlugin<
             };
         };
 
+        let replayPending = false;
+
         const api: HistoryApi = {
             undo(): boolean {
                 if (internals.isDisposed()) return false;
@@ -661,20 +663,33 @@ export const history = definePlugin<
                         "Cannot undo while a submission is in progress.",
                     );
                 }
+                if (replayPending) return false;
                 const entry = undoStack[undoStack.length - 1];
                 if (!entry) return false;
                 const merged = mergeTargetWithLive(entry.before, entry.paths);
-                const committed = internals.store.applyHistorySnapshot(
-                    merged,
-                    "history",
-                    () => {
-                        undoStack.pop();
-                        redoStack.push(entry);
-                        currentState = merged;
-                        lastRootRecorded = false;
-                        coalescingOpen = false;
-                    },
-                );
+                replayPending = true;
+                let committed: boolean;
+                try {
+                    committed = internals.store.applyHistorySnapshot(
+                        merged,
+                        "history",
+                        () => {
+                            if (undoStack[undoStack.length - 1] === entry) {
+                                undoStack.pop();
+                                redoStack.push(entry);
+                            }
+                            currentState = merged;
+                            lastRootRecorded = false;
+                            coalescingOpen = false;
+                        },
+                        () => {
+                            replayPending = false;
+                        },
+                    );
+                } catch (err) {
+                    replayPending = false;
+                    throw err;
+                }
                 if (!committed) return false;
                 internals.reconcileAfterRestore();
                 notifyFlags();
@@ -688,20 +703,33 @@ export const history = definePlugin<
                         "Cannot redo while a submission is in progress.",
                     );
                 }
+                if (replayPending) return false;
                 const entry = redoStack[redoStack.length - 1];
                 if (!entry) return false;
                 const merged = mergeTargetWithLive(entry.after, entry.paths);
-                const committed = internals.store.applyHistorySnapshot(
-                    merged,
-                    "history",
-                    () => {
-                        redoStack.pop();
-                        undoStack.push(entry);
-                        currentState = merged;
-                        lastRootRecorded = false;
-                        coalescingOpen = false;
-                    },
-                );
+                replayPending = true;
+                let committed: boolean;
+                try {
+                    committed = internals.store.applyHistorySnapshot(
+                        merged,
+                        "history",
+                        () => {
+                            if (redoStack[redoStack.length - 1] === entry) {
+                                redoStack.pop();
+                                undoStack.push(entry);
+                            }
+                            currentState = merged;
+                            lastRootRecorded = false;
+                            coalescingOpen = false;
+                        },
+                        () => {
+                            replayPending = false;
+                        },
+                    );
+                } catch (err) {
+                    replayPending = false;
+                    throw err;
+                }
                 if (!committed) return false;
                 internals.reconcileAfterRestore();
                 notifyFlags();

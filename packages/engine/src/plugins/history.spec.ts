@@ -626,4 +626,75 @@ describe("history plugin", () => {
         expect(engine.field("a").get().value).toBe("a0");
         engine.dispose();
     });
+
+    it("prevents overlapping deferred undo() and redo() calls in onAfterCommit from selecting the same entry", () => {
+        const schema: FormSchema = {
+            formId: "history-overlapping-deferred",
+            schemaVersion: "1.0",
+            structure: [
+                { kind: "field", id: "a", fieldType: "text" },
+                { kind: "field", id: "b", fieldType: "text" },
+                { kind: "field", id: "c", fieldType: "text" },
+                { kind: "field", id: "d", fieldType: "text" },
+            ],
+        };
+        const engine = createFormEngine({
+            schema,
+            values: { a: "a0", b: "b0", c: "c0", d: "d0" },
+            plugins: { history: { coalesceMs: 0 } },
+        });
+        engine.field("a").set("a1");
+        engine.field("b").set("b1");
+
+        let firedUndo = false;
+        const undoResults: boolean[] = [];
+        const unhookUndo = engine.store.addCommitHook({
+            onAfterCommit(entries) {
+                if (
+                    !firedUndo &&
+                    entries.some((e) => e.path === "c" && e.next === "c1")
+                ) {
+                    firedUndo = true;
+                    undoResults.push(engine.history.undo());
+                    undoResults.push(engine.history.undo());
+                }
+            },
+        });
+        engine.field("c").set("c1");
+        unhookUndo();
+
+        expect(undoResults).toEqual([true, false]);
+        expect(engine.field("c").get().value).toBe("c0");
+        expect(engine.field("b").get().value).toBe("b1");
+        // b's undo entry must still be intact.
+        expect(engine.history.undo()).toBe(true);
+        expect(engine.field("b").get().value).toBe("b0");
+
+        // Now test overlapping deferred redo() calls inside onAfterCommit.
+        let firedRedo = false;
+        const redoResults: boolean[] = [];
+        const unhookRedo = engine.store.addCommitHook({
+            onAfterCommit(entries) {
+                if (
+                    !firedRedo &&
+                    entries.some((e) => e.path === "d" && e.next === "d1")
+                ) {
+                    firedRedo = true;
+                    redoResults.push(engine.history.redo());
+                    redoResults.push(engine.history.redo());
+                }
+            },
+        });
+        // Trigger an unrelated external write (which preserves redoStack) to fire onAfterCommit.
+        engine.applyExternal([{ path: "d", value: "d1" }]);
+        unhookRedo();
+
+        expect(redoResults).toEqual([true, false]);
+        expect(engine.field("b").get().value).toBe("b1");
+        expect(engine.field("c").get().value).toBe("c0");
+        // c's redo entry must still be intact.
+        expect(engine.history.redo()).toBe(true);
+        expect(engine.field("c").get().value).toBe("c1");
+        engine.dispose();
+    });
 });

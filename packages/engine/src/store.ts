@@ -124,6 +124,7 @@ interface ActiveTransaction {
     readonly changedPaths: Set<DataPath>;
     readonly dirtyCandidatePaths: Set<DataPath>;
     readonly postCommitCallbacks: Array<() => void>;
+    readonly rollbackCallbacks: Array<() => void>;
     hasMutation: boolean;
 }
 
@@ -620,6 +621,7 @@ export class FormStore {
             changedPaths: new Set(),
             dirtyCandidatePaths: new Set(),
             postCommitCallbacks: [],
+            rollbackCallbacks: [],
             hasMutation: false,
         };
         this.#state.dirty.beginTransaction();
@@ -2246,12 +2248,19 @@ export class FormStore {
         },
         origin: WriteOrigin | "history",
         onCommitted?: () => void,
+        onSettled?: () => void,
     ): boolean {
         const writeOrigin = origin as WriteOrigin;
         assertNoUndefined(input.currentLayer, ROOT_DATA_PATH);
         this.transact(writeOrigin, () => {
-            if (onCommitted && this.#activeTx) {
-                this.#activeTx.postCommitCallbacks.push(onCommitted);
+            if (this.#activeTx) {
+                if (onCommitted) {
+                    this.#activeTx.postCommitCallbacks.push(onCommitted);
+                }
+                if (onSettled) {
+                    this.#activeTx.postCommitCallbacks.push(onSettled);
+                    this.#activeTx.rollbackCallbacks.push(onSettled);
+                }
             }
             const prevCurrent = this.#state.currentLayer;
             const prevRows = this.#state.rows;
@@ -4784,6 +4793,13 @@ export class FormStore {
         this.#state = tx.backup;
         this.#activeTx = null;
         this.#cachedSnapshot = null;
+        for (const cb of tx.rollbackCallbacks) {
+            try {
+                cb();
+            } catch (err) {
+                logHookError(err);
+            }
+        }
         if (this.#inspection.active) {
             this.#inspection.emit({
                 type: probeType,
