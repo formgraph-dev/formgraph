@@ -564,7 +564,80 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
         expect(rowDoubleEntry?.prev).toBe("[REDACTED]");
         expect(rowDoubleEntry?.next).toBe("[REDACTED]");
 
+        // Inspecting the parent container must also redact nested derived fields inside its value.
+        const itemsDto = session.inspectField(asDataPath("items"));
+        expect(
+            (itemsDto?.value as Array<Record<string, unknown>>)?.[0]?.rowDouble,
+        ).toBe("[REDACTED]");
+
         session.disconnect();
         engine.dispose();
+
+        // Derived fields grafted via dynamic-group inherit redaction after graft.
+        const dgReg = createCoreRegistry()
+            .plugin(debug)
+            .evaluator("json-logic", createJsonLogicEvaluator())
+            .schemaSource("secret-branch", () => [
+                {
+                    kind: "field",
+                    id: "secret",
+                    fieldType: "text",
+                    defaultValue: "top-secret",
+                },
+                {
+                    kind: "field",
+                    id: "secretCopy",
+                    fieldType: "text",
+                    computed: {
+                        expr: {
+                            lang: "json-logic",
+                            expr: { var: "/extra.secret" },
+                        },
+                    },
+                },
+            ]);
+        const dgEngine = createFormEngine({
+            schema: {
+                formId: "debug-dg-redact",
+                schemaVersion: "1.0",
+                structure: [
+                    { kind: "field", id: "kind", fieldType: "text" },
+                    {
+                        kind: "dynamic-group",
+                        id: "extra",
+                        dataScope: true,
+                        discriminator: "/kind",
+                        schemaSourceId: "secret-branch",
+                    },
+                ],
+            },
+            registry: dgReg,
+            values: { kind: "" },
+            plugins: {
+                debug: {
+                    capture: { values: true },
+                    redact: { values: ["/extra/secret"] },
+                },
+            },
+        });
+        await dgEngine.ready;
+        const dgSession = dgEngine.debug.connect();
+        dgEngine.field("kind").set("show");
+        await new Promise<void>((r) => {
+            (
+                globalThis as unknown as {
+                    setTimeout(fn: () => void, ms: number): unknown;
+                }
+            ).setTimeout(r, 15);
+        });
+        dgEngine.field("extra.secret").set("top-secret");
+        expect(dgEngine.field("extra.secretCopy").get().value).toBe(
+            "top-secret",
+        );
+        expect(
+            dgSession.inspectField(asDataPath("extra.secretCopy"))?.value,
+        ).toBe("[REDACTED]");
+        dgSession.disconnect();
+        dgEngine.dispose();
     });
 });

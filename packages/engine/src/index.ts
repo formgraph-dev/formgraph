@@ -307,9 +307,22 @@ export function createFormEngine<
             : { readonly plugins: O & PluginOptionsOf<R> }),
 ): FormEngineWith<R, ValuesOf<C>, O, PayloadOf<C>, PatchPayloadOf<C>> &
     DefaultBuiltInMembers<O>;
+export function createFormEngine<C = unknown>(
+    options: CreateFormEngineOptions<EngineRegistry, C, undefined> & {
+        readonly plugins?: undefined;
+    },
+): FormEngine<
+    ValuesOf<C>,
+    PathsOf<ValuesOf<C>>,
+    PayloadOf<C>,
+    PatchPayloadOf<C>
+> &
+    DefaultBuiltInMembers<undefined>;
 export function createFormEngine<
     C = unknown,
-    const O extends Readonly<Record<string, unknown>> | undefined = undefined,
+    const O extends Readonly<Record<string, unknown>> | undefined =
+        | Readonly<Record<string, unknown>>
+        | undefined,
 >(
     options: CreateFormEngineOptions<EngineRegistry, C, O>,
 ): FormEngine<
@@ -356,9 +369,31 @@ export function createFormEngineFrom<
     FormEngineWith<R, ValuesOf<C>, O, PayloadOf<C>, PatchPayloadOf<C>> &
         DefaultBuiltInMembers<O>
 >;
+export function createFormEngineFrom<C = unknown>(
+    input: string | FormSchemaInput | CompiledSchema<C> | unknown,
+    options?: Omit<
+        CreateFormEngineOptions<EngineRegistry, C, undefined>,
+        "schema"
+    > & {
+        readonly plugins?: undefined;
+        readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
+        readonly textFormat?: TextFormat;
+        readonly allow?: AllowList;
+    },
+): Promise<
+    FormEngine<
+        ValuesOf<C>,
+        PathsOf<ValuesOf<C>>,
+        PayloadOf<C>,
+        PatchPayloadOf<C>
+    > &
+        DefaultBuiltInMembers<undefined>
+>;
 export function createFormEngineFrom<
     C = unknown,
-    const O extends Readonly<Record<string, unknown>> | undefined = undefined,
+    const O extends Readonly<Record<string, unknown>> | undefined =
+        | Readonly<Record<string, unknown>>
+        | undefined,
 >(
     input: string | FormSchemaInput | CompiledSchema<C> | unknown,
     options?: Omit<CreateFormEngineOptions<EngineRegistry, C, O>, "schema"> & {

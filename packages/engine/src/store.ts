@@ -2245,10 +2245,14 @@ export class FormStore {
             readonly stash: Readonly<Record<string, unknown>>;
         },
         origin: WriteOrigin | "history",
+        onCommitted?: () => void,
     ): boolean {
         const writeOrigin = origin as WriteOrigin;
         assertNoUndefined(input.currentLayer, ROOT_DATA_PATH);
         this.transact(writeOrigin, () => {
+            if (onCommitted && this.#activeTx) {
+                this.#activeTx.postCommitCallbacks.push(onCommitted);
+            }
             const prevCurrent = this.#state.currentLayer;
             const prevRows = this.#state.rows;
             const prevStash = this.#state.stash;
@@ -2424,31 +2428,57 @@ export class FormStore {
                         prevEntry.keys.length === entry.keys.length &&
                         liveLoaded.keys.length === entry.keys.length
                     ) {
-                        const liveToRestored = new Map<RowKey, RowKey>();
-                        for (let i = 0; i < prevEntry.keys.length; i++) {
-                            liveToRestored.set(
-                                prevEntry.keys[i]!,
-                                entry.keys[i]!,
-                            );
-                        }
-                        const mappedKeys: RowKey[] = [];
-                        let allMapped = true;
+                        const entryKeySet = new Set(entry.keys);
+                        let sharedCount = 0;
                         for (const k of liveLoaded.keys) {
-                            const mapped = liveToRestored.get(k);
-                            if (mapped === undefined) {
-                                allMapped = false;
-                                break;
-                            }
-                            mappedKeys.push(mapped);
+                            if (entryKeySet.has(k)) sharedCount += 1;
                         }
-                        if (allMapped) {
+                        if (sharedCount === liveLoaded.keys.length) {
+                            // All loaded row identities already exist in the
+                            // restored baseline (e.g. reordered shared keys):
+                            // preserve their exact loaded order without swapping.
                             nextLoadedBaselineRows[dp] = {
-                                keys: mappedKeys,
+                                keys: [...liveLoaded.keys],
                                 ...(liveLoaded.unresolved || entry.unresolved
                                     ? { unresolved: true }
                                     : {}),
                             };
+                        } else if (sharedCount === 0) {
+                            // Disjoint key namespaces (e.g. fresh allocator):
+                            // translate via positional baseline alignment.
+                            const liveToRestored = new Map<RowKey, RowKey>();
+                            for (let i = 0; i < prevEntry.keys.length; i++) {
+                                liveToRestored.set(
+                                    prevEntry.keys[i]!,
+                                    entry.keys[i]!,
+                                );
+                            }
+                            const mappedKeys: RowKey[] = [];
+                            let allMapped = true;
+                            for (const k of liveLoaded.keys) {
+                                const mapped = liveToRestored.get(k);
+                                if (mapped === undefined) {
+                                    allMapped = false;
+                                    break;
+                                }
+                                mappedKeys.push(mapped);
+                            }
+                            if (allMapped) {
+                                nextLoadedBaselineRows[dp] = {
+                                    keys: mappedKeys,
+                                    ...(liveLoaded.unresolved ||
+                                    entry.unresolved
+                                        ? { unresolved: true }
+                                        : {}),
+                                };
+                            } else {
+                                nextLoadedBaselineRows[dp] = {
+                                    keys: [...entry.keys],
+                                    unresolved: true,
+                                };
+                            }
                         } else {
+                            // Partial overlap: cannot safely map by position.
                             nextLoadedBaselineRows[dp] = {
                                 keys: [...entry.keys],
                                 unresolved: true,

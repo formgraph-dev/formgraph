@@ -803,9 +803,7 @@ export class AsyncValidationManager {
         if (startedAny || noticesChanged) {
             this.#host.onValidatingChanged(dp);
         }
-        if (!this.hasPending()) {
-            this.#flushWaiters();
-        }
+        this.#flushWaiters();
         return startedAny;
     }
 

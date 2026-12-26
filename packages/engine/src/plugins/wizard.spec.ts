@@ -352,13 +352,14 @@ describe("wizard plugin", () => {
         // Register an async component validator on firstName and cancel next() mid-flight with goTo().
         engine.field("firstName").set("Ada");
         let resolveComp!: (res: []) => void;
-        const unregister = engine.field("firstName").onValidate(
-            "async-comp",
-            () =>
-                new Promise((resolve) => {
+        const unregister = engine
+            .field("firstName")
+            .onValidate("async-comp", (ctx) => {
+                expect(ctx.trigger).toBe("next");
+                return new Promise((resolve) => {
                     resolveComp = resolve;
-                }),
-        );
+                });
+            });
 
         const pendingNext = w.next();
         await Promise.resolve();
@@ -369,7 +370,17 @@ describe("wizard plugin", () => {
         expect(nextRes.ok).toBe(false);
         expect(w.current.get()).toBe(1);
 
-        unregister();
+        // Disposal while next() is awaiting async component validation cancels the advance.
+        w.goTo(0);
+        const pendingBeforeDispose = w.next();
+        await Promise.resolve();
+        await Promise.resolve();
         engine.dispose();
+        resolveComp([]);
+        const disposedRes = await pendingBeforeDispose;
+        expect(disposedRes.ok).toBe(false);
+        expect(w.current.get()).toBe(0);
+
+        unregister();
     });
 });

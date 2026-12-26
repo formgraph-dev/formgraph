@@ -392,8 +392,12 @@ function sanitizeJson(
     maxValueBytes: number,
     depth = 0,
     budget: { rem: number } = { rem: maxValueBytes },
+    extraRedact?: (ptr: string) => boolean,
 ): Json {
-    if (isRedactedPointer(pointer, redactPrefixes)) {
+    if (
+        isRedactedPointer(pointer, redactPrefixes) ||
+        extraRedact?.(pointer) === true
+    ) {
         budget.rem -= REDACTED_MARKER.length + 2;
         return REDACTED_MARKER;
     }
@@ -461,6 +465,7 @@ function sanitizeJson(
                     maxValueBytes,
                     depth + 1,
                     budget,
+                    extraRedact,
                 ),
             );
             if (budget.rem <= 0) {
@@ -481,7 +486,10 @@ function sanitizeJson(
                 return TRUNCATED_MARKER;
             }
             const childPtr = `${pointer}/${escapePointerSegment(k)}`;
-            if (isRedactedPointer(childPtr, redactPrefixes)) {
+            if (
+                isRedactedPointer(childPtr, redactPrefixes) ||
+                extraRedact?.(childPtr) === true
+            ) {
                 budget.rem -= REDACTED_MARKER.length + 2;
                 out[k] = REDACTED_MARKER;
                 continue;
@@ -500,6 +508,7 @@ function sanitizeJson(
                 maxValueBytes,
                 depth + 1,
                 budget,
+                extraRedact,
             );
             if (budget.rem <= 0) {
                 return TRUNCATED_MARKER;
@@ -595,15 +604,37 @@ export const debug = definePlugin<
         // Precompute incoming `computed` and `default` edges to enforce
         // redaction/context capture policies on derived fields (22 §6.1).
         const computeSourcesByTarget = new Map<string, string[]>();
-        for (const e of internals.schema.edges) {
-            if (e.toFacet !== "computed" && e.toFacet !== "default") continue;
-            let list = computeSourcesByTarget.get(e.to);
-            if (!list) {
-                list = [];
-                computeSourcesByTarget.set(e.to, list);
+        let cachedSchema: unknown = null;
+        const ensureComputeSources = (): void => {
+            const cur = internals.schema;
+            if (cur === cachedSchema) return;
+            cachedSchema = cur;
+            computeSourcesByTarget.clear();
+            for (const e of cur.edges) {
+                if (e.toFacet !== "computed" && e.toFacet !== "default")
+                    continue;
+                let list = computeSourcesByTarget.get(e.to);
+                if (!list) {
+                    list = [];
+                    computeSourcesByTarget.set(e.to, list);
+                }
+                list.push(e.from);
             }
-            list.push(e.from);
-        }
+        };
+
+        const isPointerDerivedRedacted = (ptr: string): boolean => {
+            ensureComputeSources();
+            if (computeSourcesByTarget.size === 0 || ptr === "") return false;
+            const segs = ptr
+                .slice(1)
+                .split("/")
+                .map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
+            let sp = "";
+            for (const s of segs) {
+                sp = /^\d+$/.test(s) ? `${sp}[*]` : sp ? `${sp}.${s}` : s;
+            }
+            return isDerivedRedacted(sp as SchemaPath);
+        };
         const pointerSegments = (ptr: string): string[] =>
             ptr === "" ? [] : ptr.slice(1).split("/");
         const overlapsRedacted = (
@@ -625,6 +656,7 @@ export const debug = definePlugin<
         };
 
         const isDerivedRedacted = (schemaPath: SchemaPath): boolean => {
+            ensureComputeSources();
             const visited = new Set<string>();
             const stack: string[] = [schemaPath];
             while (stack.length > 0) {
@@ -727,6 +759,9 @@ export const debug = definePlugin<
                                 redactValues,
                                 maxDepth,
                                 maxValueBytes,
+                                0,
+                                { rem: maxValueBytes },
+                                isPointerDerivedRedacted,
                             );
                             row.next = sanitizeJson(
                                 e.next,
@@ -734,6 +769,9 @@ export const debug = definePlugin<
                                 redactValues,
                                 maxDepth,
                                 maxValueBytes,
+                                0,
+                                { rem: maxValueBytes },
+                                isPointerDerivedRedacted,
                             );
                         }
                     }
@@ -892,6 +930,9 @@ export const debug = definePlugin<
                           redactValues,
                           maxDepth,
                           maxValueBytes,
+                          0,
+                          { rem: maxValueBytes },
+                          isPointerDerivedRedacted,
                       );
                 dto.baseline = derivedRedacted
                     ? REDACTED_MARKER
@@ -901,6 +942,9 @@ export const debug = definePlugin<
                           redactValues,
                           maxDepth,
                           maxValueBytes,
+                          0,
+                          { rem: maxValueBytes },
+                          isPointerDerivedRedacted,
                       );
             }
             if (captureNotices) {

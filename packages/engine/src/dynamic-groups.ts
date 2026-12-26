@@ -28,6 +28,7 @@ import {
 import { dataPathToSchemaPath } from "./graph.js";
 import type { AbortSignalLike } from "./notices.js";
 import type { AsyncSource, SourceCtx } from "./options.js";
+import { EngineDiagnosticError } from "./origins.js";
 import { createMemoReadable, type Readable } from "./readable.js";
 
 // ---------------------------------------------------------------------------
@@ -95,7 +96,9 @@ export interface DynamicGroupHost {
         defaultChildSchemaPaths?: readonly SchemaPath[],
         groupDataPath?: DataPath,
         groupRowKeyPath?: RowKeyPath,
+        deferNotify?: boolean,
     ): void;
+    flushGraftNotifications?(): void;
     expandSchemaPath?(sp: SchemaPath): readonly DataPath[];
     getEffectiveNodeForDataPath?(dp: DataPath): CompiledNode | undefined;
     applyOrphanPolicy(
@@ -532,6 +535,7 @@ export class DynamicGroupManager {
     #compileSubNodes(
         entry: GroupRuntimeEntry,
         rawNodes: readonly Node[],
+        skipBudgetCheck = false,
     ):
         | { readonly ok: true; readonly compiled: CompiledSubSchemaEntry }
         | { readonly ok: false; readonly diagnostic: Diagnostic } {
@@ -707,9 +711,11 @@ export class DynamicGroupManager {
         const mappedRootChildPaths = rootChildPaths.map(mapPath);
 
         // Enforce `limits.nodes` across base + all attached sub-schemas.
-        const budgetErr = this.#checkNodeBudget(entry, subNodes.keys());
-        if (budgetErr) {
-            return { ok: false, diagnostic: budgetErr };
+        if (!skipBudgetCheck) {
+            const budgetErr = this.#checkNodeBudget(entry, subNodes.keys());
+            if (budgetErr) {
+                return { ok: false, diagnostic: budgetErr };
+            }
         }
 
         const subEdges = compiledRes.schema.edges
@@ -1265,14 +1271,15 @@ export class DynamicGroupManager {
         const queue: Array<{
             readonly dp: DataPath;
             readonly node: CompiledNode;
+            readonly depth: number;
         }> = [];
         for (const node of baseSchema.nodes.values()) {
             if (node.kind !== "dynamic-group") continue;
             if (!node.schemaPath.includes("[*]")) {
-                queue.push({ dp: asDataPath(node.schemaPath), node });
+                queue.push({ dp: asDataPath(node.schemaPath), node, depth: 0 });
             } else {
                 for (const dp of expandSp(node.schemaPath)) {
-                    queue.push({ dp, node });
+                    queue.push({ dp, node, depth: 0 });
                 }
             }
         }
@@ -1280,13 +1287,59 @@ export class DynamicGroupManager {
             readonly rowPrefix: string | null;
             readonly paths: ReadonlySet<SchemaPath>;
         }> = [];
+        const replacedLiveRks = new Set<RowKeyPath>();
         const visited = new Set<string>();
-        const MAX_STAGE_ITEMS = 64;
+        const limits = resolveLimits(this.#host.getLimits?.());
+        const maxStageDepth = 64;
+        const maxStageInstances = Math.max(limits.nodes, 256);
 
-        while (queue.length > 0 && visited.size < MAX_STAGE_ITEMS) {
-            const { dp, node } = queue.shift()!;
+        const checkStagedNodeBudget = (
+            entry: GroupRuntimeEntry,
+            candidatePaths: Iterable<SchemaPath>,
+        ): Diagnostic | null => {
+            const union = new Set<SchemaPath>(baseSchema.nodes.keys());
+            for (const other of this.#groups.values()) {
+                if (other === entry || replacedLiveRks.has(other.rk)) continue;
+                for (const sp of other.attachedNodePaths) {
+                    union.add(sp);
+                }
+            }
+            for (const prev of staged) {
+                if (!prev.compiled) continue;
+                for (const sp of prev.compiled.attachedNodePaths) {
+                    union.add(sp);
+                }
+            }
+            for (const sp of candidatePaths) {
+                union.add(sp);
+            }
+            if (union.size > limits.nodes) {
+                return createDiagnostic(
+                    "E_LIMIT_EXCEEDED",
+                    "compile",
+                    `Sub-schema for '${entry.schemaPath}' exceeds limits.nodes (${limits.nodes}).`,
+                    { location: { pointer: "", schemaPath: entry.schemaPath } },
+                );
+            }
+            return null;
+        };
+
+        while (queue.length > 0) {
+            const { dp, node, depth } = queue.shift()!;
             if (node.kind !== "dynamic-group") continue;
             if (visited.has(dp)) continue;
+            if (depth > maxStageDepth) {
+                throw new EngineDiagnosticError(
+                    "E_LIMIT_EXCEEDED",
+                    `Dynamic-group staging exceeded max nesting depth (${maxStageDepth}) at '${dp}'.`,
+                );
+            }
+            if (visited.size >= maxStageInstances) {
+                throw new EngineDiagnosticError(
+                    "E_LIMIT_EXCEEDED",
+                    `Dynamic-group staging exceeded max group instances (${maxStageInstances}).`,
+                );
+            }
             visited.add(dp);
 
             const dgNode = node as CompiledNode<DynamicGroup>;
@@ -1346,13 +1399,20 @@ export class DynamicGroupManager {
                             continue;
                         }
                         if (!visited.has(cdp)) {
-                            queue.push({ dp: cdp, node: nestedNode });
+                            queue.push({
+                                dp: cdp,
+                                node: nestedNode,
+                                depth: depth + 1,
+                            });
                         }
                     }
                 }
                 continue;
             }
 
+            if (liveExisting) {
+                replacedLiveRks.add(liveExisting.rk);
+            }
             const replacedOldPaths = new Set<SchemaPath>();
             collectReplacedPaths(liveExisting, replacedOldPaths);
             const rowPrefix = computeRowPrefix(dp);
@@ -1377,7 +1437,7 @@ export class DynamicGroupManager {
             let compiled: CompiledSubSchemaEntry | null = null;
             let error: Diagnostic | null = null;
             if (cached) {
-                const budgetErr = this.#checkNodeBudget(
+                const budgetErr = checkStagedNodeBudget(
                     entry,
                     cached.attachedNodePaths,
                 );
@@ -1419,9 +1479,21 @@ export class DynamicGroupManager {
                                 { location: { pointer: "", schemaPath: dp } },
                             );
                         } else {
-                            const res = this.#compileSubNodes(entry, rawNodes);
+                            const res = this.#compileSubNodes(
+                                entry,
+                                rawNodes,
+                                true,
+                            );
                             if (res.ok) {
-                                compiled = res.compiled;
+                                const budgetErr = checkStagedNodeBudget(
+                                    entry,
+                                    res.compiled.attachedNodePaths,
+                                );
+                                if (budgetErr) {
+                                    error = budgetErr;
+                                } else {
+                                    compiled = res.compiled;
+                                }
                             } else {
                                 error = res.diagnostic;
                             }
@@ -1463,7 +1535,11 @@ export class DynamicGroupManager {
                         : [nestedDp];
                     for (const cdp of concreteNested) {
                         if (!visited.has(cdp)) {
-                            queue.push({ dp: cdp, node: nestedNode });
+                            queue.push({
+                                dp: cdp,
+                                node: nestedNode,
+                                depth: depth + 1,
+                            });
                         }
                     }
                 }
@@ -1508,6 +1584,8 @@ export class DynamicGroupManager {
             },
             commit: () => {
                 if (this.#host.isDisposed()) return;
+                const entriesToNotify: GroupRuntimeEntry[] = [];
+                let graftedAny = false;
                 for (const item of staged) {
                     const {
                         dp,
@@ -1555,7 +1633,9 @@ export class DynamicGroupManager {
                             undefined,
                             dp,
                             entry.rk,
+                            true,
                         );
+                        graftedAny = true;
                     } else {
                         if (discKey !== null) {
                             this.#putInCache(entry, discKey, compiled);
@@ -1577,13 +1657,21 @@ export class DynamicGroupManager {
                             compiled.childSchemaPaths,
                             dp,
                             entry.rk,
+                            true,
                         );
+                        graftedAny = true;
                         this.#host.onProbe(
                             "dynamic-group:graft",
                             dp,
                             entry.raw.schemaSourceId,
                         );
                     }
+                    entriesToNotify.push(entry);
+                }
+                if (graftedAny) {
+                    this.#host.flushGraftNotifications?.();
+                }
+                for (const entry of entriesToNotify) {
                     this.#notify(entry);
                 }
                 this.#flushWaiters();

@@ -401,7 +401,7 @@ describe("drafts plugin", () => {
                 ...snap.current,
                 people: [{ name: "Ada", legacyCol: 123 }],
             },
-            rows: { ...snap.rows, people: ["r1"] },
+            rows: { ...snap.rows, people: ["#k1"] },
         };
         const pruned = await engine2.restore(withExtra, {
             onStale: "keep-draft",
@@ -825,6 +825,114 @@ describe("drafts plugin", () => {
                 { onStale: "keep-draft" },
             ),
         ).rejects.toMatchObject({ diagnostic: { code: "E_SNAPSHOT_INVALID" } });
+
+        // Reject malformed RowKey tokens (must match /^#k[1-9]\d*$/).
+        await expect(
+            matrixEngine.restore(
+                {
+                    ...validSnap,
+                    rows: {
+                        ...validSnap.rows,
+                        [asDataPath("matrix")]: [
+                            "r1" as unknown as `#k${number}`,
+                        ],
+                    },
+                },
+                { onStale: "keep-draft" },
+            ),
+        ).rejects.toMatchObject({ diagnostic: { code: "E_SNAPSHOT_INVALID" } });
         matrixEngine.dispose();
+    });
+
+    it("guards superseded/busy restores, excludes atomic multi-asset rows, preserves reordered row baselines, and accepts explicit C with plugins", async () => {
+        // 1. Explicit <C> type argument preserves plugins option.
+        const typedEngine = createFormEngine<{ name: string }>({
+            schema: {
+                formId: "typed-opts",
+                schemaVersion: "1.0",
+                structure: [{ kind: "field", id: "name", fieldType: "text" }],
+            },
+            plugins: { wizard: false },
+        });
+        await typedEngine.ready;
+        expect(() =>
+            (typedEngine as unknown as { wizard: () => void }).wizard(),
+        ).toThrow();
+        typedEngine.dispose();
+
+        // 2. Shared-key reordered array restore keeps each row's baseline on reset.
+        const arrSchema: FormSchema = {
+            formId: "reordered-rows",
+            schemaVersion: "1.0",
+            structure: [
+                {
+                    kind: "array",
+                    id: "items",
+                    item: { kind: "field", id: "item", fieldType: "text" },
+                },
+            ],
+        };
+        const arrEngine = createFormEngine({
+            schema: arrSchema,
+            values: { items: ["alpha", "beta"] },
+        });
+        await arrEngine.ready;
+        arrEngine.field("items[0]").set("alpha-edited");
+        const draftSnap = arrEngine.snapshot();
+        // Reorder live baseline so #k2 ("beta") comes first, #k1 ("alpha") second.
+        arrEngine.array("items").move(0, 1);
+        await arrEngine.restore(draftSnap, { onStale: "keep-draft" });
+        expect(arrEngine.field("items[0]").get().value).toBe("alpha-edited");
+        arrEngine.revert("items[0]");
+        // Must revert to its own baseline ("alpha"), never to another row ("beta").
+        expect(arrEngine.field("items[0]").get().value).toBe("alpha");
+        arrEngine.dispose();
+
+        // 3. Superseded restore during async dynamic-group staging throws E_SUPERSEDED.
+        let resolveSrc!: (nodes: FormSchema["structure"]) => void;
+        const reg = createCoreRegistry().schemaSource(
+            "slow-dg",
+            () =>
+                new Promise((resolve) => {
+                    resolveSrc = resolve;
+                }),
+        );
+        const dgSchema: FormSchema = {
+            formId: "superseded-dg",
+            schemaVersion: "1.0",
+            structure: [
+                { kind: "field", id: "kind", fieldType: "text" },
+                { kind: "field", id: "note", fieldType: "text" },
+                {
+                    kind: "dynamic-group",
+                    id: "details",
+                    discriminator: "/kind",
+                    schemaSourceId: "slow-dg",
+                },
+            ],
+        };
+        const dgEngine = createFormEngine({
+            schema: dgSchema,
+            registry: reg,
+            values: { kind: "", note: "v0" },
+        });
+        await dgEngine.ready;
+        const baseSnap = dgEngine.snapshot();
+        const stagedSnap = {
+            ...baseSnap,
+            current: { ...baseSnap.current, kind: "card", note: "from-draft" },
+        };
+        const pendingRestore = dgEngine.restore(stagedSnap, {
+            onStale: "keep-draft",
+        });
+        await Promise.resolve();
+        // Live edit arrives while dynamic-group staging is in flight.
+        dgEngine.field("note").set("newer-live-edit");
+        resolveSrc([{ kind: "field", id: "last4", fieldType: "text" }]);
+        await expect(pendingRestore).rejects.toMatchObject({
+            diagnostic: { code: "E_SUPERSEDED" },
+        });
+        expect(dgEngine.field("note").get().value).toBe("newer-live-edit");
+        dgEngine.dispose();
     });
 });

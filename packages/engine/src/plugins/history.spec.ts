@@ -589,4 +589,41 @@ describe("history plugin", () => {
         ).resolves.toMatchObject({ restored: true });
         nestedEngine.dispose();
     });
+
+    it("finishes undo/redo stack transfer before re-entrant onAfterCommit writes drain", async () => {
+        let triggered = false;
+        const engine = createFormEngine({
+            schema: {
+                formId: "history-reentrant",
+                schemaVersion: "1.0",
+                structure: [
+                    { kind: "field", id: "a", fieldType: "text" },
+                    { kind: "field", id: "b", fieldType: "text" },
+                    { kind: "field", id: "c", fieldType: "text" },
+                ],
+            },
+            values: { a: "a0", b: "b0", c: "c0" },
+            plugins: { history: { coalesceMs: 0 } },
+        });
+        await engine.ready;
+        engine.use({
+            onAfterCommit(_entries, origin) {
+                if (!triggered && (origin as string) === "history") {
+                    triggered = true;
+                    engine.field("c").set("c1");
+                }
+            },
+        });
+        engine.field("a").set("a1");
+        engine.field("b").set("b1");
+        expect(engine.history.undo()).toBe(true);
+        expect(engine.field("b").get().value).toBe("b0");
+        expect(engine.field("c").get().value).toBe("c1");
+        // Undoing again must undo the re-entrant c1 write (not b1 a second time), then a1.
+        expect(engine.history.undo()).toBe(true);
+        expect(engine.field("c").get().value).toBe("c0");
+        expect(engine.history.undo()).toBe(true);
+        expect(engine.field("a").get().value).toBe("a0");
+        engine.dispose();
+    });
 });

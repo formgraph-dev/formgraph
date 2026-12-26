@@ -336,7 +336,11 @@ export const wizard = definePlugin<
                     (dp) => isPathInStep(activeStep, dp),
                     opts,
                 );
-                if (navGen !== myGen || currentPath !== activeStep.path) {
+                if (
+                    internals.isDisposed() ||
+                    navGen !== myGen ||
+                    currentPath !== activeStep.path
+                ) {
                     return {
                         ok: false,
                         reason: "invalid",
@@ -419,6 +423,9 @@ export const wizard = definePlugin<
         return {
             methods: {
                 wizard: () => controller,
+            },
+            dispose(): void {
+                navGen += 1;
             },
             exportState(): Json {
                 return {

@@ -667,13 +667,15 @@ export const history = definePlugin<
                 const committed = internals.store.applyHistorySnapshot(
                     merged,
                     "history",
+                    () => {
+                        undoStack.pop();
+                        redoStack.push(entry);
+                        currentState = merged;
+                        lastRootRecorded = false;
+                        coalescingOpen = false;
+                    },
                 );
                 if (!committed) return false;
-                undoStack.pop();
-                redoStack.push(entry);
-                currentState = merged;
-                lastRootRecorded = false;
-                coalescingOpen = false;
                 internals.reconcileAfterRestore();
                 notifyFlags();
                 return true;
@@ -692,13 +694,15 @@ export const history = definePlugin<
                 const committed = internals.store.applyHistorySnapshot(
                     merged,
                     "history",
+                    () => {
+                        redoStack.pop();
+                        undoStack.push(entry);
+                        currentState = merged;
+                        lastRootRecorded = false;
+                        coalescingOpen = false;
+                    },
                 );
                 if (!committed) return false;
-                redoStack.pop();
-                undoStack.push(entry);
-                currentState = merged;
-                lastRootRecorded = false;
-                coalescingOpen = false;
                 internals.reconcileAfterRestore();
                 notifyFlags();
                 return true;

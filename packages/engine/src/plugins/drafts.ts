@@ -279,11 +279,13 @@ function isStringArray(v: unknown): v is readonly string[] {
     return Array.isArray(v) && v.every((item) => typeof item === "string");
 }
 
+const ROW_KEY_RE = /^#k[1-9]\d*$/;
+
 function isUniqueNonEmptyRowKeys(v: unknown): v is readonly string[] {
     if (!isStringArray(v)) return false;
     const seen = new Set<string>();
     for (const k of v) {
-        if (k.length === 0 || seen.has(k)) return false;
+        if (!ROW_KEY_RE.test(k) || seen.has(k)) return false;
         seen.add(k);
     }
     return true;
@@ -482,15 +484,25 @@ export const drafts = definePlugin<
 
             const rows: Record<DataPath, readonly RowKey[]> = {};
             for (const [k, v] of Object.entries(snap.meta.rows)) {
-                rows[k as DataPath] = [...v];
+                if (
+                    internals.getEffectiveNodeForDataPath(k as DataPath)
+                        ?.kind === "array"
+                ) {
+                    rows[k as DataPath] = [...v];
+                }
             }
 
             const baselineRows: Record<DataPath, BaselineRowKeys> = {};
             for (const [k, v] of Object.entries(snap.meta.baselineRows)) {
-                baselineRows[k as DataPath] = {
-                    keys: [...v.keys],
-                    ...(v.unresolved ? { unresolved: true } : {}),
-                };
+                if (
+                    internals.getEffectiveNodeForDataPath(k as DataPath)
+                        ?.kind === "array"
+                ) {
+                    baselineRows[k as DataPath] = {
+                        keys: [...v.keys],
+                        ...(v.unresolved ? { unresolved: true } : {}),
+                    };
+                }
             }
 
             return {
@@ -511,11 +523,23 @@ export const drafts = definePlugin<
             };
         };
 
+        let restoreGen = 0;
+        let liveStateGen = 0;
+        ctx.use({
+            onAfterCommit(_entries, origin) {
+                if ((origin as string) !== "restore") {
+                    liveStateGen += 1;
+                }
+            },
+        });
+
         const restoreSnapshot = async (
             snapshot: Snapshot,
             opts?: RestoreOptions,
         ): Promise<RestoreResult> => {
+            const myRestoreGen = ++restoreGen;
             await ctx.engine.ready;
+            const startLiveGen = liveStateGen;
 
             if (internals.isSubmitting()) {
                 throw new EngineDiagnosticError(
@@ -625,6 +649,12 @@ export const drafts = definePlugin<
                     conflicts: [],
                     droppedPaths: [],
                 };
+            }
+            if (myRestoreGen !== restoreGen || startLiveGen !== liveStateGen) {
+                throw new EngineDiagnosticError(
+                    "E_SUPERSEDED",
+                    "Draft restore was superseded by a newer edit or restore.",
+                );
             }
 
             const getNode = (dp: DataPath): CompiledNode | undefined => {
@@ -849,6 +879,19 @@ export const drafts = definePlugin<
                 if (modifiedAck) {
                     nextAcknowledged = ack;
                 }
+            }
+
+            if (internals.isSubmitting()) {
+                throw new EngineDiagnosticError(
+                    "E_RESTORE_BUSY",
+                    "Cannot restore a draft snapshot while submission is in progress.",
+                );
+            }
+            if (myRestoreGen !== restoreGen || startLiveGen !== liveStateGen) {
+                throw new EngineDiagnosticError(
+                    "E_SUPERSEDED",
+                    "Draft restore was superseded by a newer edit or restore.",
+                );
             }
 
             const committed = internals.store.applyRestoreSnapshot(

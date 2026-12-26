@@ -1349,6 +1349,7 @@ export class FormEngine<
                 defaultChildSps,
                 groupDp,
                 groupRk,
+                deferNotify,
             ) => {
                 this._graftSubSchema(
                     groupSp,
@@ -1358,7 +1359,11 @@ export class FormEngine<
                     defaultChildSps,
                     groupDp,
                     groupRk,
+                    deferNotify,
                 );
+            },
+            flushGraftNotifications: () => {
+                this._notifyAll();
             },
             expandSchemaPath: (sp) => this._expandSchemaPath(sp),
             getEffectiveNodeForDataPath: (dp) =>
@@ -2718,6 +2723,7 @@ export class FormEngine<
     private async _runAsyncComponentValidators(
         signal: AbortSignalLike,
         targetFilter?: (dp: DataPath) => boolean,
+        trigger: "submit" | "next" | "validate" = "submit",
     ): Promise<void> {
         const allTargets = this._allConcreteDataPaths();
         const targets = targetFilter
@@ -2748,16 +2754,26 @@ export class FormEngine<
                 }
             }
             const scope = node ? this._buildEvalScope(dp, node) : undefined;
+            const valueAtStart = this.store.getValue(dp);
             for (const [reporter, fn] of compMap) {
                 touchedPaths.push(dp);
                 tasks.push(
                     (async () => {
                         try {
                             const list = await fn({
-                                trigger: "submit",
+                                trigger,
                                 signal,
                             });
-                            if (signal.aborted || this._disposed) return;
+                            if (
+                                signal.aborted ||
+                                this._disposed ||
+                                !deepEqual(
+                                    this.store.getValue(dp),
+                                    valueAtStart,
+                                )
+                            ) {
+                                return;
+                            }
                             if (!list || list.length === 0) {
                                 this._notices.setComponent(rk, reporter, []);
                                 return;
@@ -2797,7 +2813,16 @@ export class FormEngine<
                                 this._notifyForm();
                             }
                         } catch (err) {
-                            if (signal.aborted || this._disposed) return;
+                            if (
+                                signal.aborted ||
+                                this._disposed ||
+                                !deepEqual(
+                                    this.store.getValue(dp),
+                                    valueAtStart,
+                                )
+                            ) {
+                                return;
+                            }
                             const msg =
                                 err instanceof Error
                                     ? err.message
@@ -7885,6 +7910,7 @@ export class FormEngine<
         defaultChildSchemaPaths?: readonly SchemaPath[],
         groupDataPath?: DataPath,
         groupRowKeyPath?: RowKeyPath,
+        deferNotify = false,
     ): void {
         const seedDp = groupDataPath ?? asDataPath(groupSchemaPath);
         const attachKey = groupRowKeyPath ?? this._toRowKeyPath(seedDp);
@@ -8010,7 +8036,9 @@ export class FormEngine<
         this._flags.clear();
         this._evaluateAllConditions();
         this._invalidateAll();
-        this._notifyAll();
+        if (!deferNotify) {
+            this._notifyAll();
+        }
     }
 
     private _applyDynamicGroupOrphanPolicy(
@@ -8721,9 +8749,12 @@ export class FormEngine<
     }
 
     get [INTERNAL_ENGINE](): EngineInternals {
+        const engine = this;
         return {
             store: this.store,
-            schema: this.schema,
+            get schema(): CompiledSchema {
+                return engine.schema;
+            },
             formId: this._baseSchema.formId,
             version: this._baseSchema.schemaVersion,
             schemaHash: this._schemaHash,
@@ -8951,29 +8982,55 @@ export class FormEngine<
                     return { valid: false, reason: "invalid", notices };
                 }
 
-                const stepTargets =
-                    this._allConcreteDataPaths().filter(isUnderStep);
-                for (const dp of stepTargets) {
-                    this._runSyncForPath(dp, "validate");
-                }
-                await this._runAsyncComponentValidators(
-                    { aborted: false },
-                    isUnderStep,
-                );
-                for (const dp of stepTargets) {
-                    this._invalidateNode(dp);
-                }
-                this._formSnapshot = null;
-                for (const dp of stepTargets) {
-                    this._notifyNode(dp);
-                }
-                this._notifyForm();
+                const snapshotStepValues = (
+                    targets: readonly DataPath[],
+                ): ReadonlyArray<readonly [DataPath, unknown]> =>
+                    targets.map((dp) => [dp, this.store.getValue(dp)] as const);
 
-                await this._options.awaitPendingValidity(isRowKeyUnderStep);
-                await this._asyncValidation.awaitPending(
-                    undefined,
-                    isRowKeyUnderStep,
-                );
+                for (let pass = 0; pass < 3; pass++) {
+                    const stepTargets =
+                        this._allConcreteDataPaths().filter(isUnderStep);
+                    const before = snapshotStepValues(stepTargets);
+                    for (const dp of stepTargets) {
+                        this._runSyncForPath(dp, "validate");
+                    }
+                    await this._runAsyncComponentValidators(
+                        { aborted: false },
+                        isUnderStep,
+                        "next",
+                    );
+                    if (this._disposed) {
+                        return { valid: false, reason: "invalid", notices: [] };
+                    }
+                    for (const dp of stepTargets) {
+                        this._invalidateNode(dp);
+                    }
+                    this._formSnapshot = null;
+                    for (const dp of stepTargets) {
+                        this._notifyNode(dp);
+                    }
+                    this._notifyForm();
+
+                    await this._options.awaitPendingValidity(isRowKeyUnderStep);
+                    await this._asyncValidation.awaitPending(
+                        undefined,
+                        isRowKeyUnderStep,
+                    );
+                    if (this._disposed) {
+                        return { valid: false, reason: "invalid", notices: [] };
+                    }
+
+                    const afterTargets =
+                        this._allConcreteDataPaths().filter(isUnderStep);
+                    const changed =
+                        afterTargets.length !== before.length ||
+                        before.some(
+                            ([dp, val], i) =>
+                                afterTargets[i] !== dp ||
+                                !deepEqual(this.store.getValue(dp), val),
+                        );
+                    if (!changed) break;
+                }
 
                 if (this._fieldTypes.size > 0) {
                     let scan = this._scanPendingFields();
