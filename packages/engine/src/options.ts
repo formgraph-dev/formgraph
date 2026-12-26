@@ -174,21 +174,51 @@ export const IDENTITY_QUERY_TRANSFORMER: QueryTransformer = ({
     deps,
 });
 
+function isValidSelectOption(item: unknown): item is SelectOption {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+        return false;
+    }
+    const rec = item as Record<string, unknown>;
+    return isScalar(rec.value) && rec.label !== undefined && rec.label !== null;
+}
+
+function validateSelectOptions(
+    list: readonly unknown[],
+    label: string,
+): readonly SelectOption[] {
+    for (let i = 0; i < list.length; i++) {
+        if (!isValidSelectOption(list[i])) {
+            throw new Error(
+                `Invalid SelectOption at ${label}[${i}]: expected object with scalar value and label`,
+            );
+        }
+    }
+    return list as readonly SelectOption[];
+}
+
 export const IDENTITY_RESULT_TRANSFORMER: ResultTransformer = ({ raw }) => {
     if (Array.isArray(raw)) {
-        return { options: raw as readonly SelectOption[], nextState: null };
+        return {
+            options: validateSelectOptions(raw, "options"),
+            nextState: null,
+        };
     }
     if (raw !== null && typeof raw === "object") {
         const record = raw as Record<string, unknown>;
         if (Array.isArray(record.options)) {
             return {
-                options: record.options as readonly SelectOption[],
+                options: validateSelectOptions(record.options, "options"),
                 nextState:
                     record.nextState !== undefined
                         ? (record.nextState as Json | null)
                         : null,
                 ...(Array.isArray(record.selected)
-                    ? { selected: record.selected as readonly SelectOption[] }
+                    ? {
+                          selected: validateSelectOptions(
+                              record.selected,
+                              "selected",
+                          ),
+                      }
                     : {}),
             };
         }
@@ -300,6 +330,8 @@ interface OptionRuntimeEntry {
     readonly schemaPath: SchemaPath;
     items: readonly ResolvedOption[];
     selectedResolved: Map<string, ResolvedOption>;
+    selectedVerifiedKey: string | null;
+    selectedFailedKey: string | null;
     status: OptionsStatus;
     error: string | undefined;
     blockedBy: readonly PathRef[] | undefined;
@@ -363,10 +395,36 @@ export class OptionsManager {
     readonly #providerCache = new Map<string, CachedProviderEntry>();
     readonly #staticMemo = new Map<string, readonly ResolvedOption[]>();
     readonly #pendingWaiters = new Set<() => void>();
+    readonly #pendingTickNotifications = new Map<RowKeyPath, DataPath>();
+    #inTick = false;
     #nextSubId = 1;
 
     constructor(host: OptionsManagerHost) {
         this.#host = host;
+    }
+
+    beginTick(): void {
+        this.#inTick = true;
+    }
+
+    discardTick(): void {
+        this.#inTick = false;
+        this.#pendingTickNotifications.clear();
+    }
+
+    endTick(): void {
+        this.#inTick = false;
+        if (this.#pendingTickNotifications.size === 0) return;
+        const pending = Array.from(this.#pendingTickNotifications.entries());
+        this.#pendingTickNotifications.clear();
+        for (const [rk, dp] of pending) {
+            const entry = this.#entries.get(rk);
+            if (!entry) continue;
+            for (const listener of Array.from(entry.subs)) {
+                listener();
+            }
+            this.#host.onOptionsUpdated(dp);
+        }
     }
 
     getState(dp: DataPath, node: CompiledNode): OptionsState {
@@ -466,13 +524,46 @@ export class OptionsManager {
         if (!entry.initialized) {
             this.#initializeEntry(dp, node, entry);
         }
-        if (
-            source.source === "provider" &&
-            (entry.status === "idle" ||
-                entry.status === "loading" ||
-                entry.pendingValidity)
-        ) {
-            return { valid: true, skip: true };
+        if (source.source === "provider") {
+            if (entry.status === "loading" || entry.pendingValidity) {
+                return { valid: true, skip: true };
+            }
+            const valueKey = JSON.stringify(value);
+            if (
+                entry.status === "idle" &&
+                entry.selectedVerifiedKey !== valueKey
+            ) {
+                if (
+                    entry.selectedFailedKey === valueKey ||
+                    (entry.blockedBy && entry.blockedBy.length > 0)
+                ) {
+                    return { valid: true, skip: true };
+                }
+                if (choiceField.resolveSelectedSourceId) {
+                    this.#startProviderValidityCheck(
+                        dp,
+                        node,
+                        choiceField,
+                        source,
+                        entry,
+                        false,
+                    );
+                    return { valid: true, skip: true };
+                }
+                if ((source.trigger ?? "open") === "open") {
+                    entry.pendingValidity = true;
+                    this.#startProviderLoad(
+                        dp,
+                        node,
+                        choiceField,
+                        source,
+                        entry,
+                        false,
+                    );
+                    return { valid: true, skip: true };
+                }
+                return { valid: true, skip: true };
+            }
         }
 
         const byKey = new Map<string, ResolvedOption>();
@@ -528,6 +619,8 @@ export class OptionsManager {
             entry.initialized = false;
             entry.items = [];
             entry.selectedResolved.clear();
+            entry.selectedVerifiedKey = null;
+            entry.selectedFailedKey = null;
             entry.status = "idle";
             entry.error = undefined;
             entry.blockedBy = undefined;
@@ -611,6 +704,8 @@ export class OptionsManager {
         entry.hasMore = false;
         entry.error = undefined;
         entry.selectedResolved.clear();
+        entry.selectedVerifiedKey = null;
+        entry.selectedFailedKey = null;
         entry.suppression = opts.suppression;
 
         const trigger = source.trigger ?? "open";
@@ -681,7 +776,48 @@ export class OptionsManager {
             }
 
             const registration = this.#host.getProvider(source.providerId);
-            if (!registration || !registration.varies.includes(kind)) continue;
+            const providerVaries = Boolean(
+                registration && registration.varies.includes(kind),
+            );
+            const selectedReg = choiceField.resolveSelectedSourceId
+                ? this.#host.getSelectedResolver(
+                      choiceField.resolveSelectedSourceId,
+                  )
+                : undefined;
+            const selectedVaries = Boolean(
+                selectedReg && selectedReg.varies.includes(kind),
+            );
+            if (!providerVaries && !selectedVaries) continue;
+
+            entry.selectedResolved.clear();
+            entry.selectedVerifiedKey = null;
+            entry.selectedFailedKey = null;
+
+            if (!providerVaries) {
+                this.#cancelValidityCheck(entry);
+                entry.pendingValidity = false;
+                if (entry.blockedBy && entry.blockedBy.length > 0) {
+                    this.#notifyEntry(entry, dp);
+                    continue;
+                }
+                const currentVal = this.#host.getValue(dp);
+                const hasOffPageValue =
+                    !isOptionDepEmpty(currentVal) &&
+                    this.#hasUnresolvedSelectedValue(entry, currentVal);
+                if (hasOffPageValue) {
+                    this.#startProviderValidityCheck(
+                        dp,
+                        node,
+                        choiceField,
+                        source,
+                        entry,
+                        false,
+                    );
+                } else {
+                    this.#notifyEntry(entry, dp);
+                }
+                continue;
+            }
 
             const trigger = source.trigger ?? "open";
             this.#cancelActiveLoad(entry);
@@ -768,6 +904,8 @@ export class OptionsManager {
                 schemaPath: node.schemaPath,
                 items: [],
                 selectedResolved: new Map(),
+                selectedVerifiedKey: null,
+                selectedFailedKey: null,
                 status: "idle",
                 error: undefined,
                 blockedBy: undefined,
@@ -823,7 +961,10 @@ export class OptionsManager {
         if (source.source !== "provider") {
             this.#computeSyncOptions(dp, node, choiceField, source, entry);
             this.#maybeAutoSelect(dp, choiceField, entry, true);
-        } else if ((source.trigger ?? "open") === "mount") {
+        } else if (
+            (source.trigger ?? "open") === "mount" ||
+            ((source.trigger ?? "open") === "open" && entry.openCount > 0)
+        ) {
             this.#startProviderLoad(
                 dp,
                 node,
@@ -859,6 +1000,10 @@ export class OptionsManager {
 
     #notifyEntry(entry: OptionRuntimeEntry, dp: DataPath): void {
         entry.snapshot = null;
+        if (this.#inTick) {
+            this.#pendingTickNotifications.set(entry.rk, dp);
+            return;
+        }
         for (const listener of Array.from(entry.subs)) {
             listener();
         }
@@ -869,6 +1014,8 @@ export class OptionsManager {
         this.#cancelActiveLoad(entry);
         this.#cancelValidityCheck(entry);
         entry.items = [];
+        entry.selectedVerifiedKey = null;
+        entry.selectedFailedKey = null;
         entry.status = "idle";
         entry.error = undefined;
         entry.hasMore = false;
@@ -1017,13 +1164,52 @@ export class OptionsManager {
             ...(resolver ? { resolver } : {}),
             evalExpr: (expr, evalScope) => this.#host.evalExpr(expr, evalScope),
         });
+        const resolvedGroup =
+            group ??
+            (item.group !== undefined
+                ? {
+                      value: item.group.value,
+                      label: resolveText(item.group.label, {
+                          scope,
+                          ...(resolver ? { resolver } : {}),
+                          evalExpr: (expr, evalScope) =>
+                              this.#host.evalExpr(expr, evalScope),
+                      }),
+                  }
+                : undefined);
         return {
             value: item.value,
             label,
             ...(disabled ? { disabled: true } : {}),
             ...(item.meta !== undefined ? { meta: item.meta } : {}),
-            ...(group !== undefined ? { group } : {}),
+            ...(resolvedGroup !== undefined ? { group: resolvedGroup } : {}),
         };
+    }
+
+    #hasDynamicTextParams(source: StaticSource | MapSource): boolean {
+        const textHasParams = (text: unknown): boolean =>
+            typeof text === "object" &&
+            text !== null &&
+            "params" in text &&
+            (text as { params?: Record<string, unknown> }).params !==
+                undefined &&
+            Object.keys((text as { params: Record<string, unknown> }).params)
+                .length > 0;
+        const listHasParams = (items: readonly SelectOption[]): boolean => {
+            for (const item of items) {
+                if (textHasParams(item.label)) return true;
+                if (item.group && textHasParams(item.group.label)) return true;
+            }
+            return false;
+        };
+        if (source.source === "static") {
+            return listHasParams(source.items);
+        }
+        for (const list of Object.values(source.map)) {
+            if (listHasParams(list)) return true;
+        }
+        if (source.fallback && listHasParams(source.fallback)) return true;
+        return false;
     }
 
     // ─── Synchronous Option Sources (static & map) ────────────────────
@@ -1037,10 +1223,11 @@ export class OptionsManager {
     ): void {
         const depRefs = this.#getParentDepRefs(choiceField, source);
         const canMemoize =
-            (source.source === "map" && source.groupBy !== "parent") ||
-            (source.source === "static" &&
-                !source.filter &&
-                !source.disableWhen);
+            !this.#hasDynamicTextParams(source) &&
+            ((source.source === "map" && source.groupBy !== "parent") ||
+                (source.source === "static" &&
+                    !source.filter &&
+                    !source.disableWhen));
 
         let memoKey: string | null = null;
         if (canMemoize) {
@@ -1136,7 +1323,11 @@ export class OptionsManager {
 
             for (const rawParent of keyValue) {
                 if (!isScalar(rawParent)) continue;
-                const list = source.map[String(rawParent)];
+                const keyStr = String(rawParent);
+                if (!Object.prototype.hasOwnProperty.call(source.map, keyStr)) {
+                    continue;
+                }
+                const list = source.map[keyStr];
                 if (!list) continue;
                 for (const item of list) {
                     const valueKey = JSON.stringify(item.value);
@@ -1220,11 +1411,15 @@ export class OptionsManager {
             return;
         }
 
+        const keyStr =
+            keyValue !== null && keyValue !== undefined
+                ? String(keyValue)
+                : null;
         const list =
-            keyValue !== null &&
-            keyValue !== undefined &&
-            source.map[String(keyValue)]
-                ? source.map[String(keyValue)]!
+            keyStr !== null &&
+            Object.prototype.hasOwnProperty.call(source.map, keyStr) &&
+            source.map[keyStr]
+                ? source.map[keyStr]!
                 : (source.fallback ?? []);
         const resolved = list.map((item) =>
             this.#resolveOption(item, source.disableWhen, scope, resolver),
@@ -1419,7 +1614,13 @@ export class OptionsManager {
                 }
                 const subscribers = Array.from(shared.subscribers.values());
                 shared.subscribers.clear();
-                for (const fn of subscribers) fn({ ok: true, raw });
+                for (const fn of subscribers) {
+                    try {
+                        fn({ ok: true, raw });
+                    } catch {
+                        // Isolate subscriber failures so remaining subscribers settle.
+                    }
+                }
             },
             (err) => {
                 if (this.#sharedInFlight.get(cacheKey) === shared) {
@@ -1428,7 +1629,13 @@ export class OptionsManager {
                 if (controller.signal.aborted) return;
                 const subscribers = Array.from(shared.subscribers.values());
                 shared.subscribers.clear();
-                for (const fn of subscribers) fn({ ok: false, err });
+                for (const fn of subscribers) {
+                    try {
+                        fn({ ok: false, err });
+                    } catch {
+                        // Isolate subscriber failures so remaining subscribers settle.
+                    }
+                }
             },
         );
     }
@@ -1487,23 +1694,57 @@ export class OptionsManager {
 
         const scope = this.#host.buildEvalScope(dp, node);
         const resolver = this.#host.getTextResolver();
-        const page = result.options.map((item) =>
-            this.#resolveOption(item, source.disableWhen, scope, resolver),
-        );
-
-        if (result.selected) {
-            for (const selectedItem of result.selected) {
-                const resolved = this.#resolveOption(
-                    selectedItem,
+        let page: ResolvedOption[];
+        try {
+            if (!Array.isArray(result.options)) {
+                throw new Error(
+                    "Provider result 'options' must be an array of SelectOption",
+                );
+            }
+            page = result.options.map((item) => {
+                if (!isValidSelectOption(item)) {
+                    throw new Error(
+                        "Invalid SelectOption returned by provider result transformer",
+                    );
+                }
+                return this.#resolveOption(
+                    item,
                     source.disableWhen,
                     scope,
                     resolver,
                 );
-                entry.selectedResolved.set(
-                    JSON.stringify(resolved.value),
-                    resolved,
-                );
+            });
+
+            if (result.selected) {
+                for (const selectedItem of result.selected) {
+                    if (!isValidSelectOption(selectedItem)) {
+                        throw new Error(
+                            "Invalid selected SelectOption returned by provider result transformer",
+                        );
+                    }
+                    const resolved = this.#resolveOption(
+                        selectedItem,
+                        source.disableWhen,
+                        scope,
+                        resolver,
+                    );
+                    entry.selectedResolved.set(
+                        JSON.stringify(resolved.value),
+                        resolved,
+                    );
+                }
             }
+        } catch (err) {
+            const msg =
+                err instanceof Error
+                    ? err.message
+                    : "Invalid provider response";
+            this.#emitDiagnostic("E_TRANSFORM_FAILED", node, msg, {
+                kind: "result",
+                id: resultId,
+            });
+            this.#setEntryError(entry, dp, msg);
+            return;
         }
 
         const combined = append ? [...entry.items, ...page] : page;
@@ -1583,6 +1824,29 @@ export class OptionsManager {
             }
         }
 
+        if (
+            entry.status === "ready" &&
+            !isCompleteFirstPage &&
+            choiceField.resolveSelectedSourceId
+        ) {
+            const currentVal = this.#host.getValue(dp);
+            if (
+                !isOptionDepEmpty(currentVal) &&
+                this.#hasUnresolvedSelectedValue(entry, currentVal)
+            ) {
+                this.#startProviderValidityCheck(
+                    dp,
+                    node,
+                    choiceField,
+                    source,
+                    entry,
+                    false,
+                    generation,
+                );
+                return;
+            }
+        }
+
         entry.pendingValidity = false;
         this.#notifyEntry(entry, dp);
         this.#maybeAutoSelect(
@@ -1606,21 +1870,19 @@ export class OptionsManager {
         const currentValue = this.#host.getValue(dp);
         const onChange = choiceField.cascade?.onChange ?? "keep-if-valid";
         const targetValue: Json =
-            onChange === "reset"
+            shouldInvalidate && onChange === "reset"
                 ? ((choiceField.defaultValue as Json | undefined) ?? null)
                 : currentValue;
-        if (onChange === "keep") {
+        if (shouldInvalidate && onChange === "keep") {
             entry.pendingValidity = false;
             this.#notifyEntry(entry, dp);
             this.#flushPendingWaiters();
             return;
         }
-        if (onChange === "clear") {
+        if (shouldInvalidate && onChange === "clear") {
             entry.pendingValidity = false;
             this.#notifyEntry(entry, dp);
-            if (shouldInvalidate) {
-                this.#applySyncInvalidation(dp, node, choiceField, entry);
-            }
+            this.#applySyncInvalidation(dp, node, choiceField, entry);
             this.#flushPendingWaiters();
             return;
         }
@@ -1662,6 +1924,8 @@ export class OptionsManager {
             this.#flushPendingWaiters();
             return;
         }
+
+        const checkedValueKey = JSON.stringify(targetValue);
 
         const valuesToCheck: Scalar[] = Array.isArray(targetValue)
             ? targetValue.filter(isScalar)
@@ -1735,9 +1999,19 @@ export class OptionsManager {
                     entry.selectedResolved.set(key, resolved);
                     validKeys.add(key);
                 }
+                const liveValueMatches =
+                    JSON.stringify(this.#host.getValue(liveDp)) ===
+                    checkedValueKey;
+                if (liveValueMatches) {
+                    entry.selectedVerifiedKey = checkedValueKey;
+                    entry.selectedFailedKey = null;
+                }
 
                 this.#notifyEntry(entry, liveDp);
-                if (shouldInvalidate) {
+                if (
+                    shouldInvalidate &&
+                    (onChange === "reset" || liveValueMatches)
+                ) {
                     this.#applyInvalidationWithValidSet(
                         liveDp,
                         node,
@@ -1757,6 +2031,7 @@ export class OptionsManager {
                 }
                 entry.validityAbort = null;
                 entry.pendingValidity = false;
+                entry.selectedFailedKey = checkedValueKey;
                 const liveDp = this.#host.fromRowKeyPath(entry.rk);
                 if (liveDp !== null) {
                     this.#notifyEntry(entry, liveDp);
@@ -1961,6 +2236,25 @@ export class OptionsManager {
         );
     }
 
+    #hasUnresolvedSelectedValue(
+        entry: OptionRuntimeEntry,
+        value: Json,
+    ): boolean {
+        const loadedKeys = new Set<string>();
+        for (const item of entry.items) {
+            loadedKeys.add(JSON.stringify(item.value));
+        }
+        for (const key of entry.selectedResolved.keys()) {
+            loadedKeys.add(key);
+        }
+        if (Array.isArray(value)) {
+            return value.some(
+                (v) => isScalar(v) && !loadedKeys.has(JSON.stringify(v)),
+            );
+        }
+        return isScalar(value) && !loadedKeys.has(JSON.stringify(value));
+    }
+
     #handleSearch(
         entry: OptionRuntimeEntry,
         node: CompiledNode,
@@ -1970,6 +2264,7 @@ export class OptionsManager {
         if (!target || (entry.blockedBy && entry.blockedBy.length > 0)) return;
 
         entry.query = query;
+        this.#cancelActiveLoad(entry);
         if (entry.debounceTimer !== null) {
             cancelTimer(entry.debounceTimer);
             entry.debounceTimer = null;

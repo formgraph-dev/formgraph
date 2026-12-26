@@ -497,8 +497,16 @@ export class FormEngine<
     private _pendingValidatePaths = new Set<DataPath>();
     private _pendingClearNoticePaths = new Set<DataPath>();
     private _pendingAllowsEffects = false;
-    private _pendingAllowsInvalidate = false;
-    private _pendingSuppression: ReverseFillSuppression | null = null;
+    private _pendingInvalidatingSeeds = new Map<
+        string,
+        {
+            readonly dataPath: DataPath;
+            readonly schemaPath: SchemaPath;
+            readonly facet: Facet;
+        }
+    >();
+    private readonly _pendingSuppressions: ReverseFillSuppression[] = [];
+    private _inTick = false;
     private _reverseFillBatchSeq = 0;
     private _deferredTargets: DirtyTarget[] = [];
     private readonly _groupChildNotices = new Map<
@@ -794,6 +802,12 @@ export class FormEngine<
                 this._writeCascadeEffect(dp, value);
             },
             onOptionsUpdated: (dp) => {
+                if (!this._inTick) {
+                    const rk = this._toRowKeyPath(dp);
+                    if (this._validatedOnce.has(rk)) {
+                        this._runSyncForPath(dp, "change");
+                    }
+                }
                 this._invalidateField(dp);
                 this._notifyField(dp);
                 this._notifyForm();
@@ -1408,6 +1422,8 @@ export class FormEngine<
 
     batch(fn: () => void): void {
         if (this._disposed) return;
+        const savedUserCleared =
+            this._batchDepth === 0 ? new Set(this._userCleared) : null;
         this._batchDepth++;
         let committed = false;
         try {
@@ -1419,6 +1435,12 @@ export class FormEngine<
                 if (committed) {
                     this._runTick();
                 } else {
+                    if (savedUserCleared !== null) {
+                        this._userCleared.clear();
+                        for (const rk of savedUserCleared) {
+                            this._userCleared.add(rk);
+                        }
+                    }
                     this._discardPendingTick();
                 }
             }
@@ -2254,13 +2276,13 @@ export class FormEngine<
 
     private _discardPendingTick(): void {
         this._pendingSeeds.clear();
+        this._pendingInvalidatingSeeds.clear();
         this._pendingContextKeys.clear();
         this._pendingChangedPaths.clear();
         this._pendingValidatePaths.clear();
         this._pendingClearNoticePaths.clear();
         this._pendingAllowsEffects = false;
-        this._pendingAllowsInvalidate = false;
-        this._pendingSuppression = null;
+        this._pendingSuppressions.length = 0;
     }
 
     private _afterDataWrite(dp: DataPath, origin: WriteOrigin): void {
@@ -2268,9 +2290,6 @@ export class FormEngine<
         const policy = this.store.origins.resolve(origin);
         if (policy.triggersEffects) {
             this._pendingAllowsEffects = true;
-        }
-        if (policy.invalidate) {
-            this._pendingAllowsInvalidate = true;
         }
         // Clear stale external/input notices for user/host/effect writes (06 §5).
         // When inside a batch, defer until the batch commits so aborted batches keep notices.
@@ -2314,7 +2333,12 @@ export class FormEngine<
                         descDp.startsWith(prefixDot) ||
                         descDp.startsWith(prefixBracket)
                     ) {
-                        this._addSeed(descDp, descSp, "value");
+                        this._addSeed(
+                            descDp,
+                            descSp,
+                            "value",
+                            policy.invalidate,
+                        );
                         this._pendingChangedPaths.add(descDp);
                         this._pendingValidatePaths.add(descDp);
                         if (
@@ -2333,7 +2357,7 @@ export class FormEngine<
             }
         }
 
-        this._addSeed(dp, sp, "value");
+        this._addSeed(dp, sp, "value", policy.invalidate);
         this._pendingChangedPaths.add(dp);
         this._pendingValidatePaths.add(dp);
         this._flushIfNotBatched();
@@ -2421,18 +2445,18 @@ export class FormEngine<
                     matchedUnderEditedArray += 1;
                     this._options.initializeField(descDp, descNode);
                     this._evaluateNodeFlags(descNode, descDp);
-                    this._addSeed(descDp, descSp, "value");
+                    this._addSeed(descDp, descSp, "value", true);
                     this._pendingChangedPaths.add(descDp);
                 }
             }
             if (matchedUnderEditedArray === 0) {
                 // Seed schema path even when this edited array is empty (including when a
                 // sibling parent row still has descendants) so aggregate readers re-evaluate.
-                this._addSeed(dp, descSp, "value");
+                this._addSeed(dp, descSp, "value", true);
             }
         }
 
-        this._addSeed(dp, sp, "value");
+        this._addSeed(dp, sp, "value", true);
         this._pendingChangedPaths.add(dp);
         this._pendingValidatePaths.add(dp);
         this._invalidateArray(dp);
@@ -2443,10 +2467,18 @@ export class FormEngine<
         dataPath: DataPath,
         schemaPath: SchemaPath,
         facet: Facet,
+        invalidate = false,
     ): void {
         const key = `${dataPath}::${schemaPath}::${facet}`;
         if (!this._pendingSeeds.has(key)) {
             this._pendingSeeds.set(key, { dataPath, schemaPath, facet });
+        }
+        if (invalidate && !this._pendingInvalidatingSeeds.has(key)) {
+            this._pendingInvalidatingSeeds.set(key, {
+                dataPath,
+                schemaPath,
+                facet,
+            });
         }
     }
 
@@ -2464,151 +2496,230 @@ export class FormEngine<
             this._pendingClearNoticePaths.size === 0 &&
             this._deferredTargets.length === 0
         ) {
+            this._pendingSuppressions.length = 0;
+            this._pendingInvalidatingSeeds.clear();
             return;
         }
 
         const tickId = ++this._tickSeq;
         this._emitProbe({ type: "tick:start", tickId });
+        this._inTick = true;
+        this._options.beginTick();
+        let tickCompleted = false;
+        try {
+            const seeds = Array.from(this._pendingSeeds.values());
+            const invalidatingSeeds = Array.from(
+                this._pendingInvalidatingSeeds.values(),
+            );
+            const contextKeys = Array.from(this._pendingContextKeys);
+            const changedPaths = new Set(this._pendingChangedPaths);
+            const directValidate = new Set(this._pendingValidatePaths);
+            const clearNoticePaths = Array.from(this._pendingClearNoticePaths);
+            const allowsEffects = this._pendingAllowsEffects;
+            const suppressions = this._pendingSuppressions.slice();
+            const deferred = this._deferredTargets;
 
-        const seeds = Array.from(this._pendingSeeds.values());
-        const contextKeys = Array.from(this._pendingContextKeys);
-        const changedPaths = new Set(this._pendingChangedPaths);
-        const directValidate = new Set(this._pendingValidatePaths);
-        const clearNoticePaths = Array.from(this._pendingClearNoticePaths);
-        const allowsEffects = this._pendingAllowsEffects;
-        const allowsInvalidate = this._pendingAllowsInvalidate;
-        const suppression = this._pendingSuppression;
-        const deferred = this._deferredTargets;
+            this._pendingSeeds.clear();
+            this._pendingInvalidatingSeeds.clear();
+            this._pendingContextKeys.clear();
+            this._pendingChangedPaths.clear();
+            this._pendingValidatePaths.clear();
+            this._pendingClearNoticePaths.clear();
+            this._pendingAllowsEffects = false;
+            this._pendingSuppressions.length = 0;
+            this._deferredTargets = [];
 
-        this._pendingSeeds.clear();
-        this._pendingContextKeys.clear();
-        this._pendingChangedPaths.clear();
-        this._pendingValidatePaths.clear();
-        this._pendingClearNoticePaths.clear();
-        this._pendingAllowsEffects = false;
-        this._pendingAllowsInvalidate = false;
-        this._pendingSuppression = null;
-        this._deferredTargets = [];
-
-        for (const dp of clearNoticePaths) {
-            for (const cp of this._clearNoticesForWrite(dp)) {
-                changedPaths.add(cp);
-            }
-        }
-
-        const getRowCount = (arrPath: DataPath): number =>
-            this.store.getRows(arrPath).length;
-
-        const dirtyTargets = this.graph.collectReachable(seeds, getRowCount);
-        const seen = new Set(
-            dirtyTargets.map(
-                (t) => `${t.dataPath}::${t.schemaPath}::${t.facet}`,
-            ),
-        );
-        if (deferred.length > 0) {
-            for (const t of deferred) {
-                const k = `${t.dataPath}::${t.schemaPath}::${t.facet}`;
-                if (!seen.has(k)) {
-                    seen.add(k);
-                    dirtyTargets.push(t);
+            for (const dp of clearNoticePaths) {
+                for (const cp of this._clearNoticesForWrite(dp)) {
+                    changedPaths.add(cp);
                 }
             }
-        }
-        if (contextKeys.length > 0) {
-            const ctxTargets = this.graph.getContextDependents(
-                contextKeys,
-                getRowCount,
-            );
-            const ctxTransitive = this.graph.collectReachable(
-                ctxTargets,
-                getRowCount,
-            );
-            for (const t of [...ctxTargets, ...ctxTransitive]) {
-                const k = `${t.dataPath}::${t.schemaPath}::${t.facet}`;
-                if (!seen.has(k)) {
-                    seen.add(k);
-                    dirtyTargets.push(t);
+
+            const getRowCount = (arrPath: DataPath): number =>
+                this.store.getRows(arrPath).length;
+
+            const invalidatingOptionTargets = new Set<DataPath>();
+            if (invalidatingSeeds.length > 0) {
+                for (const t of this.graph.collectReachable(
+                    invalidatingSeeds,
+                    getRowCount,
+                )) {
+                    if (t.facet === "options") {
+                        invalidatingOptionTargets.add(t.dataPath);
+                    }
                 }
             }
-        }
-        dirtyTargets.sort((a, b) => a.topoIndex - b.topoIndex);
 
-        let steps = 0;
-        const maxSteps = this.limits.tickSteps ?? DEFAULT_LIMITS.tickSteps;
-        const touchedFields = new Set<DataPath>(changedPaths);
-        const touchedContent = new Set<string>();
-        const touchedArrays = new Set<DataPath>();
-        const touchedScopes = new Set<DataPath>();
-        const depValidate = new Set<DataPath>();
-
-        // Process reachable facet updates in topological order.
-        for (let i = 0; i < dirtyTargets.length; i++) {
-            const target = dirtyTargets[i]!;
-            if (++steps > maxSteps) {
-                this._deferredTargets.push(...dirtyTargets.slice(i));
-                const diag = createDiagnostic(
-                    "E_LIMIT_EXCEEDED",
-                    "runtime",
-                    `Tick ${String(tickId)} exceeded limits.tickSteps (${String(maxSteps)}).`,
-                    { detail: { limit: "tickSteps", max: maxSteps } },
+            const dirtyTargets = this.graph.collectReachable(
+                seeds,
+                getRowCount,
+            );
+            const seen = new Set(
+                dirtyTargets.map(
+                    (t) => `${t.dataPath}::${t.schemaPath}::${t.facet}`,
+                ),
+            );
+            if (deferred.length > 0) {
+                for (const t of deferred) {
+                    const k = `${t.dataPath}::${t.schemaPath}::${t.facet}`;
+                    if (!seen.has(k)) {
+                        seen.add(k);
+                        dirtyTargets.push(t);
+                    }
+                }
+            }
+            if (contextKeys.length > 0) {
+                const ctxTargets = this.graph.getContextDependents(
+                    contextKeys,
+                    getRowCount,
                 );
-                this._emitProbe({
-                    type: "diagnostic",
-                    tickId,
-                    diagnostic: diag,
-                });
-                break;
+                const ctxTransitive = this.graph.collectReachable(
+                    ctxTargets,
+                    getRowCount,
+                );
+                for (const t of [...ctxTargets, ...ctxTransitive]) {
+                    const k = `${t.dataPath}::${t.schemaPath}::${t.facet}`;
+                    if (!seen.has(k)) {
+                        seen.add(k);
+                        dirtyTargets.push(t);
+                    }
+                }
             }
+            dirtyTargets.sort((a, b) => a.topoIndex - b.topoIndex);
 
-            const node = this.graph.getNode(target.schemaPath);
-            if (!node) continue;
+            let steps = 0;
+            const maxSteps = this.limits.tickSteps ?? DEFAULT_LIMITS.tickSteps;
+            const touchedFields = new Set<DataPath>(changedPaths);
+            const touchedContent = new Set<string>();
+            const touchedArrays = new Set<DataPath>();
+            const touchedScopes = new Set<DataPath>();
+            const depValidate = new Set<DataPath>();
 
-            if (node.kind === "content") {
-                const cNode = node as CompiledNode<Content>;
-                this._evaluateNodeFlags(cNode, target.dataPath);
-                touchedContent.add(cNode.node.id);
-                this._emitProbe({
-                    type: "facet:eval",
-                    tickId,
-                    schemaPath: target.schemaPath,
-                    dataPath: target.dataPath,
-                    facet: target.facet,
-                });
-                continue;
-            }
+            // Process reachable facet updates in topological order.
+            for (let i = 0; i < dirtyTargets.length; i++) {
+                const target = dirtyTargets[i]!;
+                if (++steps > maxSteps) {
+                    this._deferredTargets.push(...dirtyTargets.slice(i));
+                    const diag = createDiagnostic(
+                        "E_LIMIT_EXCEEDED",
+                        "runtime",
+                        `Tick ${String(tickId)} exceeded limits.tickSteps (${String(maxSteps)}).`,
+                        { detail: { limit: "tickSteps", max: maxSteps } },
+                    );
+                    this._emitProbe({
+                        type: "diagnostic",
+                        tickId,
+                        diagnostic: diag,
+                    });
+                    break;
+                }
 
-            if (
-                target.facet === "visible" ||
-                target.facet === "disabled" ||
-                target.facet === "read-only" ||
-                target.facet === "required"
-            ) {
-                const prev = this._getFlags(target.dataPath, node);
-                const next = this._evaluateNodeFlags(node, target.dataPath);
-                this._emitProbe({
-                    type: "facet:eval",
-                    tickId,
-                    schemaPath: target.schemaPath,
-                    dataPath: target.dataPath,
-                    facet: target.facet,
-                });
+                const node = this.graph.getNode(target.schemaPath);
+                if (!node) continue;
+
+                if (node.kind === "content") {
+                    const cNode = node as CompiledNode<Content>;
+                    this._evaluateNodeFlags(cNode, target.dataPath);
+                    touchedContent.add(cNode.node.id);
+                    this._emitProbe({
+                        type: "facet:eval",
+                        tickId,
+                        schemaPath: target.schemaPath,
+                        dataPath: target.dataPath,
+                        facet: target.facet,
+                    });
+                    continue;
+                }
+
                 if (
-                    prev.visible !== next.visible ||
-                    prev.disabled !== next.disabled ||
-                    prev.readOnly !== next.readOnly ||
-                    prev.required !== next.required
+                    target.facet === "visible" ||
+                    target.facet === "disabled" ||
+                    target.facet === "read-only" ||
+                    target.facet === "required"
                 ) {
-                    touchedFields.add(target.dataPath);
-                    if (node.kind === "array")
-                        touchedArrays.add(target.dataPath);
-                    if (node.kind === "group")
-                        touchedScopes.add(target.dataPath);
+                    const prev = this._getFlags(target.dataPath, node);
+                    const next = this._evaluateNodeFlags(node, target.dataPath);
+                    this._emitProbe({
+                        type: "facet:eval",
+                        tickId,
+                        schemaPath: target.schemaPath,
+                        dataPath: target.dataPath,
+                        facet: target.facet,
+                    });
+                    if (
+                        prev.visible !== next.visible ||
+                        prev.disabled !== next.disabled ||
+                        prev.readOnly !== next.readOnly ||
+                        prev.required !== next.required
+                    ) {
+                        touchedFields.add(target.dataPath);
+                        if (node.kind === "array")
+                            touchedArrays.add(target.dataPath);
+                        if (node.kind === "group")
+                            touchedScopes.add(target.dataPath);
 
-                    // Enforce whenHidden: "clear" (07 §4) only for effect-triggering origins.
+                        // Enforce whenHidden: "clear" (07 §4) only for effect-triggering origins.
+                        if (
+                            allowsEffects &&
+                            prev.visible &&
+                            !next.visible &&
+                            node.policies.whenHidden === "clear" &&
+                            node.kind === "field"
+                        ) {
+                            this.store.setValue(
+                                target.dataPath,
+                                emptyValueForFieldType(node.fieldType),
+                                "effect",
+                            );
+                            for (const cp of this._clearNoticesForWrite(
+                                target.dataPath,
+                            )) {
+                                touchedFields.add(cp);
+                            }
+                        }
+                        if (prev.required !== next.required) {
+                            depValidate.add(target.dataPath);
+                        }
+                    }
+                } else if (target.facet === "options") {
+                    const prevFlags = this._getFlags(target.dataPath, node);
+                    const targetRk = this._toRowKeyPath(target.dataPath);
+                    const matchingSuppression =
+                        suppressions.find((s) =>
+                            s.protectedPaths.has(targetRk),
+                        ) ?? null;
+                    this._batchDepth++;
+                    try {
+                        this._options.onDependencyChange(
+                            target.dataPath,
+                            node,
+                            {
+                                invalidate: invalidatingOptionTargets.has(
+                                    target.dataPath,
+                                ),
+                                suppression: matchingSuppression,
+                            },
+                        );
+                    } finally {
+                        this._batchDepth--;
+                    }
+                    const nextFlags = this._evaluateNodeFlags(
+                        node,
+                        target.dataPath,
+                    );
+                    this._emitProbe({
+                        type: "facet:eval",
+                        tickId,
+                        schemaPath: target.schemaPath,
+                        dataPath: target.dataPath,
+                        facet: target.facet,
+                    });
+                    touchedFields.add(target.dataPath);
+                    depValidate.add(target.dataPath);
                     if (
                         allowsEffects &&
-                        prev.visible &&
-                        !next.visible &&
+                        prevFlags.visible &&
+                        !nextFlags.visible &&
                         node.policies.whenHidden === "clear" &&
                         node.kind === "field"
                     ) {
@@ -2623,119 +2734,82 @@ export class FormEngine<
                             touchedFields.add(cp);
                         }
                     }
-                    if (prev.required !== next.required) {
-                        depValidate.add(target.dataPath);
-                    }
+                } else if (target.facet === "validation") {
+                    depValidate.add(target.dataPath);
                 }
-            } else if (target.facet === "options") {
-                const prevFlags = this._getFlags(target.dataPath, node);
-                this._batchDepth++;
-                try {
-                    this._options.onDependencyChange(target.dataPath, node, {
-                        invalidate: allowsInvalidate,
-                        suppression,
-                    });
-                } finally {
-                    this._batchDepth--;
+            }
+
+            // Direct change validation (respecting mode/revalidate).
+            for (const dp of directValidate) {
+                if (this._shouldValidateOnChange(dp)) {
+                    this._runSyncForPath(dp, "change", tickId);
+                    touchedFields.add(dp);
                 }
-                const nextFlags = this._evaluateNodeFlags(
-                    node,
-                    target.dataPath,
-                );
-                this._emitProbe({
-                    type: "facet:eval",
-                    tickId,
-                    schemaPath: target.schemaPath,
-                    dataPath: target.dataPath,
-                    facet: target.facet,
-                });
-                touchedFields.add(target.dataPath);
-                depValidate.add(target.dataPath);
-                if (
-                    allowsEffects &&
-                    prevFlags.visible &&
-                    !nextFlags.visible &&
-                    node.policies.whenHidden === "clear" &&
-                    node.kind === "field"
-                ) {
-                    this.store.setValue(
-                        target.dataPath,
-                        emptyValueForFieldType(node.fieldType),
-                        "effect",
-                    );
-                    for (const cp of this._clearNoticesForWrite(
-                        target.dataPath,
-                    )) {
-                        touchedFields.add(cp);
-                    }
+            }
+
+            // Dependency-triggered validation (only if target was already validated once).
+            for (const dp of depValidate) {
+                const rk = this._toRowKeyPath(dp);
+                if (this._validatedOnce.has(rk)) {
+                    this._runSyncForPath(dp, "change", tickId);
+                    touchedFields.add(dp);
                 }
-            } else if (target.facet === "validation") {
-                depValidate.add(target.dataPath);
             }
-        }
 
-        // Direct change validation (respecting mode/revalidate).
-        for (const dp of directValidate) {
-            if (this._shouldValidateOnChange(dp)) {
-                this._runSyncForPath(dp, "change", tickId);
-                touchedFields.add(dp);
+            // Pass 1: invalidate all affected snapshots before invoking any subscriber.
+            for (const dp of touchedFields) {
+                this._invalidateField(dp);
+                if (this._arraySnapshots.has(dp) || this._arraySubs.has(dp)) {
+                    touchedArrays.add(dp);
+                }
+                if (this._scopeSnapshots.has(dp) || this._scopeSubs.has(dp)) {
+                    touchedScopes.add(dp);
+                }
             }
-        }
+            for (const dp of touchedArrays) {
+                this._invalidateArray(dp);
+            }
+            for (const dp of touchedScopes) {
+                this._invalidateScope(dp);
+            }
+            for (const id of touchedContent) {
+                this._contentSnapshots.delete(id);
+            }
+            this._formSnapshot = null;
 
-        // Dependency-triggered validation (only if target was already validated once).
-        for (const dp of depValidate) {
-            const rk = this._toRowKeyPath(dp);
-            if (this._validatedOnce.has(rk)) {
-                this._runSyncForPath(dp, "change", tickId);
-                touchedFields.add(dp);
+            // Pass 2: notify subscribers now that all snapshots are consistent.
+            tickCompleted = true;
+            this._inTick = false;
+            this._options.endTick();
+            for (const dp of touchedFields) {
+                this._notifyField(dp);
             }
-        }
+            for (const dp of touchedArrays) {
+                this._notifyArray(dp);
+            }
+            for (const dp of touchedScopes) {
+                this._notifyScope(dp);
+            }
+            for (const id of touchedContent) {
+                const subs = this._contentSubs.get(id);
+                if (subs) {
+                    for (const fn of Array.from(subs)) fn();
+                }
+            }
+            this._notifyForm();
 
-        // Pass 1: invalidate all affected snapshots before invoking any subscriber.
-        for (const dp of touchedFields) {
-            this._invalidateField(dp);
-            if (this._arraySnapshots.has(dp) || this._arraySubs.has(dp)) {
-                touchedArrays.add(dp);
-            }
-            if (this._scopeSnapshots.has(dp) || this._scopeSubs.has(dp)) {
-                touchedScopes.add(dp);
-            }
-        }
-        for (const dp of touchedArrays) {
-            this._invalidateArray(dp);
-        }
-        for (const dp of touchedScopes) {
-            this._invalidateScope(dp);
-        }
-        for (const id of touchedContent) {
-            this._contentSnapshots.delete(id);
-        }
-        this._formSnapshot = null;
-
-        // Pass 2: notify subscribers now that all snapshots are consistent.
-        for (const dp of touchedFields) {
-            this._notifyField(dp);
-        }
-        for (const dp of touchedArrays) {
-            this._notifyArray(dp);
-        }
-        for (const dp of touchedScopes) {
-            this._notifyScope(dp);
-        }
-        for (const id of touchedContent) {
-            const subs = this._contentSubs.get(id);
-            if (subs) {
-                for (const fn of Array.from(subs)) fn();
+            this._emitProbe({
+                type: "tick:end",
+                tickId,
+                steps,
+                staleCount: dirtyTargets.length,
+            });
+        } finally {
+            if (!tickCompleted) {
+                this._inTick = false;
+                this._options.discardTick();
             }
         }
-        this._notifyForm();
-
-        this._emitProbe({
-            type: "tick:end",
-            tickId,
-            steps,
-            staleCount: dirtyTargets.length,
-        });
 
         // Drain synchronous cascade writes emitted during this tick (e.g. A -> B -> C).
         if (
@@ -2967,6 +3041,7 @@ export class FormEngine<
                 },
             };
 
+            let wroteAny = false;
             for (const eff of effects) {
                 if (eff.when !== undefined) {
                     const cond =
@@ -3007,14 +3082,11 @@ export class FormEngine<
                             ? (def as Json)
                             : emptyValueForFieldType(targetNode?.fieldType);
                 } else if (eff.action === "revert") {
-                    const loaded = this.store.getLayerValue("loaded", targetDp);
-                    const def = this.store.getLayerValue("default", targetDp);
-                    nextTargetVal =
-                        loaded !== undefined
-                            ? (loaded as Json)
-                            : def !== undefined
-                              ? (def as Json)
-                              : emptyValueForFieldType(targetNode?.fieldType);
+                    const baseline =
+                        this.store.getRevertBaselineValue(targetDp);
+                    nextTargetVal = baseline.present
+                        ? (baseline.value as Json)
+                        : emptyValueForFieldType(targetNode?.fieldType);
                 } else {
                     continue;
                 }
@@ -3023,14 +3095,17 @@ export class FormEngine<
                 this.store.setValue(targetDp, nextTargetVal, "effect");
                 protectedPaths.add(this._toRowKeyPath(targetDp));
                 if (targetPrev !== this.store.getValue(targetDp)) {
+                    wroteAny = true;
                     this._afterDataWrite(targetDp, "effect");
                 }
             }
 
-            this._pendingSuppression = {
-                batchId: ++this._reverseFillBatchSeq,
-                protectedPaths,
-            };
+            if (wroteAny) {
+                this._pendingSuppressions.push({
+                    batchId: ++this._reverseFillBatchSeq,
+                    protectedPaths,
+                });
+            }
         });
     }
 

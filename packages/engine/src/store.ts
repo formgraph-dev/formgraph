@@ -352,6 +352,52 @@ export class FormStore {
         return resolved.present ? resolved.value : undefined;
     }
 
+    getRevertBaselineValue(path: DataPath): {
+        readonly present: boolean;
+        readonly value: unknown;
+    } {
+        const allSegments = parseDataPath(path);
+        const curPrefix: DataSegment[] = [];
+        const basePrefix: DataSegment[] = [];
+        let matchedBaseline = true;
+
+        for (let i = 0; i < allSegments.length; i++) {
+            const seg = allSegments[i]!;
+            if (typeof seg === "number") {
+                const curArrPath = formatDataPath(curPrefix);
+                const baseArrPath = formatDataPath(basePrefix);
+                const rowKey = this.#state.rows[curArrPath]?.[seg];
+                const baseEntry = this.#state.loadedBaselineRows[baseArrPath];
+                if (baseEntry?.unresolved) {
+                    matchedBaseline = false;
+                    break;
+                }
+                const baseIdx =
+                    rowKey && baseEntry ? baseEntry.keys.indexOf(rowKey) : -1;
+                if (baseIdx < 0) {
+                    matchedBaseline = false;
+                    break;
+                }
+                curPrefix.push(seg);
+                basePrefix.push(baseIdx);
+            } else {
+                curPrefix.push(seg);
+                basePrefix.push(seg);
+            }
+        }
+
+        if (matchedBaseline) {
+            const baseline = resolveLayers(
+                [this.#state.loadedLayer, this.#state.defaultLayer],
+                basePrefix,
+            );
+            return baseline.present
+                ? { present: true, value: baseline.value }
+                : { present: false, value: undefined };
+        }
+        return { present: false, value: undefined };
+    }
+
     getBaselineValue(path: DataPath = ROOT_DATA_PATH): unknown {
         const segments = parseDataPath(path);
         const resolved = resolveLayers(

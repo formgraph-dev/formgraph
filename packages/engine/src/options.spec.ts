@@ -1129,4 +1129,242 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
 
         engine.dispose();
     });
+
+    it("handles async in-options refresh, batch rollback/isolation, prototype map keys, item.group, row-local labels, malformed responses, and selectedResolver varies", async () => {
+        let resolveMount: ((v: SelectOption[]) => void) | null = null;
+        let selectedCalls = 0;
+
+        const reg = makeBaseRegistry()
+            .provider("mountP", () => {
+                return new Promise((resolve) => {
+                    resolveMount = resolve as (v: SelectOption[]) => void;
+                });
+            })
+            .provider("badP", () => [null] as unknown as SelectOption[])
+            .provider("openP", () => [{ value: "valid", label: "Valid" }])
+            .selectedResolver(
+                "ctxSelected",
+                ({ values }, ctx) => {
+                    selectedCalls++;
+                    return values.map((v) => ({
+                        value: v,
+                        label: `${String(v)}-${String(ctx.context.tenant ?? "t0")}`,
+                    }));
+                },
+                { varies: ["context"] },
+            );
+
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "asyncChoice",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "mountP",
+                    trigger: "mount",
+                    dependsOn: [],
+                },
+            },
+            {
+                kind: "field",
+                id: "openChoice",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "openP",
+                    trigger: "open",
+                    dependsOn: [],
+                },
+            },
+            {
+                kind: "field",
+                id: "badChoice",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "badP",
+                    trigger: "mount",
+                    dependsOn: [],
+                },
+            },
+            {
+                kind: "field",
+                id: "ctxSelectedField",
+                fieldType: "choice",
+                resolveSelectedSourceId: "ctxSelected",
+                options: {
+                    source: "provider",
+                    providerId: "openP",
+                    trigger: "query",
+                    dependsOn: [],
+                },
+            },
+            {
+                kind: "field",
+                id: "protoKey",
+                fieldType: "text",
+                defaultValue: "toString",
+            },
+            {
+                kind: "field",
+                id: "protoMap",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/protoKey",
+                    map: { ok: [{ value: "1", label: "One" }] },
+                    fallback: [{ value: "fb", label: "Fallback" }],
+                },
+            },
+            {
+                kind: "field",
+                id: "grouped",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        {
+                            value: "a",
+                            label: "A",
+                            group: { value: "g1", label: "Group 1" },
+                        },
+                    ],
+                },
+            },
+            {
+                kind: "array",
+                id: "rows",
+                item: {
+                    kind: "group",
+                    id: "row",
+                    children: [
+                        { kind: "field", id: "name", fieldType: "text" },
+                        {
+                            kind: "field",
+                            id: "pick",
+                            fieldType: "choice",
+                            options: {
+                                source: "static",
+                                items: [
+                                    {
+                                        value: "x",
+                                        label: {
+                                            key: "row.x",
+                                            default: "Pick {n}",
+                                            params: {
+                                                n: {
+                                                    lang: "json-logic",
+                                                    expr: { var: "./name" },
+                                                },
+                                            },
+                                        },
+                                    },
+                                ],
+                            },
+                        },
+                    ],
+                },
+            },
+            {
+                kind: "field",
+                id: "parentA",
+                fieldType: "choice",
+                options: staticOptions([
+                    { value: "1", label: "1" },
+                    { value: "2", label: "2" },
+                ]),
+                defaultValue: "1",
+            },
+            {
+                kind: "field",
+                id: "childA",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/parentA",
+                    map: {
+                        "1": [{ value: "x", label: "X" }],
+                        "2": [{ value: "y", label: "Y" }],
+                    },
+                },
+                cascade: { onChange: "clear" },
+            },
+            { kind: "field", id: "unrelated", fieldType: "text" },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: {
+                asyncChoice: "stale",
+                openChoice: "bad-val",
+                ctxSelectedField: "s1",
+                parentA: "1",
+                childA: "x",
+                rows: [{ name: "Alpha" }, { name: "Beta" }],
+            },
+            context: { tenant: "t1" },
+        });
+
+        // 1. Prototype map key ("toString") falls back cleanly instead of throwing
+        expect(
+            engine
+                .field("protoMap")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["fb"]);
+
+        // 2. Static item.group is preserved
+        expect(engine.field("grouped").options!.get().items[0]!.group).toEqual({
+            value: "g1",
+            label: "Group 1",
+        });
+
+        // 3. Row-local label params are not collapsed across rows by static memo
+        expect(
+            engine.field("rows[0].pick").options!.get().items[0]!.label,
+        ).toBe("Pick Alpha");
+        expect(
+            engine.field("rows[1].pick").options!.get().items[0]!.label,
+        ).toBe("Pick Beta");
+
+        // 4. Malformed provider response ([null]) transitions to status: "error"
+        await flushMicrotasks();
+        expect(engine.field("badChoice").options!.get().status).toBe("error");
+
+        // 5. Mixed load + user batch does not invalidate childA whose parent wrote with origin "load"
+        engine.batch(() => {
+            engine.setValue("parentA", "2", { origin: "load" });
+            engine.setValue("unrelated", "edited", { origin: "user" });
+        });
+        expect(engine.getValue("childA")).toBe("x");
+
+        // 6. Validate while mountP is loading and openP is idle; settling refreshes in-options notices
+        engine.validate();
+        await engine.awaitPendingValidity();
+        expect(
+            engine
+                .field("openChoice")
+                .get()
+                .notices.some((n) => n.rule === "in-options"),
+        ).toBe(true);
+        expect(selectedCalls).toBe(1);
+
+        resolveMount!([{ value: "ok", label: "OK" }]);
+        await flushMicrotasks();
+        expect(
+            engine
+                .field("asyncChoice")
+                .get()
+                .notices.some((n) => n.rule === "in-options"),
+        ).toBe(true);
+
+        // 7. Context change triggers selectedResolver with varies: ["context"] even when provider does not vary
+        engine.setContext({ tenant: "t2" });
+        await engine.awaitPendingValidity();
+        expect(selectedCalls).toBe(2);
+
+        engine.dispose();
+    });
 });

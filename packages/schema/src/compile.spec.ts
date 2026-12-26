@@ -1055,4 +1055,72 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
             ).toBe(true);
         }
     });
+
+    it("records option-label param dependencies on the options facet and scopes W_ARRAY_IN_KEY to cat arguments", () => {
+        const schema = makeSchema([
+            { kind: "field", id: "tag", fieldType: "text" },
+            {
+                kind: "field",
+                id: "tags",
+                fieldType: "multi-choice",
+                options: {
+                    source: "static",
+                    items: [{ value: "a", label: "A" }],
+                },
+            },
+            {
+                kind: "field",
+                id: "labeled",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        {
+                            value: "x",
+                            label: {
+                                key: "lbl.x",
+                                default: "Item {t}",
+                                params: {
+                                    t: {
+                                        lang: "json-logic",
+                                        expr: { var: "/tag" },
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                },
+            },
+            {
+                kind: "field",
+                id: "nonCatArrayKey",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: {
+                        lang: "json-logic",
+                        expr: {
+                            if: [
+                                { in: ["a", { var: "/tags" }] },
+                                { cat: ["prefix-", { var: "/tag" }] },
+                                "none",
+                            ],
+                        },
+                    },
+                    map: { "prefix-1": [{ value: "v", label: "V" }] },
+                },
+            },
+        ]);
+        const res = compileSchema(schema, { registry: baseRegistry });
+        expect(res.ok).toBe(true);
+        if (res.ok) {
+            const edges = res.schema.edges.filter(
+                (e) => e.from === "tag" && e.to === "labeled",
+            );
+            expect(edges.some((e) => e.toFacet === "options")).toBe(true);
+            expect(
+                res.diagnostics.some((d) => d.code === "W_ARRAY_IN_KEY"),
+            ).toBe(false);
+        }
+    });
 });
