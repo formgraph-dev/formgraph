@@ -561,74 +561,71 @@ export const drafts: PluginFactory<
 
                 let stale = snapshot.contractHash !== internals.contractHash;
 
-                // If the schema has dynamic groups whose discriminator values
-                // are present in the draft, stage non-dynamic-group values first
-                // and await dynamic-group grafting so branch fields are known
-                // before schema-membership pruning runs.
-                const dynamicGroupPrefixes: string[] = [];
-                for (const n of internals.schema.nodes.values()) {
-                    if (n.kind === "dynamic-group") {
-                        dynamicGroupPrefixes.push(n.schemaPath);
+                const isStaleDropped = (dp: DataPath): boolean => {
+                    if (onStale !== "drop") return false;
+                    if (
+                        !deepEqual(
+                            getAtNested(snapshot.base, dp),
+                            internals.store.getBaselineValue(dp),
+                        )
+                    ) {
+                        return true;
                     }
-                }
-                if (dynamicGroupPrefixes.length > 0) {
-                    const liveBeforeStage = internals.store.snapshot();
-                    const stagedCurrent = cloneJson(
-                        liveBeforeStage.values.current,
-                    ) as Record<string, unknown>;
-                    const isUnderDg = (dp: string): boolean =>
-                        dynamicGroupPrefixes.some(
-                            (p) =>
-                                dp === p ||
-                                dp.startsWith(`${p}.`) ||
-                                dp.startsWith(`${p}[`),
-                        );
-                    const preLeaves: Array<{
-                        readonly path: DataPath;
-                        readonly value: Json;
-                    }> = [];
-                    collectLeafEntries(nextCurrent, "", preLeaves, (dp) =>
-                        internals.getEffectiveNodeForDataPath(dp),
-                    );
-                    let stagedAny = false;
-                    for (const entry of preLeaves) {
-                        if (isUnderDg(entry.path)) continue;
-                        const node = internals.getEffectiveNodeForDataPath(
-                            entry.path,
-                        );
-                        if (node && node.isDataNode) {
-                            setAtNested(stagedCurrent, entry.path, entry.value);
-                            stagedAny = true;
+                    const segRe = /\[(\d+)\]/g;
+                    let m = segRe.exec(dp);
+                    while (m !== null) {
+                        const anc = dp.slice(0, m.index) as DataPath;
+                        if (
+                            !deepEqual(
+                                getAtNested(snapshot.base, anc),
+                                internals.store.getBaselineValue(anc),
+                            )
+                        ) {
+                            return true;
+                        }
+                        m = segRe.exec(dp);
+                    }
+                    return false;
+                };
+                let stagedRowsForDg:
+                    | Readonly<Record<DataPath, readonly RowKey[]>>
+                    | undefined = snapshot.rows;
+                if (onStale === "drop") {
+                    const filtered: Record<DataPath, readonly RowKey[]> = {};
+                    for (const [k, v] of Object.entries(snapshot.rows)) {
+                        const arrDp = k as DataPath;
+                        if (!isStaleDropped(arrDp)) {
+                            filtered[arrDp] = v;
                         }
                     }
-                    if (stagedAny) {
-                        const stagedOk = internals.store.applyRestoreSnapshot(
-                            {
-                                currentLayer: stagedCurrent,
-                                rows: liveBeforeStage.meta.rows,
-                                baselineRows: liveBeforeStage.meta.baselineRows,
-                                stash: liveBeforeStage.meta.stash,
-                                conflict: liveBeforeStage.meta.conflict,
-                                touched: Array.from(
-                                    liveBeforeStage.meta.touched,
-                                ),
-                            },
-                            "restore",
-                        );
-                        if (!stagedOk) {
-                            return {
-                                restored: false,
-                                stale,
-                                droppedPaths: [],
-                                conflicts: [],
-                            };
-                        }
-                        await internals.awaitDynamicGroups();
-                    }
+                    stagedRowsForDg = filtered;
                 }
 
-                const getNode = (dp: DataPath): CompiledNode | undefined =>
-                    internals.getEffectiveNodeForDataPath(dp);
+                // Stage dynamic-group sub-schemas off-store using the draft's
+                // retained discriminator values so live store state and live
+                // schema remain untouched until the final atomic commit.
+                const stagedDg = await internals.stageDynamicGroups((dp) => {
+                    if (isStaleDropped(dp)) {
+                        return undefined;
+                    }
+                    const v = getAtNested(nextCurrent, dp);
+                    return v !== undefined ? (v as Json) : undefined;
+                }, stagedRowsForDg);
+
+                if (internals.isDisposed()) {
+                    return {
+                        restored: false,
+                        stale: false,
+                        conflicts: [],
+                        droppedPaths: [],
+                    };
+                }
+
+                const getNode = (dp: DataPath): CompiledNode | undefined => {
+                    const staged = stagedDg.resolveNode(dp);
+                    if (staged !== undefined) return staged ?? undefined;
+                    return internals.getEffectiveNodeForDataPath(dp);
+                };
                 const emitDrop = (dp: DataPath): void => {
                     droppedPaths.push(dp);
                     droppedDraftPaths.add(dp);
@@ -657,7 +654,7 @@ export const drafts: PluginFactory<
                         continue;
                     }
 
-                    if (Array.isArray(entry.value)) {
+                    if (node.kind === "array" && Array.isArray(entry.value)) {
                         pruneUnknownArraySubfields(
                             entry.value as unknown[],
                             entry.path,
@@ -826,8 +823,8 @@ export const drafts: PluginFactory<
                     };
                 }
 
-                internals.invalidateOptionsAfterRestore(snapshot.optionDeps);
-                internals.reconcileAfterRestore();
+                stagedDg.commit();
+                internals.reconcileAfterRestore(snapshot.optionDeps);
 
                 return {
                     restored: true,

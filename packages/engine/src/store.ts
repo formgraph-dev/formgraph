@@ -2407,10 +2407,33 @@ export class FormStore {
             for (const keys of Object.values(input.rows)) {
                 this.#rowKeys.observeKeys(keys);
             }
+            const prevBaselineRows = this.#state.baselineRows;
             this.#state.baselineRows = { ...input.baselineRows };
-            for (const entry of Object.values(input.baselineRows)) {
+            const nextLoadedBaselineRows = {
+                ...this.#state.loadedBaselineRows,
+            };
+            for (const [arrPath, entry] of Object.entries(input.baselineRows)) {
                 this.#rowKeys.observeKeys(entry.keys);
+                const dp = arrPath as DataPath;
+                if (!deepEqual(prevBaselineRows[dp], entry)) {
+                    const liveLoaded = this.#state.loadedBaselineRows[dp];
+                    if (
+                        liveLoaded === undefined ||
+                        liveLoaded.keys.length === entry.keys.length
+                    ) {
+                        nextLoadedBaselineRows[dp] = {
+                            keys: [...entry.keys],
+                            ...(entry.unresolved ? { unresolved: true } : {}),
+                        };
+                    } else {
+                        nextLoadedBaselineRows[dp] = {
+                            keys: [...entry.keys],
+                            unresolved: true,
+                        };
+                    }
+                }
             }
+            this.#state.loadedBaselineRows = nextLoadedBaselineRows;
             this.#state.stash = copyDict(input.stash);
             this.#state.conflict = copyDict(input.conflict) as Record<
                 DataPath,

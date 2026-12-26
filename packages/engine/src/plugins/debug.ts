@@ -425,6 +425,7 @@ function sanitizeJson(
         return null;
     }
     if (depth >= maxDepth) {
+        budget.rem -= TRUNCATED_MARKER.length + 2;
         return TRUNCATED_MARKER;
     }
     budget.rem -= 2;
@@ -462,7 +463,9 @@ function sanitizeJson(
         result = arr;
     } else {
         const out: Record<string, Json> = {};
-        for (const k of Object.keys(value as Record<string, unknown>)) {
+        const obj = value as Record<string, unknown>;
+        for (const k in obj) {
+            if (!Object.prototype.hasOwnProperty.call(obj, k)) continue;
             if (budget.rem <= 0) {
                 return TRUNCATED_MARKER;
             }

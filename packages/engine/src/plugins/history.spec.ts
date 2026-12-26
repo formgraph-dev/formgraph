@@ -346,4 +346,32 @@ describe("history plugin", () => {
 
         engine.dispose();
     });
+
+    it("preserves the undo entry when an onBeforeCommit hook throws", () => {
+        let shouldThrow = false;
+        const engine = createFormEngine({
+            schema: makeSchema(),
+            plugins: { history: { coalesceMs: 0 } },
+        });
+        const unhook = engine.store.addCommitHook({
+            onBeforeCommit() {
+                if (shouldThrow) {
+                    shouldThrow = false;
+                    throw new Error("boom");
+                }
+            },
+        });
+        engine.field("name").set("first");
+        expect(engine.history.canUndo.get()).toBe(true);
+        shouldThrow = true;
+        expect(() => engine.history.undo()).toThrow("boom");
+        // Entry was not popped when commit failed, so undo still works.
+        expect(engine.history.canUndo.get()).toBe(true);
+        expect(engine.field("name").get().value).toBe("first");
+        expect(engine.history.undo()).toBe(true);
+        expect(engine.field("name").get().value).toBe("");
+        expect(engine.history.canUndo.get()).toBe(false);
+        unhook();
+        engine.dispose();
+    });
 });

@@ -1128,6 +1128,469 @@ export class DynamicGroupManager {
         });
     }
 
+    /**
+     * Stages dynamic-group sub-schema loads off-store for an impending draft
+     * restore so live store state and live schema remain untouched until the
+     * caller atomically commits both values and sub-schemas.
+     */
+    async stageForRestore(
+        readDiscriminator: (
+            dp: DataPath,
+            node: CompiledNode<DynamicGroup>,
+        ) => Json,
+        expandSchemaPathForRestore?: (sp: SchemaPath) => readonly DataPath[],
+        toTargetRowKeyPath?: (dp: DataPath) => RowKeyPath,
+    ): Promise<{
+        readonly resolveNode: (dp: DataPath) => CompiledNode | null | undefined;
+        readonly commit: () => void;
+    }> {
+        const computeRowPrefix = (dp: DataPath): string | null => {
+            const lastBracket = dp.lastIndexOf("]");
+            return lastBracket === -1 ? null : dp.slice(0, lastBracket + 1);
+        };
+        const matchesPrefix = (
+            queryDp: DataPath,
+            prefix: string | null,
+        ): boolean => {
+            if (prefix === null) return true;
+            return (
+                queryDp === prefix ||
+                queryDp.startsWith(`${prefix}.`) ||
+                queryDp.startsWith(`${prefix}[`)
+            );
+        };
+
+        const staged: {
+            readonly dp: DataPath;
+            readonly dgNode: CompiledNode<DynamicGroup>;
+            readonly rowPrefix: string | null;
+            readonly discriminator: Json;
+            readonly discKey: string | null;
+            readonly compiled: CompiledSubSchemaEntry | null;
+            readonly error: Diagnostic | null;
+            readonly replacedOldPaths: ReadonlySet<SchemaPath>;
+        }[] = [];
+
+        const configMatches = (
+            existing: GroupRuntimeEntry,
+            dgNode: CompiledNode<DynamicGroup>,
+        ): boolean => {
+            const incoming = dgNode.node;
+            return (
+                existing.schemaPath === dgNode.schemaPath &&
+                existing.dataScope === dgNode.dataScope &&
+                existing.raw.schemaSourceId === incoming.schemaSourceId &&
+                existing.raw.discriminator === incoming.discriminator &&
+                existing.raw.orphanPolicy === incoming.orphanPolicy &&
+                existing.raw.schemaCache === incoming.schemaCache
+            );
+        };
+
+        const makeEphemeralEntry = (
+            dp: DataPath,
+            dgNode: CompiledNode<DynamicGroup>,
+        ): GroupRuntimeEntry => ({
+            rk: this.#host.toRowKeyPath(dp),
+            schemaPath: dgNode.schemaPath,
+            dataScope: dgNode.dataScope,
+            raw: dgNode.node,
+            lastDataPath: dp,
+            status: "idle",
+            discriminator: null,
+            discriminatorKey: null,
+            activeKey: null,
+            attachedNodePaths: [],
+            childSchemaPaths: [],
+            rawNodes: null,
+            hash: null,
+            error: null,
+            generation: 0,
+            abort: null,
+            cache: new Map(),
+            version: 0,
+            listeners: new Set(),
+            controller: null,
+        });
+
+        const collectReplacedPaths = (
+            rootEntry: GroupRuntimeEntry | undefined,
+            out: Set<SchemaPath>,
+        ): void => {
+            if (!rootEntry) return;
+            const liveNodes = this.#host.getCompiledSchema().nodes;
+            const stack: GroupRuntimeEntry[] = [rootEntry];
+            const seenEntries = new Set<GroupRuntimeEntry>([rootEntry]);
+            while (stack.length > 0) {
+                const cur = stack.pop()!;
+                for (const sp of cur.attachedNodePaths) {
+                    out.add(sp);
+                    const childDp = this.#materializeChildDataPath(
+                        cur.schemaPath,
+                        cur.lastDataPath,
+                        sp,
+                    );
+                    const concreteDps = childDp.includes("[*]")
+                        ? (this.#host.expandSchemaPath?.(
+                              childDp as unknown as SchemaPath,
+                          ) ?? [])
+                        : [childDp];
+                    for (const cdp of concreteDps) {
+                        const liveNode =
+                            this.#host.getEffectiveNodeForDataPath?.(cdp) ??
+                            liveNodes.get(sp);
+                        if (!liveNode || liveNode.kind !== "dynamic-group") {
+                            continue;
+                        }
+                        const childEntry = this.#groups.get(
+                            this.#host.toRowKeyPath(cdp),
+                        );
+                        if (childEntry && !seenEntries.has(childEntry)) {
+                            seenEntries.add(childEntry);
+                            stack.push(childEntry);
+                        }
+                    }
+                }
+            }
+        };
+
+        // Seed only from base-schema dynamic-group instances so stale live
+        // nested dynamic groups cannot shadow newly staged nested groups.
+        const expandSp =
+            expandSchemaPathForRestore ??
+            ((sp: SchemaPath): readonly DataPath[] =>
+                this.#host.expandSchemaPath
+                    ? this.#host.expandSchemaPath(sp)
+                    : []);
+        const baseSchema = this.#host.getBaseSchema();
+        const queue: Array<{
+            readonly dp: DataPath;
+            readonly node: CompiledNode;
+        }> = [];
+        for (const node of baseSchema.nodes.values()) {
+            if (node.kind !== "dynamic-group") continue;
+            if (!node.schemaPath.includes("[*]")) {
+                queue.push({ dp: asDataPath(node.schemaPath), node });
+            } else {
+                for (const dp of expandSp(node.schemaPath)) {
+                    queue.push({ dp, node });
+                }
+            }
+        }
+        const preservedLive: Array<{
+            readonly rowPrefix: string | null;
+            readonly paths: ReadonlySet<SchemaPath>;
+        }> = [];
+        const visited = new Set<string>();
+        const MAX_STAGE_ITEMS = 64;
+
+        while (queue.length > 0 && visited.size < MAX_STAGE_ITEMS) {
+            const { dp, node } = queue.shift()!;
+            if (node.kind !== "dynamic-group") continue;
+            if (visited.has(dp)) continue;
+            visited.add(dp);
+
+            const dgNode = node as CompiledNode<DynamicGroup>;
+            const liveRk = this.#host.toRowKeyPath(dp);
+            const targetRk = toTargetRowKeyPath
+                ? toTargetRowKeyPath(dp)
+                : liveRk;
+            const liveExisting = this.#groups.get(liveRk);
+            const targetExisting = this.#groups.get(targetRk);
+            const reusableEntry =
+                targetRk === liveRk &&
+                liveExisting &&
+                configMatches(liveExisting, dgNode)
+                    ? liveExisting
+                    : undefined;
+            const cacheEntry =
+                targetExisting && configMatches(targetExisting, dgNode)
+                    ? targetExisting
+                    : reusableEntry;
+            const entry = reusableEntry ?? makeEphemeralEntry(dp, dgNode);
+            const disc = readDiscriminator(dp, dgNode);
+            const discKey =
+                disc === null || disc === undefined || disc === ""
+                    ? null
+                    : JSON.stringify(disc);
+
+            if (
+                reusableEntry &&
+                discKey === reusableEntry.discriminatorKey &&
+                reusableEntry.status === "ready"
+            ) {
+                // Keep reused live nested dynamic-group paths visible even if
+                // an ancestor dynamic group replaced its own branch.
+                preservedLive.push({
+                    rowPrefix: computeRowPrefix(dp),
+                    paths: new Set(reusableEntry.attachedNodePaths),
+                });
+                // Parent branch is unchanged; inspect its live nested dynamic groups.
+                const liveNodes = this.#host.getCompiledSchema().nodes;
+                for (const sp of reusableEntry.attachedNodePaths) {
+                    const nestedDp = this.#materializeChildDataPath(
+                        reusableEntry.schemaPath,
+                        dp,
+                        sp,
+                    );
+                    const concreteNested = nestedDp.includes("[*]")
+                        ? expandSp(nestedDp as unknown as SchemaPath)
+                        : [nestedDp];
+                    for (const cdp of concreteNested) {
+                        const nestedNode =
+                            this.#host.getEffectiveNodeForDataPath?.(cdp) ??
+                            liveNodes.get(sp);
+                        if (
+                            !nestedNode ||
+                            nestedNode.kind !== "dynamic-group"
+                        ) {
+                            continue;
+                        }
+                        if (!visited.has(cdp)) {
+                            queue.push({ dp: cdp, node: nestedNode });
+                        }
+                    }
+                }
+                continue;
+            }
+
+            const replacedOldPaths = new Set<SchemaPath>();
+            collectReplacedPaths(liveExisting, replacedOldPaths);
+            const rowPrefix = computeRowPrefix(dp);
+
+            if (discKey === null) {
+                staged.push({
+                    dp,
+                    dgNode,
+                    rowPrefix,
+                    discriminator: disc,
+                    discKey: null,
+                    compiled: null,
+                    error: null,
+                    replacedOldPaths,
+                });
+                continue;
+            }
+
+            const cached = cacheEntry
+                ? this.#getFromCache(cacheEntry, discKey)
+                : undefined;
+            let compiled: CompiledSubSchemaEntry | null = null;
+            let error: Diagnostic | null = null;
+            if (cached) {
+                const budgetErr = this.#checkNodeBudget(
+                    entry,
+                    cached.attachedNodePaths,
+                );
+                if (budgetErr) {
+                    error = budgetErr;
+                } else {
+                    compiled = cached;
+                }
+            } else {
+                const source = this.#host.getSchemaSource(
+                    entry.raw.schemaSourceId,
+                );
+                if (!source) {
+                    error = createDiagnostic(
+                        "E_UNKNOWN_REGISTRY_ID",
+                        "runtime",
+                        `Unknown schema source '${entry.raw.schemaSourceId}' for dynamic-group '${dp}'.`,
+                        { location: { pointer: "", schemaPath: dp } },
+                    );
+                } else {
+                    const ac = createAbortController();
+                    const ctx: SourceCtx = {
+                        signal: ac.signal,
+                        locale: this.#host.getLocale(),
+                        context: this.#host.getContext(),
+                        formId: this.#host.getBaseSchema().formId,
+                    };
+                    try {
+                        const rawNodes = await source(
+                            { discriminator: disc },
+                            ctx,
+                        );
+                        if (this.#host.isDisposed()) break;
+                        if (!Array.isArray(rawNodes)) {
+                            error = createDiagnostic(
+                                "E_SCHEMA",
+                                "runtime",
+                                `SchemaSource '${entry.raw.schemaSourceId}' must return an array of nodes.`,
+                                { location: { pointer: "", schemaPath: dp } },
+                            );
+                        } else {
+                            const res = this.#compileSubNodes(entry, rawNodes);
+                            if (res.ok) {
+                                compiled = res.compiled;
+                            } else {
+                                error = res.diagnostic;
+                            }
+                        }
+                    } catch (err) {
+                        if (this.#host.isDisposed()) break;
+                        error = createDiagnostic(
+                            "W_FUNCTION_THREW",
+                            "runtime",
+                            `SchemaSource '${entry.raw.schemaSourceId}' threw: ${err instanceof Error ? err.message : String(err)}`,
+                            { location: { pointer: "", schemaPath: dp } },
+                        );
+                    }
+                }
+            }
+
+            staged.push({
+                dp,
+                dgNode,
+                rowPrefix,
+                discriminator: disc,
+                discKey,
+                compiled,
+                error,
+                replacedOldPaths,
+            });
+
+            // Discover nested dynamic-groups introduced by this staged sub-schema.
+            if (compiled) {
+                for (const nestedNode of compiled.nodes.values()) {
+                    if (nestedNode.kind !== "dynamic-group") continue;
+                    const nestedDp = this.#materializeChildDataPath(
+                        entry.schemaPath,
+                        dp,
+                        nestedNode.schemaPath,
+                    );
+                    const concreteNested = nestedDp.includes("[*]")
+                        ? expandSp(nestedDp as unknown as SchemaPath)
+                        : [nestedDp];
+                    for (const cdp of concreteNested) {
+                        if (!visited.has(cdp)) {
+                            queue.push({ dp: cdp, node: nestedNode });
+                        }
+                    }
+                }
+            }
+        }
+
+        return {
+            resolveNode: (queryDp) => {
+                const sp = dataPathToSchemaPath(queryDp);
+                let bestNode: CompiledNode | undefined;
+                let bestNodeLen = -1;
+                let bestReplacedLen = -1;
+                for (const item of staged) {
+                    if (!matchesPrefix(queryDp, item.rowPrefix)) continue;
+                    const pLen = item.rowPrefix?.length ?? 0;
+                    const candidate = item.compiled?.nodes.get(sp);
+                    if (candidate && pLen >= bestNodeLen) {
+                        bestNode = candidate;
+                        bestNodeLen = pLen;
+                    } else if (
+                        item.replacedOldPaths.has(sp) &&
+                        pLen >= bestReplacedLen
+                    ) {
+                        bestReplacedLen = pLen;
+                    }
+                }
+                if (bestNode !== undefined && bestNodeLen >= bestReplacedLen) {
+                    return bestNode;
+                }
+                if (bestReplacedLen >= 0) {
+                    for (const preserved of preservedLive) {
+                        if (
+                            matchesPrefix(queryDp, preserved.rowPrefix) &&
+                            preserved.paths.has(sp)
+                        ) {
+                            return undefined;
+                        }
+                    }
+                    return null;
+                }
+                return undefined;
+            },
+            commit: () => {
+                if (this.#host.isDisposed()) return;
+                for (const item of staged) {
+                    const {
+                        dp,
+                        dgNode,
+                        discriminator,
+                        discKey,
+                        compiled,
+                        error,
+                    } = item;
+                    // Re-resolve after applyRestoreSnapshot so restored array
+                    // row keys map to the current RowKeyPath entry.
+                    const entry = this.#ensureEntry(dp, dgNode);
+                    if (entry.abort) {
+                        entry.abort.abort();
+                        entry.abort = null;
+                    }
+                    entry.generation += 1;
+                    if (error !== null) {
+                        entry.status = "error";
+                        entry.error = error;
+                        entry.discriminator = discriminator;
+                        entry.discriminatorKey = discKey;
+                        this.#host.onDiagnostic(error);
+                        this.#host.onProbe(
+                            "dynamic-group:error",
+                            dp,
+                            entry.raw.schemaSourceId,
+                            error,
+                        );
+                    } else if (compiled === null) {
+                        entry.activeKey = null;
+                        entry.attachedNodePaths = [];
+                        entry.childSchemaPaths = [];
+                        entry.rawNodes = null;
+                        entry.hash = null;
+                        entry.status = "idle";
+                        entry.error = null;
+                        entry.discriminator = discriminator;
+                        entry.discriminatorKey = discKey;
+                        this.#host.graftSubSchema(
+                            entry.schemaPath,
+                            new Map(),
+                            [],
+                            [],
+                            undefined,
+                            dp,
+                            entry.rk,
+                        );
+                    } else {
+                        if (discKey !== null) {
+                            this.#putInCache(entry, discKey, compiled);
+                        }
+                        entry.activeKey = discKey;
+                        entry.attachedNodePaths = compiled.attachedNodePaths;
+                        entry.childSchemaPaths = compiled.childSchemaPaths;
+                        entry.rawNodes = compiled.rawNodes;
+                        entry.hash = compiled.hash;
+                        entry.status = "ready";
+                        entry.error = null;
+                        entry.discriminator = discriminator;
+                        entry.discriminatorKey = discKey;
+                        this.#host.graftSubSchema(
+                            entry.schemaPath,
+                            compiled.nodes,
+                            compiled.edges,
+                            compiled.rootChildPaths,
+                            compiled.childSchemaPaths,
+                            dp,
+                            entry.rk,
+                        );
+                        this.#host.onProbe(
+                            "dynamic-group:graft",
+                            dp,
+                            entry.raw.schemaSourceId,
+                        );
+                    }
+                    this.#notify(entry);
+                }
+                this.#flushWaiters();
+            },
+        };
+    }
+
     getBlockingErrors(): readonly {
         readonly path: DataPath;
         readonly diagnostic: Diagnostic;

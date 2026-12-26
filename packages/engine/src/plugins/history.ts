@@ -569,17 +569,15 @@ export const history: PluginFactory<
                         "Cannot undo while a submission is in progress.",
                     );
                 }
-                const entry = undoStack.pop();
+                const entry = undoStack[undoStack.length - 1];
                 if (!entry) return false;
                 const merged = mergeTargetWithLive(entry.before, entry.paths);
                 const committed = internals.store.applyHistorySnapshot(
                     merged,
                     "history",
                 );
-                if (!committed) {
-                    undoStack.push(entry);
-                    return false;
-                }
+                if (!committed) return false;
+                undoStack.pop();
                 redoStack.push(entry);
                 currentState = merged;
                 lastRootRecorded = false;
@@ -596,17 +594,15 @@ export const history: PluginFactory<
                         "Cannot redo while a submission is in progress.",
                     );
                 }
-                const entry = redoStack.pop();
+                const entry = redoStack[redoStack.length - 1];
                 if (!entry) return false;
                 const merged = mergeTargetWithLive(entry.after, entry.paths);
                 const committed = internals.store.applyHistorySnapshot(
                     merged,
                     "history",
                 );
-                if (!committed) {
-                    redoStack.push(entry);
-                    return false;
-                }
+                if (!committed) return false;
+                redoStack.pop();
                 undoStack.push(entry);
                 currentState = merged;
                 lastRootRecorded = false;

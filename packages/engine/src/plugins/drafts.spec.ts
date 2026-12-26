@@ -415,4 +415,130 @@ describe("drafts plugin", () => {
         engine.dispose();
         engine2.dispose();
     });
+
+    it("preserves multi-asset items, reconciles loadedBaselineRows for descendant revert, and stages dynamic-group schema off-store", async () => {
+        // 1. multi-asset restore preserves asset object keys (id, status, ref).
+        const multiSchema: FormSchema = {
+            formId: "drafts-multi-asset",
+            schemaVersion: "1.0",
+            structure: [
+                {
+                    kind: "field",
+                    id: "files",
+                    fieldType: "multi-asset",
+                    storeId: "s3",
+                },
+                {
+                    kind: "array",
+                    id: "people",
+                    item: {
+                        kind: "group",
+                        id: "person",
+                        dataScope: true,
+                        children: [
+                            { kind: "field", id: "name", fieldType: "text" },
+                        ],
+                    },
+                },
+            ],
+        };
+        const reg = createCoreRegistry().assetStore("s3", {
+            upload: async () => ({ ref: "s3://uploaded" }),
+        });
+        const e1 = createFormEngine({
+            schema: multiSchema,
+            registry: reg,
+            values: {
+                files: [{ id: "f1", status: "ready", ref: "s3://f1" }],
+                people: [{ name: "Ada" }, { name: "Grace" }],
+            },
+        });
+        await e1.ready;
+
+        e1.field("files").set([
+            { id: "f1", status: "ready", ref: "s3://f1" },
+            { id: "f2", status: "ready", ref: "s3://f2" },
+        ]);
+        e1.array("people").move(0, 1);
+        e1.field("people[0].name").set("Grace Hopper");
+        const snap = e1.snapshot();
+
+        // Reload the same baseline in a fresh engine, restore draft, and revert a reordered cell.
+        const e2 = createFormEngine({
+            schema: multiSchema,
+            registry: reg,
+            values: {
+                files: [{ id: "f1", status: "ready", ref: "s3://f1" }],
+                people: [{ name: "Ada" }, { name: "Grace" }],
+            },
+        });
+        await e2.ready;
+        const res = await e2.restore(snap, { onStale: "keep-draft" });
+        expect(res.droppedPaths).toEqual([]);
+        expect(e2.field("files").get().value).toEqual([
+            { id: "f1", status: "ready", ref: "s3://f1" },
+            { id: "f2", status: "ready", ref: "s3://f2" },
+        ]);
+        e2.revert("people[0].name");
+        expect(e2.field("people[0].name").get().value).toBe("Grace");
+        e1.dispose();
+        e2.dispose();
+
+        // 2. Delayed dynamic-group schema load keeps live state untouched until commit.
+        let resolveLoad!: (nodes: FormSchema["structure"]) => void;
+        let loadStarted = false;
+        const dgReg = createCoreRegistry().schemaSource(
+            "branch",
+            ({ discriminator }) => {
+                if (discriminator === "b") {
+                    loadStarted = true;
+                    return new Promise((resolve) => {
+                        resolveLoad = resolve;
+                    });
+                }
+                return [{ kind: "field", id: "aField", fieldType: "text" }];
+            },
+        );
+        const dgSchema: FormSchema = {
+            formId: "drafts-dg-atomic",
+            schemaVersion: "1.0",
+            structure: [
+                { kind: "field", id: "kind", fieldType: "text" },
+                {
+                    kind: "dynamic-group",
+                    id: "details",
+                    dataScope: true,
+                    discriminator: "/kind",
+                    schemaSourceId: "branch",
+                },
+            ],
+        };
+        const d1 = createFormEngine({
+            schema: dgSchema,
+            registry: dgReg,
+            values: { kind: "a", details: { aField: "live-a" } },
+        });
+        await d1.ready;
+
+        const baseSnap = d1.snapshot();
+        const bDraft = {
+            ...baseSnap,
+            current: { kind: "b", details: { bField: "draft-b" } },
+        };
+
+        const restorePromise = d1.restore(bDraft, { onStale: "keep-draft" });
+        await Promise.resolve();
+        expect(loadStarted).toBe(true);
+        // Live store must still hold "a" while the delayed schema load is pending!
+        expect(d1.field("kind").get().value).toBe("a");
+        expect(d1.field("details.aField").get().value).toBe("live-a");
+
+        resolveLoad([{ kind: "field", id: "bField", fieldType: "text" }]);
+        const dgRes = await restorePromise;
+        expect(dgRes.restored).toBe(true);
+        expect(dgRes.droppedPaths).toEqual([]);
+        expect(d1.field("kind").get().value).toBe("b");
+        expect(d1.field("details.bField").get().value).toBe("draft-b");
+        d1.dispose();
+    });
 });

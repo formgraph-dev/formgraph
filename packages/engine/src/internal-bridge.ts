@@ -4,6 +4,7 @@ import type {
     DataPath,
     Diagnostic,
     Json,
+    RowKey,
     SchemaPath,
 } from "@formgraph/schema";
 
@@ -81,11 +82,16 @@ export interface EngineInternals {
     getFlags(path: DataPath, node: CompiledNode): BridgeNodeFlags;
     getAllConcreteDataPaths(): readonly DataPath[];
     getOptionDeps(): Record<DataPath, Json>;
-    invalidateOptionsAfterRestore(
-        savedDeps: Readonly<Record<DataPath, Json>>,
+    stageDynamicGroups(
+        readStagedValue: (dp: DataPath) => Json | undefined,
+        stagedRows?: Readonly<Record<DataPath, readonly RowKey[]>>,
+    ): Promise<{
+        readonly resolveNode: (dp: DataPath) => CompiledNode | null | undefined;
+        readonly commit: () => void;
+    }>;
+    reconcileAfterRestore(
+        savedOptionDeps?: Readonly<Record<DataPath, Json>>,
     ): void;
-    awaitDynamicGroups(): Promise<void>;
-    reconcileAfterRestore(): void;
     validateStepSubtree(
         stepPrefix: DataPath | ((dp: DataPath) => boolean),
         opts?: { readonly confirm?: boolean },

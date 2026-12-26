@@ -8809,26 +8809,76 @@ export class FormEngine<
                 }
                 return deps;
             },
-            invalidateOptionsAfterRestore: (savedDeps) => {
-                const currentDeps = this[INTERNAL_ENGINE].getOptionDeps();
-                for (const [dpStr, saved] of Object.entries(savedDeps)) {
-                    const dp = dpStr as DataPath;
-                    const node = this._getEffectiveNodeForDataPath(dp);
-                    if (!node || node.kind !== "field") continue;
-                    const cur = currentDeps[dp];
-                    if (JSON.stringify(saved) !== JSON.stringify(cur)) {
-                        this._options.onDependencyChange(dp, node, {
-                            invalidate: true,
-                            suppression: null,
-                        });
-                    }
-                }
-            },
-            awaitDynamicGroups: async () => {
-                this._dynamicGroups.checkDiscriminators();
-                await this._dynamicGroups.awaitPending();
-            },
-            reconcileAfterRestore: () => {
+            stageDynamicGroups: (readStagedValue, stagedRows) =>
+                this._dynamicGroups.stageForRestore(
+                    (dp, node) => {
+                        const raw = node.node as {
+                            readonly discriminator?: PathRef;
+                        };
+                        if (!raw.discriminator) return null;
+                        const targetDp = this._resolveChildRef(
+                            dp,
+                            node,
+                            raw.discriminator,
+                        );
+                        if (targetDp !== null) {
+                            const staged = readStagedValue(targetDp);
+                            if (staged !== undefined) return staged;
+                        }
+                        return this._readByPathRef(dp, node, raw.discriminator);
+                    },
+                    (sp) => {
+                        const parts = (sp as string).split("[*]");
+                        if (parts.length === 1) return [asDataPath(sp)];
+                        let prefixes: string[] = [parts[0]!];
+                        for (let i = 1; i < parts.length; i++) {
+                            const suffix = parts[i]!;
+                            const next: string[] = [];
+                            for (const prefix of prefixes) {
+                                const arrDp = asDataPath(prefix);
+                                const stagedArr = readStagedValue(arrDp);
+                                const len = Array.isArray(stagedArr)
+                                    ? stagedArr.length
+                                    : this.store.getRows(arrDp).length;
+                                for (let idx = 0; idx < len; idx++) {
+                                    next.push(`${prefix}[${idx}]${suffix}`);
+                                }
+                            }
+                            prefixes = next;
+                            if (prefixes.length === 0) break;
+                        }
+                        return prefixes.map((p) => asDataPath(p));
+                    },
+                    stagedRows
+                        ? (dp) => {
+                              if (!dp.includes("[")) {
+                                  return this._toRowKeyPath(dp);
+                              }
+                              const segRe = /\[(\d+)\]/g;
+                              let out = "";
+                              let last = 0;
+                              let match = segRe.exec(dp);
+                              while (match !== null) {
+                                  const arrPrefix = dp.slice(
+                                      0,
+                                      match.index,
+                                  ) as DataPath;
+                                  const idx = Number(match[1]);
+                                  const rows =
+                                      stagedRows[arrPrefix] ??
+                                      this.store.getRows(arrPrefix);
+                                  const rk = rows[idx];
+                                  out += dp.slice(last, match.index);
+                                  out += `[${rk ?? match[1]}]`;
+                                  last = match.index + match[0].length;
+                                  match = segRe.exec(dp);
+                              }
+                              out += dp.slice(last);
+                              return out as RowKeyPath;
+                          }
+                        : undefined,
+                ),
+            reconcileAfterRestore: (savedOptionDeps) => {
                 this._evaluateAllExpressionDefaultsAndComputeds();
                 this._flags.clear();
                 this._evaluateAllConditions();
@@ -8837,6 +8887,21 @@ export class FormEngine<
                 this._scopeSnapshots.clear();
                 this._arraySnapshots.clear();
                 this._formSnapshot = null;
+                const currentDeps = this[INTERNAL_ENGINE].getOptionDeps();
+                for (const [dpStr, cur] of Object.entries(currentDeps)) {
+                    const dp = dpStr as DataPath;
+                    const node = this._getEffectiveNodeForDataPath(dp);
+                    if (!node || node.kind !== "field") continue;
+                    const shouldInvalidate =
+                        savedOptionDeps !== undefined &&
+                        dpStr in savedOptionDeps &&
+                        JSON.stringify(savedOptionDeps[dp]) !==
+                            JSON.stringify(cur);
+                    this._options.onDependencyChange(dp, node, {
+                        invalidate: shouldInvalidate,
+                        suppression: null,
+                    });
+                }
                 this._options.notifyAll();
                 const concretePaths = this._allConcreteDataPaths();
                 this._notices.clearAll();
