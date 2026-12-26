@@ -761,7 +761,7 @@ describe("assets plugin", () => {
         expect(avatarCtrl.items()[0]?.ref).toBe("s3://a.png");
     });
 
-    it("settles async validation triggered by an upload that finishes during the initial async validation wait", async () => {
+    it("re-runs submit-triggered async validation when an upload finishes during the initial async validation wait", async () => {
         const titleCheck = makeDeferred<true>();
         const avatarCheck = makeDeferred<{
             readonly severity: "error";
@@ -771,10 +771,110 @@ describe("assets plugin", () => {
         const targetFn = vi.fn<() => Promise<{ readonly ok: true }>>(
             async () => ({ ok: true as const }),
         );
+        let avatarCheckCalls = 0;
 
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "submit-race-form",
+            validation: { mode: "change" },
+            submission: { targetId: "save" },
+            structure: [
+                {
+                    kind: "field",
+                    id: "title",
+                    fieldType: "text",
+                    asyncValidations: [
+                        {
+                            sourceId: "checkTitle",
+                            debounceMs: 0,
+                            trigger: "change",
+                        },
+                    ],
+                },
+                {
+                    kind: "field",
+                    id: "avatar",
+                    fieldType: "asset",
+                    storeId: "s3",
+                    asyncValidations: [
+                        {
+                            sourceId: "checkAvatar",
+                            debounceMs: 0,
+                            trigger: "submit",
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const registry = createRegistry({
+            assetStores: {
+                s3: { upload: () => uploadDeferred.promise },
+            },
+        })
+            .source("checkTitle", () => titleCheck.promise)
+            .source("checkAvatar", ({ value }) => {
+                avatarCheckCalls += 1;
+                const ref = (value as { ref?: string } | null)?.ref;
+                if (!ref) return true;
+                return avatarCheck.promise;
+            })
+            .submitTarget("save", targetFn);
+
+        const engine = createFormEngine({
+            schema,
+            registry,
+            values: { title: "hello" },
+        });
+        const avatarCtrl = engine.field("avatar").plugins
+            ?.assets as unknown as AssetController;
+        avatarCtrl.add({ name: "a.png", size: 10, type: "image/png" });
+
+        // Start submit() -> initial async validation waits on checkTitle and
+        // runs checkAvatar once on the still-uploading (ref-less) value.
+        const submitPromise = engine.submit();
+        await flushMicrotasks();
+        expect(avatarCheckCalls).toBe(1);
+
+        // Upload finishes BEFORE checkTitle resolves. Because checkAvatar is
+        // submit-triggered, it does NOT run during the initial wait, and by the
+        // time checkTitle resolves the pending-field scan sees no pending field.
+        uploadDeferred.resolve({ ref: "s3://bad.png" });
+        await flushMicrotasks();
+        expect(avatarCheckCalls).toBe(1);
+
+        // Resolve initial validation wait -> post-pending settlement must re-run
+        // checkAvatar on the completed upload before calling targetFn.
+        titleCheck.resolve(true);
+        await flushMicrotasks();
+
+        expect(avatarCheckCalls).toBe(2);
+        expect(targetFn).not.toHaveBeenCalled();
+
+        avatarCheck.resolve({
+            severity: "error",
+            message: "Image rejected",
+        });
+        const result = await submitPromise;
+        expect(result.status).toBe("invalid");
+        expect(targetFn).not.toHaveBeenCalled();
+    });
+
+    it("settles async validation triggered by an upload that finishes after the initial async validation wait resolves", async () => {
+        const titleCheck = makeDeferred<true>();
+        const avatarCheck = makeDeferred<{
+            readonly severity: "error";
+            readonly message: string;
+        }>();
+        const uploadDeferred = makeDeferred<AssetUploadResult>();
+        const targetFn = vi.fn<() => Promise<{ readonly ok: true }>>(
+            async () => ({ ok: true as const }),
+        );
+        let avatarCheckCalls = 0;
+
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "submit-after-initial-wait-form",
             validation: { mode: "change" },
             submission: { targetId: "save" },
             structure: [
@@ -813,6 +913,7 @@ describe("assets plugin", () => {
         })
             .source("checkTitle", () => titleCheck.promise)
             .source("checkAvatar", ({ value }) => {
+                avatarCheckCalls += 1;
                 const ref = (value as { ref?: string } | null)?.ref;
                 if (!ref) return true;
                 return avatarCheck.promise;
@@ -832,14 +933,17 @@ describe("assets plugin", () => {
         const submitPromise = engine.submit();
         await flushMicrotasks();
 
-        // Upload finishes BEFORE checkTitle resolves, starting checkAvatar while
-        // the pending-field scan hasn't even run yet.
-        uploadDeferred.resolve({ ref: "s3://bad.png" });
-        await flushMicrotasks();
+        // Initial validation wait resolves BEFORE the upload completes; submit()
+        // now waits in the pending-field gate for avatar.
         titleCheck.resolve(true);
         await flushMicrotasks();
+        expect(targetFn).not.toHaveBeenCalled();
 
-        // Target must NOT have run yet because checkAvatar is still pending.
+        // Upload finishes after the initial wait resolved -> triggers checkAvatar.
+        uploadDeferred.resolve({ ref: "s3://bad.png" });
+        await flushMicrotasks();
+
+        expect(avatarCheckCalls).toBeGreaterThanOrEqual(2);
         expect(targetFn).not.toHaveBeenCalled();
 
         avatarCheck.resolve({
