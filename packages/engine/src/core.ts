@@ -37,7 +37,13 @@ export {
     type SchemaSource,
 } from "./dynamic-groups.js";
 export {
+    type EffectHandler,
+    type EffectHandlerApi,
+    type EffectHandlerInput,
+} from "./effects.js";
+export {
     type ArrayController,
+    type ArrayMutationOptions,
     type ArrayRowInfo,
     type ArrayState,
     type ContentController,

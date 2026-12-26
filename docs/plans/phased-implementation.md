@@ -143,7 +143,7 @@ Every phase PR must follow these repository rules:
         - In `packages/engine`: async validation with cancellation/generation checks, `load`/`reload` policies, serialization & submission pipeline, inbound/outbound transformers, external error mapping, plugin submit hooks & `ctx.notices.set`, `applyExternal`/`resolveConflict` (`09 §7`), `EngineState` & server-safe mode, dynamic sub-forms (`08 §5`), and inspection probes for async/load/submit/reconciliation (`22 §8`).
     - **Check:** Load/reload, submit, external error, conflict resolution, dynamic sub-form, and SSR-safe integration tests.
 
-- [ ] **Phase 9 — Effects, computed values & `assets` built-in plugin (M2c + M3a)**
+- [x] **Phase 9 — Effects, computed values & `assets` built-in plugin (M2c + M3a)**
     - **Est. size:** ~30–40 files | **Depends on:** Phase 8
     - **Deliverables:**
         - In `packages/engine`: full computed values & declarative effect actions with origin policies (`07`).

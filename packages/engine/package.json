@@ -47,6 +47,16 @@
                 "types": "./dist/interop.d.cts",
                 "default": "./dist/interop.cjs"
             }
+        },
+        "./plugins/assets": {
+            "import": {
+                "types": "./dist/plugins/assets.d.ts",
+                "default": "./dist/plugins/assets.mjs"
+            },
+            "require": {
+                "types": "./dist/plugins/assets.d.cts",
+                "default": "./dist/plugins/assets.cjs"
+            }
         }
     },
     "publishConfig": {

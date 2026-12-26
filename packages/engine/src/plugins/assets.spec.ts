@@ -1,0 +1,488 @@
+import { createJsonLogicEvaluator } from "@formgraph/expr-jsonlogic";
+import type { FormSchema } from "@formgraph/schema";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+    createFormEngine as createCoreEngine,
+    createRegistry as createCoreRegistry,
+    loadSchema as loadCoreSchema,
+} from "../core.js";
+import {
+    createFormEngine,
+    createRegistry,
+    loadSchema,
+    type AssetController,
+    type AssetFile,
+    type AssetStore,
+    type AssetUploadResult,
+} from "../index.js";
+import { assetsPlugin } from "./assets.js";
+
+function makeDeferred<T>() {
+    let resolve!: (v: T) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
+}
+
+async function flushMicrotasks(): Promise<void> {
+    for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+    }
+}
+
+const singleAssetSchema: FormSchema = {
+    schemaVersion: "0.1",
+    formId: "asset-form",
+    structure: [
+        {
+            kind: "field",
+            id: "avatar",
+            fieldType: "asset",
+            storeId: "s3",
+            conditions: { required: true },
+            validations: [
+                {
+                    type: "accept",
+                    value: ["image/*"],
+                },
+                {
+                    type: "max-bytes",
+                    value: 1000,
+                },
+            ],
+        },
+        {
+            kind: "field",
+            id: "docs",
+            fieldType: "multi-asset",
+            storeId: "s3",
+            validations: [
+                {
+                    type: "max-files",
+                    value: 2,
+                },
+            ],
+        },
+    ],
+};
+
+describe("assets plugin", () => {
+    it("emits E_PLUGIN_MISSING on @formgraph/engine/core when assets plugin is not registered", async () => {
+        const coreReg = createCoreRegistry();
+        const res = await loadCoreSchema(singleAssetSchema, {
+            registry: coreReg,
+        });
+        expect(res.ok).toBe(false);
+        expect(res.diagnostics.some((d) => d.code === "E_PLUGIN_MISSING")).toBe(
+            true,
+        );
+
+        // Default @formgraph/engine entry pre-registers assetsPlugin.
+        const defaultRes = await loadSchema(singleAssetSchema, {
+            registry: createRegistry().assetStore("s3", {
+                upload: async () => ({ ref: "s3://ok" }),
+            }),
+        });
+        expect(defaultRes.ok).toBe(true);
+    });
+
+    it("manages upload lifecycle: queued -> uploading -> progress -> ready, error -> retry, remove + abort", async () => {
+        const d1 = makeDeferred<AssetUploadResult>();
+        const d2 = makeDeferred<AssetUploadResult>();
+        let progressCb: ((p: number) => void) | undefined;
+        let call = 0;
+        const removedRefs: string[] = [];
+
+        const store: AssetStore = {
+            upload(_file, { onProgress }) {
+                call += 1;
+                progressCb = onProgress;
+                return call === 1 ? d1.promise : d2.promise;
+            },
+            remove(ref) {
+                removedRefs.push(ref);
+            },
+        };
+
+        const registry = createRegistry({
+            assetStores: { s3: store },
+        });
+        const loaded = await loadSchema(singleAssetSchema, { registry });
+        expect(loaded.ok).toBe(true);
+        if (!loaded.ok) throw new Error("expected ok");
+
+        const engine = createFormEngine({
+            schema: loaded.schema,
+            registry,
+        });
+
+        const ctrl = engine.field("avatar").plugins
+            ?.assets as unknown as AssetController;
+
+        const file: AssetFile = {
+            name: "photo.png",
+            size: 500,
+            type: "image/png",
+        };
+        ctrl.add(file);
+
+        expect(ctrl.items()).toHaveLength(1);
+        const id = ctrl.items()[0]!.id;
+        expect(ctrl.items()[0]!.status).toBe("uploading");
+
+        progressCb?.(0.5);
+        expect(ctrl.items()[0]!.progress).toBe(0.5);
+
+        // Fail first upload -> status becomes "error".
+        d1.reject(new Error("network down"));
+        await flushMicrotasks();
+        expect(ctrl.items()[0]!.status).toBe("error");
+        expect(ctrl.items()[0]!.error).toBe("network down");
+
+        // Retry -> succeeds and becomes "ready".
+        ctrl.retry(id);
+        expect(ctrl.items()[0]!.status).toBe("uploading");
+        d2.resolve({ ref: "s3://bucket/photo.png", meta: { width: 64 } });
+        await flushMicrotasks();
+        expect(ctrl.items()[0]!.status).toBe("ready");
+        expect(ctrl.items()[0]!.ref).toBe("s3://bucket/photo.png");
+
+        // Export snapshot strips `file` and retains ready item metadata.
+        const snap = engine.exportState();
+        const exportedAvatar = snap.layers.current.avatar as Record<
+            string,
+            unknown
+        >;
+        expect(exportedAvatar.status).toBe("ready");
+        expect(exportedAvatar.ref).toBe("s3://bucket/photo.png");
+        expect(exportedAvatar.file).toBeUndefined();
+
+        // Removing a ready item invokes store.remove(ref).
+        ctrl.remove(id);
+        await flushMicrotasks();
+        expect(ctrl.items()).toHaveLength(0);
+        expect(removedRefs).toEqual(["s3://bucket/photo.png"]);
+    });
+
+    it("enforces concurrency queue limit and aborts in-flight uploads on dispose()", async () => {
+        const deferreds = [
+            makeDeferred<AssetUploadResult>(),
+            makeDeferred<AssetUploadResult>(),
+            makeDeferred<AssetUploadResult>(),
+        ];
+        let started = 0;
+        let aborts = 0;
+
+        const store: AssetStore = {
+            upload(_file, { signal }) {
+                const idx = started++;
+                signal.addEventListener?.("abort", () => {
+                    aborts += 1;
+                });
+                return deferreds[idx]!.promise;
+            },
+        };
+
+        const registry = createCoreRegistry({
+            plugins: [assetsPlugin],
+            assetStores: { s3: store },
+        });
+        const loaded = await loadCoreSchema(singleAssetSchema, { registry });
+        expect(loaded.ok).toBe(true);
+        if (!loaded.ok) throw new Error("expected ok");
+
+        const engine = createCoreEngine({
+            schema: loaded.schema,
+            registry,
+            plugins: { assets: { concurrency: 2 } },
+        });
+
+        const ctrl = engine.field("docs").plugins
+            ?.assets as unknown as AssetController;
+        ctrl.add([
+            { name: "a.pdf", size: 10, type: "application/pdf" },
+            { name: "b.pdf", size: 10, type: "application/pdf" },
+            { name: "c.pdf", size: 10, type: "application/pdf" },
+        ]);
+
+        expect(started).toBe(2);
+        expect(ctrl.items().map((i) => i.status)).toEqual([
+            "uploading",
+            "uploading",
+            "queued",
+        ]);
+
+        deferreds[0]!.resolve({ ref: "s3://a" });
+        await flushMicrotasks();
+        expect(started).toBe(3);
+        expect(ctrl.items().map((i) => i.status)).toEqual([
+            "ready",
+            "uploading",
+            "uploading",
+        ]);
+
+        // Dispose aborts the 2 in-flight uploads.
+        engine.dispose();
+        expect(aborts).toBe(2);
+    });
+
+    it("validates accept, max-bytes, max-files, required, and gates submit() on pending/failed uploads", async () => {
+        const pending = makeDeferred<AssetUploadResult>();
+        const target = vi.fn<() => Promise<{ ok: true }>>(async () => ({
+            ok: true as const,
+        }));
+
+        const store: AssetStore = {
+            upload() {
+                return pending.promise;
+            },
+        };
+
+        const registry = createRegistry()
+            .assetStore("s3", store)
+            .submitTarget("save", target);
+        const schemaWithSubmit: FormSchema = {
+            ...singleAssetSchema,
+            submission: {
+                targetId: "save",
+            },
+        };
+        const loaded = await loadSchema(schemaWithSubmit, { registry });
+        expect(loaded.ok).toBe(true);
+        if (!loaded.ok) throw new Error("expected ok");
+
+        const engine = createFormEngine({
+            schema: loaded.schema,
+            registry,
+        });
+
+        // Empty avatar fails required validation via custom `isEmpty`.
+        const emptyCheck = engine.validate("avatar");
+        expect(emptyCheck.valid).toBe(false);
+
+        const avatarCtrl = engine.field("avatar").plugins
+            ?.assets as unknown as AssetController;
+        const docsCtrl = engine.field("docs").plugins
+            ?.assets as unknown as AssetController;
+
+        // Invalid MIME triggers accept validator.
+        avatarCtrl.add({
+            name: "bad.exe",
+            size: 100,
+            type: "application/octet-stream",
+        });
+        const badMimeCheck = engine.validate("avatar");
+        expect(badMimeCheck.valid).toBe(false);
+        expect(badMimeCheck.notices.some((e) => e.code === "accept")).toBe(
+            true,
+        );
+
+        // Valid MIME but oversized file triggers max-bytes validator.
+        avatarCtrl.add({
+            name: "huge.png",
+            size: 5000,
+            type: "image/png",
+        });
+        const hugeCheck = engine.validate("avatar");
+        expect(hugeCheck.valid).toBe(false);
+        expect(hugeCheck.notices.some((e) => e.code === "max-bytes")).toBe(
+            true,
+        );
+
+        // Exceeding max-files triggers max-files validator.
+        docsCtrl.add([
+            { name: "1.pdf", size: 10, type: "application/pdf" },
+            { name: "2.pdf", size: 10, type: "application/pdf" },
+            { name: "3.pdf", size: 10, type: "application/pdf" },
+        ]);
+        const docsCheck = engine.validate("docs");
+        expect(docsCheck.valid).toBe(false);
+        expect(docsCheck.notices.some((e) => e.code === "max-files")).toBe(
+            true,
+        );
+
+        // Replace with valid files; submit with default awaitAsync awaits the upload and succeeds once ready.
+        for (const it of docsCtrl.items()) docsCtrl.remove(it.id);
+        avatarCtrl.add({ name: "ok.png", size: 100, type: "image/png" });
+
+        const submitPromise = engine.submit();
+        pending.resolve({ ref: "s3://ok.png" });
+        const result = await submitPromise;
+        expect(result.status).toBe("ok");
+        expect(target).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips submit with reason 'pending' when awaitAsync is false and blocks with E_ASSET_FAILED on failed upload", async () => {
+        const pending = makeDeferred<AssetUploadResult>();
+        const registry = createRegistry()
+            .assetStore("s3", {
+                upload() {
+                    return pending.promise;
+                },
+            })
+            .submitTarget("save", async () => ({ ok: true as const }));
+
+        const loadedNoAwait = await loadSchema(
+            {
+                ...singleAssetSchema,
+                submission: { targetId: "save", awaitAsync: false },
+            },
+            { registry },
+        );
+        expect(loadedNoAwait.ok).toBe(true);
+        if (!loadedNoAwait.ok) throw new Error("expected ok");
+
+        const engineNoAwait = createFormEngine({
+            schema: loadedNoAwait.schema,
+            registry,
+        });
+        const ctrl1 = engineNoAwait.field("avatar").plugins
+            ?.assets as unknown as AssetController;
+        ctrl1.add({ name: "ok.png", size: 100, type: "image/png" });
+        const skipped = await engineNoAwait.submit();
+        expect(skipped).toEqual({ status: "skipped", reason: "pending" });
+
+        // Failed upload blocks submit with E_ASSET_FAILED notice.
+        const failRegistry = createRegistry()
+            .assetStore("s3", {
+                upload() {
+                    return Promise.reject(new Error("upload boom"));
+                },
+            })
+            .submitTarget("save", async () => ({ ok: true as const }));
+        const loadedFail = await loadSchema(
+            {
+                ...singleAssetSchema,
+                submission: { targetId: "save" },
+            },
+            { registry: failRegistry },
+        );
+        expect(loadedFail.ok).toBe(true);
+        if (!loadedFail.ok) throw new Error("expected ok");
+
+        const engineFail = createFormEngine({
+            schema: loadedFail.schema,
+            registry: failRegistry,
+        });
+        const ctrl2 = engineFail.field("avatar").plugins
+            ?.assets as unknown as AssetController;
+        ctrl2.add({ name: "ok.png", size: 100, type: "image/png" });
+        await flushMicrotasks();
+
+        const res = await engineFail.submit();
+        expect(res.status).toBe("invalid");
+        const notices = res.status === "invalid" ? res.notices : [];
+        expect(notices.some((e) => e.code === "E_ASSET_FAILED")).toBe(true);
+    });
+
+    it("clears stale error on retry() and queues hidden-asset completion during in-flight submitTarget", async () => {
+        const uploadDeferred = makeDeferred<AssetUploadResult>();
+        const targetDeferred = makeDeferred<{ ok: true }>();
+        let attempt = 0;
+
+        const registry = createRegistry()
+            .evaluator("jsonlogic", createJsonLogicEvaluator())
+            .assetStore("s3", {
+                upload() {
+                    attempt += 1;
+                    if (attempt === 1) {
+                        return Promise.reject(new Error("transient failure"));
+                    }
+                    return uploadDeferred.promise;
+                },
+            })
+            .submitTarget("save", () => targetDeferred.promise);
+
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "assets-retry-hidden",
+            structure: [
+                {
+                    kind: "field",
+                    id: "showAvatar",
+                    fieldType: "boolean",
+                    defaultValue: true,
+                },
+                {
+                    kind: "field",
+                    id: "name",
+                    fieldType: "text",
+                    defaultValue: "Alice",
+                },
+                {
+                    kind: "field",
+                    id: "avatar",
+                    fieldType: "asset",
+                    storeId: "s3",
+                    conditions: {
+                        visible: {
+                            lang: "jsonlogic",
+                            expr: { var: "/showAvatar" },
+                        },
+                    },
+                },
+            ],
+            submission: { targetId: "save" },
+        };
+
+        const loaded = await loadSchema(schema, { registry });
+        expect(loaded.ok).toBe(true);
+        if (!loaded.ok) throw new Error("expected ok");
+
+        const engine = createFormEngine({ schema: loaded.schema, registry });
+        const ctrl = engine.field("avatar").plugins
+            ?.assets as unknown as AssetController;
+
+        // First upload fails -> retry clears stale `error` once queued/uploading.
+        ctrl.add({ name: "a.png", size: 10, type: "image/png" });
+        await flushMicrotasks();
+        expect(ctrl.items()[0]?.status).toBe("error");
+        expect(ctrl.items()[0]?.error).toBe("transient failure");
+
+        ctrl.retry(ctrl.items()[0]!.id);
+        expect(ctrl.items()[0]?.status).toBe("uploading");
+        expect(ctrl.items()[0]?.error).toBeUndefined();
+
+        // Hide the asset, start submit(), and resolve the hidden upload mid-target.
+        engine.setValue("showAvatar", false);
+        const submitPromise = engine.submit();
+        await flushMicrotasks();
+
+        // Non-pending host writes remain locked during submit.
+        expect(() =>
+            engine.setValue("name", "Bob", { origin: "host" }),
+        ).toThrow("Cannot mutate form state while submission is in flight.");
+
+        // Hidden asset completion queues safely without unhandled rejection and flushes after submit.
+        uploadDeferred.resolve({ ref: "s3://a.png" });
+        await flushMicrotasks();
+
+        targetDeferred.resolve({ ok: true });
+        const result = await submitPromise;
+        expect(result.status).toBe("ok");
+        expect(ctrl.items()[0]?.status).toBe("ready");
+        expect(ctrl.items()[0]?.ref).toBe("s3://a.png");
+        expect(ctrl.items()[0]?.error).toBeUndefined();
+    });
+
+    it("loads asset schemas via plain EngineRegistry objects with assetStores", async () => {
+        const plainRegistry = {
+            assetStores: new Map([
+                [
+                    "s3",
+                    {
+                        upload: async () => ({ ref: "s3://plain.png" }),
+                    },
+                ],
+            ]),
+        };
+        const loaded = await loadSchema(singleAssetSchema, {
+            registry: plainRegistry,
+        });
+        expect(loaded.ok).toBe(true);
+    });
+});

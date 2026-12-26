@@ -370,6 +370,7 @@ export interface SyncValidationRunOptions {
     };
     readonly onDiagnostic?: (diag: Diagnostic) => void;
     readonly severityBase: (sev: Severity) => "error" | "warning" | "info";
+    readonly isEmpty?: (value: unknown) => boolean;
 }
 
 export interface SyncValidationResult {
@@ -423,7 +424,10 @@ export function runSyncValidation(
         checkInOptions,
         onDiagnostic,
         severityBase,
+        isEmpty: customIsEmpty,
     } = opts;
+    const checkEmpty = (v: Json): boolean =>
+        customIsEmpty ? customIsEmpty(v) : isEmptyValue(v);
     const regexLengthLimit =
         opts.regexLengthLimit ?? DEFAULT_LIMITS.regexLength;
     const regexInputLengthLimit =
@@ -505,12 +509,13 @@ export function runSyncValidation(
     // Dynamic `conditions.required` (when no explicit/implied required rule already exists).
     const hasRequiredRule = node.rules.some((r) => r.type === "required");
     if (required && !hasRequiredRule) {
-        const missing =
-            node.fieldType === "boolean"
-                ? value !== true
-                : Array.isArray(value)
-                  ? value.length === 0
-                  : isEmptyValue(value);
+        const missing = customIsEmpty
+            ? customIsEmpty(value)
+            : node.fieldType === "boolean"
+              ? value !== true
+              : Array.isArray(value)
+                ? value.length === 0
+                : isEmptyValue(value);
         if (missing) {
             pushNotice("required", DEFAULT_MESSAGES["required"], "error");
         }
@@ -559,7 +564,7 @@ export function runSyncValidation(
 
         if (customReg) {
             // Skip custom validators on empty values unless rule is `required`.
-            if (isEmptyValue(value) && ruleType !== "required") {
+            if (checkEmpty(value) && ruleType !== "required") {
                 continue;
             }
             try {
@@ -641,6 +646,19 @@ export function runSyncValidation(
         }
 
         // Built-in validators.
+        if (ruleType === "required") {
+            const missing = customIsEmpty
+                ? customIsEmpty(value)
+                : node.fieldType === "boolean"
+                  ? value !== true
+                  : Array.isArray(value)
+                    ? value.length === 0
+                    : isEmptyValue(value);
+            if (missing) {
+                pushNotice("required", compiledRule.rule.message, severity);
+            }
+            continue;
+        }
         let failed: {
             readonly params?: Readonly<Record<string, Json>>;
             readonly forceError?: boolean;

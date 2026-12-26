@@ -104,6 +104,7 @@ interface StoreState {
     focused: DataPath | null;
     acknowledged: Record<string, unknown>;
     computedBaseline: Record<string, unknown>;
+    defaultCells: Record<string, unknown>;
     rows: Record<DataPath, readonly RowKey[]>;
     baselineRows: Record<DataPath, BaselineRowKeys>;
     loadedBaselineRows: Record<DataPath, BaselineRowKeys>;
@@ -170,6 +171,7 @@ function cloneState(state: StoreState): StoreState {
         focused: state.focused,
         acknowledged: state.acknowledged,
         computedBaseline: state.computedBaseline,
+        defaultCells: state.defaultCells,
         rows: { ...state.rows },
         baselineRows: { ...state.baselineRows },
         loadedBaselineRows: { ...state.loadedBaselineRows },
@@ -237,6 +239,7 @@ export class FormStore {
             focused: null,
             acknowledged: {},
             computedBaseline: {},
+            defaultCells: {},
             rows: {} as Record<DataPath, readonly RowKey[]>,
             baselineRows: {} as Record<DataPath, BaselineRowKeys>,
             loadedBaselineRows: {} as Record<DataPath, BaselineRowKeys>,
@@ -321,13 +324,19 @@ export class FormStore {
             }
         }
         const segments = parseDataPath(path);
-        const resolved = resolveLayers(
+        const base = resolveLayers(
             [
                 this.#state.currentLayer,
                 this.#state.loadedLayer,
                 this.#state.defaultLayer,
             ],
             segments,
+        );
+        const resolved = this.#applyCellOverlays(
+            path,
+            segments,
+            base,
+            this.#state.currentLayer,
         );
         if (this.#activeTx === null) {
             this.#resolvedValueCache.set(path, resolved.value);
@@ -337,14 +346,100 @@ export class FormStore {
 
     hasValue(path: DataPath = ROOT_DATA_PATH): boolean {
         const segments = parseDataPath(path);
-        return resolveLayers(
+        const base = resolveLayers(
             [
                 this.#state.currentLayer,
                 this.#state.loadedLayer,
                 this.#state.defaultLayer,
             ],
             segments,
+        );
+        return this.#applyCellOverlays(
+            path,
+            segments,
+            base,
+            this.#state.currentLayer,
         ).present;
+    }
+
+    #applyCellOverlays(
+        path: DataPath,
+        segments: readonly DataSegment[],
+        base: { readonly present: boolean; readonly value: unknown },
+        shadowLayer: Record<string, unknown>,
+    ): { readonly present: boolean; readonly value: unknown } {
+        const cb = this.#state.computedBaseline;
+        const dc = this.#state.defaultCells;
+        if (Object.hasOwn(cb, path) && !hasAtPath(shadowLayer, segments)) {
+            return { present: true, value: cb[path] };
+        }
+        if (!base.present && Object.hasOwn(dc, path)) {
+            return { present: true, value: dc[path] };
+        }
+        if (
+            !base.present ||
+            (!isPlainObject(base.value) && !Array.isArray(base.value))
+        ) {
+            return base;
+        }
+        const cbKeys = Object.keys(cb);
+        const dcKeys = Object.keys(dc);
+        if (cbKeys.length === 0 && dcKeys.length === 0) {
+            return base;
+        }
+        let out: unknown = base.value;
+        const isStrictDescendant = (cellPath: string): boolean => {
+            if (cellPath === path) return false;
+            if (path === ROOT_DATA_PATH) return cellPath.length > 0;
+            return (
+                cellPath.startsWith(`${path}.`) ||
+                cellPath.startsWith(`${path}[`)
+            );
+        };
+        const canOverlayInto = (
+            root: unknown,
+            relSegs: readonly DataSegment[],
+        ): boolean => {
+            if (relSegs.length === 0) return false;
+            let cur: unknown = root;
+            for (let i = 0; i < relSegs.length - 1; i++) {
+                const seg = relSegs[i]!;
+                if (typeof seg === "number") {
+                    if (!Array.isArray(cur) || seg < 0 || seg >= cur.length) {
+                        return false;
+                    }
+                    cur = cur[seg];
+                } else if (isPlainObject(cur) && Object.hasOwn(cur, seg)) {
+                    cur = cur[seg];
+                } else {
+                    return false;
+                }
+            }
+            const last = relSegs[relSegs.length - 1]!;
+            if (typeof last === "number") {
+                return Array.isArray(cur) && last >= 0 && last < cur.length;
+            }
+            return isPlainObject(cur);
+        };
+        for (const cellPath of dcKeys) {
+            if (!isStrictDescendant(cellPath)) continue;
+            const cellSegs = parseDataPath(cellPath as DataPath);
+            const relSegs = cellSegs.slice(segments.length);
+            if (!canOverlayInto(out, relSegs)) continue;
+            if (hasAtPath(out, relSegs)) continue;
+            out = setAtPath(out, relSegs, dc[cellPath]);
+        }
+        for (const cellPath of cbKeys) {
+            if (!isStrictDescendant(cellPath)) continue;
+            const cellSegs = parseDataPath(cellPath as DataPath);
+            if (hasAtPath(shadowLayer, cellSegs)) {
+                continue;
+            }
+            const relSegs = cellSegs.slice(segments.length);
+            if (!canOverlayInto(out, relSegs)) continue;
+            out = setAtPath(out, relSegs, cb[cellPath]);
+        }
+        return { present: true, value: out };
     }
 
     getLayerValue(layer: ValueLayer, path: DataPath = ROOT_DATA_PATH): unknown {
@@ -367,6 +462,9 @@ export class FormStore {
         readonly present: boolean;
         readonly value: unknown;
     } {
+        if (Object.hasOwn(this.#state.computedBaseline, path)) {
+            return { present: true, value: this.#state.computedBaseline[path] };
+        }
         const allSegments = parseDataPath(path);
         const curPrefix: DataSegment[] = [];
         const basePrefix: DataSegment[] = [];
@@ -405,25 +503,32 @@ export class FormStore {
                 [this.#state.loadedLayer, this.#state.defaultLayer],
                 basePrefix,
             );
-            return baseline.present
-                ? { present: true, value: baseline.value }
-                : { present: false, value: undefined };
+            if (baseline.present) {
+                return { present: true, value: baseline.value };
+            }
+        }
+        if (Object.hasOwn(this.#state.defaultCells, path)) {
+            return { present: true, value: this.#state.defaultCells[path] };
         }
         return { present: false, value: undefined };
     }
 
     getBaselineValue(path: DataPath = ROOT_DATA_PATH): unknown {
         const segments = parseDataPath(path);
-        const resolved = resolveLayers(
+        const base = resolveLayers(
             [
                 this.#state.acknowledged,
-                this.#state.computedBaseline,
                 this.#state.loadedLayer,
                 this.#state.defaultLayer,
             ],
             segments,
         );
-        return resolved.value;
+        return this.#applyCellOverlays(
+            path,
+            segments,
+            base,
+            this.#state.acknowledged,
+        ).value;
     }
 
     isDirty(path: DataPath = ROOT_DATA_PATH): boolean {
@@ -562,6 +667,8 @@ export class FormStore {
         this.#version += 1;
         if (
             this.#state.currentLayer !== tx.backup.currentLayer ||
+            this.#state.computedBaseline !== tx.backup.computedBaseline ||
+            this.#state.defaultCells !== tx.backup.defaultCells ||
             this.#state.loadedLayer !== tx.backup.loadedLayer ||
             this.#state.defaultLayer !== tx.backup.defaultLayer
         ) {
@@ -708,6 +815,162 @@ export class FormStore {
                 policy.targetLayer,
                 policy.updatesBaseline,
             );
+        });
+    }
+
+    /**
+     * Writes a computed value into the virtual `computedBaseline` layer
+     * (docs/design/07-effects-and-computed.md §3).
+     *
+     * For non-overridable fields, any shadowing `currentLayer` value is kept in
+     * sync (for array descendants) or removed (for top-level/object paths).
+     * For overridable fields, `currentLayer` overrides win when `isOverridden(path)`
+     * is true; otherwise an enclosing array in `currentLayer` is synced so
+     * resolved array reads reflect the computed value while remaining clean.
+     *
+     * Returns `true` if the resolved value at `path` changed.
+     */
+    setComputedValue(
+        path: DataPath,
+        value: unknown,
+        opts?: { readonly overridable?: boolean },
+    ): boolean {
+        assertNoUndefined(value, path);
+        const overridable = opts?.overridable === true;
+        const segments = parseDataPath(path);
+        const prevResolved = this.getValue(path);
+        let changed = false;
+
+        this.transact("computed", () => {
+            const hadBaseline = Object.hasOwn(
+                this.#state.computedBaseline,
+                path,
+            );
+            const prevBaselineVal = hadBaseline
+                ? this.#state.computedBaseline[path]
+                : undefined;
+            const baselineChanged =
+                !hadBaseline || !deepEqual(prevBaselineVal, value);
+
+            if (baselineChanged) {
+                this.#state.computedBaseline = {
+                    ...this.#state.computedBaseline,
+                    [path]: value,
+                };
+                this.#recordEntry(
+                    "meta.computedBaseline",
+                    path,
+                    prevBaselineVal,
+                    value,
+                    "computed",
+                    false,
+                );
+            }
+
+            const isUserOverridden =
+                overridable && this.#state.overridden.has(path);
+            if (!isUserOverridden) {
+                // Find outermost array ancestor in `segments`, if any.
+                let firstArrayIdx = -1;
+                for (let i = 0; i < segments.length; i++) {
+                    if (typeof segments[i] === "number") {
+                        firstArrayIdx = i;
+                        break;
+                    }
+                }
+                if (firstArrayIdx > 0) {
+                    const arrSegs = segments.slice(0, firstArrayIdx);
+                    if (hasAtPath(this.#state.currentLayer, arrSegs)) {
+                        const prevCur = resolveLayers(
+                            [this.#state.currentLayer],
+                            segments,
+                        );
+                        if (
+                            !prevCur.present ||
+                            !deepEqual(prevCur.value, value)
+                        ) {
+                            this.#state.currentLayer = setAtPath(
+                                this.#state.currentLayer,
+                                segments,
+                                value,
+                            ) as Record<string, unknown>;
+                            this.#recordEntry(
+                                "values.current",
+                                path,
+                                prevCur.value,
+                                value,
+                                "computed",
+                                false,
+                            );
+                        }
+                    }
+                } else if (
+                    !overridable &&
+                    hasAtPath(this.#state.currentLayer, segments)
+                ) {
+                    const del = deleteAtPath(
+                        this.#state.currentLayer,
+                        segments,
+                    );
+                    if (del.deleted) {
+                        this.#state.currentLayer = del.root as Record<
+                            string,
+                            unknown
+                        >;
+                        this.#recordEntry(
+                            "values.current",
+                            path,
+                            prevResolved,
+                            value,
+                            "computed",
+                            false,
+                        );
+                    }
+                }
+            }
+
+            const nextResolved = this.getValue(path);
+            changed = !deepEqual(prevResolved, nextResolved);
+            if (baselineChanged || changed) {
+                this.#activeTx?.changedPaths.add(path);
+                this.#activeTx?.dirtyCandidatePaths.add(path);
+            }
+        });
+
+        return changed;
+    }
+
+    /**
+     * Writes an expression-evaluated default value for `path` without
+     * requiring array ancestors to exist in `defaultLayer` and without
+     * marking the field dirty.
+     */
+    setDefaultCell(path: DataPath, value: unknown): void {
+        assertNoUndefined(value, path);
+        const segments = parseDataPath(path);
+        const hasIndex = segments.some((s) => typeof s === "number");
+        if (!hasIndex) {
+            this.setValue(path, value, "default");
+            return;
+        }
+        this.transact("default", () => {
+            const had = Object.hasOwn(this.#state.defaultCells, path);
+            const prev = had ? this.#state.defaultCells[path] : undefined;
+            if (had && deepEqual(prev, value)) return;
+            this.#state.defaultCells = {
+                ...this.#state.defaultCells,
+                [path]: value,
+            };
+            this.#recordEntry(
+                "values.default",
+                path,
+                prev,
+                value,
+                "default",
+                false,
+            );
+            this.#activeTx?.changedPaths.add(path);
+            this.#activeTx?.dirtyCandidatePaths.add(path);
         });
     }
 
@@ -941,6 +1204,23 @@ export class FormStore {
                 );
             }
 
+            if (Object.keys(this.#state.computedBaseline).length > 0) {
+                const prevCb = this.#state.computedBaseline;
+                this.#state.computedBaseline = {};
+                this.#recordEntry(
+                    "meta.computedBaseline",
+                    ROOT_DATA_PATH,
+                    prevCb,
+                    this.#state.computedBaseline,
+                    "load",
+                    false,
+                );
+            }
+
+            if (Object.keys(this.#state.defaultCells).length > 0) {
+                this.#state.defaultCells = {};
+            }
+
             if (this.#state.overridden.size > 0) {
                 const prevOver = this.#state.overridden;
                 this.#state.overridden = new Set();
@@ -1080,7 +1360,6 @@ export class FormStore {
                         const baseArr = resolveLayers(
                             [
                                 this.#state.acknowledged,
-                                this.#state.computedBaseline,
                                 this.#state.loadedLayer,
                                 this.#state.defaultLayer,
                             ],
@@ -1181,7 +1460,6 @@ export class FormStore {
                         const baseArr = resolveLayers(
                             [
                                 this.#state.acknowledged,
-                                this.#state.computedBaseline,
                                 this.#state.loadedLayer,
                                 this.#state.defaultLayer,
                             ],
@@ -1285,7 +1563,6 @@ export class FormStore {
                         const baseArr = resolveLayers(
                             [
                                 this.#state.acknowledged,
-                                this.#state.computedBaseline,
                                 this.#state.loadedLayer,
                                 this.#state.defaultLayer,
                             ],
@@ -1815,6 +2092,8 @@ export class FormStore {
             this.#state.acknowledged = input.acknowledged
                 ? { ...input.acknowledged }
                 : {};
+            this.#state.computedBaseline = {};
+            this.#state.defaultCells = {};
             this.#state.touched = new Set(input.touched ?? []);
             this.#state.overridden = new Set(input.overridden ?? []);
             this.#state.stash = input.stash
@@ -2463,7 +2742,13 @@ export class FormStore {
 
         // Reconcile touched and conflict paths under `path` so metadata follows row identity.
         const conflictKeys = Object.keys(this.#state.conflict) as DataPath[];
-        if (this.#state.touched.size > 0 || conflictKeys.length > 0) {
+        if (
+            this.#state.touched.size > 0 ||
+            this.#state.overridden.size > 0 ||
+            conflictKeys.length > 0 ||
+            Object.keys(this.#state.computedBaseline).length > 0 ||
+            Object.keys(this.#state.defaultCells).length > 0
+        ) {
             const newIndexByOld = new Map<number, number>();
             for (let i = 0; i < nextKeys.length; i++) {
                 const oldIdx = oldIndexByKey.get(nextKeys[i]!);
@@ -2508,6 +2793,47 @@ export class FormStore {
                         path,
                         prevTouched,
                         nextTouched,
+                        origin,
+                        false,
+                    );
+                }
+            }
+
+            if (this.#state.overridden.size > 0) {
+                let overriddenChanged = false;
+                const nextOverridden = new Set<DataPath>();
+                for (const op of this.#state.overridden) {
+                    if (!op.startsWith(prefix)) {
+                        nextOverridden.add(op);
+                        continue;
+                    }
+                    const closeIdx = op.indexOf("]", prefix.length);
+                    if (closeIdx === -1) {
+                        nextOverridden.add(op);
+                        continue;
+                    }
+                    const oldIdx = Number(op.slice(prefix.length, closeIdx));
+                    const newIdx = newIndexByOld.get(oldIdx);
+                    if (newIdx === undefined) {
+                        overriddenChanged = true;
+                        continue;
+                    }
+                    const remapped = asDataPath(
+                        `${prefix}${String(newIdx)}${op.slice(closeIdx)}`,
+                    );
+                    if (remapped !== op) {
+                        overriddenChanged = true;
+                    }
+                    nextOverridden.add(remapped);
+                }
+                if (overriddenChanged) {
+                    const prevOverridden = this.#state.overridden;
+                    this.#state.overridden = nextOverridden;
+                    this.#recordEntry(
+                        "meta.overridden",
+                        path,
+                        prevOverridden,
+                        nextOverridden,
                         origin,
                         false,
                     );
@@ -2562,6 +2888,54 @@ export class FormStore {
                         false,
                     );
                 }
+            }
+
+            const remapCells = (
+                source: Record<string, unknown>,
+            ): { changed: boolean; next: Record<string, unknown> } => {
+                const keys = Object.keys(source);
+                if (keys.length === 0) return { changed: false, next: source };
+                let changed = false;
+                const next: Record<string, unknown> = {};
+                for (const k of keys) {
+                    if (!k.startsWith(prefix)) {
+                        next[k] = source[k];
+                        continue;
+                    }
+                    const closeIdx = k.indexOf("]", prefix.length);
+                    if (closeIdx === -1) {
+                        next[k] = source[k];
+                        continue;
+                    }
+                    const oldIdx = Number(k.slice(prefix.length, closeIdx));
+                    const newIdx = newIndexByOld.get(oldIdx);
+                    if (newIdx === undefined) {
+                        changed = true;
+                        continue;
+                    }
+                    const remapped = `${prefix}${String(newIdx)}${k.slice(closeIdx)}`;
+                    if (remapped !== k) changed = true;
+                    next[remapped] = source[k];
+                }
+                return { changed, next };
+            };
+
+            const cbRemap = remapCells(this.#state.computedBaseline);
+            if (cbRemap.changed) {
+                const prevCb = this.#state.computedBaseline;
+                this.#state.computedBaseline = cbRemap.next;
+                this.#recordEntry(
+                    "meta.computedBaseline",
+                    path,
+                    prevCb,
+                    cbRemap.next,
+                    origin,
+                    false,
+                );
+            }
+            const dcRemap = remapCells(this.#state.defaultCells);
+            if (dcRemap.changed) {
+                this.#state.defaultCells = dcRemap.next;
             }
         }
     }
@@ -2650,13 +3024,23 @@ export class FormStore {
 
         let baselineFound = false;
         let baselineCell: unknown;
-        if (matchedBaseline) {
+        if (Object.hasOwn(this.#state.computedBaseline, fullPath)) {
+            baselineFound = true;
+            baselineCell = this.#state.computedBaseline[fullPath];
+        } else if (matchedBaseline) {
             const resolved = resolveLayers(
                 [this.#state.loadedLayer, this.#state.defaultLayer],
                 basePrefix,
             );
             baselineFound = resolved.present;
             baselineCell = resolved.value;
+        }
+        if (
+            !baselineFound &&
+            Object.hasOwn(this.#state.defaultCells, fullPath)
+        ) {
+            baselineFound = true;
+            baselineCell = this.#state.defaultCells[fullPath];
         }
 
         const nextArr = [...currentArr];
@@ -2722,6 +3106,21 @@ export class FormStore {
                 "reset",
                 true,
             );
+        }
+        if (Object.keys(this.#state.computedBaseline).length > 0) {
+            const prevCb = this.#state.computedBaseline;
+            this.#state.computedBaseline = {};
+            this.#recordEntry(
+                "meta.computedBaseline",
+                ROOT_DATA_PATH,
+                prevCb,
+                this.#state.computedBaseline,
+                "reset",
+                false,
+            );
+        }
+        if (Object.keys(this.#state.defaultCells).length > 0) {
+            this.#state.defaultCells = {};
         }
         if (Object.keys(this.#state.conflict).length > 0) {
             this.clearAllConflicts("reset");
@@ -2917,12 +3316,8 @@ export class FormStore {
         }
         const higherBaselineLayers =
             targetLayer === "loaded"
-                ? [this.#state.acknowledged, this.#state.computedBaseline]
-                : [
-                      this.#state.acknowledged,
-                      this.#state.computedBaseline,
-                      this.#state.loadedLayer,
-                  ];
+                ? [this.#state.acknowledged]
+                : [this.#state.acknowledged, this.#state.loadedLayer];
         const segs = parseDataPath(arrayPath);
         for (const layer of higherBaselineLayers) {
             let cur: unknown = layer;

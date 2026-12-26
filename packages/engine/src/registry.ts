@@ -21,6 +21,7 @@ import {
     type ValidationSourceRegistration,
 } from "./async-validation.js";
 import type { SchemaSource } from "./dynamic-groups.js";
+import type { EffectHandler } from "./effects.js";
 import type { SeverityConfig } from "./notices.js";
 import {
     DEFAULT_PROVIDER_VARIES,
@@ -72,7 +73,11 @@ export interface FieldTypeDef<
         a: InferSchemaOutput<V>,
         b: InferSchemaOutput<V>,
     ) => boolean;
-    readonly toSnapshot?: (value: InferSchemaOutput<V>) => Json;
+    readonly isEmpty?: (value: InferSchemaOutput<V>) => boolean;
+    readonly pending?: (
+        value: InferSchemaOutput<V>,
+    ) => "idle" | "busy" | "failed";
+    readonly toSnapshot?: (value: InferSchemaOutput<V>) => Json | undefined;
 }
 
 export type FieldTypeEntryFromDef<Def> = Def extends {
@@ -358,6 +363,7 @@ export interface RegistryInit {
     readonly submitTargets?: Readonly<Record<string, SubmitTarget>>;
     readonly localeSources?: Readonly<Record<string, unknown>>;
     readonly assetStores?: Readonly<Record<string, unknown>>;
+    readonly effectHandlers?: Readonly<Record<string, EffectHandler>>;
     readonly functions?: Readonly<Record<string, (...args: Json[]) => Json>>;
     readonly regex?: RegexEngine;
     readonly plugins?:
@@ -536,7 +542,7 @@ type CompatibleRegistryInit<
             : Init[K];
 };
 
-type EntriesFromInit<
+export type EntriesFromInit<
     Base extends RegistryEntries,
     Init extends RegistryInit,
 > = {
@@ -700,6 +706,7 @@ export class Registry<
     readonly submitTargets: KeyedRegistry<SubmitTarget>;
     readonly localeSources: KeyedRegistry<unknown>;
     readonly assetStores: KeyedRegistry<unknown>;
+    readonly effectHandlers: KeyedRegistry<EffectHandler>;
     readonly functions: KeyedRegistry<(...args: Json[]) => Json>;
     readonly plugins: KeyedRegistry<AnyPluginFactory>;
 
@@ -753,6 +760,10 @@ export class Registry<
             parent?.localeSources,
         );
         this.assetStores = new KeyedRegistry("assetStore", parent?.assetStores);
+        this.effectHandlers = new KeyedRegistry(
+            "effectHandler",
+            parent?.effectHandlers,
+        );
         this.functions = new KeyedRegistry("function", parent?.functions);
         this.plugins = new KeyedRegistry("plugin", parent?.plugins);
     }
@@ -1058,6 +1069,14 @@ export class Registry<
         >;
     }
 
+    effectHandler<const Id extends `x-${string}`>(
+        id: Id,
+        handler: EffectHandler,
+    ): Registry<E> {
+        this.effectHandlers.register(id, handler);
+        return this;
+    }
+
     function(name: string, fn: (...args: Json[]) => Json): this {
         this.functions.register(name, fn);
         return this;
@@ -1251,6 +1270,11 @@ function applyRegistryInit(
     if (init.assetStores) {
         for (const [id, s] of Object.entries(init.assetStores)) {
             reg.assetStores.register(id, s);
+        }
+    }
+    if (init.effectHandlers) {
+        for (const [id, h] of Object.entries(init.effectHandlers)) {
+            reg.effectHandlers.register(id, h);
         }
     }
     if (init.functions) {
