@@ -3620,6 +3620,7 @@ export class FormStore {
 
         const prevRows = this.#state.rows;
         const nextRows: Record<DataPath, readonly RowKey[]> = { ...prevRows };
+        const replacedArrayPaths: DataPath[] = [];
         let rowsChanged = false;
 
         // Prune any previously tracked array rows under `path` that are no longer arrays.
@@ -3629,6 +3630,7 @@ export class FormStore {
                 !resolvedArrays.has(existingKey)
             ) {
                 delete nextRows[existingKey];
+                replacedArrayPaths.push(existingKey);
                 rowsChanged = true;
             }
         }
@@ -3683,6 +3685,7 @@ export class FormStore {
             }
             const freshKeys = this.#rowKeys.allocate(len);
             nextRows[arrPath] = freshKeys;
+            replacedArrayPaths.push(arrPath);
             rowsChanged = true;
             if (affectsBaseline && baselineArrays.has(arrPath)) {
                 if (
@@ -3750,6 +3753,43 @@ export class FormStore {
                 origin,
                 false,
             );
+        }
+
+        // Prune row-descendant conflicts under replaced/removed arrays so stale
+        // row conflicts cannot linger and block submission after whole-array writes.
+        if (replacedArrayPaths.length > 0) {
+            const conflictKeys = Object.keys(
+                this.#state.conflict,
+            ) as DataPath[];
+            if (conflictKeys.length > 0) {
+                let conflictChanged = false;
+                const nextConflict = createNullDict<Conflict>() as Record<
+                    DataPath,
+                    Conflict
+                >;
+                for (const cp of conflictKeys) {
+                    const isStaleRowConflict = replacedArrayPaths.some(
+                        (arrPath) => cp.startsWith(`${arrPath}[`),
+                    );
+                    if (isStaleRowConflict) {
+                        conflictChanged = true;
+                        continue;
+                    }
+                    nextConflict[cp] = this.#state.conflict[cp]!;
+                }
+                if (conflictChanged) {
+                    const prevConflict = this.#state.conflict;
+                    this.#state.conflict = nextConflict;
+                    this.#recordEntry(
+                        "meta.conflict",
+                        path,
+                        prevConflict,
+                        nextConflict,
+                        origin,
+                        false,
+                    );
+                }
+            }
         }
     }
 
