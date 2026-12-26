@@ -6,6 +6,9 @@ extends:
 
 dependencies:
   append:
+    - "@formgraph/schema"
+    - "@formgraph/engine"
+    - "@formgraph/expr-jsonlogic"
     - "@formgraph/tsconfig"
     - "@formgraph/vite-config"
     - "@formgraph/vitest-config"
