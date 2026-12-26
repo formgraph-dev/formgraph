@@ -55,14 +55,14 @@ The compiler retains enough source-location and macro mapping metadata for these
 `debug` is a built-in factory at `@formgraph/engine/plugins/debug`, installed through the same registry path as other plugins (D28). **Neither the slim nor the batteries-included entry installs it automatically.** It registers no contract types, adds no contract keys and changes no form defaults. Its absence is never a contract-load error; an explicit call to a missing debug member follows `E_PLUGIN_MISSING`.
 
 ```ts
-import { createRegistry, loadContract, createFormEngine } from '@formgraph/engine';
+import { createRegistry, loadSchema, createFormEngine } from '@formgraph/engine';
 import { debug } from '@formgraph/engine/plugins/debug';
 
 const registry = createRegistry().plugin(debug);
-const result = await loadContract(json, { registry });
+const result = await loadSchema(json, { registry });
 if (!result.ok) throw new ContractLoadError(result.diagnostics);
 const engine = createFormEngine({
-  contract: result.schema, registry,
+  schema: result.schema, registry,
   plugins: { debug: { capture: { values: false } } },   // metadata-only is the default
 });
 const session = engine.debug.connect();             // starts bounded collection explicitly
@@ -74,7 +74,7 @@ const off = session.subscribe(batch => client.receive(batch));
 
 ```ts
 interface DebugOptions {
-  capture?: { values?: boolean; context?: boolean; payloads?: boolean; contracts?: boolean; pluginSlices?: boolean };
+  capture?: { values?: boolean; context?: boolean; payloads?: boolean; schemas?: boolean; pluginSlices?: boolean };
   redact?: Array<{ source: 'values' | 'context' | 'payloads' | 'contracts' | 'plugin-slices'; pointer: string }>;
   limits?: { maxEvents?: number; maxBytes?: number; maxPageNodes?: number; maxDepth?: number; maxValueBytes?: number; maxSessions?: number };
 }
@@ -128,7 +128,7 @@ The host supplies policy at engine creation. Client requests cannot enable value
 
 ## 7. UI and transport are replaceable
 
-`@formgraph/devtools` consumes this protocol for layer inspection, dependency/cause navigation, timelines and contract/macro comparison. A browser panel is one client, not the engine integration model. React Native, workers, server processes and tests use the same ES2020 inspection plugin with host-supplied bridges; a native UI or remote agent is not required for core correctness.
+`@formgraph/devtools` consumes this protocol for layer inspection, dependency/cause navigation, timelines and schema/macro comparison. A browser panel is one client, not the engine integration model. React Native, workers, server processes and tests use the same ES2020 inspection plugin with host-supplied bridges; a native UI or remote agent is not required for core correctness.
 
 The inspection protocol is **read-only**. A host may deliberately add buttons that call existing APIs (`setValue`, `validate`, history, reload), with its own authorization/confirmation, but these are separate from inspection requests and generate ordinary observable operations. No store patching, replaying debug DTOs as drafts, or automatic time travel: redacted/truncated history is not a recoverable execution log, and replaying I/O or acknowledgement state is unsafe.
 

@@ -1,4 +1,4 @@
-import { asDataPath, ROOT_DATA_PATH } from "@formgraph/contract";
+import { asDataPath, ROOT_DATA_PATH } from "@formgraph/schema";
 import { describe, expect, it, vi } from "vitest";
 
 import type { CoreProbeEvent } from "./inspection.js";

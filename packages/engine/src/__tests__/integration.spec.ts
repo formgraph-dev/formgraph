@@ -1,4 +1,4 @@
-import { asDataPath } from "@formgraph/contract";
+import { asDataPath } from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
 import { FormStore, observeReads } from "../core.js";

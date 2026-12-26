@@ -1,4 +1,4 @@
-import { asDataPath, type RowKey } from "@formgraph/contract";
+import { asDataPath, type RowKey } from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
 import { EngineDiagnosticError } from "./origins.js";

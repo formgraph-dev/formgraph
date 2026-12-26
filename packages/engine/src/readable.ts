@@ -1,7 +1,7 @@
-import { createDiagnostic, type Diagnostic } from "@formgraph/contract";
+import { createDiagnostic, type Diagnostic } from "@formgraph/schema";
 
 /**
- * Minimal reactive read contract implemented by all Formgraph selectors and
+ * Minimal reactive read schema implemented by all Formgraph selectors and
  * handles (docs/design/03-state-model.md §2.2, 11-rendering-and-adapters.md).
  */
 export interface Readable<T> {

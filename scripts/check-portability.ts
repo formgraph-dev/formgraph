@@ -24,7 +24,7 @@ import { API, ScriptKind, ScriptTarget } from "typescript/async";
 const rootDir = resolve(import.meta.dirname, "..");
 
 const CORE_PACKAGES = [
-    "packages/contract",
+    "packages/schema",
     "packages/expr-jsonlogic",
     "packages/expr-fn",
     "packages/engine",
@@ -64,7 +64,13 @@ function collectJsFiles(dir: string): string[] {
     return results;
 }
 
-function collectBindingNames(name: BindingName, out: Set<string>): void {
+function collectBindingNames(
+    name: BindingName | undefined,
+    out: Set<string>,
+): void {
+    if (!name) {
+        return;
+    }
     if (ts.isIdentifier(name)) {
         out.add(name.text);
         return;

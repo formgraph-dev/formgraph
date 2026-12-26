@@ -1,4 +1,4 @@
-// Static, module-level Zod v4 schemas for the Formgraph contract.
+// Static, module-level Zod v4 schemas for the Formgraph schema.
 // Single source of truth for:
 //   1. TypeScript types (`z.infer<typeof ...>` in `./types.ts`)
 //   2. Draft 2020-12 JSON Schema (`z.toJSONSchema(...)` in `./json-schema.ts`)
@@ -478,7 +478,7 @@ const built = (() => {
 
     const LimitsSchema = z
         .object({
-            contractBytes: z.number().finite().min(0).optional(),
+            schemaBytes: z.number().finite().min(0).optional(),
             nodes: z.number().finite().min(0).optional(),
             exprDepth: z.number().finite().min(0).optional(),
             exprSize: z.number().finite().min(0).optional(),
@@ -1047,7 +1047,7 @@ const built = (() => {
         }),
     );
 
-    const FormContractBaseShape = {
+    const FormSchemaBaseShape = {
         $schema: z.string().optional(),
         schemaVersion: SchemaVersionSchema,
         formId: z.string().min(1),
@@ -1061,22 +1061,22 @@ const built = (() => {
         localeSourceId: z.string().min(1).optional(),
     };
 
-    const FormContractSchema = extensible(
+    const FormSchemaValidator = extensible(
         z.object({
-            ...FormContractBaseShape,
+            ...FormSchemaBaseShape,
             structure: z.array(NodeSchema),
         }),
-        "FormContract",
-        { title: "FormContract" },
+        "FormSchema",
+        { title: "FormSchema" },
     );
 
-    const FormContractInputSchema = extensible(
+    const FormSchemaInputValidator = extensible(
         z.object({
-            ...FormContractBaseShape,
+            ...FormSchemaBaseShape,
             structure: z.array(InputNodeSchema),
         }),
         undefined,
-        { title: "FormContractInput" },
+        { title: "FormSchemaInput" },
     );
 
     return {
@@ -1154,8 +1154,8 @@ const built = (() => {
         InputArrayNodeSchema,
         NodeSchema,
         InputNodeSchema,
-        FormContractSchema,
-        FormContractInputSchema,
+        FormSchemaValidator,
+        FormSchemaInputValidator,
     };
 })();
 
@@ -1234,6 +1234,6 @@ export const {
     InputArrayNodeSchema,
     NodeSchema,
     InputNodeSchema,
-    FormContractSchema,
-    FormContractInputSchema,
+    FormSchemaValidator,
+    FormSchemaInputValidator,
 } = built;

@@ -45,7 +45,7 @@ type DiagnosticPhase = typeof DIAGNOSTIC_PHASES[number];
 | Code | Phase | Meaning | Doc |
 |------|-------|---------|-----|
 | `E_UNSUPPORTED_VERSION` | detect | `schemaVersion` major not supported by this engine | [01 §7.1](./01-schema-contract.md#71-contract-load-pipeline) |
-| `E_LIMIT_EXCEEDED` | detect / expand / validate-core / compile / call | A load limit was exceeded; the phase is where that limit is checked (`contractBytes` and the `jsonDepth`/`nodes` walk of object input in detect, `macroOutputNodes` in expand, `nodes` in validate-core, `exprDepth`/`exprSize`/`regexLength` in compile, a precompiled contract's `stats` at `createFormEngine` (call)). `detail: { limit, max, actual }` | [01 §7.4](./01-schema-contract.md#74-limits) |
+| `E_LIMIT_EXCEEDED` | detect / expand / validate-core / compile / call | A load limit was exceeded; the phase is where that limit is checked (`schemaBytes` and the `jsonDepth`/`nodes` walk of object input in detect, `macroOutputNodes` in expand, `nodes` in validate-core, `exprDepth`/`exprSize`/`regexLength` in compile, a precompiled contract's `stats` at `createFormEngine` (call)). `detail: { limit, max, actual }` | [01 §7.4](./01-schema-contract.md#74-limits) |
 | `E_MIGRATION_MISSING` | migrate | No registered migration path from the contract's major to the engine's | [01 §7.2](./01-schema-contract.md#72-migrations) |
 | `E_MIGRATION` | migrate | A migration step found input it can't translate; `detail` carries the step-specific reason | [01 §7.2](./01-schema-contract.md#72-migrations) |
 
@@ -68,7 +68,7 @@ type DiagnosticPhase = typeof DIAGNOSTIC_PHASES[number];
 | `E_DUPLICATE_LOCALE` | validate-input | Two locale keys normalize to the same tag | [10 §3.2](./10-localization.md#32-locale-tags) |
 | `E_INVALID_ID` | validate-input | Node id doesn't match `^[A-Za-z_][A-Za-z0-9_-]*$` | [01 §1](./01-schema-contract.md#1-principles) |
 | `E_RESERVED_KEY` | validate-input | `__proto__`, `constructor` or `prototype` used as an id, data key or `serializeAs` | [01 §1](./01-schema-contract.md#1-principles) |
-| `E_INVALID_MESSAGE` | validate-input / call / runtime | Message rejected by the formatter's syntax checker: at load for contract/default/inline text; at engine creation if the formatter changes; on bundle arrival only that key falls through | [10 §3.4](./10-localization.md#34-rules) |
+| `E_INVALID_MESSAGE` | validate-input / call / runtime | Message rejected by the formatter's syntax checker: at load for schema/default/inline text; at engine creation if the formatter changes; on bundle arrival only that key falls through | [10 §3.4](./10-localization.md#34-rules) |
 | `W_MISSING_TRANSLATION` | validate-input / runtime | A key has no translation for a declared locale, so `default` shows (*strict → error at load*; for bundles from a `LocaleSource`, checked when the bundle arrives) | [10 §3.4](./10-localization.md#34-rules) |
 | `W_UNUSED_TRANSLATION` | validate-input / runtime | A bundle key no node references (runtime: checked when the bundle arrives) | [10 §3.4](./10-localization.md#34-rules) |
 

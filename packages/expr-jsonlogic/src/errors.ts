@@ -1,7 +1,7 @@
 // Typed error classes carrying Formgraph diagnostic codes for expression
 // compilation, function registration, and runtime evaluation (05 §4–§5).
 
-import type { DiagnosticCode } from "@formgraph/contract";
+import type { DiagnosticCode } from "@formgraph/schema";
 
 export class ExpressionError extends Error {
     readonly code: DiagnosticCode;

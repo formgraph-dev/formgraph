@@ -321,7 +321,7 @@ export type InputNode =
     | Content
     | MacroNode;
 
-export interface FormContract extends Extensible {
+export interface FormSchema extends Extensible {
     $schema?: string;
     schemaVersion: SchemaVersion;
     formId: string;
@@ -336,7 +336,7 @@ export interface FormContract extends Extensible {
     structure: Node[];
 }
 
-export interface FormContractInput extends Omit<FormContract, "structure"> {
+export interface FormSchemaInput extends Omit<FormSchema, "structure"> {
     structure: InputNode[];
 }
 
@@ -356,7 +356,7 @@ export interface FieldTypeSchemaEntry {
     readonly ui?: StandardSchemaV1;
 }
 
-export interface ContractPipelineRegistry {
+export interface SchemaPipelineRegistry {
     readonly evaluators?: ReadonlySet<string>;
     readonly fieldTypes?: ReadonlyMap<string, FieldTypeSchemaEntry>;
     readonly severities?: ReadonlySet<string>;
@@ -368,25 +368,25 @@ export interface TextFormatChecker {
 }
 
 export interface NormalizeResult {
-    readonly contract: FormContract;
+    readonly schema: FormSchema;
     readonly pointers: ReadonlyMap<string, string>;
 }
 
-export interface ContractLoadPipelineOptions {
-    readonly registry?: ContractPipelineRegistry;
+export interface SchemaLoadPipelineOptions {
+    readonly registry?: SchemaPipelineRegistry;
     readonly strict?: boolean;
     readonly limits?: Limits;
     readonly allow?: AllowList;
-    readonly contractSchema?: StandardSchemaV1<unknown, FormContractInput>;
+    readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
     readonly textFormat?: TextFormatChecker;
     readonly migrationOptions?: Record<string, Json>;
     readonly currentVersion?: `${number}.${number}`;
 }
 
-export type ContractLoadPipelineResult =
+export type SchemaLoadPipelineResult =
     | {
           readonly ok: true;
-          readonly contract: FormContract;
+          readonly schema: FormSchema;
           readonly pointers: ReadonlyMap<string, string>;
           readonly diagnostics: Diagnostic[];
       }

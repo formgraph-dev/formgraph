@@ -1,4 +1,4 @@
-import { asDataPath, type Diagnostic } from "@formgraph/contract";
+import { asDataPath, type Diagnostic } from "@formgraph/schema";
 import { describe, expect, it, vi } from "vitest";
 
 import { observeReads, type Readable, untracked } from "./interop.js";

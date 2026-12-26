@@ -29,7 +29,7 @@ export const DebugCaptureSourceSchema = z.enum([
     "values",
     "context",
     "payloads",
-    "contracts",
+    "schemas",
     "plugin-slices",
 ]);
 export const DEBUG_CAPTURE_SOURCES = DebugCaptureSourceSchema.options;
@@ -63,7 +63,7 @@ export const DebugCaptureOptionsSchema = z.strictObject({
     values: z.boolean().optional(),
     context: z.boolean().optional(),
     payloads: z.boolean().optional(),
-    contracts: z.boolean().optional(),
+    schemas: z.boolean().optional(),
     pluginSlices: z.boolean().optional(),
 });
 export type DebugCaptureOptions = z.infer<typeof DebugCaptureOptionsSchema>;

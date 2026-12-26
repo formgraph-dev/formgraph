@@ -10,7 +10,7 @@ import type { AllowList, Limits } from "./types.js";
 
 /**
  * Maxima recorded on a CompiledSchema so `createFormEngine` can recheck
- * a precompiled contract against its own limits without recompiling (01 §7.4).
+ * a precompiled schema against its own limits without recompiling (01 §7.4).
  */
 export interface CompiledStats {
     readonly nodes: number;
@@ -20,7 +20,7 @@ export interface CompiledStats {
 }
 
 /**
- * Contract-referenced registry ids recorded on a CompiledSchema so
+ * Schema-referenced registry ids recorded on a CompiledSchema so
  * `createFormEngine` can recheck against its own `allow` policy (05 §4).
  */
 export type CompiledRefs = Partial<
@@ -28,7 +28,7 @@ export type CompiledRefs = Partial<
 >;
 
 export interface ResolvedLimits {
-    readonly contractBytes: number;
+    readonly schemaBytes: number;
     readonly nodes: number;
     readonly exprDepth: number;
     readonly exprSize: number;
@@ -47,7 +47,7 @@ export interface ResolvedLimits {
  */
 export function resolveLimits(limits?: Limits): ResolvedLimits {
     return {
-        contractBytes: limits?.contractBytes ?? DEFAULT_LIMITS.contractBytes,
+        schemaBytes: limits?.schemaBytes ?? DEFAULT_LIMITS.schemaBytes,
         nodes: limits?.nodes ?? DEFAULT_LIMITS.nodes,
         exprDepth: limits?.exprDepth ?? DEFAULT_LIMITS.exprDepth,
         exprSize: limits?.exprSize ?? DEFAULT_LIMITS.exprSize,
@@ -87,7 +87,7 @@ export function checkAllowId(
     return createDiagnostic(
         "E_NOT_ALLOWED",
         phase,
-        `${kind} id '${id}' is not allowed by the contract allow list.`,
+        `${kind} id '${id}' is not allowed by the schema allow list.`,
         {
             location: {
                 pointer,
@@ -135,7 +135,7 @@ export function checkCompiledLimits(
                 createDiagnostic(
                     "E_LIMIT_EXCEEDED",
                     phase,
-                    `Compiled contract '${check.limit}' (${String(check.actual)}) exceeds limit ${String(check.max)}.`,
+                    `Compiled schema '${check.limit}' (${String(check.actual)}) exceeds limit ${String(check.max)}.`,
                     {
                         location: { pointer: "" },
                         detail: {

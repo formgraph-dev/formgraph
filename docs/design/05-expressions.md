@@ -73,7 +73,7 @@ interface EvalScope {
 **Contracts are untrusted input.** A compromised or misconfigured CMS must not be able to run code on clients.
 
 - There is no `eval`, `new Function`, or `with` anywhere in the core or in the built-in evaluators.
-- `fn` can only call functions the **host app registered** by name. An unknown name is `E_UNKNOWN_REGISTRY_ID` at compile: functions live on the `Registry` ([08 §1](./08-async-data-and-registries.md#1-registries)), so `loadContract` checks them without an engine.
+- `fn` can only call functions the **host app registered** by name. An unknown name is `E_UNKNOWN_REGISTRY_ID` at compile: functions live on the `Registry` ([08 §1](./08-async-data-and-registries.md#1-registries)), so `loadSchema` checks them without an engine.
 - Registered functions get a frozen copy of their args and the scope, and can't write state. They return a value or throw. A throw is caught and logged (`W_FUNCTION_THREW`), and the facet falls back. Display facets fail open; anything that decides validity **fails closed**:
 
   | Facet | Fallback |
@@ -107,7 +107,7 @@ type AllowableRegistry =
   | 'submitTargets' | 'assetStores' | 'localeSources' | 'textFormatters' | 'effectHandlers';
 type AllowList = Partial<Record<AllowableRegistry, string[]>>;   // omitted key = all allowed
 
-loadContract(input, {
+loadSchema(input, {
   allow: { functions: ['age'], providers: ['countries'], submitTargets: ['crm'] },
 });
 ```

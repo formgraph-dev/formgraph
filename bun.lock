@@ -21,33 +21,14 @@
         "playwright": "catalog:",
       },
     },
-    "packages/contract": {
-      "name": "@formgraph/contract",
-      "version": "0.0.0",
-      "dependencies": {
-        "@standard-schema/spec": "catalog:",
-        "bcp-47": "catalog:",
-        "zod": "catalog:",
-      },
-      "devDependencies": {
-        "@formgraph/oxlint-config": "workspace:^",
-        "@formgraph/tsconfig": "workspace:^",
-        "@formgraph/vite-config": "workspace:^",
-        "@formgraph/vitest-config": "workspace:^",
-        "@types/node": "catalog:",
-        "oxlint": "catalog:",
-        "typescript": "catalog:",
-        "vite": "catalog:",
-        "vitest": "catalog:",
-      },
-    },
     "packages/engine": {
       "name": "@formgraph/engine",
       "version": "0.0.0",
       "dependencies": {
-        "@formgraph/contract": "workspace:^",
+        "@formgraph/schema": "workspace:^",
       },
       "devDependencies": {
+        "@formgraph/expr-jsonlogic": "workspace:^",
         "@formgraph/tsconfig": "workspace:^",
         "@formgraph/vite-config": "workspace:^",
         "@formgraph/vitest-config": "workspace:^",
@@ -61,8 +42,8 @@
       "name": "@formgraph/expr-fn",
       "version": "0.0.0",
       "dependencies": {
-        "@formgraph/contract": "workspace:^",
         "@formgraph/expr-jsonlogic": "workspace:^",
+        "@formgraph/schema": "workspace:^",
       },
       "devDependencies": {
         "@formgraph/oxlint-config": "workspace:^",
@@ -80,7 +61,7 @@
       "name": "@formgraph/expr-jsonlogic",
       "version": "0.0.0",
       "dependencies": {
-        "@formgraph/contract": "workspace:^",
+        "@formgraph/schema": "workspace:^",
         "json-logic-engine": "catalog:",
       },
       "devDependencies": {
@@ -120,6 +101,26 @@
         "@formgraph/vite-config": "workspace:^",
         "@formgraph/vitest-config": "workspace:^",
         "@types/node": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+    },
+    "packages/schema": {
+      "name": "@formgraph/schema",
+      "version": "0.0.0",
+      "dependencies": {
+        "@standard-schema/spec": "catalog:",
+        "bcp-47": "catalog:",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@formgraph/oxlint-config": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "oxlint": "catalog:",
         "typescript": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:",
@@ -191,8 +192,6 @@
   "packages": {
     "@commander-js/extra-typings": ["@commander-js/extra-typings@15.1.0", "", { "peerDependencies": { "commander": "~15.1.0" } }, "sha512-FsI7l5tFON52RyyDKyCkvwFl+peHZuP5TZ7AhxbDFGo/5T6KQd4+KE48aJ8jrDSSAQDvZ8hYKX47fmwZ5bGFNw=="],
 
-    "@formgraph/contract": ["@formgraph/contract@workspace:packages/contract"],
-
     "@formgraph/engine": ["@formgraph/engine@workspace:packages/engine"],
 
     "@formgraph/expr-fn": ["@formgraph/expr-fn@workspace:packages/expr-fn"],
@@ -204,6 +203,8 @@
     "@formgraph/oxlint-config": ["@formgraph/oxlint-config@workspace:packages/oxlint-config"],
 
     "@formgraph/release": ["@formgraph/release@workspace:packages/release"],
+
+    "@formgraph/schema": ["@formgraph/schema@workspace:packages/schema"],
 
     "@formgraph/tsconfig": ["@formgraph/tsconfig@workspace:packages/tsconfig"],
 

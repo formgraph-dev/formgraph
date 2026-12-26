@@ -53,9 +53,10 @@
         "access": "public"
     },
     "dependencies": {
-        "@formgraph/contract": "workspace:^"
+        "@formgraph/schema": "workspace:^"
     },
     "devDependencies": {
+        "@formgraph/expr-jsonlogic": "workspace:^",
         "@formgraph/tsconfig": "workspace:^",
         "@formgraph/vite-config": "workspace:^",
         "@formgraph/vitest-config": "workspace:^",

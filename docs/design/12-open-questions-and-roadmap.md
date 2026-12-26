@@ -6,7 +6,7 @@
 
 | # | Question | Options / leaning |
 |---|----------|-------------------|
-| ~~Q1~~ | ~~Default `whenHidden`?~~ | **Resolved:** hidden = `keep`, disabled = `exclude`. Configurable form-wide via `FormContract.policies`, overridable per container and per field ([07 §4](./07-effects-and-computed.md#4-hidden-and-disabled-field-policy)) |
+| ~~Q1~~ | ~~Default `whenHidden`?~~ | **Resolved:** hidden = `keep`, disabled = `exclude`. Configurable form-wide via `FormSchema.policies`, overridable per container and per field ([07 §4](./07-effects-and-computed.md#4-hidden-and-disabled-field-policy)) |
 | ~~Q2~~ | ~~Bare-name path resolution?~~ | **Resolved:** every reference must be explicit (`/`, `./`, `../`, `$…`). A bare name is a compile error ([04 §2](./04-paths-and-dependency-graph.md#2-path-grammar)) |
 | ~~Q3~~ | ~~Should JSONata ship as an official plugin?~~ | **Resolved: no.** JSON Logic is the only shipped language. The evaluator registry stays open for third parties, but evaluators must provide exact `collectDeps` and be synchronous ([05 §2](./05-expressions.md#2-evaluator-registry)) |
 | ~~Q4~~ | ~~Should `patch` submission treat arrays atomically, or diff them with JSON Patch?~~ | **Resolved: atomic.** Hosts that need row diffs compute them in the outbound transformer ([09 §4](./09-loading-and-submission.md#4-submission-pipeline), [16 §17](./16-cookbook.md#17-row-level-diffs-for-patch-submissions)) |
@@ -22,7 +22,7 @@
 ## Roadmap
 
 ### M0: Foundations
-- `packages/contract`: input and normalized types, JSON Schema generation, Standard Schema contract validator, the migration mechanism (no steps yet, [01 §7.2](./01-schema-contract.md#72-migrations)), load pipeline steps 1–4 and 6 ([01 §7.1](./01-schema-contract.md#71-contract-load-pipeline)), and diagnostics ([17](./17-diagnostics.md)). No macros, no `toPayloadSchema`; load step 5 (expand) and its re-normalization land with macros in M3.
+- `packages/schema`: input and normalized types, JSON Schema generation, Standard Schema contract validator, the migration mechanism (no steps yet, [01 §7.2](./01-schema-contract.md#72-migrations)), load pipeline steps 1–4 and 6 ([01 §7.1](./01-schema-contract.md#71-contract-load-pipeline)), and diagnostics ([17](./17-diagnostics.md)). No macros, no `toPayloadSchema`; load step 5 (expand) and its re-normalization land with macros in M3.
 - Path grammar ([04 §2](./04-paths-and-dependency-graph.md#2-path-grammar)), compile to CompiledSchema, `Limits` and `allow` ([01 §7.4](./01-schema-contract.md#74-limits), [05 §4](./05-expressions.md#4-security-model)).
 - Monorepo tooling (copied from `pureform-design/pureform` workspace tools and generators): Bun workspaces + catalog, Omni (`workspace.omni.yaml` + `omni/generators`), Rolldown + `unplugin-dts` (`packages/bundler` / `packages/release`), Vitest (`packages/vitest-config`), `oxlint` (with `oxlint-tsgolint`) + `oxfmt`, Hatsu git hooks, `git-cliff` (`cliff.toml`), and a CI bundle-size check against the budgets in the [README](./README.md). Core and contract build with `lib: ["ES2020"]` (no `dom`), a lint rule bans platform globals, and CI runs core tests under Node and Hermes (D24, [11 §6](./11-rendering-and-adapters.md#6-platforms)).
 - Inspection foundations (D30, [22](./22-debugging-and-devtools.md)): protocol identities and DTO schemas, non-materializing read rules, retention/privacy budgets and the internal observation boundary. CI benchmark for disabled probes. No client UI.
@@ -32,7 +32,7 @@
 - Read observer (`observeReads`/`untracked`, [03 §2.6](./03-state-model.md#26-tracking-reads-for-framework-adapters)) in the core and exported through `@formgraph/engine/interop` (D27), plus `engine.batch`. Adapter bridges and the optional `@formgraph/engine/reactive` subpath come with their adapters.
 - `ORIGIN_POLICY` table and origin plumbing on every write, plus the effect loop. Declarative effect actions stay M3 ([07 §2.1](./07-effects-and-computed.md#21-origin-policy)).
 - Plugin host API ([03 §8.1](./03-state-model.md#81-plugin-api)) and the `@formgraph/engine/core` vs default entry split. The default entry equals core until plugins land (`assets` M2, `icu` M3, the rest M4).
-- Typed registry layer: `Registry<E>` with typed registration and `registry.extend`, `defineContract`, `loadContract` overloads and `FormEngineWith` ([21](./21-type-inference.md), D26), with a type-performance benchmark; `formgraph typegen` ([21 §5](./21-type-inference.md#5-limits)) follows in M3.
+- Typed registry layer: `Registry<E>` with typed registration and `registry.extend`, `defineSchema`, `loadSchema` overloads and `FormEngineWith` ([21](./21-type-inference.md), D26), with a type-performance benchmark; `formgraph typegen` ([21 §5](./21-type-inference.md#5-limits)) follows in M3.
 - Full `FieldState` type with stubs: text via a passthrough resolver, options empty until M2, computed until M3.
 - DAG, cycle detection, scheduler. Instrument transactions, ticks, graph and validation for inspection ([22 §8](./22-debugging-and-devtools.md#8-delivery-and-acceptance)), including causal ids and rollback labelling.
 - JSON Logic evaluator with dependency inference, step budget, `fn` registry.

@@ -28,8 +28,8 @@
         "access": "public"
     },
     "dependencies": {
-        "@formgraph/contract": "workspace:^",
-        "@formgraph/expr-jsonlogic": "workspace:^"
+        "@formgraph/expr-jsonlogic": "workspace:^",
+        "@formgraph/schema": "workspace:^"
     },
     "devDependencies": {
         "@formgraph/oxlint-config": "workspace:^",

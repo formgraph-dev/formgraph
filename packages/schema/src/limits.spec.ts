@@ -14,7 +14,7 @@ describe("limits & allow-list enforcement", () => {
         const resolved = resolveLimits({ nodes: 50, exprDepth: 8 });
         expect(resolved.nodes).toBe(50);
         expect(resolved.exprDepth).toBe(8);
-        expect(resolved.contractBytes).toBe(DEFAULT_LIMITS.contractBytes);
+        expect(resolved.schemaBytes).toBe(DEFAULT_LIMITS.schemaBytes);
         expect(resolved.tickSteps).toBe(DEFAULT_LIMITS.tickSteps);
     });
 

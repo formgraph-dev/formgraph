@@ -5,7 +5,7 @@ import {
     type EvalScope,
     type ParsedPathRef,
     type PathSegment,
-} from "@formgraph/contract";
+} from "@formgraph/schema";
 
 import { DynamicPathError } from "./errors.js";
 

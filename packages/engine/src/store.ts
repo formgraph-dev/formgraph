@@ -3,7 +3,7 @@ import {
     type DataPath,
     ROOT_DATA_PATH,
     type RowKey,
-} from "@formgraph/contract";
+} from "@formgraph/schema";
 
 import {
     type ArrayHandle,
@@ -1811,6 +1811,56 @@ export class FormStore {
                 origin,
                 false,
             );
+        }
+
+        // Reconcile touched paths under `path` so touched state follows row identity.
+        if (this.#state.touched.size > 0) {
+            const newIndexByOld = new Map<number, number>();
+            for (let i = 0; i < nextKeys.length; i++) {
+                const oldIdx = oldIndexByKey.get(nextKeys[i]!);
+                if (oldIdx !== undefined) {
+                    newIndexByOld.set(oldIdx, i);
+                }
+            }
+            const prefix = `${path}[`;
+            let touchedChanged = false;
+            const nextTouched = new Set<DataPath>();
+            for (const tp of this.#state.touched) {
+                if (!tp.startsWith(prefix)) {
+                    nextTouched.add(tp);
+                    continue;
+                }
+                const closeIdx = tp.indexOf("]", prefix.length);
+                if (closeIdx === -1) {
+                    nextTouched.add(tp);
+                    continue;
+                }
+                const oldIdx = Number(tp.slice(prefix.length, closeIdx));
+                const newIdx = newIndexByOld.get(oldIdx);
+                if (newIdx === undefined) {
+                    touchedChanged = true;
+                    continue;
+                }
+                const remapped = asDataPath(
+                    `${prefix}${String(newIdx)}${tp.slice(closeIdx)}`,
+                );
+                if (remapped !== tp) {
+                    touchedChanged = true;
+                }
+                nextTouched.add(remapped);
+            }
+            if (touchedChanged) {
+                const prevTouched = this.#state.touched;
+                this.#state.touched = nextTouched;
+                this.#recordEntry(
+                    "meta.touched",
+                    path,
+                    prevTouched,
+                    nextTouched,
+                    origin,
+                    false,
+                );
+            }
         }
     }
 

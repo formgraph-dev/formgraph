@@ -6,15 +6,15 @@ import {
     runMigrations,
     type ParsedSchemaVersion,
 } from "./migrate.js";
-import { normalizeContract } from "./normalize.js";
+import { normalizeSchema } from "./normalize.js";
 import { formatStandardPath } from "./standard-schema.js";
 import type {
-    ContractLoadPipelineOptions,
-    ContractLoadPipelineResult,
-    FormContractInput,
+    SchemaLoadPipelineOptions,
+    SchemaLoadPipelineResult,
+    FormSchemaInput,
     Limits,
 } from "./types.js";
-import { validateContractCore, validateContractInput } from "./validate.js";
+import { validateSchemaCore, validateSchemaInput } from "./validate.js";
 
 /**
  * Pure ES2020 UTF-8 byte length calculation (no TextEncoder/Buffer per D24).
@@ -112,11 +112,11 @@ function checkObjectBounds(
             return createDiagnostic(
                 "E_LIMIT_EXCEEDED",
                 "detect",
-                `Contract byte size exceeds limit ${String(maxBytes)}.`,
+                `Schema byte size exceeds limit ${String(maxBytes)}.`,
                 {
                     location: { pointer: "" },
                     detail: {
-                        limit: "contractBytes",
+                        limit: "schemaBytes",
                         max: maxBytes,
                         actual: byteCount,
                     },
@@ -140,7 +140,7 @@ function checkObjectBounds(
             return createDiagnostic(
                 "E_LIMIT_EXCEEDED",
                 "detect",
-                `Contract JSON nesting depth exceeds limit ${String(maxDepth)}.`,
+                `Schema JSON nesting depth exceeds limit ${String(maxDepth)}.`,
                 {
                     location: { pointer: "" },
                     detail: {
@@ -171,7 +171,7 @@ function checkObjectBounds(
                 return createDiagnostic(
                     "E_SCHEMA",
                     "detect",
-                    "Contract input contains a non-finite number.",
+                    "Schema input contains a non-finite number.",
                     { location: { pointer: "" } },
                 );
             }
@@ -199,7 +199,7 @@ function checkObjectBounds(
             return createDiagnostic(
                 "E_SCHEMA",
                 "detect",
-                `Contract input contains non-JSON value of type '${t}'.`,
+                `Schema input contains non-JSON value of type '${t}'.`,
                 { location: { pointer: "" } },
             );
         }
@@ -208,7 +208,7 @@ function checkObjectBounds(
                 return createDiagnostic(
                     "E_SCHEMA",
                     "detect",
-                    "Contract input contains a circular reference.",
+                    "Schema input contains a circular reference.",
                     { location: { pointer: "" } },
                 );
             }
@@ -228,7 +228,7 @@ function checkObjectBounds(
                 return createDiagnostic(
                     "E_SCHEMA",
                     "detect",
-                    "Contract input contains a circular reference.",
+                    "Schema input contains a circular reference.",
                     { location: { pointer: "" } },
                 );
             }
@@ -239,7 +239,7 @@ function checkObjectBounds(
                     return createDiagnostic(
                         "E_LIMIT_EXCEEDED",
                         "detect",
-                        `Contract node count exceeds limit ${String(maxNodes)}.`,
+                        `Schema node count exceeds limit ${String(maxNodes)}.`,
                         {
                             location: { pointer: "/structure" },
                             detail: {
@@ -286,7 +286,7 @@ function checkObjectBounds(
         return createDiagnostic(
             "E_SCHEMA",
             "detect",
-            "Contract input contains a non-plain object value.",
+            "Schema input contains a non-plain object value.",
             { location: { pointer: "" } },
         );
     }
@@ -302,16 +302,16 @@ export interface DetectResult {
 }
 
 /**
- * Step 1 (`detect`) of the contract load pipeline (01 §7.1).
+ * Step 1 (`detect`) of the schema load pipeline (01 §7.1).
  */
-export function detectContract(
+export function detectSchema(
     input: unknown,
     opts: {
         readonly limits?: Limits;
         readonly currentVersion?: `${number}.${number}`;
     } = {},
 ): DetectResult {
-    const maxBytes = opts.limits?.contractBytes ?? DEFAULT_LIMITS.contractBytes;
+    const maxBytes = opts.limits?.schemaBytes ?? DEFAULT_LIMITS.schemaBytes;
     const maxDepth = opts.limits?.jsonDepth ?? DEFAULT_LIMITS.jsonDepth;
     const maxNodes = opts.limits?.nodes ?? DEFAULT_LIMITS.nodes;
     const current = parseSchemaVersion(
@@ -332,11 +332,11 @@ export function detectContract(
                     createDiagnostic(
                         "E_LIMIT_EXCEEDED",
                         "detect",
-                        `Contract byte size ${String(bytes)} exceeds limit ${String(maxBytes)}.`,
+                        `Schema byte size ${String(bytes)} exceeds limit ${String(maxBytes)}.`,
                         {
                             location: { pointer: "" },
                             detail: {
-                                limit: "contractBytes",
+                                limit: "schemaBytes",
                                 max: maxBytes,
                                 actual: bytes,
                             },
@@ -379,7 +379,7 @@ export function detectContract(
         const msg =
             err instanceof Error
                 ? err.message
-                : "Failed to inspect contract input.";
+                : "Failed to inspect schema input.";
         return {
             ok: false,
             diagnostics: [
@@ -400,7 +400,7 @@ export function detectContract(
                 createDiagnostic(
                     "E_SCHEMA",
                     "detect",
-                    "Contract root must be a JSON object.",
+                    "Schema root must be a JSON object.",
                     { location: { pointer: "" } },
                 ),
             ],
@@ -415,7 +415,7 @@ export function detectContract(
                 createDiagnostic(
                     "E_SCHEMA",
                     "detect",
-                    "Contract 'schemaVersion' must be a 'MAJOR.MINOR' string.",
+                    "Schema 'schemaVersion' must be a 'MAJOR.MINOR' string.",
                     { location: { pointer: "/schemaVersion" } },
                 ),
             ],
@@ -429,11 +429,11 @@ export function detectContract(
                 createDiagnostic(
                     "E_UNSUPPORTED_VERSION",
                     "detect",
-                    `Contract major schemaVersion ${String(version.major)} is not supported (engine supports up to ${String(current.major)}).`,
+                    `Schema major schemaVersion ${String(version.major)} is not supported (engine supports up to ${String(current.major)}).`,
                     {
                         location: { pointer: "/schemaVersion" },
                         detail: {
-                            contractVersion: version.raw,
+                            schemaVersion: version.raw,
                             supportedMajor: current.major,
                         },
                     },
@@ -446,14 +446,14 @@ export function detectContract(
 }
 
 /**
- * Runs steps 1–4 and 6 of the contract load pipeline (`01 §7.1`):
+ * Runs steps 1–4 and 6 of the schema load pipeline (`01 §7.1`):
  * detect → migrate → validate-input → normalize → validate-core.
  * (Step 5 `expand` lands with macros in Phase 11.)
  */
-export async function runContractPipeline(
+export async function runSchemaPipeline(
     input: unknown,
-    opts: ContractLoadPipelineOptions = {},
-): Promise<ContractLoadPipelineResult> {
+    opts: SchemaLoadPipelineOptions = {},
+): Promise<SchemaLoadPipelineResult> {
     const strict = opts.strict ?? false;
     const current = parseSchemaVersion(
         opts.currentVersion ?? CURRENT_SCHEMA_VERSION,
@@ -465,7 +465,7 @@ export async function runContractPipeline(
     const diagnostics: Diagnostic[] = [];
 
     // Step 1: detect
-    const detected = detectContract(input, {
+    const detected = detectSchema(input, {
         ...(opts.limits ? { limits: opts.limits } : {}),
         ...(opts.currentVersion ? { currentVersion: opts.currentVersion } : {}),
     });
@@ -489,9 +489,9 @@ export async function runContractPipeline(
 
     // Step 3: validate-input
     let candidateInput: unknown = migrated.json;
-    if (opts.contractSchema) {
+    if (opts.inputValidator) {
         try {
-            const customRes = await opts.contractSchema["~standard"].validate(
+            const customRes = await opts.inputValidator["~standard"].validate(
                 migrated.json,
             );
             if (customRes.issues) {
@@ -517,7 +517,7 @@ export async function runContractPipeline(
                 createDiagnostic(
                     "E_SCHEMA",
                     "validate-input",
-                    `Custom contract schema threw: ${err instanceof Error ? err.message : "unknown error"}`,
+                    `Custom schema schema threw: ${err instanceof Error ? err.message : "unknown error"}`,
                     { location: { pointer: "" } },
                 ),
             );
@@ -526,7 +526,7 @@ export async function runContractPipeline(
     }
 
     let candidateVersion: ParsedSchemaVersion | null = detected.version;
-    if (opts.contractSchema || detected.version.major !== current.major) {
+    if (opts.inputValidator || detected.version.major !== current.major) {
         try {
             const rawCandidateVersion = isPlainRecord(candidateInput)
                 ? candidateInput["schemaVersion"]
@@ -537,7 +537,7 @@ export async function runContractPipeline(
                 createDiagnostic(
                     "E_SCHEMA",
                     "validate-input",
-                    `Failed to inspect transformed contract version: ${err instanceof Error ? err.message : "unknown error"}`,
+                    `Failed to inspect transformed schema version: ${err instanceof Error ? err.message : "unknown error"}`,
                     { location: { pointer: "/schemaVersion" } },
                 ),
             );
@@ -548,7 +548,7 @@ export async function runContractPipeline(
                 createDiagnostic(
                     "E_SCHEMA",
                     "validate-input",
-                    "Contract 'schemaVersion' must be a 'MAJOR.MINOR' string.",
+                    "Schema 'schemaVersion' must be a 'MAJOR.MINOR' string.",
                     { location: { pointer: "/schemaVersion" } },
                 ),
             );
@@ -559,11 +559,11 @@ export async function runContractPipeline(
                 createDiagnostic(
                     "E_UNSUPPORTED_VERSION",
                     "validate-input",
-                    `Contract major schemaVersion ${String(candidateVersion.major)} is not supported (engine requires ${String(current.major)}).`,
+                    `Schema major schemaVersion ${String(candidateVersion.major)} is not supported (engine requires ${String(current.major)}).`,
                     {
                         location: { pointer: "/schemaVersion" },
                         detail: {
-                            contractVersion: candidateVersion.raw,
+                            schemaVersion: candidateVersion.raw,
                             supportedMajor: current.major,
                         },
                     },
@@ -576,9 +576,9 @@ export async function runContractPipeline(
     const newerMinor =
         candidateVersion.major === current.major &&
         candidateVersion.minor > current.minor;
-    let inputRes: ReturnType<typeof validateContractInput>;
+    let inputRes: ReturnType<typeof validateSchemaInput>;
     try {
-        inputRes = validateContractInput(candidateInput, {
+        inputRes = validateSchemaInput(candidateInput, {
             newerMinor,
             ...(opts.textFormat ? { textFormat: opts.textFormat } : {}),
         });
@@ -587,7 +587,7 @@ export async function runContractPipeline(
             createDiagnostic(
                 "E_SCHEMA",
                 "validate-input",
-                `Failed to validate contract input: ${err instanceof Error ? err.message : "unknown error"}`,
+                `Failed to validate schema input: ${err instanceof Error ? err.message : "unknown error"}`,
                 { location: { pointer: "" } },
             ),
         );
@@ -597,13 +597,13 @@ export async function runContractPipeline(
     if (hasErrors(diagnostics, strict)) {
         return { ok: false, diagnostics };
     }
-    const validatedInput: FormContractInput = inputRes.sanitized;
+    const validatedInput: FormSchemaInput = inputRes.sanitized;
 
     // Step 4: normalize
-    const normalized = normalizeContract(validatedInput);
+    const normalized = normalizeSchema(validatedInput);
 
     // Step 6: validate-core
-    const coreDiagnostics = await validateContractCore(normalized.contract, {
+    const coreDiagnostics = await validateSchemaCore(normalized.schema, {
         ...(opts.registry ? { registry: opts.registry } : {}),
         ...(opts.limits ? { limits: opts.limits } : {}),
         ...(opts.allow ? { allow: opts.allow } : {}),
@@ -618,7 +618,7 @@ export async function runContractPipeline(
 
     return {
         ok: true,
-        contract: normalized.contract,
+        schema: normalized.schema,
         pointers: normalized.pointers,
         diagnostics,
     };

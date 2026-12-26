@@ -3,8 +3,8 @@ import type {
     ArrayNode,
     AsyncValidationRule,
     Field,
-    FormContract,
-    FormContractInput,
+    FormSchema,
+    FormSchemaInput,
     Group,
     InputNode,
     LocalizableString,
@@ -446,10 +446,10 @@ function normalizeNode(
 }
 
 /**
- * Normalizes short forms in a validated `FormContractInput` (step 4 of 01 §7.1, 15 §6).
- * Preserves macro nodes untouched and records a pointer map back to the input contract.
+ * Normalizes short forms in a validated `FormSchemaInput` (step 4 of 01 §7.1, 15 §6).
+ * Preserves macro nodes untouched and records a pointer map back to the input schema.
  */
-export function normalizeContract(input: FormContractInput): NormalizeResult {
+export function normalizeSchema(input: FormSchemaInput): NormalizeResult {
     const pointers = new Map<string, string>();
     pointers.set("", "");
 
@@ -489,7 +489,7 @@ export function normalizeContract(input: FormContractInput): NormalizeResult {
     );
 
     return {
-        contract: normalized as unknown as FormContract,
+        schema: normalized as unknown as FormSchema,
         pointers,
     };
 }

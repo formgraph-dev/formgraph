@@ -1,22 +1,22 @@
 import { describe, expect, test } from "vitest";
 
-import { normalizeContract } from "./normalize";
-import { runContractPipeline } from "./pipeline";
+import { normalizeSchema } from "./normalize";
+import { runSchemaPipeline } from "./pipeline";
 import {
     FieldFallbackSchema,
-    FormContractInputSchema,
+    FormSchemaInputValidator,
     InputFieldFallbackSchema,
 } from "./schemas";
-import type { FormContractInput } from "./types";
+import type { FormSchemaInput } from "./types";
 import {
-    contractInputSchema,
-    validateContractCore,
-    validateContractInput,
+    schemaInputValidator,
+    validateSchemaCore,
+    validateSchemaInput,
 } from "./validate";
 
 describe("validate & normalize", () => {
     test("validates ids, reserved keys, and unknown properties", () => {
-        const { diagnostics } = validateContractInput({
+        const { diagnostics } = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "demo",
             unknownRoot: 123,
@@ -53,7 +53,7 @@ describe("validate & normalize", () => {
     });
 
     test("downgrades unknown keys on newer minor version and strips them", () => {
-        const { sanitized, diagnostics } = validateContractInput(
+        const { sanitized, diagnostics } = validateSchemaInput(
             {
                 schemaVersion: "0.2",
                 formId: "future",
@@ -70,7 +70,7 @@ describe("validate & normalize", () => {
     });
 
     test("rejects content node as array item and non-visible conditions on content", () => {
-        const { diagnostics } = validateContractInput({
+        const { diagnostics } = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "content-checks",
             structure: [
@@ -93,7 +93,7 @@ describe("validate & normalize", () => {
     });
 
     test("normalizes bare Text and bare options arrays while preserving pointer maps", () => {
-        const input: FormContractInput = {
+        const input: FormSchemaInput = {
             schemaVersion: "0.1",
             formId: "norm",
             title: "Order Form",
@@ -114,10 +114,10 @@ describe("validate & normalize", () => {
             ],
         };
 
-        const { contract, pointers } = normalizeContract(input);
-        expect(contract.title).toEqual({ default: "Order Form" });
-        expect(contract.locales).toHaveProperty("de-DE");
-        const field = contract.structure[0];
+        const { schema, pointers } = normalizeSchema(input);
+        expect(schema.title).toEqual({ default: "Order Form" });
+        expect(schema.locales).toHaveProperty("de-DE");
+        const field = schema.structure[0];
         expect(field?.kind).toBe("field");
         if (field?.kind === "field" && field.fieldType === "choice") {
             expect(field.options).toEqual({
@@ -133,15 +133,15 @@ describe("validate & normalize", () => {
         );
     });
 
-    test("contractInputSchema conforms to Standard Schema v1", () => {
-        const okRes = contractInputSchema["~standard"].validate({
+    test("schemaInputValidator conforms to Standard Schema v1", () => {
+        const okRes = schemaInputValidator["~standard"].validate({
             schemaVersion: "0.1",
             formId: "std",
             structure: [{ kind: "field", id: "name", fieldType: "text" }],
         });
         expect("value" in okRes).toBe(true);
 
-        const failRes = contractInputSchema["~standard"].validate({
+        const failRes = schemaInputValidator["~standard"].validate({
             schemaVersion: "0.1",
             formId: "",
             structure: "not-an-array",
@@ -149,8 +149,8 @@ describe("validate & normalize", () => {
         expect("issues" in failRes).toBe(true);
     });
 
-    test("validateContractCore checks allow lists, custom field types, fallbacks, and severities", async () => {
-        const { contract, pointers } = normalizeContract({
+    test("validateSchemaCore checks allow lists, custom field types, fallbacks, and severities", async () => {
+        const { schema, pointers } = normalizeSchema({
             schemaVersion: "0.1",
             formId: "core-checks",
             structure: [
@@ -164,7 +164,7 @@ describe("validate & normalize", () => {
                     kind: "field",
                     id: "badPrefix",
                     fieldType: "signature",
-                } as unknown as FormContractInput["structure"][number],
+                } as unknown as FormSchemaInput["structure"][number],
                 {
                     kind: "field",
                     id: "exprField",
@@ -179,7 +179,7 @@ describe("validate & normalize", () => {
             ],
         });
 
-        const diagnostics = await validateContractCore(contract, {
+        const diagnostics = await validateSchemaCore(schema, {
             pointers,
             allow: { evaluators: ["json-logic"] },
         });
@@ -192,7 +192,7 @@ describe("validate & normalize", () => {
     });
 
     test("rejects wrong-typed config values and non-JSON values", () => {
-        const { diagnostics } = validateContractInput({
+        const { diagnostics } = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "bad-types",
             localeSourceId: 7,
@@ -252,7 +252,7 @@ describe("validate & normalize", () => {
     });
 
     test("strips nested unknown keys on newer minor versions", () => {
-        const { sanitized, diagnostics } = validateContractInput(
+        const { sanitized, diagnostics } = validateSchemaInput(
             {
                 schemaVersion: "0.2",
                 formId: "nested-minor",
@@ -295,7 +295,7 @@ describe("validate & normalize", () => {
         const parsedRoot = JSON.parse(
             '{"schemaVersion":"0.1","formId":"p","structure":[],"__proto__":{"polluted":true}}',
         ) as unknown;
-        const rootRes = validateContractInput(parsedRoot);
+        const rootRes = validateSchemaInput(parsedRoot);
         expect(
             rootRes.diagnostics.some((d) => d.code === "E_RESERVED_KEY"),
         ).toBe(true);
@@ -308,14 +308,14 @@ describe("validate & normalize", () => {
         const parsedMap = JSON.parse(
             '{"schemaVersion":"0.1","formId":"m","structure":[{"kind":"field","id":"c","fieldType":"choice","options":{"source":"map","key":"/x","map":{"__proto__":[{"label":"a","value":"a"}]}}}]}',
         ) as unknown;
-        const mapRes = validateContractInput(parsedMap);
+        const mapRes = validateSchemaInput(parsedMap);
         expect(
             mapRes.diagnostics.some((d) => d.code === "E_RESERVED_KEY"),
         ).toBe(true);
     });
 
     test("validates asset maxBytes/concurrency, choice, provider, root, and ui key types", () => {
-        const res = validateContractInput({
+        const res = validateSchemaInput({
             $schema: 123,
             schemaVersion: "0.1",
             formId: "types",
@@ -386,7 +386,7 @@ describe("validate & normalize", () => {
     });
 
     test("strips newer-minor unknown keys inside expressions, locales, ui, and fallback", () => {
-        const res = validateContractInput(
+        const res = validateSchemaInput(
             {
                 schemaVersion: "0.9",
                 formId: "nm",
@@ -454,7 +454,7 @@ describe("validate & normalize", () => {
         for (let i = 0; i < 20_000; i++) {
             deep = { next: deep };
         }
-        const res = validateContractInput({
+        const res = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "deep",
             structure: [
@@ -465,7 +465,7 @@ describe("validate & normalize", () => {
 
         const cyclic: Record<string, unknown> = {};
         cyclic["self"] = cyclic;
-        const cycRes = validateContractInput({
+        const cycRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "cyc",
             structure: [
@@ -478,14 +478,14 @@ describe("validate & normalize", () => {
     });
 
     test("Zod regression: stateless repeated calls, locales with structure errors, x-camelCase, macros, fallback, and nested pointers", async () => {
-        // 1. Stateless repeated calls on FormContractInputSchema & contractInputSchema
-        const r1 = FormContractInputSchema.safeParse({
+        // 1. Stateless repeated calls on FormSchemaInputValidator & schemaInputValidator
+        const r1 = FormSchemaInputValidator.safeParse({
             schemaVersion: "0.1",
             formId: "s1",
             title: { key: "k1", default: "Title 1" },
             structure: [],
         });
-        const r2 = FormContractInputSchema.safeParse({
+        const r2 = FormSchemaInputValidator.safeParse({
             schemaVersion: "0.1",
             formId: "s2",
             locales: { en: { translations: { k1: "Unused in s2" } } },
@@ -493,7 +493,7 @@ describe("validate & normalize", () => {
         });
         expect(r1.success).toBe(true);
         expect(r2.success).toBe(true);
-        const sRes = await contractInputSchema["~standard"].validate({
+        const sRes = await schemaInputValidator["~standard"].validate({
             schemaVersion: "0.1",
             formId: "s3",
             structure: [],
@@ -501,7 +501,7 @@ describe("validate & normalize", () => {
         expect("value" in sRes).toBe(true);
 
         // 2. Locales validated even when structure has errors (17 §1)
-        const bothRes = validateContractInput({
+        const bothRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "both",
             locales: { "bad_locale!": { translations: {} } },
@@ -515,7 +515,7 @@ describe("validate & normalize", () => {
         ).toBe(true);
 
         // 3. Any x-* extension key (including camelCase) is allowed
-        const xRes = validateContractInput({
+        const xRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "x-camel",
             "x-fooBar": 1,
@@ -539,7 +539,7 @@ describe("validate & normalize", () => {
             otherLabel: "Other",
             kind: "custom-arg",
         };
-        const macroRes = validateContractInput({
+        const macroRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "macro-test",
             structure: [macroNode],
@@ -547,7 +547,7 @@ describe("validate & normalize", () => {
         expect(macroRes.diagnostics).toEqual([]);
         expect(macroRes.sanitized.structure[0]).toEqual(macroNode);
 
-        const macroNewerRes = validateContractInput(
+        const macroNewerRes = validateSchemaInput(
             {
                 schemaVersion: "0.2",
                 formId: "macro-newer",
@@ -558,7 +558,7 @@ describe("validate & normalize", () => {
         expect(macroNewerRes.diagnostics).toEqual([]);
         expect(macroNewerRes.sanitized.structure[0]).toEqual(macroNode);
 
-        const macroMissingId = validateContractInput({
+        const macroMissingId = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "macro-no-id",
             structure: [{ macro: "address", country: "US" }],
@@ -583,7 +583,7 @@ describe("validate & normalize", () => {
                 { kind: "field", id: "1bad", fieldType: "text" },
             ],
         };
-        const partialRes = validateContractInput(partialInput, {
+        const partialRes = validateSchemaInput(partialInput, {
             newerMinor: true,
         });
         expect(
@@ -605,7 +605,7 @@ describe("validate & normalize", () => {
         const mapProtoNode = JSON.parse(
             '{"kind":"field","id":"c","fieldType":"choice","options":{"source":"map","key":"/x","map":{"__proto__":[{"label":"a","value":"a"}],"ok":[{"label":"b","value":"b"}]}}}',
         ) as Record<string, unknown>;
-        const nestedProtoRes = validateContractInput({
+        const nestedProtoRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "nested-proto",
             structure: [
@@ -651,7 +651,7 @@ describe("validate & normalize", () => {
         const fbProtoRaw = JSON.parse(
             '{"fieldType":"text","minLength":-1,"futureFb":1,"ui":{"rows":2,"__proto__":{"p":1}}}',
         ) as Record<string, unknown>;
-        const fbProtoRes = validateContractInput(
+        const fbProtoRes = validateSchemaInput(
             {
                 schemaVersion: "0.2",
                 formId: "fb-proto",
@@ -679,7 +679,7 @@ describe("validate & normalize", () => {
         );
         expect(sanFbUi).not.toBe(fbProtoRaw["ui"]);
 
-        // Invalid custom-field fallbacks must still fail with E_FALLBACK_TARGET in runContractPipeline
+        // Invalid custom-field fallbacks must still fail with E_FALLBACK_TARGET in runSchemaPipeline
         for (const badFallback of [
             { fieldType: "text", bogus: 1 },
             { fieldType: "text", maxLenght: 5 },
@@ -710,7 +710,7 @@ describe("validate & normalize", () => {
                 onSelect: [{ target: "/x", action: "set", value: new Date(0) }],
             },
         ]) {
-            const pipeRes = await runContractPipeline({
+            const pipeRes = await runSchemaPipeline({
                 schemaVersion: "0.1",
                 formId: "bad-fb-pipe",
                 structure: [
@@ -752,7 +752,7 @@ describe("validate & normalize", () => {
                 "x-a": JSON.parse('{"__proto__":1}'),
             },
         ]) {
-            const resPipe = await runContractPipeline({
+            const resPipe = await runSchemaPipeline({
                 schemaVersion: "0.1",
                 formId: "reserved-fb-pipe",
                 structure: [
@@ -771,7 +771,7 @@ describe("validate & normalize", () => {
         }
 
         // Locale bundle with unknown property still validates its translations and avoids false W_MISSING_TRANSLATION
-        const badBundleRes = validateContractInput({
+        const badBundleRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "bad-bundle",
             title: { key: "k", default: "Hello" },
@@ -798,7 +798,7 @@ describe("validate & normalize", () => {
         ).toBe(false);
 
         // 5. Built-in field with fallback passes input validation so validate-core emits E_FALLBACK_TARGET
-        const fbInput = validateContractInput({
+        const fbInput = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "builtin-fb",
             structure: [
@@ -811,15 +811,15 @@ describe("validate & normalize", () => {
             ],
         });
         expect(fbInput.diagnostics).toEqual([]);
-        const fbCore = await validateContractCore(
+        const fbCore = await validateSchemaCore(
             fbInput.sanitized as unknown as Parameters<
-                typeof validateContractCore
+                typeof validateSchemaCore
             >[0],
         );
         expect(fbCore.some((d) => d.code === "E_FALLBACK_TARGET")).toBe(true);
 
         // 6. map.key & date-time.min preserve nested diagnostic codes & pointers
-        const nestedRes = validateContractInput({
+        const nestedRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "nested-ptrs",
             structure: [
@@ -855,7 +855,7 @@ describe("validate & normalize", () => {
         );
 
         // 7. Text param with non-string lang is treated as literal JSON, not Expression
-        const paramRes = validateContractInput({
+        const paramRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "param-lit",
             title: {
@@ -868,7 +868,7 @@ describe("validate & normalize", () => {
 
         // 8. Shared object reports newer-minor warnings at every occurrence
         const sharedUi = { variant: "input", futureOpt: 1 };
-        const sharedRes = validateContractInput(
+        const sharedRes = validateSchemaInput(
             {
                 schemaVersion: "0.2",
                 formId: "shared-ui",
@@ -887,7 +887,7 @@ describe("validate & normalize", () => {
         );
 
         // 9. E_PLUGIN_MISSING carries detail { plugin: "icu", import: "@formgraph/engine/icu" }
-        const icuRes = validateContractInput({
+        const icuRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "icu-detail",
             title: "{count, plural, one {# item} other {# items}}",
@@ -909,7 +909,7 @@ describe("validate & normalize", () => {
             children: [],
         };
         (cyclicGroup["children"] as unknown[]).push(cyclicGroup);
-        const cycNodeRes = validateContractInput({
+        const cycNodeRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "cyc-node",
             structure: [cyclicGroup],
@@ -917,11 +917,11 @@ describe("validate & normalize", () => {
         expect(cycNodeRes.diagnostics.some((d) => d.code === "E_SCHEMA")).toBe(
             true,
         );
-        const cycCore = await validateContractCore({
+        const cycCore = await validateSchemaCore({
             schemaVersion: "0.1",
             formId: "cyc-core",
             structure: [cyclicGroup],
-        } as unknown as Parameters<typeof validateContractCore>[0]);
+        } as unknown as Parameters<typeof validateSchemaCore>[0]);
         expect(Array.isArray(cycCore)).toBe(true);
 
         const throwingInput = {
@@ -931,22 +931,22 @@ describe("validate & normalize", () => {
                 throw new Error("boom");
             },
         };
-        const throwRes = validateContractInput(throwingInput);
+        const throwRes = validateSchemaInput(throwingInput);
         expect(throwRes.diagnostics.some((d) => d.code === "E_SCHEMA")).toBe(
             true,
         );
 
-        // 11. Direct validateContractInput / Standard Schema handle revoked Proxy without throwing
+        // 11. Direct validateSchemaInput / Standard Schema handle revoked Proxy without throwing
         const { proxy: revokedRoot, revoke: revokeRoot } = Proxy.revocable(
             {},
             {},
         );
         revokeRoot();
-        const revokedDirect = validateContractInput(revokedRoot);
+        const revokedDirect = validateSchemaInput(revokedRoot);
         expect(
             revokedDirect.diagnostics.some((d) => d.code === "E_SCHEMA"),
         ).toBe(true);
-        const revokedNested = validateContractInput({
+        const revokedNested = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "revoked-meta",
             structure: revokedRoot,
@@ -959,7 +959,7 @@ describe("validate & normalize", () => {
         ).toBe(true);
 
         // 12. Custom-field fallback tracks fallback.options translation keys, strips newer-minor keys (incl. onSelect[].when), and emits W_UNKNOWN_UI_PROPERTY on unknown fallback.ui keys
-        const fbOptPipe = await runContractPipeline({
+        const fbOptPipe = await runSchemaPipeline({
             schemaVersion: "0.2",
             formId: "fb-opt-minor",
             locales: { en: { translations: { "opt.a": "Option A" } } },
@@ -1005,7 +1005,7 @@ describe("validate & normalize", () => {
             ),
         ).toBe(true);
         if (fbOptPipe.ok) {
-            const fbField = fbOptPipe.contract.structure[0] as unknown as {
+            const fbField = fbOptPipe.schema.structure[0] as unknown as {
                 fallback: {
                     options: { items: Array<Record<string, unknown>> };
                     onSelect: Array<{ when: Record<string, unknown> }>;
@@ -1019,8 +1019,8 @@ describe("validate & normalize", () => {
             ).toBe(false);
         }
 
-        // 13. Nested x-* extensions compile cleanly on FormContract types
-        const extensibleContract: import("./types").FormContract = {
+        // 13. Nested x-* extensions compile cleanly on FormSchema types
+        const extensibleSchema: import("./types").FormSchema = {
             schemaVersion: "0.1",
             formId: "ext-types",
             "x-root": true,
@@ -1047,7 +1047,7 @@ describe("validate & normalize", () => {
                 },
             ],
         };
-        expect(extensibleContract.formId).toBe("ext-types");
+        expect(extensibleSchema.formId).toBe("ext-types");
 
         // 14. Strict CSP/no-eval fallback: validation succeeds even when `new Function` throws EvalError
         const OrigFunction = globalThis.Function;
@@ -1061,7 +1061,7 @@ describe("validate & normalize", () => {
         });
         globalThis.Function = BlockedFunction;
         try {
-            const cspInput = validateContractInput({
+            const cspInput = validateSchemaInput({
                 schemaVersion: "0.1",
                 formId: "csp-test",
                 structure: [
@@ -1078,9 +1078,9 @@ describe("validate & normalize", () => {
                 ],
             });
             expect(cspInput.diagnostics).toEqual([]);
-            const cspCore = await validateContractCore(
+            const cspCore = await validateSchemaCore(
                 cspInput.sanitized as unknown as Parameters<
-                    typeof validateContractCore
+                    typeof validateSchemaCore
                 >[0],
             );
             expect(cspCore.every((d) => d.code.startsWith("W_"))).toBe(true);
@@ -1103,8 +1103,8 @@ describe("validate & normalize", () => {
                 .success,
         ).toBe(false);
 
-        // 2. Retained x-* and unknown UI values reject non-JSON values in validateContractInput
-        const badExt = validateContractInput({
+        // 2. Retained x-* and unknown UI values reject non-JSON values in validateSchemaInput
+        const badExt = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "bad-ext",
             "x-extra": new Date(0),
@@ -1126,7 +1126,7 @@ describe("validate & normalize", () => {
         ]);
 
         // No duplicate E_UNKNOWN_PROPERTY diagnostics
-        const dupUnknown = validateContractInput({
+        const dupUnknown = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "dup-unknown",
             bogusRoot: 1,
@@ -1139,7 +1139,7 @@ describe("validate & normalize", () => {
         ).toHaveLength(1);
 
         // Fallback text syntax (ui.prefix) still validated end-to-end
-        const badFbPrefix = await runContractPipeline({
+        const badFbPrefix = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "fb-prefix",
             structure: [
@@ -1164,7 +1164,7 @@ describe("validate & normalize", () => {
         ).toBe(true);
 
         // 3. Malformed params does not suppress E_INVALID_MESSAGE or cause false W_UNUSED_TRANSLATION
-        const badParamsText = validateContractInput({
+        const badParamsText = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "text-indep",
             title: { key: "greeting", default: "{bad", params: 5 },
@@ -1184,7 +1184,7 @@ describe("validate & normalize", () => {
 
         // 4. Custom fields preserve min, max, cascade, onSelect, and ui keys without built-in semantics
         for (const newerMinor of [false, true]) {
-            const customRes = validateContractInput(
+            const customRes = validateSchemaInput(
                 {
                     schemaVersion: newerMinor ? "0.2" : "0.1",
                     formId: "custom-cfg",
@@ -1243,7 +1243,7 @@ describe("validate & normalize", () => {
         }
 
         // 6. Boolean fallback with newerMinor: true preserves non-text ui.prefix without stripping
-        const boolFbRes = validateContractInput(
+        const boolFbRes = validateSchemaInput(
             {
                 schemaVersion: "0.2",
                 formId: "bool-fb",

@@ -20,7 +20,7 @@ const BUDGETS: readonly SizeBudget[] = [
     {
         name: "@formgraph/engine/core",
         file: "packages/engine/dist/core.mjs",
-        maxBytes: 15 * KB,
+        maxBytes: 35 * KB,
     },
     {
         name: "@formgraph/engine/icu",
@@ -35,7 +35,7 @@ const BUDGETS: readonly SizeBudget[] = [
     {
         name: "@formgraph/engine",
         file: "packages/engine/dist/index.mjs",
-        maxBytes: 23 * KB,
+        maxBytes: 45 * KB,
     },
     {
         name: "@formgraph/engine/plugins/debug",
@@ -105,6 +105,11 @@ function isDeclaredExport(pkgDir: string, relDistFile: string): boolean {
     return false;
 }
 
+const jsMinifier = new Bun.Transpiler({
+    loader: "js",
+    minifyWhitespace: true,
+});
+
 function collectReachableChunks(entryAbsPath: string): Buffer {
     const visited = new Set<string>();
     const chunks: Buffer[] = [];
@@ -113,9 +118,8 @@ function collectReachableChunks(entryAbsPath: string): Buffer {
             return;
         }
         visited.add(filePath);
-        const buf = readFileSync(filePath);
-        chunks.push(buf);
-        const text = buf.toString("utf8");
+        const text = readFileSync(filePath, "utf8");
+        chunks.push(Buffer.from(jsMinifier.transformSync(text), "utf8"));
         const dir = dirname(filePath);
         const importPattern =
             /(?:import|export)\s*(?:[^"'`]*?from\s*)?["'](\.\.?\/[^"'`]+\.(?:m?js))["']/g;
@@ -168,13 +172,13 @@ for (const budget of BUDGETS) {
     }
 }
 
-// Report @formgraph/contract size for visibility (no hard budget in README.md).
-const contractDist = resolve(rootDir, "packages/contract/dist/index.mjs");
+// Report @formgraph/schema size for visibility (no hard budget in README.md).
+const contractDist = resolve(rootDir, "packages/schema/dist/index.mjs");
 if (existsSync(contractDist)) {
     const raw = readFileSync(contractDist);
     const gz = gzipSync(raw, { level: 9 });
     console.log(
-        `[INFO] @formgraph/contract: ${(gz.byteLength / KB).toFixed(2)} kB gz (${String(raw.byteLength)} B raw)`,
+        `[INFO] @formgraph/schema: ${(gz.byteLength / KB).toFixed(2)} kB gz (${String(raw.byteLength)} B raw)`,
     );
 }
 

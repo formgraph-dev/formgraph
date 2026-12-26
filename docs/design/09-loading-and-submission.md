@@ -238,7 +238,7 @@ type ExternalErrors = Array<{ path: string; message: Text; code?: string; severi
 Borrowed from JSON Forms ([14](./14-prior-art.md)). This lets backends validate submissions without knowing the contract format.
 
 ```ts
-import { toPayloadSchema } from '@formgraph/contract';
+import { toPayloadSchema } from '@formgraph/schema';
 type JsonSchema = Record<string, Json>;   // a JSON Schema document (draft 2020-12 by default)
 const schema = toPayloadSchema(contract, { draft: '2020-12', mode: 'full' }); // JSON Schema of serialize() output
 ```
@@ -358,7 +358,7 @@ interface RestoreResult { applied: DataPath[]; conflicts: DataPath[]; dropped: D
 
 ```ts
 // Session 1
-const engine = createFormEngine({ contract, registry });
+const engine = createFormEngine({ schema, registry });
 await engine.ready;                         // defaults (and loading, if editing a record)
 // … user edits → fields show dirty indicators …
 const snap = engine.snapshot();
@@ -366,7 +366,7 @@ await drafts.put(key, snap);                // host storage: API, IndexedDB, fil
 savedRevision = snap.revision;              // host state: only once storage succeeded
 
 // Session 2
-const engine = createFormEngine({ contract, registry });
+const engine = createFormEngine({ schema, registry });
 const draft = await drafts.get(key);
 if (draft) await engine.restore(draft);     // waits for `ready`, then applies
 // → same values, same dirty indicators
@@ -398,14 +398,14 @@ savedRevision = engine.revision.get();     // the restored state is what's store
 The engine runs on the server, renders once, and the client continues from the exported state instead of loading again.
 
 ```ts
-// server; contract = (await loadContract(json, { registry })).schema, checked ok (18 §1)
-const engine = createFormEngine({ contract, registry, params, server: true });
+// server; contract = (await loadSchema(json, { registry })).schema, checked ok (18 §1)
+const engine = createFormEngine({ schema, registry, params, server: true });
 await engine.ready;                              // loads, dynamic sub-schemas, mounted option fetches
 const html = render(engine);
 const state = engine.exportState();              // JSON; embed in the page (escape for <script>)
 
 // client
-const engine = createFormEngine({ contract, registry, params, resume: state });
+const engine = createFormEngine({ schema, registry, params, resume: state });
 ```
 
 ```ts

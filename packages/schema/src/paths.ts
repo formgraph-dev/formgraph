@@ -164,7 +164,7 @@ function parseSegments(
                 ok: false,
                 diagnostic: pathError(
                     "E_FIXED_INDEX",
-                    `Fixed row index '[${inside}]' is not allowed in contract paths; use '[*]' or relative './' inside a row.`,
+                    `Fixed row index '[${inside}]' is not allowed in schema paths; use '[*]' or relative './' inside a row.`,
                     opts,
                 ),
             };
@@ -238,7 +238,7 @@ function parseSegments(
                 ok: false,
                 diagnostic: pathError(
                     opts?.inExpression ? "E_DYNAMIC_PATH" : "E_FIXED_INDEX",
-                    `Numeric segment '${key}' is not allowed in contract paths.`,
+                    `Numeric segment '${key}' is not allowed in schema paths.`,
                     opts,
                 ),
             };
@@ -302,7 +302,7 @@ function parseSegments(
                     ok: false,
                     diagnostic: pathError(
                         "E_FIXED_INDEX",
-                        `Fixed row index '[${inside}]' is not allowed in contract paths; use '[*]' or relative './' inside a row.`,
+                        `Fixed row index '[${inside}]' is not allowed in schema paths; use '[*]' or relative './' inside a row.`,
                         opts,
                     ),
                 };
@@ -328,7 +328,7 @@ function parseSegments(
 }
 
 /**
- * Parse an explicit contract PathRef (`/`, `./`, `../`, `.`, or `$` root).
+ * Parse an explicit schema PathRef (`/`, `./`, `../`, `.`, or `$` root).
  * Bare names fail with `E_IMPLICIT_PATH` (D11).
  */
 export function parsePathRef(

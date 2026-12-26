@@ -1,15 +1,15 @@
 import { describe, expect, test } from "vitest";
 
 import {
-    runContractPipeline,
+    runSchemaPipeline,
     utf8ByteLength,
-    type FormContractInput,
+    type FormSchemaInput,
     type StandardSchemaV1,
 } from "../index";
 
-describe("contract load pipeline (steps 1-4 & 6)", () => {
-    test("loads and normalizes a realistic multi-section order contract", async () => {
-        const orderContract = {
+describe("schema load pipeline (steps 1-4 & 6)", () => {
+    test("loads and normalizes a realistic multi-section order schema", async () => {
+        const orderSchema = {
             schemaVersion: "0.1",
             formId: "order-form",
             title: { key: "order.title", default: "Order {id}" },
@@ -73,31 +73,31 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             ],
         };
 
-        const res = await runContractPipeline(JSON.stringify(orderContract));
+        const res = await runSchemaPipeline(JSON.stringify(orderSchema));
         expect(res.ok).toBe(true);
         if (res.ok) {
             expect(res.diagnostics).toEqual([]);
-            expect(res.contract.formId).toBe("order-form");
-            expect(res.contract.locales).toHaveProperty("de-DE");
-            const group = res.contract.structure[1];
+            expect(res.schema.formId).toBe("order-form");
+            expect(res.schema.locales).toHaveProperty("de-DE");
+            const group = res.schema.structure[1];
             expect(group?.kind).toBe("group");
         }
     });
 
-    test("enforces contractBytes, jsonDepth, and nodes limits in detect", async () => {
+    test("enforces schemaBytes, jsonDepth, and nodes limits in detect", async () => {
         const bigStr = JSON.stringify({
             schemaVersion: "0.1",
             formId: "big",
             structure: [],
         });
-        const byteRes = await runContractPipeline(bigStr, {
-            limits: { contractBytes: 10 },
+        const byteRes = await runSchemaPipeline(bigStr, {
+            limits: { schemaBytes: 10 },
         });
         expect(byteRes.ok).toBe(false);
         expect(byteRes.diagnostics[0]?.code).toBe("E_LIMIT_EXCEEDED");
         expect(byteRes.diagnostics[0]?.phase).toBe("detect");
 
-        const nodeRes = await runContractPipeline(
+        const nodeRes = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "many",
@@ -113,7 +113,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
     });
 
     test("rejects unsupported major schemaVersion", async () => {
-        const res = await runContractPipeline({
+        const res = await runSchemaPipeline({
             schemaVersion: "2.0",
             formId: "future",
             structure: [],
@@ -147,7 +147,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             },
         };
 
-        const bad = await runContractPipeline(
+        const bad = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "sig-test",
@@ -176,7 +176,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
     });
 
     test("escalates strict warnings when strict: true", async () => {
-        const contract = {
+        const schema = {
             schemaVersion: "0.1",
             formId: "strict-test",
             structure: [
@@ -189,17 +189,17 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             ],
         };
 
-        const loose = await runContractPipeline(contract, { strict: false });
+        const loose = await runSchemaPipeline(schema, { strict: false });
         expect(loose.ok).toBe(true);
         expect(loose.diagnostics[0]?.code).toBe("W_UNKNOWN_UI_PROPERTY");
 
-        const strict = await runContractPipeline(contract, { strict: true });
+        const strict = await runSchemaPipeline(schema, { strict: true });
         expect(strict.ok).toBe(false);
         expect(strict.diagnostics[0]?.code).toBe("W_UNKNOWN_UI_PROPERTY");
     });
 
     test("flags ICU syntax with E_PLUGIN_MISSING when no custom textFormat is provided", async () => {
-        const res = await runContractPipeline({
+        const res = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "icu-check",
             title: "{count, plural, one {# item} other {# items}}",
@@ -210,7 +210,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
     });
 
     test("enforces allow.evaluators on root title.params without false-matching plain meta", async () => {
-        const blockedTitle = await runContractPipeline(
+        const blockedTitle = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "title-allow",
@@ -225,7 +225,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         expect(blockedTitle.ok).toBe(false);
         expect(blockedTitle.diagnostics[0]?.code).toBe("E_NOT_ALLOWED");
 
-        const plainMeta = await runContractPipeline({
+        const plainMeta = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "plain-meta",
             structure: [
@@ -247,7 +247,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
     });
 
     test("validates fallback target config and resolves nested pointers on bare options", async () => {
-        const badFb = await runContractPipeline({
+        const badFb = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "bad-fb",
             structure: [
@@ -273,7 +273,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             badFb.diagnostics.some((d) => d.code === "W_UNKNOWN_UI_PROPERTY"),
         ).toBe(true);
 
-        const badOptExpr = await runContractPipeline({
+        const badOptExpr = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "opt-ptr",
             structure: [
@@ -299,7 +299,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         );
     });
 
-    test("custom contractSchema cannot bypass reserved-key or structure checks", async () => {
+    test("custom inputValidator cannot bypass reserved-key or structure checks", async () => {
         const passThrough: StandardSchemaV1<unknown> = {
             "~standard": {
                 version: 1,
@@ -310,14 +310,14 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             },
         };
 
-        const noStruct = await runContractPipeline(
+        const noStruct = await runSchemaPipeline(
             { schemaVersion: "0.1", formId: "x" },
-            { contractSchema: passThrough as StandardSchemaV1<never> },
+            { inputValidator: passThrough as StandardSchemaV1<never> },
         );
         expect(noStruct.ok).toBe(false);
         expect(noStruct.diagnostics[0]?.code).toBe("E_SCHEMA");
 
-        const protoId = await runContractPipeline(
+        const protoId = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "x",
@@ -325,14 +325,14 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
                     { kind: "field", id: "__proto__", fieldType: "text" },
                 ],
             },
-            { contractSchema: passThrough as StandardSchemaV1<never> },
+            { inputValidator: passThrough as StandardSchemaV1<never> },
         );
         expect(protoId.ok).toBe(false);
         expect(protoId.diagnostics[0]?.code).toBe("E_RESERVED_KEY");
     });
 
     test("reports throwing migration as E_MIGRATION instead of rejecting", async () => {
-        const res = await runContractPipeline(
+        const res = await runSchemaPipeline(
             { schemaVersion: "0.1", formId: "x", structure: [] },
             {
                 currentVersion: "1.0",
@@ -353,8 +353,8 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         expect(res.diagnostics[0]?.code).toBe("E_MIGRATION");
     });
 
-    test("enforces contractBytes limit on pre-parsed object inputs", async () => {
-        const res = await runContractPipeline(
+    test("enforces schemaBytes limit on pre-parsed object inputs", async () => {
+        const res = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "big",
@@ -367,14 +367,14 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
                     },
                 ],
             },
-            { limits: { contractBytes: 120 } },
+            { limits: { schemaBytes: 120 } },
         );
         expect(res.ok).toBe(false);
         expect(res.diagnostics[0]?.code).toBe("E_LIMIT_EXCEEDED");
     });
 
     test("enforces evaluator allow list in Json|Expression slots and fallback, while ignoring 3-key literals", async () => {
-        const res = await runContractPipeline(
+        const res = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "evals",
@@ -447,7 +447,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
     });
 
     test("normalizes fallback options/ui and forwards textFormat to fallback validation", async () => {
-        const res = await runContractPipeline(
+        const res = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "fb",
@@ -480,11 +480,11 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         if (!res.ok) {
             throw new Error("Expected ok result");
         }
-        const fbChoice = res.contract.structure[0] as unknown as {
+        const fbChoice = res.schema.structure[0] as unknown as {
             fallback: { options: { source: string; items: unknown[] } };
         };
         expect(fbChoice.fallback.options.source).toBe("static");
-        const fbText = res.contract.structure[1] as unknown as {
+        const fbText = res.schema.structure[1] as unknown as {
             fallback: { ui: { prefix: { default: string } } };
         };
         expect(fbText.fallback.ui.prefix).toEqual({
@@ -492,8 +492,8 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         });
     });
 
-    test("rejects non-plain objects, counts JSON escapes in contractBytes, and catches second-read getters in detectContract", async () => {
-        const nonPlain = await runContractPipeline({
+    test("rejects non-plain objects, counts JSON escapes in schemaBytes, and catches second-read getters in detectSchema", async () => {
+        const nonPlain = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "non-plain",
             submission: { gates: new Date() },
@@ -509,8 +509,8 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             structure: [],
         };
         const jsonLen = JSON.stringify(escaped).length;
-        const escRes = await runContractPipeline(escaped, {
-            limits: { contractBytes: jsonLen - 1 },
+        const escRes = await runSchemaPipeline(escaped, {
+            limits: { schemaBytes: jsonLen - 1 },
         });
         expect(escRes.ok).toBe(false);
         expect(escRes.diagnostics[0]?.code).toBe("E_LIMIT_EXCEEDED");
@@ -528,13 +528,13 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             structure: [],
         };
         const surrValBytes = utf8ByteLength(JSON.stringify(surrogateVal));
-        const surrValUnder = await runContractPipeline(surrogateVal, {
-            limits: { contractBytes: surrValBytes - 1 },
+        const surrValUnder = await runSchemaPipeline(surrogateVal, {
+            limits: { schemaBytes: surrValBytes - 1 },
         });
         expect(surrValUnder.ok).toBe(false);
         expect(surrValUnder.diagnostics[0]?.code).toBe("E_LIMIT_EXCEEDED");
-        const surrValExact = await runContractPipeline(surrogateVal, {
-            limits: { contractBytes: surrValBytes },
+        const surrValExact = await runSchemaPipeline(surrogateVal, {
+            limits: { schemaBytes: surrValBytes },
         });
         expect(surrValExact.ok).toBe(true);
 
@@ -545,13 +545,13 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             structure: [],
         };
         const surrKeyBytes = utf8ByteLength(JSON.stringify(surrogateKey));
-        const surrKeyUnder = await runContractPipeline(surrogateKey, {
-            limits: { contractBytes: surrKeyBytes - 1 },
+        const surrKeyUnder = await runSchemaPipeline(surrogateKey, {
+            limits: { schemaBytes: surrKeyBytes - 1 },
         });
         expect(surrKeyUnder.ok).toBe(false);
         expect(surrKeyUnder.diagnostics[0]?.code).toBe("E_LIMIT_EXCEEDED");
-        const surrKeyExact = await runContractPipeline(surrogateKey, {
-            limits: { contractBytes: surrKeyBytes },
+        const surrKeyExact = await runSchemaPipeline(surrogateKey, {
+            limits: { schemaBytes: surrKeyBytes },
         });
         expect(surrKeyExact.ok).toBe(true);
 
@@ -567,12 +567,12 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
                 return "0.1";
             },
         });
-        const getterRes = await runContractPipeline(tricky);
+        const getterRes = await runSchemaPipeline(tricky);
         expect(getterRes.ok).toBe(false);
         expect(getterRes.diagnostics[0]?.code).toBe("E_SCHEMA");
     });
 
-    test("re-checks schemaVersion and newerMinor after custom contractSchema transform", async () => {
+    test("re-checks schemaVersion and newerMinor after custom inputValidator transform", async () => {
         const bumpMajor: StandardSchemaV1<unknown> = {
             "~standard": {
                 version: 1,
@@ -587,9 +587,9 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
                 },
             },
         };
-        const badMajor = await runContractPipeline(
+        const badMajor = await runSchemaPipeline(
             { schemaVersion: "0.1", formId: "x", structure: [] },
-            { contractSchema: bumpMajor as StandardSchemaV1<never> },
+            { inputValidator: bumpMajor as StandardSchemaV1<never> },
         );
         expect(badMajor.ok).toBe(false);
         expect(badMajor.diagnostics[0]?.code).toBe("E_UNSUPPORTED_VERSION");
@@ -609,9 +609,9 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
                 },
             },
         };
-        const newerRes = await runContractPipeline(
+        const newerRes = await runSchemaPipeline(
             { schemaVersion: "0.1", formId: "x", structure: [] },
-            { contractSchema: bumpMinor as StandardSchemaV1<never> },
+            { inputValidator: bumpMinor as StandardSchemaV1<never> },
         );
         expect(newerRes.ok).toBe(true);
         expect(
@@ -622,7 +622,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
     });
 
     test("blocks x-* keys on Expression-only slots and allow.fieldTypes on fallback.fieldType", async () => {
-        const xExpr = await runContractPipeline(
+        const xExpr = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "x-expr",
@@ -644,7 +644,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             xExpr.diagnostics.some((d) => d.code === "E_UNKNOWN_PROPERTY"),
         ).toBe(true);
 
-        const fbAllow = await runContractPipeline(
+        const fbAllow = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "fb-allow",
@@ -669,7 +669,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
     });
 
     test("handles malformed fallback.options, {toString:1}, BigInt, and throwing getters without crashing", async () => {
-        const badFbOpt = await runContractPipeline({
+        const badFbOpt = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "f",
             structure: [
@@ -689,7 +689,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             badFbOpt.diagnostics.some((d) => d.code === "E_FALLBACK_TARGET"),
         ).toBe(true);
 
-        const badToString = await runContractPipeline({
+        const badToString = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "f",
             structure: [
@@ -707,19 +707,19 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             badToString.diagnostics.every((d) => d.code === "E_SCHEMA"),
         ).toBe(true);
 
-        const bigIntLimit = await runContractPipeline(
+        const bigIntLimit = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "x",
                 structure: [],
                 meta: { big: 1n },
             },
-            { limits: { contractBytes: 1 } },
+            { limits: { schemaBytes: 1 } },
         );
         expect(bigIntLimit.ok).toBe(false);
         expect(bigIntLimit.diagnostics[0]?.code).toBe("E_LIMIT_EXCEEDED");
 
-        const bigIntSchema = await runContractPipeline({
+        const bigIntSchema = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "x",
             structure: [],
@@ -728,7 +728,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         expect(bigIntSchema.ok).toBe(false);
         expect(bigIntSchema.diagnostics[0]?.code).toBe("E_SCHEMA");
 
-        const nanDetect = await runContractPipeline({
+        const nanDetect = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "x",
             structure: [
@@ -744,7 +744,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         expect(nanDetect.diagnostics[0]?.phase).toBe("detect");
         expect(nanDetect.diagnostics[0]?.code).toBe("E_SCHEMA");
 
-        const undefArr = await runContractPipeline({
+        const undefArr = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "x",
             structure: [undefined],
@@ -764,40 +764,40 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
                 throw new Error("getter boom");
             },
         });
-        const boomRes = await runContractPipeline(getterBoom);
+        const boomRes = await runSchemaPipeline(getterBoom);
         expect(boomRes.ok).toBe(false);
         expect(boomRes.diagnostics[0]?.code).toBe("E_SCHEMA");
 
-        const throwingContractSchemaRes = await runContractPipeline(
+        const throwingInputValidatorRes = await runSchemaPipeline(
             { schemaVersion: "0.1", formId: "x", structure: [] },
             {
-                contractSchema: {
+                inputValidator: {
                     "~standard": {
                         version: 1,
                         vendor: "test",
                         validate() {
-                            throw new Error("contract schema boom");
+                            throw new Error("schema schema boom");
                         },
                     },
                 },
             },
         );
-        expect(throwingContractSchemaRes.ok).toBe(false);
-        expect(throwingContractSchemaRes.diagnostics[0]?.phase).toBe(
+        expect(throwingInputValidatorRes.ok).toBe(false);
+        expect(throwingInputValidatorRes.diagnostics[0]?.phase).toBe(
             "validate-input",
         );
-        expect(throwingContractSchemaRes.diagnostics[0]?.code).toBe("E_SCHEMA");
+        expect(throwingInputValidatorRes.diagnostics[0]?.code).toBe("E_SCHEMA");
 
-        const getterSchemaRes = await runContractPipeline(
+        const getterSchemaRes = await runSchemaPipeline(
             { schemaVersion: "0.1", formId: "x", structure: [] },
             {
-                contractSchema: {
+                inputValidator: {
                     "~standard": {
                         version: 1,
                         vendor: "test",
                         validate() {
                             return {
-                                value: getterBoom as unknown as FormContractInput,
+                                value: getterBoom as unknown as FormSchemaInput,
                             };
                         },
                     },
@@ -808,7 +808,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         expect(getterSchemaRes.diagnostics[0]?.phase).toBe("validate-input");
         expect(getterSchemaRes.diagnostics[0]?.code).toBe("E_SCHEMA");
 
-        const throwingFieldSchemaRes = await runContractPipeline(
+        const throwingFieldSchemaRes = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "x",
@@ -854,7 +854,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
     });
 
     test("drops nested newer-minor keys in fallback and tracks fallback text keys for locales", async () => {
-        const res = await runContractPipeline({
+        const res = await runSchemaPipeline({
             schemaVersion: "0.2",
             formId: "fb-nm",
             locales: { en: { translations: { k: "Prefix" } } },
@@ -883,14 +883,14 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         expect(
             res.diagnostics.some((d) => d.code === "W_UNUSED_TRANSLATION"),
         ).toBe(false);
-        const fbNode = res.contract.structure[0] as unknown as {
+        const fbNode = res.schema.structure[0] as unknown as {
             fallback: { ui: { prefix: Record<string, unknown> } };
         };
         expect("future" in fbNode.fallback.ui.prefix).toBe(false);
     });
 
     test("forwards E_RESERVED_KEY in fallback, rejects reserved keys in JSON literals, handles revoked proxy", async () => {
-        const fbReserved = await runContractPipeline(
+        const fbReserved = await runSchemaPipeline(
             '{"schemaVersion":"0.1","formId":"f","structure":[{"kind":"field","id":"a","fieldType":"x-foo","fallback":{"fieldType":"choice","options":{"source":"map","key":"/b","map":{"constructor":[{"label":"L","value":1}],"ok":[]}}}}]}',
         );
         expect(fbReserved.ok).toBe(false);
@@ -898,7 +898,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             fbReserved.diagnostics.some((d) => d.code === "E_RESERVED_KEY"),
         ).toBe(true);
 
-        const jsonReserved = await runContractPipeline({
+        const jsonReserved = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "f",
             structure: [
@@ -919,13 +919,13 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
 
         const { proxy, revoke } = Proxy.revocable({}, {});
         revoke();
-        const revokedRes = await runContractPipeline(proxy);
+        const revokedRes = await runSchemaPipeline(proxy);
         expect(revokedRes.ok).toBe(false);
         expect(revokedRes.diagnostics[0]?.code).toBe("E_SCHEMA");
     });
 
     test("respects BCP-47 locale fallback for W_MISSING_TRANSLATION and ignores opaque x-* / custom-field data", async () => {
-        const fallbackOk = await runContractPipeline(
+        const fallbackOk = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "loc",
@@ -946,7 +946,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         );
         expect(fallbackOk.ok).toBe(true);
 
-        const emptyLocale = await runContractPipeline(
+        const emptyLocale = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "loc2",
@@ -969,7 +969,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
             ),
         ).toBe(true);
 
-        const opaque = await runContractPipeline({
+        const opaque = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "opaque",
             structure: [
@@ -999,7 +999,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         });
         expect(opaque.ok).toBe(true);
 
-        const condAllow = await runContractPipeline(
+        const condAllow = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "conds",
@@ -1032,11 +1032,11 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         ]);
     });
 
-    test("handles frozen locales without mutating caller input and counts only real contract nodes", async () => {
+    test("handles frozen locales without mutating caller input and counts only real schema nodes", async () => {
         const frozenLocales = Object.freeze({
             en: Object.freeze({ translations: Object.freeze({ k: "A" }) }),
         });
-        const res = await runContractPipeline(
+        const res = await runSchemaPipeline(
             {
                 schemaVersion: "0.1",
                 formId: "frozen",
@@ -1065,7 +1065,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         for (let i = 0; i < 40; i++) {
             dag = [dag, dag];
         }
-        const dagRes = await runContractPipeline({
+        const dagRes = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "dag",
             structure: [],
@@ -1078,7 +1078,7 @@ describe("contract load pipeline (steps 1-4 & 6)", () => {
         for (let i = 0; i < 5000; i++) {
             deep = [deep];
         }
-        const deepRes = await runContractPipeline({
+        const deepRes = await runSchemaPipeline({
             schemaVersion: "0.1",
             formId: "deep",
             structure: [

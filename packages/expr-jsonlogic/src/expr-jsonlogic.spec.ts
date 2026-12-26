@@ -1,4 +1,4 @@
-import { asDataPath, type EvalScope, type Json } from "@formgraph/contract";
+import { asDataPath, type EvalScope, type Json } from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
 import {

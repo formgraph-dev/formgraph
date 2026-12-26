@@ -4,7 +4,7 @@
 
 Contracts written in TypeScript get compile-time checking and inferred value types. The types flow **registry → contract → compiled schema → engine**. Contracts that only exist at runtime (JSON from a server or a file) widen to `Json`; that path is the current untyped API, unchanged.
 
-Declaration merging (`declare module '@formgraph/contract'`) is the **last resort**, kept only for registries whose contents can't be seen at the call site (§6).
+Declaration merging (`declare module '@formgraph/schema'`) is the **last resort**, kept only for registries whose contents can't be seen at the call site (§6).
 
 ## 1. Typed registries
 
@@ -56,7 +56,7 @@ interface RegistryEntries {
 ## 2. Typed contracts
 
 ```ts
-const contract = defineContract(registry, {
+const contract = defineSchema(registry, {
   schemaVersion: '1.0',
   formId: 'profile',
   structure: [
@@ -69,7 +69,7 @@ const contract = defineContract(registry, {
 });
 ```
 
-- `defineContract(registry, contract)` uses `const` type parameters, so no `as const` is needed. It returns `TypedContract<E, C, L>`: the literal input plus phantom registry entries and inference limits. At runtime it returns `contract` unchanged; no metadata property is written. The brand makes the registry's value schemas part of the contract's type, so two registries with the same field-type id but different schemas infer different values. Full signatures are in [18 §1](./18-api-reference.md#1-loading-a-contract).
+- `defineSchema(registry, contract)` uses `const` type parameters, so no `as const` is needed. It returns `TypedContract<E, C, L>`: the literal input plus phantom registry entries and inference limits. At runtime it returns `contract` unchanged; no metadata property is written. The brand makes the registry's value schemas part of the contract's type, so two registries with the same field-type id but different schemas infer different values. Full signatures are in [18 §1](./18-api-reference.md#1-loading-a-contract).
 - **Checked against the registry:** `fieldType`, validator `type`, `severity`, `submission.gates` keys, `macro`, `providerId`, `sourceId`, `schemaSourceId`, `entitySourceId`, `targetId`, transformer ids. A typo is a type error instead of a validate-core diagnostic.
 - Each field's flat config keys and `ui` are checked against its type's `config` and `ui`. A `fallback` is checked against its core target type ([01 §3.5](./01-schema-contract.md#35-contract-fallbacks-for-custom-types)). Validator `param` is checked against the validator.
 - `schemaVersion` must be the current major. Older contracts go through the runtime path and migrations ([01 §7.2](./01-schema-contract.md#72-migrations)).
@@ -78,9 +78,9 @@ const contract = defineContract(registry, {
 ## 3. Inferred engine types
 
 ```ts
-const res = await loadContract(contract, { registry });   // LoadResult<typeof contract>
+const res = await loadSchema(contract, { registry });   // LoadResult<typeof contract>
 if (!res.ok) throw new ContractLoadError(res.diagnostics);
-const engine = createFormEngine({ contract: res.schema, registry });
+const engine = createFormEngine({ schema: res.schema, registry });
 // FormEngineWith<typeof registry, Values, undefined, PayloadOf<typeof contract>, PatchPayloadOf<typeof contract>>
 
 type Values = ValuesOf<typeof contract>;
@@ -116,9 +116,9 @@ engine.getValues();                     // Values
 ## 4. Runtime contracts widen
 
 ```ts
-const res = await loadContract(jsonFromServer, { registry });   // LoadResult<unknown>
+const res = await loadSchema(jsonFromServer, { registry });   // LoadResult<unknown>
 if (!res.ok) throw new ContractLoadError(res.diagnostics);
-createFormEngine({ contract: res.schema, registry });          // FormEngine<Json, string>
+createFormEngine({ schema: res.schema, registry });          // FormEngine<Json, string>
 // Hosts may assert a value shape explicitly at their boundary; it is not inferred or validated by a type argument.
 ```
 
@@ -126,7 +126,7 @@ createFormEngine({ contract: res.schema, registry });          // FormEngine<Jso
 
 ## 5. Limits
 
-- **JSON files.** TypeScript widens imported JSON, so a `.json` contract loses its literals. `formgraph typegen contract.json` emits a `.ts` module with `defineContract` (M3 tooling).
+- **JSON files.** TypeScript widens imported JSON, so a `.json` contract loses its literals. `formgraph typegen contract.json` emits a `.ts` module with `defineSchema` (M3 tooling).
 - **Expressions aren't typed.** Expression strings and the `PathRef`s inside them are checked at load, not by TypeScript. `ref`/`dependsOn` paths could be checked with template literal types, but it's costly; not planned.
 - **Compiler cost.** Inference is capped: past 500 nodes or 8 levels of nesting, the affected subtree widens to `Json` instead of hitting instantiation-depth errors. A type-performance benchmark (`tsc --extendedDiagnostics` on a 500-node fixture) runs in CI with a budget. The caps are configurable (§5.1).
 
@@ -134,12 +134,12 @@ createFormEngine({ contract: res.schema, registry });          // FormEngine<Jso
 
 ```ts
 // global defaults (configuration, not registry contents, so a module interface is fine here)
-declare module '@formgraph/contract' {
+declare module '@formgraph/schema' {
   interface TypeConfig { maxDepth: 12; maxNodes: 1000 }
 }
 
 // per contract; type-only, ignored at runtime; wins over TypeConfig
-defineContract(registry, contract, { inference: { maxDepth: 12, maxNodes: 1000 } });
+defineSchema(registry, contract, { inference: { maxDepth: 12, maxNodes: 1000 } });
 ```
 
 - Order: per-contract option, then `TypeConfig`, then the built-in defaults (8 / 500).
@@ -152,7 +152,7 @@ defineContract(registry, contract, { inference: { maxDepth: 12, maxNodes: 1000 }
 For registries assembled at runtime (plugins chosen by config, a shared global registry), or for adding `ui` keys to core types from a renderer package, the module interfaces remain:
 
 ```ts
-declare module '@formgraph/contract' {
+declare module '@formgraph/schema' {
   interface FieldTypeRegistry { 'x-signature': { value: string | null; config: { minStrokes?: number }; ui: { penColor?: string } } }
   interface ChoiceUi { chipColor?: 'primary' | 'neutral' }
 }

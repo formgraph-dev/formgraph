@@ -1,4 +1,4 @@
-import { asDataPath, type DataPath, ROOT_DATA_PATH } from "@formgraph/contract";
+import { asDataPath, type DataPath, ROOT_DATA_PATH } from "@formgraph/schema";
 
 import { EngineDiagnosticError } from "./origins.js";
 

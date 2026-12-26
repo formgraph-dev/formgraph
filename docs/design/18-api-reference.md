@@ -7,38 +7,38 @@ Every public signature of `@formgraph/engine` in one place. Semantics live in th
 ## 1. Loading a contract
 
 ```ts
-declare const contractTypes: unique symbol;       // type-only, no runtime property
+declare const schemaTypes: unique symbol;       // type-only, no runtime property
 type TypedContract<E extends RegistryEntries, C, L extends InferenceLimits = {}> = C & {
-  readonly [contractTypes]: { entries: E; input: C; inference: L };
+  readonly [schemaTypes]: { entries: E; input: C; inference: L };
 };
-function defineContract<const E extends RegistryEntries, const C, const L extends InferenceLimits = {}>(
-  registry: Registry<E>, contract: C & ContractFor<NoInfer<E>>, opts?: { inference?: L },
+function defineSchema<const E extends RegistryEntries, const C, const L extends InferenceLimits = {}>(
+  registry: Registry<E>, schema: C & SchemaFor<NoInfer<E>>, opts?: { inference?: L },
 ): TypedContract<E, C, L>;                         // identity at runtime (21 §2); retains schemas + type-only caps
 
 interface LoadOptions<R extends Registry = Registry> {
   registry: R; strict?: boolean; limits?: Limits; allow?: AllowList;
-  contractSchema?: StandardSchemaV1<unknown, FormContractInput>;
+  inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
   textFormat?: TextFormat;                        // parse-only validation available before engine creation (10 §2.1)
 }
-function loadContract<const E extends RegistryEntries, const C, const L extends InferenceLimits>(
+function loadSchema<const E extends RegistryEntries, const C, const L extends InferenceLimits>(
   input: TypedContract<E, C, L>, opts: LoadOptions<Registry<NoInfer<E>>>,
 ): Promise<LoadResult<TypedContract<E, C, L>>>;
-function loadContract(input: unknown, opts: LoadOptions): Promise<LoadResult<unknown>>;   // runtime JSON/string; never infers literals from unchecked input
+function loadSchema(input: unknown, opts: LoadOptions): Promise<LoadResult<unknown>>;   // runtime JSON/string; never infers literals from unchecked input
 
 interface CompiledSchema<C = unknown> {           // runtime shape: 01 §7.3
-  readonly [contractTypes]: C;                    // phantom: original typed contract, not just its input tree
+  readonly [schemaTypes]: C;                    // phantom: original typed contract, not just its input tree
   // compiled nodes, graph, stats, refs and formatter identity; no runtime brand property
 }
-type RegistryFor<C> = C extends { readonly [contractTypes]: { entries: infer E extends RegistryEntries } } ? Registry<E> : Registry;
+type RegistryFor<C> = C extends { readonly [schemaTypes]: { entries: infer E extends RegistryEntries } } ? Registry<E> : Registry;
 type LoadResult<C = unknown> =
   | { ok: true;  schema: CompiledSchema<C>; diagnostics: Diagnostic[] }   // warnings only; CompiledSchema<unknown> → engine widens to Json
   | { ok: false; diagnostics: Diagnostic[] };                          // at least one error (17 §1)
 ```
 
 ```ts
-const res = await loadContract(json, { registry });
+const res = await loadSchema(json, { registry });
 if (!res.ok) return showErrors(res.diagnostics);
-const engine = createFormEngine({ contract: res.schema, registry });
+const engine = createFormEngine({ schema: res.schema, registry });
 ```
 
 Links: [01 §7.1](./01-schema-contract.md#71-contract-load-pipeline), [`Limits`](./01-schema-contract.md#74-limits), [`AllowList`](./05-expressions.md#4-security-model).
@@ -51,11 +51,11 @@ function createFormEngine<const R extends Registry, C = unknown, const O extends
 ): FormEngineWith<R, ValuesOf<C>, O, PayloadOf<C>, PatchPayloadOf<C>>;   // sync; retain value + payload inference; default entry adds built-ins before O
 function createFormEngineFrom<const R extends Registry, const O extends PluginOptionsOf<R> | undefined = undefined>(
   input: string | Json,
-  opts: Omit<FormEngineOptions<R, unknown, O>, 'contract'> & { contractSchema?: StandardSchemaV1<unknown, FormContractInput>; textFormat?: TextFormat },
+  opts: Omit<FormEngineOptions<R, unknown, O>, 'contract'> & { inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>; textFormat?: TextFormat },
 ): Promise<FormEngineWith<R, Json, O>>;   // runtime input widens; same registry/limits/allow/strict; ok:false → throws ContractLoadError { diagnostics }; warnings → onDiagnostic
 
 interface FormEngineOptions<R extends Registry = Registry, C = unknown, O extends PluginOptionsOf<R> | undefined = PluginOptionsOf<R> | undefined> {
-  contract: CompiledSchema<C>;                    // from loadContract (§1); stats/refs rechecked → E_LIMIT_EXCEEDED / E_NOT_ALLOWED, phase call (01 §7.4)
+  schema: CompiledSchema<C>;                    // from loadSchema (§1); stats/refs rechecked → E_LIMIT_EXCEEDED / E_NOT_ALLOWED, phase call (01 §7.4)
   registry: R & RegistryFor<NoInfer<C>>;             // compatible with the typed contract's entries; per-engine child (08 §1)
   context?: Record<string, Json>;                 // $context for expressions (05)
   platform?: Partial<Platform>;                   // now, timers, nextFrame, dev; defaults from globalThis; dev: guarded __DEV__/NODE_ENV, else false (11 §6)
@@ -233,7 +233,7 @@ interface DynamicGroupController extends ScopeController {      // 08 §5; old s
 
 Recorded in the default entry's registry; with `@formgraph/engine/core`, only when `registry.plugin(factory)` is called ([03 §8](./03-state-model.md#8-plugins)). Each built-in factory carries its members in its type; `PluginMembers<R, O>` and `PluginMap<R, O>` expose the enabled ones at top level and under `engine.plugins[name]`:
 
-The per-engine options are a second type input, `O` (default `undefined`, meaning no overrides). Literal `false` removes a plugin from both its top-level members and `engine.plugins`. A widened `boolean` or optional disabling option makes its members optional, requiring a presence check; it must not claim that a runtime-selected plugin is always installed. Required plugin options are checked at creation (and statically when visible); disabling a plugin explicitly remains allowed unless a contract/dependency needs it.
+The per-engine options are a second type input, `O` (default `undefined`, meaning no overrides). Literal `false` removes a plugin from both its top-level members and `engine.plugins`. A widened `boolean` or optional disabling option makes its members optional, requiring a presence check; it must not claim that a runtime-selected plugin is always installed. Required plugin options are checked at creation (and statically when visible); disabling a plugin explicitly remains allowed unless a schema/dependency needs it.
 
 ```ts
 type PluginOptionAt<O, N extends PropertyKey> = O extends undefined ? undefined : N extends keyof O ? O[N] : undefined;
@@ -254,7 +254,7 @@ type FormEngineWith<R extends Registry, V = Json, O = undefined, Payload = Json,
 `PluginMembers<R, O>` intersects the built-in top-level member objects for `EnabledPluginNames<R, O>` and the `Partial` member objects for `MaybeDisabledPluginNames<R, O>`; disabled and third-party plugins add no top-level members. `PluginName<R>` and `MembersOf<R, N>` read the factories recorded in `R`. This filtering applies after the default entry adds its built-in factories; it never adds a disabled built-in back. Controller extensions use the same enabled/optional filtering.
 
 ```ts
-const e = createFormEngine({ contract, registry, plugins: { history: false } });
+const e = createFormEngine({ schema, registry, plugins: { history: false } });
 e.history.undo();                 // type error
 e.plugins.history;               // type error
 type WithoutHistory = FormEngineWith<typeof registry, Json, { history: false }>;
@@ -320,7 +320,7 @@ Third-party plugin methods are only reachable as `engine.plugins[name]`, typed f
 ```ts
 const audit = definePlugin('x-audit', { setup(ctx, opts: { sink: Sink }) { … } });
 const registry = createRegistry({ … }).plugin(audit);
-const engine = createFormEngine({ contract, registry, plugins: { 'x-audit': { sink } } });
+const engine = createFormEngine({ schema, registry, plugins: { 'x-audit': { sink } } });
 engine.plugins['x-audit'].flush();
 
 type AuditPlugins = PluginMap<typeof registry>;   // named type for helpers: { 'x-audit': AuditApi, … }
@@ -365,6 +365,6 @@ When rendering falls back for a field, the adapter reports `W_NO_RENDERER` once 
 - Built-in plugin members are top-level; third-party only under `engine.plugins`.
 - Plugin typing is inferred from the registry and per-engine options (`FormEngineWith<R, V, O>`), not global module augmentation, so a missing/disabled plugin is a per-engine type error. Plugins are registry-recorded factories; `PluginContext.fieldTypes/validators.register` is gone (declare `registers`).
 - Form status, form-level notices and `conflictCount` had no accessor; they are one `engine.form: Readable<FormState>` with `select(key | fn)`, like `controller.state`.
-- `createFormEngine` takes only a `CompiledSchema`; contract problems reach the host through `LoadResult`, not a throw. `createFormEngineFrom` covers the raw-input case. `contractSchema` moved to `loadContract`; `FormState.phase` has no `compiling`.
+- `createFormEngine` takes only a `CompiledSchema`; contract problems reach the host through `LoadResult`, not a throw. `createFormEngineFrom` covers the raw-input case. `inputValidator` moved to `loadSchema`; `FormState.phase` has no `compiling`.
 - Locale state is part of `engine.form`: `locale` and `localeStatus` (select them like any form state); `setLocale` stays a method.
 - `touch(path, { validate })` marks touched and, by default, runs blur-triggered rules that haven't run for the current value, so revealed feedback is correct.
