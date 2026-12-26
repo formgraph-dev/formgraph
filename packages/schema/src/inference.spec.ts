@@ -301,6 +301,64 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
         >().toEqualTypeOf<string>();
         expectTypeOf<"[0]">().toExtend<PathsOf<string[]>>();
         expectTypeOf<ValueAt<string[], "[0]">>().toEqualTypeOf<string>();
+
+        // Built-in default policies (whenHidden: "keep", whenDisabled: "exclude") when policies is omitted.
+        const defaultPolicySchema = defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "built-in-defaults",
+            structure: [
+                {
+                    kind: "field",
+                    id: "hiddenKeptByDefault",
+                    fieldType: "text",
+                    conditions: { visible: false },
+                },
+                {
+                    kind: "field",
+                    id: "disabledExcludedByDefault",
+                    fieldType: "text",
+                    conditions: { disabled: true },
+                },
+            ],
+        });
+        type DefaultPolicyPayload = PayloadOf<typeof defaultPolicySchema>;
+        expectTypeOf<
+            DefaultPolicyPayload["hiddenKeptByDefault"]
+        >().toEqualTypeOf<string>();
+        expectTypeOf<
+            DefaultPolicyPayload["disabledExcludedByDefault"]
+        >().toEqualTypeOf<string | undefined>();
+
+        // Form-level policies override built-in defaults (whenHidden: "exclude", whenDisabled: "keep").
+        const policySchema = defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "policy-defaults",
+            policies: {
+                whenHidden: "exclude",
+                whenDisabled: "keep",
+            },
+            structure: [
+                {
+                    kind: "field",
+                    id: "excludedWhenHidden",
+                    fieldType: "text",
+                    conditions: { visible: false },
+                },
+                {
+                    kind: "field",
+                    id: "keptWhenDisabled",
+                    fieldType: "text",
+                    conditions: { disabled: true },
+                },
+            ],
+        });
+        type PolicyPayload = PayloadOf<typeof policySchema>;
+        expectTypeOf<PolicyPayload["excludedWhenHidden"]>().toEqualTypeOf<
+            string | undefined
+        >();
+        expectTypeOf<
+            PolicyPayload["keptWhenDisabled"]
+        >().toEqualTypeOf<string>();
         expect(schema.formId).toBe("payload-edge-cases");
     });
 });

@@ -1771,6 +1771,9 @@ export class FormEngine<
                 }
             },
             onValidate: (reporter, fn) => {
+                if (this._disposed) {
+                    return () => {};
+                }
                 const dp = resolveDp();
                 const rk = this._toRowKeyPath(dp);
                 let map = this._componentValidators.get(rk);
@@ -1787,6 +1790,7 @@ export class FormEngine<
                 };
             },
             setBusy: (reporter, busy) => {
+                if (this._disposed) return;
                 const dp = resolveDp();
                 if (busy) {
                     const rk = this._toRowKeyPath(dp);
@@ -3194,6 +3198,7 @@ export class FormEngine<
      * Runs reveal hooks registered by plugins (e.g. step navigation) for `path`.
      */
     async reveal(path: DataPath | string): Promise<void> {
+        if (this._disposed) return;
         const dp = asDataPath(path);
         for (const fn of Array.from(this._revealHooks)) {
             await fn(dp);

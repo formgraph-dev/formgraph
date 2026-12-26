@@ -28,21 +28,18 @@ import type { ValidatorRegistration } from "./validation.js";
 // ---------------------------------------------------------------------------
 
 export type InferSchemaOutput<S> =
-    S extends StandardSchemaV1<unknown, infer Out> ? Out : unknown;
+    S extends StandardSchemaV1<any, infer Out> ? Out : unknown;
 
 export type InferSchemaInput<S> =
-    S extends StandardSchemaV1<infer In, unknown> ? In : unknown;
+    S extends StandardSchemaV1<infer In, any> ? In : unknown;
 
 export interface FieldTypeDef<
-    V extends StandardSchemaV1<unknown, unknown> = StandardSchemaV1<
-        unknown,
-        unknown
-    >,
-    C extends StandardSchemaV1<unknown, unknown> | undefined =
-        | StandardSchemaV1<unknown, unknown>
+    V extends StandardSchemaV1<any, any> = StandardSchemaV1<any, any>,
+    C extends StandardSchemaV1<any, any> | undefined =
+        | StandardSchemaV1<any, any>
         | undefined,
-    U extends StandardSchemaV1<unknown, unknown> | undefined =
-        | StandardSchemaV1<unknown, unknown>
+    U extends StandardSchemaV1<any, any> | undefined =
+        | StandardSchemaV1<any, any>
         | undefined,
 > {
     readonly value: V;
@@ -63,11 +60,18 @@ export type FieldTypeEntryFromDef<Def> = Def extends {
 }
     ? {
           readonly value: InferSchemaOutput<V>;
-          readonly config: C extends StandardSchemaV1<unknown, infer COut>
+          readonly config: C extends StandardSchemaV1<any, infer COut>
               ? COut
               : Record<string, unknown>;
-          readonly ui: U extends StandardSchemaV1<unknown, infer UOut>
+          readonly ui: U extends StandardSchemaV1<any, infer UOut>
               ? UOut
+              : Record<string, unknown>;
+          readonly valueInput: InferSchemaInput<V>;
+          readonly configInput: C extends StandardSchemaV1<infer CIn, any>
+              ? CIn
+              : Record<string, unknown>;
+          readonly uiInput: U extends StandardSchemaV1<infer UIn, any>
+              ? UIn
               : Record<string, unknown>;
       }
     : FieldTypeEntry;
@@ -332,12 +336,50 @@ export interface RegistryInit {
 
 type Overwrite<Base, Extra> = Omit<Base, keyof Extra> & Extra;
 
+type EntryValueInput<Entry> = Entry extends { readonly valueInput: infer VI }
+    ? VI
+    : Entry extends { readonly value: infer V }
+      ? V
+      : unknown;
+
+type EntryConfigInput<Entry> = Entry extends { readonly configInput: infer CI }
+    ? CI
+    : Entry extends { readonly config: infer C }
+      ? C
+      : unknown;
+
+type EntryUiInput<Entry> = Entry extends { readonly uiInput: infer UI }
+    ? UI
+    : Entry extends { readonly ui: infer U }
+      ? U
+      : unknown;
+
 type IsCompatibleFieldTypeEntry<Parent, Child> = Parent extends {
     readonly value: infer PV;
+    readonly config: infer PC;
+    readonly ui: infer PU;
 }
-    ? Child extends { readonly value: infer CV }
+    ? Child extends {
+          readonly value: infer CV;
+          readonly config: infer CC;
+          readonly ui: infer CU;
+      }
         ? [CV] extends [PV]
-            ? true
+            ? [CC] extends [PC]
+                ? [CU] extends [PU]
+                    ? [EntryValueInput<Parent>] extends [EntryValueInput<Child>]
+                        ? [EntryConfigInput<Parent>] extends [
+                              EntryConfigInput<Child>,
+                          ]
+                            ? [EntryUiInput<Parent>] extends [
+                                  EntryUiInput<Child>,
+                              ]
+                                ? true
+                                : false
+                            : false
+                        : false
+                    : false
+                : false
             : false
         : false
     : true;
@@ -432,6 +474,24 @@ type CompatiblePluginOverride<
             : F
         : F;
 
+type CompatiblePluginsInit<
+    Base extends RegistryEntries,
+    Plugins,
+> = Plugins extends readonly AnyPluginFactory[]
+    ? {
+          readonly [I in keyof Plugins]: Plugins[I] extends AnyPluginFactory
+              ? CompatiblePluginOverride<Base, Plugins[I]>
+              : Plugins[I];
+      }
+    : Plugins extends Readonly<Record<string, AnyPluginFactory>>
+      ? {
+            readonly [K in keyof Plugins]: CompatiblePluginOverride<
+                Base,
+                Plugins[K]
+            >;
+        }
+      : Plugins;
+
 type CompatibleRegistryInit<
     Base extends RegistryEntries,
     Init extends RegistryInit,
@@ -440,7 +500,9 @@ type CompatibleRegistryInit<
         ? CompatibleFieldTypesMap<Base, Init[K]>
         : K extends "outboundTransformers"
           ? CompatibleOutboundMap<Base, Init[K]>
-          : Init[K];
+          : K extends "plugins"
+            ? CompatiblePluginsInit<Base, Init[K]>
+            : Init[K];
 };
 
 type EntriesFromInit<

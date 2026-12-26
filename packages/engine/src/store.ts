@@ -502,10 +502,6 @@ export class FormStore {
         this.#txDepth = 0;
         this.#activeTx = null;
 
-        for (const cb of tx.postCommitCallbacks) {
-            cb();
-        }
-
         // Disabled-probe fast path: single boolean check, zero allocation when inactive.
         if (this.#inspection.active) {
             const eventType =
@@ -540,6 +536,13 @@ export class FormStore {
             this.#notifySubscribers(tx.changedPaths);
         } finally {
             this.#notifying = false;
+            for (const cb of tx.postCommitCallbacks) {
+                try {
+                    cb();
+                } catch (err) {
+                    logHookError(err);
+                }
+            }
             // Drain queued writes from listeners / hooks in FIFO order, isolating failures.
             while (this.#pendingQueue.length > 0) {
                 const next = this.#pendingQueue.shift()!;

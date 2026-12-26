@@ -74,6 +74,9 @@ export interface FieldTypeEntry {
     readonly value: unknown;
     readonly config: unknown;
     readonly ui: unknown;
+    readonly valueInput?: unknown;
+    readonly configInput?: unknown;
+    readonly uiInput?: unknown;
 }
 
 export interface ValidatorEntry {
@@ -362,24 +365,54 @@ type WireKeyOf<Node> = Node extends {
     ? S
     : DataKeyOf<Node>;
 
-type IsOptionalInPayload<Node> = Node extends {
+type EffectiveWhenHidden<Node, FormPolicies> = Node extends {
+    readonly whenHidden: infer W;
+}
+    ? W
+    : FormPolicies extends { readonly whenHidden: infer W }
+      ? W
+      : "keep";
+
+type EffectiveWhenDisabled<Node, FormPolicies> = Node extends {
+    readonly whenDisabled: infer W;
+}
+    ? W
+    : FormPolicies extends { readonly whenDisabled: infer W }
+      ? W
+      : "exclude";
+
+type IsOptionalInPayload<Node, FormPolicies = unknown> = Node extends {
     readonly whenHidden: "exclude";
 }
     ? true
     : Node extends { readonly whenDisabled: "exclude" }
       ? true
-      : Node extends { readonly conditions: { readonly visible: unknown } }
-        ? Node extends { readonly whenHidden: "keep" | "clear" }
-            ? false
-            : true
+      : Node extends {
+              readonly conditions: { readonly visible: unknown };
+          }
+        ? EffectiveWhenHidden<Node, FormPolicies> extends "exclude"
+            ? true
+            : Node extends {
+                    readonly conditions: { readonly disabled: unknown };
+                }
+              ? EffectiveWhenDisabled<Node, FormPolicies> extends "exclude"
+                  ? true
+                  : false
+              : false
         : Node extends { readonly conditions: { readonly hidden: unknown } }
-          ? Node extends { readonly whenHidden: "keep" | "clear" }
-              ? false
-              : true
+          ? EffectiveWhenHidden<Node, FormPolicies> extends "exclude"
+              ? true
+              : Node extends {
+                      readonly conditions: { readonly disabled: unknown };
+                  }
+                ? EffectiveWhenDisabled<Node, FormPolicies> extends "exclude"
+                    ? true
+                    : false
+                : false
           : Node extends {
                   readonly conditions: { readonly disabled: unknown };
               }
-            ? Node extends { readonly whenDisabled: "exclude" }
+            ? EffectiveWhenDisabled<Node, FormPolicies> extends "exclude"
                 ? true
                 : false
             : false;
@@ -491,7 +524,10 @@ type InferStructureValues<
 type EffectiveOptional<
     Node,
     InheritedOptional extends boolean,
-> = InheritedOptional extends true ? true : IsOptionalInPayload<Node>;
+    FormPolicies = unknown,
+> = InheritedOptional extends true
+    ? true
+    : IsOptionalInPayload<Node, FormPolicies>;
 
 type NodeEntryPayload<
     E extends RegistryEntries,
@@ -499,6 +535,7 @@ type NodeEntryPayload<
     Depth extends readonly unknown[],
     MaxDepth extends number,
     InheritedOptional extends boolean = false,
+    FormPolicies = unknown,
 > = Node extends { readonly kind: "content" }
     ? Record<never, never>
     : Node extends {
@@ -511,7 +548,8 @@ type NodeEntryPayload<
                 readonly Child[],
                 readonly [...Depth, unknown],
                 MaxDepth,
-                EffectiveOptional<Node, InheritedOptional>
+                EffectiveOptional<Node, InheritedOptional, FormPolicies>,
+                FormPolicies
             >
           : WireEntry<
                 WireKeyOf<Node>,
@@ -520,9 +558,10 @@ type NodeEntryPayload<
                     readonly Child[],
                     readonly [...Depth, unknown],
                     MaxDepth,
-                    false
+                    false,
+                    FormPolicies
                 >,
-                EffectiveOptional<Node, InheritedOptional>
+                EffectiveOptional<Node, InheritedOptional, FormPolicies>
             >
       : Node extends { readonly kind: "dynamic-group" }
         ? IsTransparentGroup<Node> extends true
@@ -541,7 +580,8 @@ type NodeEntryPayload<
                               readonly Child[],
                               readonly [...Depth, unknown],
                               MaxDepth,
-                              false
+                              false,
+                              FormPolicies
                           >
                         : InferNodeValue<
                               E,
@@ -550,13 +590,13 @@ type NodeEntryPayload<
                               MaxDepth
                           >
                 >,
-                EffectiveOptional<Node, InheritedOptional>
+                EffectiveOptional<Node, InheritedOptional, FormPolicies>
             >
           : Node extends { readonly kind: "field" | "macro" }
             ? WireEntry<
                   WireKeyOf<Node>,
                   InferNodeValue<E, Node, Depth, MaxDepth>,
-                  EffectiveOptional<Node, InheritedOptional>
+                  EffectiveOptional<Node, InheritedOptional, FormPolicies>
               >
             : Record<never, never>;
 
@@ -566,6 +606,7 @@ type InferStructurePayload<
     Depth extends readonly unknown[],
     MaxDepth extends number,
     InheritedOptional extends boolean = false,
+    FormPolicies = unknown,
 > = Depth["length"] extends MaxDepth
     ? Record<string, Json>
     : Simplify<
@@ -577,7 +618,8 @@ type InferStructurePayload<
                             N,
                             Depth,
                             MaxDepth,
-                            InheritedOptional
+                            InheritedOptional,
+                            FormPolicies
                         >
                       : never
                   : never
@@ -626,7 +668,14 @@ export type PayloadOf<C> = C extends {
         : Input extends {
                 readonly structure: infer S extends readonly unknown[];
             }
-          ? InferStructurePayload<E, S, readonly [], EffectiveMaxDepth<L>>
+          ? InferStructurePayload<
+                E,
+                S,
+                readonly [],
+                EffectiveMaxDepth<L>,
+                false,
+                Input extends { readonly policies: infer FP } ? FP : unknown
+            >
           : Json
     : Json;
 

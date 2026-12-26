@@ -145,15 +145,15 @@ export async function loadSchema(
 ): Promise<LoadResult<unknown>> {
     let pipelineRegistry:
         | {
-              readonly fieldTypes: Map<
+              readonly fieldTypes?: Map<
                   string,
                   {
                       readonly config?: StandardSchemaV1<unknown, unknown>;
                       readonly ui?: StandardSchemaV1<unknown, unknown>;
                   }
               >;
-              readonly severities: Set<string>;
-              readonly evaluators: Set<string>;
+              readonly severities?: Set<string>;
+              readonly evaluators?: Set<string>;
           }
         | undefined;
     if (isRegistry(opts.registry)) {
@@ -174,21 +174,36 @@ export async function loadSchema(
             fieldTypes.set(id, entry);
         }
         const severities = new Set<string>(opts.registry.severities.keys());
-        const evaluators = new Set<string>(opts.registry.evaluators.keys());
-        pipelineRegistry = { fieldTypes, severities, evaluators };
+        const evaluatorKeys = opts.registry.evaluators.keys();
+        const evaluators =
+            evaluatorKeys.length > 0
+                ? new Set<string>(["json-logic", "fn", ...evaluatorKeys])
+                : undefined;
+        pipelineRegistry = {
+            fieldTypes,
+            severities,
+            ...(evaluators ? { evaluators } : {}),
+        };
     } else if (opts.registry) {
         const plainReg = opts.registry;
         const severities = plainReg.severities
             ? plainReg.severities.names()
-            : new Set<string>();
-        const evaluators = plainReg.evaluators
-            ? new Set<string>(plainReg.evaluators.keys())
-            : new Set<string>();
-        if (severities.size > 0 || evaluators.size > 0) {
+            : undefined;
+        const evaluators =
+            plainReg.evaluators && plainReg.evaluators.size > 0
+                ? new Set<string>([
+                      "json-logic",
+                      "fn",
+                      ...plainReg.evaluators.keys(),
+                  ])
+                : undefined;
+        if (
+            (severities && severities.size > 0) ||
+            (evaluators && evaluators.size > 0)
+        ) {
             pipelineRegistry = {
-                fieldTypes: new Map(),
-                severities,
-                evaluators,
+                ...(severities && severities.size > 0 ? { severities } : {}),
+                ...(evaluators && evaluators.size > 0 ? { evaluators } : {}),
             };
         }
     }

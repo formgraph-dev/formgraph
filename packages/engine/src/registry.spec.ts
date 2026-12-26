@@ -14,12 +14,12 @@ import {
     type EngineRegistry,
 } from "./core.js";
 
-function makeStandardSchema<T>(): StandardSchemaV1<unknown, T> {
+function makeStandardSchema<Out, In = Out>(): StandardSchemaV1<In, Out> {
     return {
         "~standard": {
             version: 1,
             vendor: "test",
-            validate: (v) => ({ value: v as T }),
+            validate: (v) => ({ value: v as Out }),
         },
     };
 }
@@ -194,6 +194,26 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         );
         expect(loaded.ok).toBe(true);
 
+        // Plain EngineRegistry with only severities succeeds without clobbering defaults.
+        const severitiesOnlyReg: EngineRegistry = { severities };
+        const loadedWithSeveritiesOnly = await loadSchema(
+            {
+                schemaVersion: "0.1",
+                formId: "plain-reg-sev-only",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "title",
+                        fieldType: "text",
+                        conditions: { visible: true },
+                        validations: [{ type: "required", severity: "x-soft" }],
+                    },
+                ],
+            },
+            { registry: severitiesOnlyReg },
+        );
+        expect(loadedWithSeveritiesOnly.ok).toBe(true);
+
         // Typed registry forwards all registry ID sets to compilation (rejecting unknown submit targets).
         const typedReg = createRegistry();
         const badSubmit = await loadSchema(
@@ -221,15 +241,40 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         const reg = createRegistry()
             .fieldType("x-num", {
                 value: makeStandardSchema<number>(),
+                config: makeStandardSchema<{ readonly min?: number }>(),
                 empty: 0,
             })
             .plugin(reqPlugin);
 
+        const badPlugin = definePlugin("x-bad-override", {
+            registers: {
+                fieldTypes: {
+                    "x-num": {
+                        value: makeStandardSchema<string>(),
+                        empty: "",
+                    },
+                },
+            },
+            setup() {
+                return { methods: {} };
+            },
+        });
+
         if (false as boolean) {
-            // @ts-expect-error incompatible child fieldType override must be rejected
+            // @ts-expect-error incompatible child fieldType output override must be rejected
             reg.extend().fieldType("x-num", {
                 value: makeStandardSchema<string>(),
                 empty: "",
+            });
+            // @ts-expect-error incompatible child fieldType input override (making optional config key required) must be rejected
+            reg.extend().fieldType("x-num", {
+                value: makeStandardSchema<number>(),
+                config: makeStandardSchema<{ readonly min: number }>(),
+                empty: 0,
+            });
+            reg.extend({
+                // @ts-expect-error incompatible plugin override in extend() must be rejected
+                plugins: [badPlugin],
             });
             // @ts-expect-error createFormEngineFrom must require plugins for required-option plugins
             await createFormEngineFrom("{}", { registry: reg });
