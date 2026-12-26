@@ -4,9 +4,13 @@
 import {
     asDataPath,
     asRowKeyPath,
+    collectSchemaMessages,
     compileSchema,
     createDiagnostic,
     DEFAULT_LIMITS,
+    getLocaleFallbackChain,
+    isValidBcp47Tag,
+    normalizeBcp47Tag,
     parsePathRef,
     resolveLimits,
     resolvePathRef,
@@ -28,6 +32,8 @@ import {
     type Json,
     type Limits,
     type LoadConfig,
+    type LocaleBundle,
+    type LocaleTag,
     type PatchOf,
     type PatchPayloadOf,
     type PathRef,
@@ -77,6 +83,7 @@ import { buildCompileRegistry } from "./load.js";
 import {
     attachNoticeConfirmationMeta,
     NoticeStore,
+    reResolveNoticeList,
     SeverityRegistry,
     type AbortSignalLike,
     type ComponentNotice,
@@ -157,8 +164,16 @@ import {
 } from "./serialization.js";
 import { FormStore, type CommitHooks, type FormStoreOptions } from "./store.js";
 import {
-    resolveText,
+    coreTextFormat,
+    isTextFormat,
     resolveTextDetailed,
+    toTextFormatChecker,
+    validateTextMessage,
+    type I18nOptions,
+    type I18nResolver,
+    type LocaleSource,
+    type LocaleStatus,
+    type TextBundleLookup,
     type TextFormat,
     type TextResolver,
 } from "./text.js";
@@ -198,6 +213,7 @@ export interface EngineRegistry {
     readonly effectHandlers?: ReadonlyMap<string, EffectHandler>;
     readonly fieldTypes?: ReadonlyMap<string, FieldTypePluginRegistration>;
     readonly assetStores?: ReadonlyMap<string, unknown>;
+    readonly localeSources?: ReadonlyMap<string, LocaleSource>;
 }
 
 export type FormPhase =
@@ -301,6 +317,8 @@ export interface EngineState {
     };
     readonly subSchemas?: Record<string, ExportedSubSchema>;
     readonly plugins?: Record<string, Json>;
+    readonly locale?: LocaleTag;
+    readonly localeBundles?: Readonly<Record<LocaleTag, LocaleBundle>>;
 }
 
 export interface CreateFormEngineOptions<
@@ -314,6 +332,7 @@ export interface CreateFormEngineOptions<
     readonly params?: Readonly<Record<string, Json>>;
     readonly registry?: R;
     readonly plugins?: O;
+    readonly i18n?: I18nOptions;
     readonly limits?: Limits;
     readonly strict?: boolean;
     readonly server?: boolean;
@@ -394,6 +413,8 @@ export interface ArrayState {
 
 export interface FormState {
     readonly phase: FormPhase;
+    readonly locale: LocaleTag;
+    readonly localeStatus: LocaleStatus;
     readonly dirty: boolean;
     readonly valid: boolean;
     readonly validating: boolean;
@@ -792,7 +813,20 @@ export class FormEngine<
     >();
     private readonly _userCleared = new Set<RowKeyPath>();
     private readonly _options: OptionsManager;
-    private _locale = "en";
+    private readonly _localeSources = new Map<string, LocaleSource>();
+    private readonly _loadedLocaleBundles = new Map<LocaleTag, LocaleBundle>();
+    private readonly _inlineLocales = new Map<LocaleTag, LocaleBundle>();
+    private readonly _i18nResolve?: I18nResolver;
+    private readonly _i18nFormat?: TextFormat;
+    private readonly _compiledTextFormat?: TextFormat;
+    private readonly _compiledTextFormatIsCustom: boolean = false;
+    private readonly _fallbackLocales: readonly LocaleTag[];
+    private _referencedTextKeys: ReadonlySet<string> = new Set();
+    private _locale: LocaleTag = "en";
+    private _localeStatus: LocaleStatus = "ready";
+    private _localeGen = 0;
+    private _localeAbort: EngineAbortControllerLike | null = null;
+    private _localeCancelWaiter: (() => void) | null = null;
 
     // Cached lazy controllers & snapshots
     private readonly _fieldControllers = new Map<DataPath, FieldController>();
@@ -900,6 +934,9 @@ export class FormEngine<
             for (const [id, store] of typedReg.assetStores.entries()) {
                 this._assetStores.set(id, store);
             }
+            for (const [id, src] of typedReg.localeSources.entries()) {
+                this._localeSources.set(id, src as LocaleSource);
+            }
         } else {
             this._validators = plainReg?.validators
                 ? plainReg.validators.clone()
@@ -999,6 +1036,43 @@ export class FormEngine<
                     this._assetStores.set(id, store);
                 }
             }
+            if (plainReg?.localeSources) {
+                for (const [id, src] of plainReg.localeSources) {
+                    this._localeSources.set(id, src);
+                }
+            }
+        }
+
+        // Validate & normalize i18n options (docs/design/10-localization.md §3.2).
+        const validateLocaleTag = (tag: string, label: string): LocaleTag => {
+            if (!isValidBcp47Tag(tag)) {
+                const hint = tag.includes("_")
+                    ? ` Use '-' instead of '_' (e.g. '${tag.replace(/_/g, "-")}').`
+                    : "";
+                throw new EngineDiagnosticError(
+                    "E_INVALID_LOCALE",
+                    `Invalid BCP 47 ${label} '${tag}'.${hint}`,
+                    { locale: tag },
+                );
+            }
+            return normalizeBcp47Tag(tag);
+        };
+        if (options.i18n?.locale !== undefined) {
+            this._locale = validateLocaleTag(options.i18n.locale, "locale tag");
+        } else if (options.resume?.locale !== undefined) {
+            this._locale = validateLocaleTag(
+                options.resume.locale,
+                "resumed locale tag",
+            );
+        }
+        this._fallbackLocales = (options.i18n?.fallbackLocales ?? []).map((t) =>
+            validateLocaleTag(t, "fallback locale tag"),
+        );
+        if (options.i18n?.resolve) {
+            this._i18nResolve = options.i18n.resolve;
+        }
+        if (options.i18n?.format) {
+            this._i18nFormat = options.i18n.format;
         }
 
         this._serverMode = options.server === true;
@@ -1014,6 +1088,7 @@ export class FormEngine<
         this._compileRegistry = compileRegistry;
 
         const diags: Diagnostic[] = [];
+        const wasRawSchema = !isCompiledSchema(options.schema);
         if (isCompiledSchema(options.schema)) {
             const stats = options.schema.stats;
             if (stats.nodes > resolvedLimits.nodes) {
@@ -1062,9 +1137,27 @@ export class FormEngine<
             }
             this.schema = options.schema;
         } else {
+            let loadTextFormat: TextFormat = coreTextFormat;
+            if (options.i18n?.format) {
+                loadTextFormat = options.i18n.format;
+            } else if (typedReg && !disabledPlugins.has("icu")) {
+                const icuPlugin = typedReg.plugins.get("icu") as
+                    | { readonly textFormat?: unknown }
+                    | undefined;
+                if (isTextFormat(icuPlugin?.textFormat)) {
+                    loadTextFormat = icuPlugin.textFormat;
+                }
+            }
             const compiled = compileSchema(options.schema as FormSchema, {
                 registry: compileRegistry,
                 limits: resolvedLimits,
+                textFormat: loadTextFormat,
+                ...(loadTextFormat !== coreTextFormat
+                    ? {
+                          textFormatChecker:
+                              toTextFormatChecker(loadTextFormat),
+                      }
+                    : {}),
                 ...(options.strict !== undefined
                     ? { strict: options.strict }
                     : {}),
@@ -1097,6 +1190,30 @@ export class FormEngine<
 
         this._baseSchema = this.schema;
         this._schemaHash = hashJson(this.schema.schema);
+        if (isTextFormat(this.schema.textFormat)) {
+            this._compiledTextFormat = this.schema.textFormat;
+            this._compiledTextFormatIsCustom =
+                this.schema.textFormatCustom === true;
+        }
+        const collectedMessages = collectSchemaMessages(this.schema.schema);
+        this._referencedTextKeys = collectedMessages.referencedKeys;
+        if (this.schema.schema.locales) {
+            for (const [rawTag, bundle] of Object.entries(
+                this.schema.schema.locales,
+            )) {
+                const tag = isValidBcp47Tag(rawTag)
+                    ? normalizeBcp47Tag(rawTag)
+                    : rawTag;
+                if (wasRawSchema && this._inlineLocales.has(tag)) {
+                    throw new EngineDiagnosticError(
+                        "E_INVALID_LOCALE",
+                        `Duplicate locale key '${rawTag}' after BCP 47 normalization to '${tag}'.`,
+                        { locale: rawTag, normalized: tag },
+                    );
+                }
+                this._inlineLocales.set(tag, bundle);
+            }
+        }
         this._diagnosticsMut = diags;
         this.diagnostics = diags;
         this.graph = new RuntimeGraph(this.schema);
@@ -1148,6 +1265,8 @@ export class FormEngine<
             getContext: () => this._context,
             getLocale: () => this._locale,
             getTextResolver: () => this._textResolver,
+            getTextLookup: () => this._createTextLookup(),
+            getTextFormat: () => this._getActiveTextFormat(),
             getValue: (dp) => this.store.getValue(dp) as Json,
             readPathRef: (dp, node, ref) => this._readByPathRef(dp, node, ref),
             toRowKeyPath: (dp) => this._toRowKeyPath(dp),
@@ -1192,6 +1311,12 @@ export class FormEngine<
             getLimits: () => this.limits,
             getContext: () => this._context,
             getLocale: () => this._locale,
+            getTextFormatChecker: () => {
+                const fmt = this._getActiveTextFormat();
+                return fmt !== coreTextFormat
+                    ? toTextFormatChecker(fmt)
+                    : undefined;
+            },
             getValue: (dp) => this.store.getValue(dp) as Json,
             readDiscriminator: (dp, node) => {
                 const raw = node.node as { readonly discriminator?: PathRef };
@@ -1281,6 +1406,8 @@ export class FormEngine<
                 return evaluator ? evaluator.collectDeps(expr.expr) : [];
             },
             getTextResolver: () => this._textResolver,
+            getTextLookup: () => this._createTextLookup(),
+            getTextFormat: () => this._getActiveTextFormat(),
             getProvider: (id) => this._providers.get(id),
             getQueryTransformer: (id) => this._queryTransformers.get(id),
             getResultTransformer: (id) => this._resultTransformers.get(id),
@@ -1317,6 +1444,36 @@ export class FormEngine<
             typedReg,
             options.plugins as Readonly<Record<string, unknown>> | undefined,
         );
+
+        // Validate all schema/default/inline-bundle messages when a raw schema
+        // was passed directly (bypassing loadSchema) or when the active engine
+        // formatter differs from the load-time formatter (10 §2.1).
+        const activeTextFormat = this._getActiveTextFormat();
+        if (wasRawSchema || activeTextFormat !== this._compiledTextFormat) {
+            for (const entry of collectedMessages.messages) {
+                validateTextMessage(activeTextFormat, entry.message);
+            }
+        }
+
+        // Hydrate resumed SSR locale bundles through the same validation and
+        // null-prototype storage path as runtime LocaleSource bundles.
+        if (options.resume?.localeBundles) {
+            for (const [rawTag, bundle] of Object.entries(
+                options.resume.localeBundles,
+            )) {
+                const tag = isValidBcp47Tag(rawTag)
+                    ? normalizeBcp47Tag(rawTag)
+                    : rawTag;
+                this._installRuntimeLocaleBundle(tag, bundle);
+            }
+        }
+
+        // Kick off initial LocaleSource bundle loading when configured (10 §3.3),
+        // including in server mode so SSR renders localized strings and exportState()
+        // includes `localeBundles`.
+        const initialLocalePromise = this.schema.schema.localeSourceId
+            ? this._loadLocaleChain(this._locale, true)
+            : null;
 
         // Resume persisted state or perform initial entity load (09 §2, §7).
         if (options.resume !== undefined) {
@@ -1356,6 +1513,12 @@ export class FormEngine<
                 this._phase = "ready";
                 this.ready = Promise.resolve();
             }
+        }
+        if (initialLocalePromise !== null) {
+            const baseReady = this.ready;
+            this.ready = Promise.all([baseReady, initialLocalePromise]).then(
+                () => undefined,
+            );
         }
     }
 
@@ -1447,20 +1610,28 @@ export class FormEngine<
                     },
                     setNotices: (path, source, list) => {
                         const rk = this._toRowKeyPath(path);
-                        const resolved: Notice[] = list.map((n) => ({
-                            source,
-                            rule: `plugin:${name}`,
-                            message: resolveText(n.message, {
-                                ...(this._textResolver
-                                    ? { resolver: this._textResolver }
+                        const resolved: Notice[] = list.map((n) => {
+                            const detail = this._resolveTextDetailed(n.message);
+                            const notice: Notice = {
+                                source,
+                                rule: `plugin:${name}`,
+                                message: detail.text,
+                                severity: n.severity ?? "error",
+                                ...(n.code !== undefined
+                                    ? { code: n.code }
                                     : {}),
-                            }),
-                            severity: n.severity ?? "error",
-                            ...(n.code !== undefined ? { code: n.code } : {}),
-                            ...(n.subPath !== undefined
-                                ? { subPath: n.subPath }
-                                : {}),
-                        }));
+                                ...(n.subPath !== undefined
+                                    ? { subPath: n.subPath }
+                                    : {}),
+                            };
+                            attachNoticeConfirmationMeta(notice, {
+                                template: n.message,
+                                ...(detail.params
+                                    ? { params: detail.params }
+                                    : {}),
+                            });
+                            return notice;
+                        });
                         const changed =
                             source === "component" || source === "plugin"
                                 ? this._notices.setComponent(
@@ -1594,22 +1765,30 @@ export class FormEngine<
                             if (list.length === 0) {
                                 this._pluginFormNotices.delete(ownerKey);
                             } else {
-                                const resolved: Notice[] = list.map((n) => ({
-                                    source: "plugin",
-                                    rule: ownerKey,
-                                    message: resolveText(n.message, {
-                                        ...(this._textResolver
-                                            ? { resolver: this._textResolver }
+                                const resolved: Notice[] = list.map((n) => {
+                                    const detail = this._resolveTextDetailed(
+                                        n.message,
+                                    );
+                                    const notice: Notice = {
+                                        source: "plugin",
+                                        rule: ownerKey,
+                                        message: detail.text,
+                                        severity: n.severity ?? "error",
+                                        ...(n.code !== undefined
+                                            ? { code: n.code }
                                             : {}),
-                                    }),
-                                    severity: n.severity ?? "error",
-                                    ...(n.code !== undefined
-                                        ? { code: n.code }
-                                        : {}),
-                                    ...(n.subPath !== undefined
-                                        ? { subPath: n.subPath }
-                                        : {}),
-                                }));
+                                        ...(n.subPath !== undefined
+                                            ? { subPath: n.subPath }
+                                            : {}),
+                                    };
+                                    attachNoticeConfirmationMeta(notice, {
+                                        template: n.message,
+                                        ...(detail.params
+                                            ? { params: detail.params }
+                                            : {}),
+                                    });
+                                    return notice;
+                                });
                                 this._pluginFormNotices.set(ownerKey, resolved);
                             }
                             this._refreshPluginFormNotices();
@@ -2215,6 +2394,8 @@ export class FormEngine<
             readonly severity?: Severity;
             readonly code?: string;
             readonly subPath?: string;
+            readonly _template?: Text;
+            readonly _params?: Readonly<Record<string, Json>>;
         }>,
     ): void {
         if (this._disposed) return;
@@ -2231,6 +2412,14 @@ export class FormEngine<
                 ...(err.code !== undefined ? { code: err.code } : {}),
                 ...(err.subPath !== undefined ? { subPath: err.subPath } : {}),
             };
+            if (err._template !== undefined) {
+                attachNoticeConfirmationMeta(notice, {
+                    template: err._template,
+                    ...(err._params !== undefined
+                        ? { params: err._params }
+                        : {}),
+                });
+            }
             if (!err.path) {
                 formNotices.push(notice);
             } else {
@@ -2355,13 +2544,10 @@ export class FormEngine<
                     this._notices.setComponent(rk, reporter, []);
                 } else {
                     const mapped: Notice[] = list.map((item) => {
-                        const resolved = resolveTextDetailed(item.message, {
-                            ...(scope ? { scope } : {}),
-                            ...(this._textResolver
-                                ? { resolver: this._textResolver }
-                                : {}),
-                            evalExpr: (e, s) => this._evalExpr(e, s),
-                        });
+                        const resolved = this._resolveTextDetailed(
+                            item.message,
+                            scope,
+                        );
                         const notice: Notice = {
                             source: "component",
                             rule: reporter,
@@ -2468,16 +2654,9 @@ export class FormEngine<
                                 return;
                             }
                             const mapped: Notice[] = list.map((item) => {
-                                const resolved = resolveTextDetailed(
+                                const resolved = this._resolveTextDetailed(
                                     item.message,
-                                    {
-                                        ...(scope ? { scope } : {}),
-                                        ...(this._textResolver
-                                            ? { resolver: this._textResolver }
-                                            : {}),
-                                        evalExpr: (e, s) =>
-                                            this._evalExpr(e, s),
-                                    },
+                                    scope,
                                 );
                                 const notice: Notice = {
                                     source: "component",
@@ -2595,6 +2774,8 @@ export class FormEngine<
         }
         this._formSnapshot = {
             phase: this._phase,
+            locale: this._locale,
+            localeStatus: this._localeStatus,
             dirty: this.store.isDirty(),
             valid: metrics.counts.error === 0,
             validating: busyCount > 0 || this._asyncValidation.hasPending(),
@@ -2693,13 +2874,8 @@ export class FormEngine<
                     notices === null
                         ? null
                         : notices.map((n) => {
-                              const resolvedText = resolveTextDetailed(
+                              const resolvedText = this._resolveTextDetailed(
                                   n.message,
-                                  {
-                                      ...(this._textResolver
-                                          ? { resolver: this._textResolver }
-                                          : {}),
-                                  },
                               );
                               const notice: Notice = {
                                   source: "component",
@@ -4679,6 +4855,10 @@ export class FormEngine<
             regexInputLengthLimit:
                 this.limits.regexInputLength ?? DEFAULT_LIMITS.regexInputLength,
             ...(this._textResolver ? { textResolver: this._textResolver } : {}),
+            textLookup: this._createTextLookup(),
+            textFormat: this._getActiveTextFormat(),
+            locale: this._locale,
+            pluginMessages: this._pluginMessages,
             ...(fieldTypeReg?.isEmpty ? { isEmpty: fieldTypeReg.isEmpty } : {}),
             getValue: (ref) => this._readByPathRef(dp, node, ref),
             getOptions: () => {
@@ -5308,11 +5488,6 @@ export class FormEngine<
                 ? (node.node as Field & { readonly options?: unknown })
                 : undefined;
         const scope = node ? this._buildEvalScope(dp, node) : undefined;
-        const resolveOpts = {
-            ...(scope ? { scope } : {}),
-            ...(this._textResolver ? { resolver: this._textResolver } : {}),
-            evalExpr: (e: Expression, s: EvalScope) => this._evalExpr(e, s),
-        };
         const resolvedOptions =
             fNode && node && normalizeOptionsSource(fNode.options)
                 ? this._options.getItems(dp, node)
@@ -5336,9 +5511,9 @@ export class FormEngine<
             feedback: summary.feedback,
             notices: summary.notices,
             severity: summary.severity,
-            label: resolveText(fNode?.label, resolveOpts),
-            description: resolveText(fNode?.description, resolveOpts),
-            placeholder: resolveText(fNode?.placeholder, resolveOpts),
+            label: this._resolveText(fNode?.label, scope),
+            description: this._resolveText(fNode?.description, scope),
+            placeholder: this._resolveText(fNode?.placeholder, scope),
             ...(resolvedOptions !== undefined
                 ? { options: resolvedOptions }
                 : {}),
@@ -5358,18 +5533,13 @@ export class FormEngine<
             asDataPath(compiled.schemaPath),
             compiled,
         );
-        const resolveOpts = {
-            scope,
-            ...(this._textResolver ? { resolver: this._textResolver } : {}),
-            evalExpr: (e: Expression, s: EvalScope) => this._evalExpr(e, s),
-        };
         const state: ContentState = {
             id: key,
             schemaPath: compiled.schemaPath,
             kind: "content",
             visible: flags.visible,
-            label: resolveText(compiled.node.label, resolveOpts),
-            description: resolveText(compiled.node.description, resolveOpts),
+            label: this._resolveText(compiled.node.label, scope),
+            description: this._resolveText(compiled.node.description, scope),
             ...(compiled.node.ui !== undefined ? { ui: compiled.node.ui } : {}),
         };
         this._contentSnapshots.set(key, state);
@@ -7380,16 +7550,25 @@ export class FormEngine<
             readonly severity?: Severity;
             readonly code?: string;
             readonly subPath?: string;
+            readonly _template?: Text;
+            readonly _params?: Readonly<Record<string, Json>>;
         }> = [];
 
         for (const item of errors) {
-            const text = resolveText(item.message, {
-                ...(this._textResolver ? { resolver: this._textResolver } : {}),
-            });
+            const resolvedText = this._resolveTextDetailed(item.message);
             const resolved = mapWirePathToDataPath(item.path, this.schema);
+            const templateMeta = {
+                ...(resolvedText.template !== undefined
+                    ? { _template: resolvedText.template }
+                    : {}),
+                ...(resolvedText.params !== undefined
+                    ? { _params: resolvedText.params }
+                    : {}),
+            };
             if (!resolved) {
                 mapped.push({
-                    message: text,
+                    message: resolvedText.text,
+                    ...templateMeta,
                     ...(item.severity !== undefined
                         ? { severity: item.severity }
                         : {}),
@@ -7398,7 +7577,8 @@ export class FormEngine<
             } else {
                 mapped.push({
                     path: resolved.dataPath,
-                    message: text,
+                    message: resolvedText.text,
+                    ...templateMeta,
                     ...(item.severity !== undefined
                         ? { severity: item.severity }
                         : {}),
@@ -7803,6 +7983,403 @@ export class FormEngine<
         }
     }
 
+    // ─── Localization & Text Formatting (10-localization.md) ──────────
+
+    /** Current normalized BCP 47 locale tag. */
+    get locale(): LocaleTag {
+        return this._locale;
+    }
+
+    /**
+     * Switches the active locale atomically (docs/design/10-localization.md §3.3).
+     * Loads any missing bundles along the BCP 47 fallback chain from the schema's
+     * `localeSourceId` (keeping the previous locale visible while loading), then
+     * swaps the active locale in one tick without touching values, meta, validity,
+     * confirmations, or history. Latest call wins when concurrent calls race.
+     */
+    async setLocale(locale: LocaleTag): Promise<void> {
+        if (this._disposed) return;
+        if (!isValidBcp47Tag(locale)) {
+            const hint = locale.includes("_")
+                ? ` Use '-' instead of '_' (e.g. '${locale.replace(/_/g, "-")}').`
+                : "";
+            throw new EngineDiagnosticError(
+                "E_INVALID_LOCALE",
+                `Invalid BCP 47 locale tag '${locale}'.${hint}`,
+                { locale },
+            );
+        }
+        const normalized = normalizeBcp47Tag(locale);
+        await this._loadLocaleChain(normalized, false);
+    }
+
+    /**
+     * Active text formatter following docs/design/10-localization.md §2.1:
+     * 1. `opts.i18n.format`
+     * 2. Custom `loadSchema` `textFormat` (non-core)
+     * 3. Plugin `ctx.text.setFormat(f)` (e.g. `icu`)
+     * 4. Core `{name}` formatter (`coreTextFormat`)
+     */
+    private _getActiveTextFormat(): TextFormat {
+        if (this._i18nFormat !== undefined) return this._i18nFormat;
+        if (
+            this._compiledTextFormatIsCustom &&
+            this._compiledTextFormat !== undefined
+        ) {
+            return this._compiledTextFormat;
+        }
+        if (this._textFormat !== undefined) return this._textFormat;
+        return coreTextFormat;
+    }
+
+    /**
+     * Interleaved per-locale lookup across the BCP 47 fallback chain (10 §3.1):
+     * host `i18n.resolve(text, C)` → loaded `LocaleSource` bundle → inline
+     * `schema.locales[C]`. Returns `{ template, matchedLocale }` or `undefined`.
+     */
+    private _createTextLookup(): TextBundleLookup {
+        return (key, defaultText, params) => {
+            if (!key) return undefined;
+            const chain = getLocaleFallbackChain(
+                this._locale,
+                this._fallbackLocales,
+            );
+            const req = {
+                key,
+                default: defaultText,
+                params,
+            };
+            for (const candidate of chain) {
+                if (this._i18nResolve) {
+                    const hit = this._i18nResolve(req, candidate);
+                    if (hit !== undefined) {
+                        return { template: hit, locale: candidate };
+                    }
+                }
+                const loadedMap =
+                    this._loadedLocaleBundles.get(candidate)?.translations;
+                if (
+                    loadedMap !== undefined &&
+                    Object.prototype.hasOwnProperty.call(loadedMap, key)
+                ) {
+                    const loaded = loadedMap[key];
+                    if (loaded !== undefined) {
+                        return { template: loaded, locale: candidate };
+                    }
+                }
+                const inlineMap =
+                    this._inlineLocales.get(candidate)?.translations;
+                if (
+                    inlineMap !== undefined &&
+                    Object.prototype.hasOwnProperty.call(inlineMap, key)
+                ) {
+                    const inline = inlineMap[key];
+                    if (inline !== undefined) {
+                        return { template: inline, locale: candidate };
+                    }
+                }
+            }
+            return undefined;
+        };
+    }
+
+    private _resolveTextDetailed(
+        text: Text | undefined,
+        scope?: EvalScope,
+    ): ReturnType<typeof resolveTextDetailed> {
+        return resolveTextDetailed(text, {
+            ...(scope ? { scope } : {}),
+            ...(this._textResolver ? { resolver: this._textResolver } : {}),
+            lookup: this._createTextLookup(),
+            format: this._getActiveTextFormat(),
+            locale: this._locale,
+            evalExpr: (e, s) => this._evalExpr(e, s),
+        });
+    }
+
+    private _resolveText(text: Text | undefined, scope?: EvalScope): string {
+        return this._resolveTextDetailed(text, scope).text;
+    }
+
+    private _installRuntimeLocaleBundle(
+        tag: LocaleTag,
+        rawBundle: LocaleBundle,
+    ): void {
+        const fmt = this._getActiveTextFormat();
+        const validTranslations: Record<string, string> = Object.create(
+            null,
+        ) as Record<string, string>;
+        const translations = rawBundle.translations ?? {};
+
+        for (const [key, msg] of Object.entries(translations)) {
+            if (typeof msg !== "string") continue;
+            try {
+                validateTextMessage(fmt, msg);
+                validTranslations[key] = msg;
+            } catch (err) {
+                const code =
+                    err instanceof EngineDiagnosticError
+                        ? err.diagnostic.code
+                        : "E_INVALID_MESSAGE";
+                const message =
+                    err instanceof Error
+                        ? err.message
+                        : `Invalid message template for key '${key}' in locale '${tag}'.`;
+                const diag = createDiagnostic(code, "runtime", message, {
+                    detail: { locale: tag, key },
+                });
+                this._diagnosticsMut.push(diag);
+                this._emitProbe({
+                    type: "diagnostic",
+                    locale: tag,
+                    diagnostic: diag,
+                });
+                // Key is omitted so resolution falls through to inline / fallback / default.
+            }
+        }
+
+        // Dev-mode warnings for missing / unused keys (10 §3.4; never errors).
+        if (this._referencedTextKeys.size > 0) {
+            const inlineTranslations =
+                this._inlineLocales.get(tag)?.translations;
+            for (const refKey of this._referencedTextKeys) {
+                const hasLoaded = Object.prototype.hasOwnProperty.call(
+                    validTranslations,
+                    refKey,
+                );
+                const hasInline =
+                    inlineTranslations !== undefined &&
+                    Object.prototype.hasOwnProperty.call(
+                        inlineTranslations,
+                        refKey,
+                    );
+                if (!hasLoaded && !hasInline) {
+                    const diag = createDiagnostic(
+                        "W_MISSING_TRANSLATION",
+                        "runtime",
+                        `Locale bundle '${tag}' is missing translation for referenced key '${refKey}'.`,
+                        { detail: { locale: tag, key: refKey } },
+                    );
+                    this._diagnosticsMut.push(diag);
+                    this._emitProbe({
+                        type: "diagnostic",
+                        locale: tag,
+                        diagnostic: diag,
+                    });
+                }
+            }
+            for (const key of Object.keys(validTranslations)) {
+                if (!this._referencedTextKeys.has(key)) {
+                    const diag = createDiagnostic(
+                        "W_UNUSED_TRANSLATION",
+                        "runtime",
+                        `Locale bundle '${tag}' defines unused translation key '${key}'.`,
+                        { detail: { locale: tag, key } },
+                    );
+                    this._diagnosticsMut.push(diag);
+                    this._emitProbe({
+                        type: "diagnostic",
+                        locale: tag,
+                        diagnostic: diag,
+                    });
+                }
+            }
+        }
+
+        this._loadedLocaleBundles.set(tag, {
+            translations: validTranslations,
+        });
+    }
+
+    private async _loadLocaleChain(
+        targetLocale: LocaleTag,
+        isInitial: boolean,
+    ): Promise<void> {
+        const gen = ++this._localeGen;
+        if (this._localeAbort) {
+            this._localeAbort.abort();
+            this._localeAbort = null;
+        }
+        if (this._localeCancelWaiter) {
+            const wake = this._localeCancelWaiter;
+            this._localeCancelWaiter = null;
+            wake();
+        }
+
+        const sourceId = this.schema.schema.localeSourceId;
+        const source = sourceId ? this._localeSources.get(sourceId) : undefined;
+        const chain = getLocaleFallbackChain(
+            targetLocale,
+            this._fallbackLocales,
+        );
+        const missing =
+            source !== undefined
+                ? chain.filter((tag) => !this._loadedLocaleBundles.has(tag))
+                : [];
+
+        let hadError = false;
+        if (source !== undefined && missing.length > 0) {
+            const abort = this._createAbortController();
+            this._localeAbort = abort;
+            this._localeStatus = "loading";
+
+            let resolveCancel!: () => void;
+            const cancelPromise = new Promise<null>((resolve) => {
+                resolveCancel = () => resolve(null);
+            });
+            this._localeCancelWaiter = resolveCancel;
+
+            if (!isInitial) {
+                this._formSnapshot = null;
+                this._notifyForm();
+            }
+
+            if (
+                this._disposed ||
+                gen !== this._localeGen ||
+                abort.signal.aborted
+            ) {
+                if (this._localeCancelWaiter === resolveCancel) {
+                    this._localeCancelWaiter = null;
+                }
+                return;
+            }
+
+            const fetchPromise = Promise.all(
+                missing.map(async (tag) => {
+                    try {
+                        const bundle = await source(
+                            { locale: tag },
+                            {
+                                signal: abort.signal,
+                                formId: this._baseSchema.formId,
+                                locale: tag,
+                                context: this._context,
+                            },
+                        );
+                        return { tag, bundle, error: undefined };
+                    } catch (error) {
+                        return { tag, bundle: undefined, error };
+                    }
+                }),
+            );
+
+            const results = await Promise.race([fetchPromise, cancelPromise]);
+            if (this._localeCancelWaiter === resolveCancel) {
+                this._localeCancelWaiter = null;
+            }
+
+            if (
+                results === null ||
+                this._disposed ||
+                gen !== this._localeGen ||
+                abort.signal.aborted
+            ) {
+                return;
+            }
+            this._localeAbort = null;
+
+            for (const res of results) {
+                if (res.error !== undefined) {
+                    hadError = true;
+                    const reason =
+                        res.error instanceof Error
+                            ? res.error.message
+                            : typeof res.error === "string"
+                              ? res.error
+                              : "Locale source failed";
+                    this._emitProbe({
+                        type: "locale:error",
+                        locale: res.tag,
+                        ...(sourceId ? { sourceId } : {}),
+                        reason,
+                    });
+                } else if (res.bundle !== undefined && res.bundle !== null) {
+                    this._installRuntimeLocaleBundle(res.tag, res.bundle);
+                    this._emitProbe({
+                        type: "locale:load",
+                        locale: res.tag,
+                        ...(sourceId ? { sourceId } : {}),
+                    });
+                }
+            }
+        }
+
+        if (this._disposed || gen !== this._localeGen) return;
+
+        const changed = this._locale !== targetLocale;
+        this._locale = targetLocale;
+        this._localeStatus = hadError ? "error" : "ready";
+
+        if (changed || !isInitial) {
+            this._emitProbe({
+                type: "locale:change",
+                locale: targetLocale,
+            });
+        }
+
+        // Re-resolve stored notices & option labels in place without touching
+        // values, meta, validity, confirmations, or history (10 §3.3).
+        const lookup = this._createTextLookup();
+        const fmt = this._getActiveTextFormat();
+        const activeLocale = this._locale;
+        const reResolve = (
+            rawText: Text,
+            resolvedParams?: Readonly<Record<string, Json>>,
+        ): string => {
+            if (typeof rawText === "string") {
+                return resolveTextDetailed(rawText, {
+                    ...(this._textResolver
+                        ? { resolver: this._textResolver }
+                        : {}),
+                    ...(resolvedParams ? { params: resolvedParams } : {}),
+                    lookup,
+                    format: fmt,
+                    locale: activeLocale,
+                }).text;
+            }
+            const merged = resolvedParams
+                ? { ...rawText, params: resolvedParams }
+                : rawText;
+            return resolveTextDetailed(merged, {
+                ...(this._textResolver ? { resolver: this._textResolver } : {}),
+                lookup,
+                format: fmt,
+                locale: activeLocale,
+            }).text;
+        };
+
+        this._notices.reResolveMessages(reResolve);
+        if (this._externalFormNotices.length > 0) {
+            this._externalFormNotices = reResolveNoticeList(
+                this._externalFormNotices,
+                reResolve,
+            );
+        }
+        for (const [ownerKey, list] of this._pluginFormNotices) {
+            const next = reResolveNoticeList(list, reResolve);
+            if (next !== list) {
+                this._pluginFormNotices.set(ownerKey, next);
+            }
+        }
+        for (const perContainer of this._groupChildNotices.values()) {
+            for (const [childRk, list] of perContainer) {
+                const next = reResolveNoticeList(list, reResolve);
+                if (next !== list) {
+                    perContainer.set(childRk, [...next]);
+                }
+            }
+        }
+        this._asyncValidation.reResolveMessages(reResolve);
+
+        // Prepare every option entry and invalidate all snapshots before
+        // notifying any subscriber so callbacks observe a consistent locale.
+        this._options.prepareLocaleChange();
+        this._invalidateAll();
+        this._options.notifyLocaleChange();
+        this._notifyAll();
+    }
+
     // ─── Export & Resume State (09 §7) ────────────────────────────────
 
     exportState(opts?: ExportStateOptions): EngineState {
@@ -7871,6 +8448,14 @@ export class FormEngine<
             ...(Object.keys(subSchemas).length > 0 ? { subSchemas } : {}),
             ...(Object.keys(pluginStates).length > 0
                 ? { plugins: pluginStates }
+                : {}),
+            locale: this._locale,
+            ...(this._loadedLocaleBundles.size > 0
+                ? {
+                      localeBundles: Object.fromEntries(
+                          this._loadedLocaleBundles.entries(),
+                      ),
+                  }
                 : {}),
         };
     }
@@ -7958,6 +8543,15 @@ export class FormEngine<
         if (this._loadAbort) {
             this._loadAbort.abort();
             this._loadAbort = null;
+        }
+        if (this._localeAbort) {
+            this._localeAbort.abort();
+            this._localeAbort = null;
+        }
+        if (this._localeCancelWaiter) {
+            const wake = this._localeCancelWaiter;
+            this._localeCancelWaiter = null;
+            wake();
         }
         if (this._submitAbort) {
             this._submitAbortReason = "disposed";

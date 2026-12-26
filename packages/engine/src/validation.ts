@@ -27,6 +27,8 @@ import { compileSafeRegex, type CompiledRegex } from "./regex.js";
 import {
     resolveTextDetailed,
     type ExprEvaluator,
+    type TextBundleLookup,
+    type TextFormat,
     type TextResolver,
 } from "./text.js";
 
@@ -359,6 +361,10 @@ export interface SyncValidationRunOptions {
     readonly regexLengthLimit?: number;
     readonly regexInputLengthLimit?: number;
     readonly textResolver?: TextResolver;
+    readonly textLookup?: TextBundleLookup;
+    readonly textFormat?: TextFormat;
+    readonly locale?: string;
+    readonly pluginMessages?: Readonly<Record<string, Text>>;
     readonly evalExpr?: ExprEvaluator;
     readonly getValue: (ref: PathRef) => Json;
     readonly getOptions?: () =>
@@ -418,6 +424,10 @@ export function runSyncValidation(
         regexEngine,
         regexCache,
         textResolver,
+        textLookup,
+        textFormat,
+        locale,
+        pluginMessages,
         evalExpr,
         getValue,
         getOptions,
@@ -454,12 +464,25 @@ export function runSyncValidation(
             readonly path?: PathRef;
         },
     ): void => {
-        const template =
-            rawMessage ?? DEFAULT_MESSAGES[ruleType] ?? "Invalid value";
+        const defaultTemplate =
+            pluginMessages?.[ruleType] ??
+            DEFAULT_MESSAGES[ruleType] ??
+            "Invalid value";
+        const template: Text =
+            rawMessage ??
+            (typeof defaultTemplate === "string"
+                ? {
+                      key: `validation.${ruleType}`,
+                      default: defaultTemplate,
+                  }
+                : defaultTemplate);
         const resolved = resolveTextDetailed(template, {
             ...(params ? { params } : {}),
             scope,
             ...(textResolver ? { resolver: textResolver } : {}),
+            ...(textLookup ? { lookup: textLookup } : {}),
+            ...(textFormat ? { format: textFormat } : {}),
+            ...(locale ? { locale } : {}),
             ...(evalExpr ? { evalExpr } : {}),
         });
         const notice: Notice = {
@@ -517,7 +540,7 @@ export function runSyncValidation(
                 ? value.length === 0
                 : isEmptyValue(value);
         if (missing) {
-            pushNotice("required", DEFAULT_MESSAGES["required"], "error");
+            pushNotice("required", undefined, "error");
         }
     }
 
@@ -749,12 +772,16 @@ function evalBuiltinRule(
 
     if (type === "min-items") {
         if (!Array.isArray(value) || typeof param !== "number") return null;
-        return value.length < param ? { params: { count: param } } : null;
+        return value.length < param
+            ? { params: { count: param, actual: value.length } }
+            : null;
     }
 
     if (type === "max-items") {
         if (!Array.isArray(value) || typeof param !== "number") return null;
-        return value.length > param ? { params: { count: param } } : null;
+        return value.length > param
+            ? { params: { count: param, actual: value.length } }
+            : null;
     }
 
     if (type === "equals") {
@@ -845,12 +872,16 @@ function evalBuiltinRule(
 
     if (type === "min-length") {
         if (typeof value !== "string" || typeof param !== "number") return null;
-        return value.length < param ? { params: { min: param } } : null;
+        return value.length < param
+            ? { params: { min: param, actual: value.length } }
+            : null;
     }
 
     if (type === "max-length") {
         if (typeof value !== "string" || typeof param !== "number") return null;
-        return value.length > param ? { params: { max: param } } : null;
+        return value.length > param
+            ? { params: { max: param, actual: value.length } }
+            : null;
     }
 
     if (type === "email") {

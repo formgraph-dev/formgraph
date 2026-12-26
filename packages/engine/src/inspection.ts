@@ -59,7 +59,10 @@ export type CoreProbeEventType =
     | "conflict:resolve"
     | "dynamic-group:load"
     | "dynamic-group:graft"
-    | "dynamic-group:error";
+    | "dynamic-group:error"
+    | "locale:change"
+    | "locale:load"
+    | "locale:error";
 
 export interface CoreProbeEvent {
     readonly type: CoreProbeEventType;
@@ -81,6 +84,7 @@ export interface CoreProbeEvent {
     readonly phase?: string;
     readonly reconciliationId?: string;
     readonly conflictCount?: number;
+    readonly locale?: string;
 }
 
 export type ProbeSink = (event: CoreProbeEvent) => void;

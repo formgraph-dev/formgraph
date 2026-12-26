@@ -48,6 +48,16 @@
                 "default": "./dist/interop.cjs"
             }
         },
+        "./icu": {
+            "import": {
+                "types": "./dist/icu.d.ts",
+                "default": "./dist/icu.mjs"
+            },
+            "require": {
+                "types": "./dist/icu.d.cts",
+                "default": "./dist/icu.cjs"
+            }
+        },
         "./plugins/assets": {
             "import": {
                 "types": "./dist/plugins/assets.d.ts",
