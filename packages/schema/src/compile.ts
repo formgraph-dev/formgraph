@@ -111,6 +111,7 @@ export interface CompileRegistry {
     readonly localeSources?: ReadonlySet<string>;
     readonly textFormatters?: ReadonlySet<string>;
     readonly effectHandlers?: ReadonlySet<string>;
+    readonly fieldTypes?: ReadonlySet<string>;
     readonly regex?: RegexEngine;
 }
 
@@ -1247,7 +1248,11 @@ export function compileSchema(
         compiledNode: MutableCompiledNode,
         pointer: string,
         mode: "read" | "write",
-        extra?: { allowOptionRoot?: boolean; allowSelectedRoot?: boolean },
+        extra?: {
+            allowOptionRoot?: boolean;
+            allowSelectedRoot?: boolean;
+            allowWildcardWrite?: boolean;
+        },
     ): SchemaPath | string | null {
         const mappedPtr = mapPointer(pointer, pointers);
         if (mode === "write" && rawPath === "$index") {
@@ -1281,6 +1286,9 @@ export function compileSchema(
             compiledNode.scopeAncestors,
             {
                 mode,
+                ...(extra?.allowWildcardWrite
+                    ? { allowWildcardWrite: true }
+                    : {}),
                 pointer: mappedPtr,
                 schemaPath: compiledNode.schemaPath,
                 knownPaths: dataPaths,
@@ -1965,6 +1973,7 @@ export function compileSchema(
                 compiledNode,
                 `${effPtr}/target`,
                 "write",
+                { allowWildcardWrite: true },
             );
 
             const extraDeps: string[] = [];
@@ -2641,6 +2650,31 @@ export function compileSchema(
             node.fieldType === "asset" ||
             node.fieldType === "multi-asset"
         ) {
+            if (
+                registry?.fieldTypes !== undefined &&
+                !registry.fieldTypes.has(node.fieldType)
+            ) {
+                diagnostics.push(
+                    createDiagnostic(
+                        "E_PLUGIN_MISSING",
+                        "compile",
+                        `Field type '${node.fieldType}' requires the 'assets' plugin.`,
+                        {
+                            location: {
+                                pointer: mapPointer(
+                                    `${pointer}/fieldType`,
+                                    pointers,
+                                ),
+                                schemaPath,
+                            },
+                            detail: {
+                                fieldType: node.fieldType,
+                                plugin: "assets",
+                            },
+                        },
+                    ),
+                );
+            }
             recordRef(
                 "assetStores",
                 node.storeId,

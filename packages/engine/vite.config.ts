@@ -13,6 +13,7 @@ export default createConfig({
                     index: "src/index.ts",
                     core: "src/core.ts",
                     interop: "src/interop.ts",
+                    "plugins/assets": "src/plugins/assets.ts",
                 },
                 formats: ["es", "cjs"],
                 fileName: (format, entryName) =>

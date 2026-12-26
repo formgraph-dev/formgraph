@@ -147,13 +147,17 @@ export interface ControllerExtensionRegistration<
     ) => ControllerExtensionResult<M>;
 }
 
+export type FieldPendingState = "idle" | "busy" | "failed";
+
 export interface FieldTypePluginRegistration {
     readonly value: StandardSchemaV1<unknown, unknown>;
     readonly config?: StandardSchemaV1<unknown, unknown>;
     readonly ui?: StandardSchemaV1<unknown, unknown>;
     readonly empty: unknown;
     readonly equals?: (a: unknown, b: unknown) => boolean;
-    readonly toSnapshot?: (value: unknown) => Json;
+    readonly isEmpty?: (value: unknown) => boolean;
+    readonly pending?: (value: unknown) => FieldPendingState;
+    readonly toSnapshot?: (value: unknown) => Json | undefined;
 }
 
 export interface PluginRegisters {

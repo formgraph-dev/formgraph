@@ -111,12 +111,17 @@ export function buildCompileRegistry(
             submitTargets: new Set(reg.submitTargets.keys()),
             assetStores: new Set(reg.assetStores.keys()),
             localeSources: new Set(reg.localeSources.keys()),
+            effectHandlers: new Set(reg.effectHandlers.keys()),
+            fieldTypes: new Set(reg.fieldTypes.keys()),
         };
     }
 
     return {
         ...(reg?.evaluators ? { evaluators: reg.evaluators } : {}),
         regex: safeRegex,
+        fieldTypes: reg?.fieldTypes
+            ? new Set(reg.fieldTypes.keys())
+            : new Set<string>(),
         ...(validatorNamesOverride
             ? { validators: validatorNamesOverride }
             : reg?.validators
@@ -149,6 +154,12 @@ export function buildCompileRegistry(
             : {}),
         ...(reg?.outboundTransformers
             ? { outboundTransformers: new Set(reg.outboundTransformers.keys()) }
+            : {}),
+        ...(reg?.effectHandlers
+            ? { effectHandlers: new Set(reg.effectHandlers.keys()) }
+            : {}),
+        ...(reg?.assetStores
+            ? { assetStores: new Set(reg.assetStores.keys()) }
             : {}),
     };
 }

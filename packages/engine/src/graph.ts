@@ -55,7 +55,10 @@ export function extractArrayIndices(path: DataPath): readonly number[] {
 /**
  * Count how many leading wildcard array levels two SchemaPaths share.
  */
-function sharedWildcardPrefixCount(a: SchemaPath, b: SchemaPath): number {
+export function sharedWildcardPrefixCount(
+    a: SchemaPath,
+    b: SchemaPath,
+): number {
     const aParts = a.split("[*]");
     const bParts = b.split("[*]");
     const maxShared = Math.min(aParts.length - 1, bParts.length - 1);
