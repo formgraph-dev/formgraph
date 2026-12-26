@@ -6,7 +6,7 @@ import type {
     Json,
     LocalizableString,
     Text,
-} from "@formgraph/contract";
+} from "@formgraph/schema";
 
 export type TextResolver = (
     text: LocalizableString,

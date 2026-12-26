@@ -10,7 +10,7 @@ Drafts save a **snapshot** (the user's edits plus what they were based on), not 
 
 ```ts
 // open
-const engine = await createFormEngineFrom(contractJson, { registry });   // load + create (18 §2)
+const engine = await createFormEngineFrom(schemaJson, { registry });   // load + create (18 §2)
 const draft = await drafts.get(formKey);
 if (draft) {
   const { conflicts } = await engine.restore(draft);
@@ -126,18 +126,18 @@ Macro: `reset-when` lets you declare it on the target instead.
 Edit the row in a **separate engine instance** seeded with the row's value, then write it back:
 
 ```ts
-// host code: buildRowContract wraps the array's `item` node in a FormContract with the same
+// host code: buildRowSchema wraps the array's `item` node in a FormSchema with the same
 // formId suffix and schemaVersion, and no serializeAs / inbound transformer, so the row's
 // form values load unchanged.
-const rowContract = buildRowContract(contract, '/addresses');
+const rowSchema = buildRowSchema(contract, '/addresses');
 const rows = engine.array('/addresses');
 const key = rows.keyAt(index);                  // capture identity and value together, before any await
 if (!key) throw new Error('Row no longer exists');
 const rowValue = engine.getValues(`addresses[${index}]` as DataPath);
-const loadedRow = await loadContract(rowContract, { registry });
+const loadedRow = await loadSchema(rowSchema, { registry });
 if (!loadedRow.ok) throw new ContractLoadError(loadedRow.diagnostics);
 const rowEngine = createFormEngine({
-  contract: loadedRow.schema, registry,
+  schema: loadedRow.schema, registry,
   context: { parent: engine.getValues() },   // whatever the row's expressions read as $context.parent
 });
 try {
@@ -299,7 +299,7 @@ Use the built-in `count`/`sum` operators ([05 §2](./05-expressions.md#2-evaluat
 
 ```ts
 // server
-const engine = await createFormEngineFrom(contractJson, { registry, params, server: true });
+const engine = await createFormEngineFrom(schemaJson, { registry, params, server: true });
 await engine.ready;
 const html = renderToString(<FormProvider engine={engine}><FormRenderer renderers={renderers} /></FormProvider>);
 send(html, { state: engine.exportState() });
@@ -307,12 +307,12 @@ send(html, { state: engine.exportState() });
 // client; `contract` is the CompiledSchema loaded once (18 §1)
 const app = (engine) => <FormProvider engine={engine}><FormRenderer renderers={renderers} /></FormProvider>;
 try {
-  const engine = createFormEngine({ contract, registry, params, resume: window.__FORM_STATE__ });
+  const engine = createFormEngine({ schema, registry, params, resume: window.__FORM_STATE__ });
   hydrateRoot(container, app(engine));
 } catch (e) {
   if (e.code !== 'E_RESUME_MISMATCH') throw e;
   // server HTML no longer matches: discard it and render client-only
-  const engine = createFormEngine({ contract, registry, params });
+  const engine = createFormEngine({ schema, registry, params });
   await engine.ready;
   createRoot(container).render(app(engine));
 }
@@ -328,7 +328,7 @@ Size-sensitive apps that don't need undo, drafts or wizards import the core entr
 import { createFormEngine, createRegistry } from '@formgraph/engine/core';
 import { drafts } from '@formgraph/engine/plugins';
 const registry = createRegistry().plugin(drafts);
-const engine = createFormEngine({ contract, registry });
+const engine = createFormEngine({ schema, registry });
 engine.history.undo();   // type error; at runtime (JS) throws E_PLUGIN_MISSING ('history')
 
 type DraftEngine = FormEngineWith<typeof registry>;
@@ -352,7 +352,7 @@ const registry = coreRegistry.extend().fieldType('x-grid', {   // typed: contrac
   isEmpty: (g) => g.rows.length === 0,                    // `required` = at least one row, whatever the columns
   payloadSchema: { type: 'object', properties: { columns: { type: 'array' }, rows: { type: 'array' } } },
 })
-  // Engine-side rule on the whole value, pointing at cells with subPath (typed registration, so defineContract sees it)
+  // Engine-side rule on the whole value, pointing at cells with subPath (typed registration, so defineSchema sees it)
   .validator('grid-qty-positive', {
     validate: (g: GridValue) => g.rows.flatMap((r, i) =>
       typeof r.qty === 'number' && r.qty <= 0 ? [{ subPath: `/rows/${i}/qty`, message: 'Must be positive' }] : []),
@@ -445,7 +445,7 @@ const subformLifecycle = definePlugin('x-subform-lifecycle', {
 });
 
 const registry = coreRegistry.extend().fieldType('x-subform', {   // opaque value: the child's payload type isn't known statically
-  value: v.any(), config: v.object({ contractUrl: v.string() }), ui: v.object({}),
+  value: v.any(), config: v.object({ schemaUrl: v.string() }), ui: v.object({}),
   empty: null,
   // payloadSchema: the child's toPayloadSchema(), if it's known when the parent is built
 }).plugin(subformLifecycle);
@@ -479,7 +479,7 @@ const SubForm = ({ controller, node }: FieldRendererProps<'x-subform'>) => {
     const stale = () => cancelled || parent.signal.aborted;
     const initialization = (async () => {
       try {
-        const json = await fetchJson(node.contractUrl, { signal: request.signal });
+        const json = await fetchJson(node.schemaUrl, { signal: request.signal });
         if (stale()) return;
         const e = await createFormEngineFrom(json, {
           registry: childRegistry,                     // isolated validators, sources and allow list
@@ -594,7 +594,7 @@ const SubForm = ({ controller, node }: FieldRendererProps<'x-subform'>) => {
       controller.setBusy('subform:init', false);
       controller.setBusy('subform:work', false);
     };
-  }, [controller, parent, node.contractUrl, childRegistry, hostContext]);
+  }, [controller, parent, node.schemaUrl, childRegistry, hostContext]);
 
   // 6. Server errors on the parent field (mapped to subPath, 09 §5) go into the child, next to the right input
   const { feedback } = useReadable(controller.state);

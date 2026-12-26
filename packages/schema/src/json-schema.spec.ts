@@ -1,15 +1,15 @@
 import { describe, expect, test } from "vitest";
 
 import { HIDDEN_POLICIES, LOADING_BEHAVIORS, ORPHAN_POLICIES } from "./enums";
-import { generateContractJsonSchema } from "./json-schema";
+import { generateFormJsonSchema } from "./json-schema";
 
-describe("generateContractJsonSchema", () => {
+describe("generateFormJsonSchema", () => {
     test("derives JSON Schema enums from the D21 const tuples", () => {
-        const schema = generateContractJsonSchema();
+        const schema = generateFormJsonSchema();
         expect(schema["$schema"]).toBe(
             "https://json-schema.org/draft/2020-12/schema",
         );
-        expect(schema["title"]).toBe("FormContractInput");
+        expect(schema["title"]).toBe("FormSchemaInput");
 
         const defs = schema["$defs"] as Record<string, Record<string, unknown>>;
         const fieldPolicies = defs["FieldPolicies"];

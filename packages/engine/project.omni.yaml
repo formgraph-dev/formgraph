@@ -6,7 +6,7 @@ extends:
 
 dependencies:
   append:
-    - "@formgraph/contract"
+    - "@formgraph/schema"
     - "@formgraph/expr-jsonlogic"
     - "@formgraph/tsconfig"
     - "@formgraph/vite-config"

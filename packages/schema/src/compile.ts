@@ -1,4 +1,4 @@
-// Contract compiler: resolves explicit paths, enforces limits and allow-lists,
+// Schema compiler: resolves explicit paths, enforces limits and allow-lists,
 // synthesizes implied rules, builds the dependency graph, detects cycles via
 // Tarjan's SCC, and outputs a CompiledSchema (docs/design/01 §7.3–§7.4, 04 §5).
 
@@ -37,7 +37,7 @@ import type {
     Field,
     FieldOf,
     FieldPolicies,
-    FormContract,
+    FormSchema,
     Group,
     Limits,
     Node,
@@ -163,7 +163,7 @@ export type GraphNodeKey = `${string}::${Facet}`;
 export interface CompiledSchema {
     readonly formId: string;
     readonly schemaVersion: SchemaVersion;
-    readonly contract: Readonly<FormContract>;
+    readonly schema: Readonly<FormSchema>;
     readonly nodes: ReadonlyMap<SchemaPath, CompiledNode>;
     readonly dataPaths: ReadonlySet<SchemaPath>;
     readonly rootChildren: readonly SchemaPath[];
@@ -174,7 +174,7 @@ export interface CompiledSchema {
     readonly pointers: ReadonlyMap<string, string>;
 }
 
-export interface CompileContractOptions {
+export interface CompileSchemaOptions {
     readonly registry?: CompileRegistry;
     readonly limits?: Limits;
     readonly allow?: AllowList;
@@ -183,7 +183,7 @@ export interface CompileContractOptions {
     readonly sources?: ReadonlyMap<string, MacroSource>;
 }
 
-export type CompileContractResult =
+export type CompileSchemaResult =
     | {
           readonly ok: true;
           readonly schema: CompiledSchema;
@@ -494,13 +494,13 @@ function isReachable(
 }
 
 /**
- * Compile a validated, normalized FormContract into a CompiledSchema (step 7 of
- * the contract load pipeline, 01 §7.3).
+ * Compile a validated, normalized FormSchema into a CompiledSchema (step 7 of
+ * the schema load pipeline, 01 §7.3).
  */
-export function compileContract(
-    contract: FormContract,
-    opts: CompileContractOptions = {},
-): CompileContractResult {
+export function compileSchema(
+    schema: FormSchema,
+    opts: CompileSchemaOptions = {},
+): CompileSchemaResult {
     const limits = resolveLimits(opts.limits);
     const strict = opts.strict ?? false;
     const registry = opts.registry;
@@ -566,57 +566,54 @@ export function compileContract(
         return true;
     }
 
-    // Check top-level contract registry references.
-    if (contract.localeSourceId !== undefined) {
+    // Check top-level schema registry references.
+    if (schema.localeSourceId !== undefined) {
         recordRef(
             "localeSources",
-            contract.localeSourceId,
+            schema.localeSourceId,
             "/localeSourceId",
             undefined,
             registry?.localeSources,
         );
     }
-    if (contract.load?.entitySourceId !== undefined) {
+    if (schema.load?.entitySourceId !== undefined) {
         recordRef(
             "entitySources",
-            contract.load.entitySourceId,
+            schema.load.entitySourceId,
             "/load/entitySourceId",
             undefined,
             registry?.entitySources,
         );
     }
-    if (contract.load?.transformerId !== undefined) {
+    if (schema.load?.transformerId !== undefined) {
         recordRef(
             "inboundTransformers",
-            contract.load.transformerId,
+            schema.load.transformerId,
             "/load/transformerId",
             undefined,
             registry?.inboundTransformers,
         );
     }
-    if (contract.submission?.targetId !== undefined) {
+    if (schema.submission?.targetId !== undefined) {
         recordRef(
             "submitTargets",
-            contract.submission.targetId,
+            schema.submission.targetId,
             "/submission/targetId",
             undefined,
             registry?.submitTargets,
         );
     }
-    if (contract.submission?.transformerId !== undefined) {
+    if (schema.submission?.transformerId !== undefined) {
         recordRef(
             "outboundTransformers",
-            contract.submission.transformerId,
+            schema.submission.transformerId,
             "/submission/transformerId",
             undefined,
             registry?.outboundTransformers,
         );
     }
 
-    const basePolicies = mergePolicies(
-        DEFAULT_FIELD_POLICIES,
-        contract.policies,
-    );
+    const basePolicies = mergePolicies(DEFAULT_FIELD_POLICIES, schema.policies);
 
     // Pass 1: Walk structure tree, assign SchemaPaths, detect duplicate data keys, inherit policies.
     function walkNode(
@@ -936,8 +933,8 @@ export function compileContract(
         return fieldPath;
     }
 
-    for (let i = 0; i < contract.structure.length; i++) {
-        const node = contract.structure[i];
+    for (let i = 0; i < schema.structure.length; i++) {
+        const node = schema.structure[i];
         if (!node) {
             continue;
         }
@@ -1243,7 +1240,7 @@ export function compileContract(
         };
     }
 
-    function resolveContractPath(
+    function resolveSchemaPath(
         rawPath: string,
         compiledNode: MutableCompiledNode,
         pointer: string,
@@ -1376,7 +1373,7 @@ export function compileContract(
                 );
             }
             if (typeof options.key === "string") {
-                const resolved = resolveContractPath(
+                const resolved = resolveSchemaPath(
                     options.key,
                     compiledNode,
                     `${pointer}/key`,
@@ -1460,7 +1457,7 @@ export function compileContract(
                     if (depRef === undefined) {
                         continue;
                     }
-                    const resolved = resolveContractPath(
+                    const resolved = resolveSchemaPath(
                         depRef,
                         compiledNode,
                         `${pointer}/dependsOn/${String(i)}`,
@@ -1716,7 +1713,7 @@ export function compileContract(
                 }
             } else if (rule.type === "equals") {
                 if (typeof rule.value === "string") {
-                    const resolved = resolveContractPath(
+                    const resolved = resolveSchemaPath(
                         rule.value,
                         compiledNode,
                         `${rulePtr}/value`,
@@ -1797,7 +1794,7 @@ export function compileContract(
                     if (depRef === undefined) {
                         continue;
                     }
-                    const resolved = resolveContractPath(
+                    const resolved = resolveSchemaPath(
                         depRef,
                         compiledNode,
                         `${rulePtr}/dependsOn/${String(i)}`,
@@ -1856,7 +1853,7 @@ export function compileContract(
                 );
             }
 
-            const target = resolveContractPath(
+            const target = resolveSchemaPath(
                 eff.target,
                 compiledNode,
                 `${effPtr}/target`,
@@ -2138,7 +2135,7 @@ export function compileContract(
                 schemaPath,
                 registry?.schemaSources,
             );
-            const disc = resolveContractPath(
+            const disc = resolveSchemaPath(
                 dg.discriminator,
                 compiledNode,
                 `${pointer}/discriminator`,
@@ -2437,7 +2434,7 @@ export function compileContract(
                     if (depPath === undefined) {
                         continue;
                     }
-                    const resolved = resolveContractPath(
+                    const resolved = resolveSchemaPath(
                         depPath,
                         compiledNode,
                         `${pointer}/cascade/dependsOn/${String(i)}`,
@@ -2552,7 +2549,7 @@ export function compileContract(
                         if (inc === undefined) {
                             continue;
                         }
-                        const resolved = resolveContractPath(
+                        const resolved = resolveSchemaPath(
                             inc,
                             compiledNode,
                             `${rulePtr}/include/${String(j)}`,
@@ -2758,10 +2755,10 @@ export function compileContract(
         compiledNodes.set(path, mut);
     }
 
-    const schema: CompiledSchema = {
-        formId: contract.formId,
-        schemaVersion: contract.schemaVersion,
-        contract,
+    const compiled: CompiledSchema = {
+        formId: schema.formId,
+        schemaVersion: schema.schemaVersion,
+        schema,
         nodes: compiledNodes,
         dataPaths,
         rootChildren,
@@ -2777,5 +2774,5 @@ export function compileContract(
         pointers: pointers ?? new Map<string, string>(),
     };
 
-    return { ok: true, schema, diagnostics };
+    return { ok: true, schema: compiled, diagnostics };
 }

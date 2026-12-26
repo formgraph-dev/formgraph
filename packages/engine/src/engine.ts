@@ -4,7 +4,7 @@
 import {
     asDataPath,
     asRowKeyPath,
-    compileContract,
+    compileSchema,
     createDiagnostic,
     DEFAULT_LIMITS,
     parsePathRef,
@@ -23,7 +23,7 @@ import {
     type Expression,
     type Facet,
     type Field,
-    type FormContract,
+    type FormSchema,
     type Json,
     type Limits,
     type PathRef,
@@ -34,7 +34,7 @@ import {
     type SelectOption,
     type ValidationConfig,
     type ValidationTrigger,
-} from "@formgraph/contract";
+} from "@formgraph/schema";
 
 import {
     dataPathToSchemaPath,
@@ -78,7 +78,7 @@ export interface EngineRegistry {
 }
 
 export interface CreateFormEngineOptions {
-    readonly contract: FormContract | CompiledSchema;
+    readonly schema: FormSchema | CompiledSchema;
     readonly values?: Readonly<Record<string, Json>>;
     readonly context?: Readonly<Record<string, Json>>;
     readonly registry?: EngineRegistry;
@@ -229,7 +229,7 @@ interface NodeFlags {
 }
 
 function isCompiledSchema(
-    input: FormContract | CompiledSchema,
+    input: FormSchema | CompiledSchema,
 ): input is CompiledSchema {
     return (
         "nodes" in input &&
@@ -451,12 +451,12 @@ export class FormEngine {
         }
 
         const diags: Diagnostic[] = [];
-        if (isCompiledSchema(options.contract)) {
-            const stats = options.contract.stats;
+        if (isCompiledSchema(options.schema)) {
+            const stats = options.schema.stats;
             if (stats.nodes > resolvedLimits.nodes) {
                 throw new EngineDiagnosticError(
                     "E_LIMIT_EXCEEDED",
-                    `Precompiled contract node count (${String(stats.nodes)}) exceeds limits.nodes (${String(resolvedLimits.nodes)}).`,
+                    `Precompiled schema node count (${String(stats.nodes)}) exceeds limits.nodes (${String(resolvedLimits.nodes)}).`,
                     {
                         limit: "nodes",
                         max: resolvedLimits.nodes,
@@ -467,7 +467,7 @@ export class FormEngine {
             if (stats.exprDepth > resolvedLimits.exprDepth) {
                 throw new EngineDiagnosticError(
                     "E_LIMIT_EXCEEDED",
-                    `Precompiled contract expression depth (${String(stats.exprDepth)}) exceeds limits.exprDepth (${String(resolvedLimits.exprDepth)}).`,
+                    `Precompiled schema expression depth (${String(stats.exprDepth)}) exceeds limits.exprDepth (${String(resolvedLimits.exprDepth)}).`,
                     {
                         limit: "exprDepth",
                         max: resolvedLimits.exprDepth,
@@ -478,7 +478,7 @@ export class FormEngine {
             if (stats.exprSize > resolvedLimits.exprSize) {
                 throw new EngineDiagnosticError(
                     "E_LIMIT_EXCEEDED",
-                    `Precompiled contract expression size (${String(stats.exprSize)}) exceeds limits.exprSize (${String(resolvedLimits.exprSize)}).`,
+                    `Precompiled schema expression size (${String(stats.exprSize)}) exceeds limits.exprSize (${String(resolvedLimits.exprSize)}).`,
                     {
                         limit: "exprSize",
                         max: resolvedLimits.exprSize,
@@ -489,7 +489,7 @@ export class FormEngine {
             if (stats.regexLength > resolvedLimits.regexLength) {
                 throw new EngineDiagnosticError(
                     "E_LIMIT_EXCEEDED",
-                    `Precompiled contract regex length (${String(stats.regexLength)}) exceeds limits.regexLength (${String(resolvedLimits.regexLength)}).`,
+                    `Precompiled schema regex length (${String(stats.regexLength)}) exceeds limits.regexLength (${String(resolvedLimits.regexLength)}).`,
                     {
                         limit: "regexLength",
                         max: resolvedLimits.regexLength,
@@ -497,7 +497,7 @@ export class FormEngine {
                     },
                 );
             }
-            this.schema = options.contract;
+            this.schema = options.schema;
         } else {
             const compileRegexEngine: RegexEngine = {
                 linear: true,
@@ -514,7 +514,7 @@ export class FormEngine {
                 validators: this._validators.names(),
                 regex: compileRegexEngine,
             };
-            const compiled = compileContract(options.contract, {
+            const compiled = compileSchema(options.schema, {
                 registry: compileRegistry,
                 limits: resolvedLimits,
                 ...(options.strict !== undefined
@@ -528,7 +528,7 @@ export class FormEngine {
                 );
                 throw new EngineDiagnosticError(
                     firstErr?.code ?? "E_SCHEMA",
-                    firstErr?.message ?? "Contract compilation failed.",
+                    firstErr?.message ?? "Schema compilation failed.",
                 );
             }
             this.schema = compiled.schema;
@@ -563,7 +563,7 @@ export class FormEngine {
         this._notices = new NoticeStore(this._severities, options.gates);
         this._context = { ...(options.context ?? {}) };
 
-        const vc = this.schema.contract.validation;
+        const vc = this.schema.schema.validation;
         this._validationConfig = {
             mode: vc?.mode ?? "touched",
             revalidate: vc?.revalidate ?? "change",

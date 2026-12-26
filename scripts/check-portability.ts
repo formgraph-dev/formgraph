@@ -24,7 +24,7 @@ import { API, ScriptKind, ScriptTarget } from "typescript/async";
 const rootDir = resolve(import.meta.dirname, "..");
 
 const CORE_PACKAGES = [
-    "packages/contract",
+    "packages/schema",
     "packages/expr-jsonlogic",
     "packages/expr-fn",
     "packages/engine",

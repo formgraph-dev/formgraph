@@ -1,15 +1,15 @@
 import { z } from "zod";
 
-import { FormContractInputSchema } from "./schemas.js";
+import { FormSchemaInputValidator } from "./schemas.js";
 
 export type JsonSchema = Record<string, unknown>;
 
 /**
- * Generates the draft 2020-12 JSON Schema for `FormContractInput` directly from
- * the Zod contract schemas via `z.toJSONSchema` (D21).
+ * Generates the draft 2020-12 JSON Schema for `FormSchemaInput` directly from
+ * the Zod schema schemas via `z.toJSONSchema` (D21).
  */
-export function generateContractJsonSchema(): JsonSchema {
-    return z.toJSONSchema(FormContractInputSchema, {
+export function generateFormJsonSchema(): JsonSchema {
+    return z.toJSONSchema(FormSchemaInputValidator, {
         target: "draft-2020-12",
         unrepresentable: "any",
         override(ctx) {

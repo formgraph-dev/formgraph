@@ -15,7 +15,7 @@ import {
     type SchemaPath,
     type Text,
     type ValidationTrigger,
-} from "@formgraph/contract";
+} from "@formgraph/schema";
 
 import {
     attachNoticeConfirmationMeta,

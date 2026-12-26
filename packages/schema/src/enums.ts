@@ -1,4 +1,4 @@
-// Single source of truth for enumerated contract values (D21).
+// Single source of truth for enumerated schema values (D21).
 // Zod enum schemas drive TypeScript types (`z.infer`), runtime validation, and JSON Schema (`z.toJSONSchema`).
 
 import { z } from "zod";
@@ -366,7 +366,7 @@ export const RESERVED_KEYS = ReservedKeySchema.options;
 export type ReservedKey = z.infer<typeof ReservedKeySchema>;
 
 export const DEFAULT_LIMITS = {
-    contractBytes: 5_000_000,
+    schemaBytes: 5_000_000,
     nodes: 10_000,
     exprDepth: 32,
     exprSize: 1_000,

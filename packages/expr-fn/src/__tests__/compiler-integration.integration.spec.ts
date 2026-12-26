@@ -1,16 +1,16 @@
 import {
     asDataPath,
     asSchemaPath,
-    compileContract,
+    compileSchema,
     type CompileRegistry,
     type EvalScope,
-    type FormContract,
-} from "@formgraph/contract";
+    type FormSchema,
+} from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
 import { createFnEvaluator, createFunctionRegistry } from "../index.js";
 
-describe("compileContract + @formgraph/expr-fn integration", () => {
+describe("compileSchema + @formgraph/expr-fn integration", () => {
     it("compiles fn expressions, infers DAG edges, and evaluates compiled facets", () => {
         const functions = createFunctionRegistry();
         functions.register(
@@ -25,7 +25,7 @@ describe("compileContract + @formgraph/expr-fn integration", () => {
             functions: functions.names(),
         };
 
-        const contract: FormContract = {
+        const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "invoice",
             structure: [
@@ -50,7 +50,7 @@ describe("compileContract + @formgraph/expr-fn integration", () => {
             ],
         };
 
-        const result = compileContract(contract, { registry });
+        const result = compileSchema(schema, { registry });
         expect(result.ok).toBe(true);
         if (!result.ok) {
             return;

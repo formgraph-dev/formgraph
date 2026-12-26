@@ -1,4 +1,4 @@
-import type { DataPath, RowKey } from "@formgraph/contract";
+import type { DataPath, RowKey } from "@formgraph/schema";
 
 import type { WriteOrigin } from "./origins.js";
 import type { Readable } from "./readable.js";

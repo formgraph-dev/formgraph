@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { compileContract, type Evaluator } from "./compile.js";
+import { compileSchema, type Evaluator } from "./compile.js";
 import type { Json } from "./diagnostics.js";
 import { asSchemaPath } from "./paths.js";
-import type { FormContract } from "./types.js";
+import type { FormSchema } from "./types.js";
 
 // Minimal JSON Logic dependency collector for compiler tests (real evaluator lands in Phase 3).
 function collectJsonLogicVars(expr: Json, out: string[] = []): string[] {
@@ -41,7 +41,7 @@ const baseRegistry = {
     evaluators: new Map([["json-logic", stubJsonLogic]]),
 };
 
-function makeContract(structure: FormContract["structure"]): FormContract {
+function makeSchema(structure: FormSchema["structure"]): FormSchema {
     return {
         schemaVersion: "0.1",
         formId: "test-form",
@@ -49,9 +49,9 @@ function makeContract(structure: FormContract["structure"]): FormContract {
     };
 }
 
-describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", () => {
+describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", () => {
     it("compiles transparent vs dataScope groups, arrays, and excludes content nodes from dataPaths", () => {
-        const contract = makeContract([
+        const schema = makeSchema([
             {
                 kind: "content",
                 id: "intro",
@@ -99,7 +99,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
             },
         ]);
 
-        const res = compileContract(contract, { registry: baseRegistry });
+        const res = compileSchema(schema, { registry: baseRegistry });
         expect(res.ok).toBe(true);
         if (!res.ok) {
             return;
@@ -127,7 +127,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
     });
 
     it("detects duplicate data keys across transparent groups", () => {
-        const contract = makeContract([
+        const schema = makeSchema([
             {
                 kind: "group",
                 id: "sec1",
@@ -140,7 +140,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
             },
         ]);
 
-        const res = compileContract(contract);
+        const res = compileSchema(schema);
         expect(res.ok).toBe(false);
         if (!res.ok) {
             expect(
@@ -150,7 +150,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
     });
 
     it("rejects references to content nodes with E_UNKNOWN_PATH", () => {
-        const contract = makeContract([
+        const schema = makeSchema([
             { kind: "content", id: "banner", label: "Hello" },
             {
                 kind: "field",
@@ -162,7 +162,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
             },
         ]);
 
-        const res = compileContract(contract, { registry: baseRegistry });
+        const res = compileSchema(schema, { registry: baseRegistry });
         expect(res.ok).toBe(false);
         if (!res.ok) {
             expect(
@@ -172,7 +172,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
     });
 
     it("replaces implied rules with explicit rules of the same type", () => {
-        const contract = makeContract([
+        const schema = makeSchema([
             {
                 kind: "field",
                 id: "code",
@@ -189,7 +189,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
             },
         ]);
 
-        const res = compileContract(contract);
+        const res = compileSchema(schema);
         expect(res.ok).toBe(true);
         if (!res.ok) {
             return;
@@ -207,7 +207,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
     });
 
     it("enforces E_MIN_MAX ordering across number, text, date-time, multi-choice, and array", () => {
-        const contract = makeContract([
+        const schema = makeSchema([
             {
                 kind: "field",
                 id: "t",
@@ -240,7 +240,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
             },
         ]);
 
-        const res = compileContract(contract);
+        const res = compileSchema(schema);
         expect(res.ok).toBe(false);
         if (!res.ok) {
             expect(
@@ -250,7 +250,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
     });
 
     it("enforces exprDepth, exprSize, regexLength, and E_DYNAMIC_PATTERN", () => {
-        const contract = makeContract([
+        const schema = makeSchema([
             {
                 kind: "field",
                 id: "a",
@@ -274,7 +274,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
             },
         ]);
 
-        const res = compileContract(contract, {
+        const res = compileSchema(schema, {
             registry: baseRegistry,
             limits: { exprDepth: 3, regexLength: 10 },
         });
@@ -289,7 +289,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
     });
 
     it("enforces E_NOT_ALLOWED precedence over E_UNKNOWN_REGISTRY_ID and E_PROVIDER_DEPS_REQUIRED", () => {
-        const contract = makeContract([
+        const schema = makeSchema([
             {
                 kind: "field",
                 id: "country",
@@ -301,7 +301,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
             },
         ]);
 
-        const res = compileContract(contract, {
+        const res = compileSchema(schema, {
             registry: {
                 ...baseRegistry,
                 providers: new Set(["allowedProvider"]),
@@ -318,7 +318,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
     });
 
     it("detects value-writing cycles with Tarjan SCC and exempts self-effects", () => {
-        const cyclic = makeContract([
+        const cyclic = makeSchema([
             {
                 kind: "field",
                 id: "a",
@@ -332,7 +332,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 computed: { expr: { lang: "json-logic", expr: { var: "/a" } } },
             },
         ]);
-        const cyclicRes = compileContract(cyclic, { registry: baseRegistry });
+        const cyclicRes = compileSchema(cyclic, { registry: baseRegistry });
         expect(cyclicRes.ok).toBe(false);
         if (!cyclicRes.ok) {
             expect(
@@ -341,7 +341,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
         }
 
         // Self-effect A -> A is exempted (04 §5.2)
-        const selfEffect = makeContract([
+        const selfEffect = makeSchema([
             {
                 kind: "field",
                 id: "a",
@@ -356,12 +356,12 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 ],
             },
         ]);
-        const selfRes = compileContract(selfEffect, { registry: baseRegistry });
+        const selfRes = compileSchema(selfEffect, { registry: baseRegistry });
         expect(selfRes.ok).toBe(true);
     });
 
     it("permits certified onSelect reverse fill and rejects non-dependency onSelect targets", () => {
-        const validReverse = makeContract([
+        const validReverse = makeSchema([
             {
                 kind: "field",
                 id: "country",
@@ -391,12 +391,12 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 ],
             },
         ]);
-        const validRes = compileContract(validReverse, {
+        const validRes = compileSchema(validReverse, {
             registry: baseRegistry,
         });
         expect(validRes.ok).toBe(true);
 
-        const invalidReverse = makeContract([
+        const invalidReverse = makeSchema([
             { kind: "field", id: "unrelated", fieldType: "text" },
             {
                 kind: "field",
@@ -413,7 +413,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 ],
             },
         ]);
-        const invalidRes = compileContract(invalidReverse, {
+        const invalidRes = compileSchema(invalidReverse, {
             registry: baseRegistry,
         });
         expect(invalidRes.ok).toBe(false);
@@ -426,7 +426,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
         }
 
         // Non-cascade return effect from target back to selecting field is still E_CYCLE
-        const cyclicReverse = makeContract([
+        const cyclicReverse = makeSchema([
             {
                 kind: "field",
                 id: "country",
@@ -460,7 +460,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 ],
             },
         ]);
-        const cyclicReverseRes = compileContract(cyclicReverse, {
+        const cyclicReverseRes = compileSchema(cyclicReverse, {
             registry: baseRegistry,
         });
         expect(cyclicReverseRes.ok).toBe(false);
@@ -472,7 +472,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
     });
 
     it("compiles group validations, built-in expr, equals PathRef, resolveSelectedSourceId, cascade.dependsOn, and array item dataScope", () => {
-        const contract = makeContract([
+        const schema = makeSchema([
             { kind: "field", id: "country", fieldType: "text" },
             { kind: "field", id: "password", fieldType: "text" },
             {
@@ -525,7 +525,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
             },
         ]);
 
-        const okRes = compileContract(contract, {
+        const okRes = compileSchema(schema, {
             registry: {
                 ...baseRegistry,
                 selectedResolvers: new Set(["geo.resolve"]),
@@ -562,7 +562,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
 
     it("handles deep linear dependency chains without overflowing the call stack", () => {
         const count = 4_000;
-        const fields: FormContract["structure"] = [];
+        const fields: FormSchema["structure"] = [];
         for (let i = 0; i < count; i++) {
             fields.push({
                 kind: "field",
@@ -580,14 +580,14 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                     : {}),
             });
         }
-        const res = compileContract(makeContract(fields), {
+        const res = compileSchema(makeSchema(fields), {
             registry: baseRegistry,
         });
         expect(res.ok).toBe(true);
     });
 
     it("records evaluators, fieldTypes, textFormatters in refs and treats revert as value-writing", () => {
-        const contract = makeContract([
+        const schema = makeSchema([
             {
                 kind: "content",
                 id: "note",
@@ -604,7 +604,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
             },
         ]);
 
-        const okRes = compileContract(contract, {
+        const okRes = compileSchema(schema, {
             registry: {
                 ...baseRegistry,
                 textFormatters: new Set(["markdown"]),
@@ -624,7 +624,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
         expect(okRes.schema.refs.textFormatters).toEqual(["markdown"]);
 
         // revert cycle detection
-        const revertCycle = makeContract([
+        const revertCycle = makeSchema([
             {
                 kind: "field",
                 id: "a",
@@ -638,7 +638,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 effects: [{ on: "change", action: "revert", target: "/a" }],
             },
         ]);
-        const revertCycleRes = compileContract(revertCycle, {
+        const revertCycleRes = compileSchema(revertCycle, {
             registry: baseRegistry,
         });
         expect(revertCycleRes.ok).toBe(false);
@@ -651,7 +651,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
 
     it("normalizes UTC date-only bounds, reports missing evaluator, compiles all Text slots, and detects defaultValue & transitive onSelect return cycles", () => {
         // 1. Temporal bound normalization (date-only min vs UTC date-time max)
-        const temporal = makeContract([
+        const temporal = makeSchema([
             {
                 kind: "field",
                 id: "dt",
@@ -662,7 +662,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 max: "2026-01-01T00:00:00Z",
             },
         ]);
-        const temporalRes = compileContract(temporal);
+        const temporalRes = compileSchema(temporal);
         expect(temporalRes.ok).toBe(false);
         if (!temporalRes.ok) {
             expect(
@@ -671,7 +671,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
         }
 
         // 2. Missing evaluator diagnostic when compiling expressions without registry
-        const noEval = makeContract([
+        const noEval = makeSchema([
             {
                 kind: "field",
                 id: "x",
@@ -681,7 +681,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 },
             },
         ]);
-        const noEvalRes = compileContract(noEval);
+        const noEvalRes = compileSchema(noEval);
         expect(noEvalRes.ok).toBe(false);
         if (!noEvalRes.ok) {
             expect(
@@ -692,7 +692,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
         }
 
         // 3. Expression in static option label Text slot is compiled & checked
-        const optText = makeContract([
+        const optText = makeSchema([
             {
                 kind: "field",
                 id: "c",
@@ -717,7 +717,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 },
             },
         ]);
-        const optTextRes = compileContract(optText, { registry: baseRegistry });
+        const optTextRes = compileSchema(optText, { registry: baseRegistry });
         expect(optTextRes.ok).toBe(false);
         if (!optTextRes.ok) {
             expect(
@@ -726,7 +726,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
         }
 
         // 4. Recursive expression defaultValue cycle
-        const defaultCycle = makeContract([
+        const defaultCycle = makeSchema([
             {
                 kind: "field",
                 id: "a",
@@ -746,7 +746,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 },
             },
         ]);
-        const defaultCycleRes = compileContract(defaultCycle, {
+        const defaultCycleRes = compileSchema(defaultCycle, {
             registry: baseRegistry,
         });
         expect(defaultCycleRes.ok).toBe(false);
@@ -757,7 +757,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
         }
 
         // 5. Transitive cascade -> ordinary effect return path from onSelect is E_CYCLE
-        const transitiveReturn = makeContract([
+        const transitiveReturn = makeSchema([
             {
                 kind: "field",
                 id: "country",
@@ -794,7 +794,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 ],
             },
         ]);
-        const transitiveRes = compileContract(transitiveReturn, {
+        const transitiveRes = compileSchema(transitiveReturn, {
             registry: baseRegistry,
         });
         expect(transitiveRes.ok).toBe(false);
@@ -805,7 +805,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
         }
 
         // 6. Effect targeting '$index' reports E_READ_ONLY_PATH (not E_ROOT_UNAVAILABLE)
-        const writeIndex = makeContract([
+        const writeIndex = makeSchema([
             {
                 kind: "array",
                 id: "items",
@@ -824,7 +824,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 },
             },
         ]);
-        const writeIndexRes = compileContract(writeIndex);
+        const writeIndexRes = compileSchema(writeIndex);
         expect(writeIndexRes.ok).toBe(false);
         if (!writeIndexRes.ok) {
             expect(
@@ -835,7 +835,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
         }
 
         // 7. Two independent certified reverse-fill pairs compile cleanly without false positives
-        const twoIndependentPairs = makeContract([
+        const twoIndependentPairs = makeSchema([
             {
                 kind: "field",
                 id: "country1",
@@ -879,11 +879,11 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 ],
             },
         ]);
-        const twoPairsRes = compileContract(twoIndependentPairs);
+        const twoPairsRes = compileSchema(twoIndependentPairs);
         expect(twoPairsRes.ok).toBe(true);
 
         // 8. Return path crossing through another field's onSelect batch still reports E_CYCLE
-        const crossBatchCycle = makeContract([
+        const crossBatchCycle = makeSchema([
             {
                 kind: "field",
                 id: "country1",
@@ -935,7 +935,7 @@ describe("compileContract — CompiledSchema, scoping, rules, limits & cycles", 
                 ],
             },
         ]);
-        const crossBatchRes = compileContract(crossBatchCycle);
+        const crossBatchRes = compileSchema(crossBatchCycle);
         expect(crossBatchRes.ok).toBe(false);
         if (!crossBatchRes.ok) {
             expect(

@@ -73,7 +73,7 @@ registry.regex = re2Engine;   // e.g. a re2-wasm wrapper: linear time
 
 ## 3. Triggers
 
-Form-level defaults are set in `FormContract.validation`:
+Form-level defaults are set in `FormSchema.validation`:
 
 ```ts
 interface ValidationConfig {

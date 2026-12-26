@@ -172,7 +172,7 @@ Totals are ordinary expressions with the built-in `sum`, `count`, `min`, `max` o
 type HiddenPolicy   = 'keep' | 'exclude' | 'clear';
 type DisabledPolicy = 'keep' | 'exclude';
 
-// FormContract.policies: form-wide defaults
+// FormSchema.policies: form-wide defaults
 interface FieldPolicies {
   whenHidden?: HiddenPolicy;       // built-in default 'keep'
   whenDisabled?: DisabledPolicy;   // built-in default 'exclude'
@@ -206,7 +206,7 @@ These defaults match React Hook Form / Formik for hidden fields and native HTML 
 For each policy key, the **nearest explicit setting wins**:
 
 ```
-field setting ?? nearest ancestor container setting ?? FormContract.policies ?? built-in default
+field setting ?? nearest ancestor container setting ?? FormSchema.policies ?? built-in default
 ```
 
 Example: the form sets `whenHidden: 'exclude'`, a group sets `whenHidden: 'clear'`, and one field inside it sets `whenHidden: 'keep'`. That field keeps its value; its siblings are cleared; fields outside the group are excluded.

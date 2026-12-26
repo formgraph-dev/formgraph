@@ -6,7 +6,7 @@ import type {
     PathRef,
     RowKeyPath,
     Text,
-} from "@formgraph/contract";
+} from "@formgraph/schema";
 
 import { EngineDiagnosticError } from "./origins.js";
 

@@ -28,8 +28,8 @@ export default createConfig({
                 },
                 formats: ["es", "cjs"],
                 fileName: (format, entryName) =>
-                    `${entryName || "contract"}.${format === "cjs" ? "cjs" : "mjs"}`,
-                name: "Contract",
+                    `${entryName || "schema"}.${format === "cjs" ? "cjs" : "mjs"}`,
+                name: "Schema",
             },
         },
     },

@@ -3,7 +3,7 @@ import {
     type EvalScope,
     type Evaluator,
     type Json,
-} from "@formgraph/contract";
+} from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
 import {

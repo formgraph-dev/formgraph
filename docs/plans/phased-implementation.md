@@ -6,15 +6,15 @@
 
 ## Assessment
 
-- **Kind:** **New project** (no product packages exist yet under `packages/`; only workspace tooling exists). Transitions to **Large work** once `@formgraph/contract` and `@formgraph/engine` are in place.
+- **Kind:** **New project** (no product packages exist yet under `packages/`; only workspace tooling exists). Transitions to **Large work** once `@formgraph/schema` and `@formgraph/engine` are in place.
 - **Risk tier:** **High** — defines public contracts, JSON Schema, security boundaries (expression step budgets, regex safety, `allow`/limits, privacy/redaction), ES2020 platform portability, and multi-package release groups.
 - **Four questions:**
     1. _Scope of change:_ 10+ new workspace packages (`contract`, `expr-jsonlogic`, `core`, `macros`, `testing`, `react`, `vue`, `solid`, `svelte`, `devtools`), `apps/docs`, CI size/ES2020 checks, and Hatsu release config.
-    2. _Unknowns:_ Keystroke latency at 1,000 fields / 100 rows (< 1 ms p95), TypeScript type-inference performance (`Registry<E>` / `defineContract`), and Rolldown bundle sizes against the budgets in `docs/design/README.md`.
+    2. _Unknowns:_ Keystroke latency at 1,000 fields / 100 rows (< 1 ms p95), TypeScript type-inference performance (`Registry<E>` / `defineSchema`), and Rolldown bundle sizes against the budgets in `docs/design/README.md`.
     3. _Reversibility:_ Pre-1.0 PRs are individually revertible (`git revert`), though public contract shapes and `FormStore`/`Readable` boundaries become costly to change once adapters depend on them.
     4. _Collaborators & time:_ Multi-week effort across sequential core phases and parallelizable integration phases.
-- **Main unknowns:** Scheduler/DAG tick latency at 1,000 fields / 100 rows; TS compiler latency for `defineContract`; final min+gz bundle sizes.
-- **Chosen next step:** Execute Phase 1 (`@formgraph/contract` scaffold, types, diagnostics, and validation).
+- **Main unknowns:** Scheduler/DAG tick latency at 1,000 fields / 100 rows; TS compiler latency for `defineSchema`; final min+gz bundle sizes.
+- **Chosen next step:** Execute Phase 1 (`@formgraph/schema` scaffold, types, diagnostics, and validation).
 - **What would trigger re-planning:** Missing the < 1 ms p95 benchmark in Phase 5 (revisit Q12 incremental aggregates), exceeding CI bundle budgets, or discovering a spec conflict in `docs/design/`.
 
 ---
@@ -23,7 +23,7 @@
 
 ### Goal
 
-Implement `formgraph` end-to-end from `docs/design/` — starting with the platform-agnostic core (`@formgraph/contract`, `@formgraph/expr-jsonlogic`, `@formgraph/engine`) and following with macros, testing harness, framework adapters (`react`, `vue`, `solid`, `svelte`), `@formgraph/devtools`, hardening, and `apps/docs` — in **20 single-PR phases**, each strictly **≤ 100 file changes**, independently verifiable, and safe to stop after.
+Implement `formgraph` end-to-end from `docs/design/` — starting with the platform-agnostic core (`@formgraph/schema`, `@formgraph/expr-jsonlogic`, `@formgraph/engine`) and following with macros, testing harness, framework adapters (`react`, `vue`, `solid`, `svelte`), `@formgraph/devtools`, hardening, and `apps/docs` — in **20 single-PR phases**, each strictly **≤ 100 file changes**, independently verifiable, and safe to stop after.
 
 ### Worked Example (Acceptance Target)
 
@@ -36,7 +36,7 @@ Implement `formgraph` end-to-end from `docs/design/` — starting with the platf
 ## Scope
 
 - **In scope:**
-    - Core packages: `@formgraph/contract`, `@formgraph/expr-jsonlogic`, `@formgraph/engine` (`packages/engine` with `.`, `./core`, `./interop`, `./icu`, `./plugins/*`).
+    - Core packages: `@formgraph/schema`, `@formgraph/expr-jsonlogic`, `@formgraph/engine` (`packages/engine` with `.`, `./core`, `./interop`, `./icu`, `./plugins/*`).
     - Ecosystem & integrations: `@formgraph/macros`, `@formgraph/testing`, `@formgraph/react`, `@formgraph/vue`, `@formgraph/solid`, `@formgraph/svelte`, `@formgraph/devtools`, and `apps/docs` (user documentation + live contract playground).
     - CI checks (bundle-size budgets, ES2020/Hermes verification) and contributor doc updates (`CONTRIBUTING.md`, `docs/tooling.md`, `docs/patterns/`).
 - **Out of scope:** Visual form builder/CMS UI, server-side validation execution, styled component kits, and offline sync/conflict resolution (per `docs/design/README.md` Non-goals).
@@ -53,7 +53,7 @@ Implement `formgraph` end-to-end from `docs/design/` — starting with the platf
 
 ## Impact
 
-- **Packages created:** `packages/{contract,expr-jsonlogic,core,macros,testing,react,vue,solid,svelte,devtools}` and `apps/docs`.
+- **Packages created:** `packages/{schema,expr-jsonlogic,core,macros,testing,react,vue,solid,svelte,devtools}` and `apps/docs`.
 - **Shared files touched:** `hatsu.config.ts` (via `ts-package` anchors), `hatsu.config.lock.json`, `cliff.toml`, `.github/workflows/*` (via Hatsu sync), `bun.lock`, `package.json` (`catalog` when adding shared external deps), `packages/oxlint-config`, `CONTRIBUTING.md`, `docs/tooling.md`, `docs/patterns/core-runtime.md`.
 
 ---
@@ -88,10 +88,10 @@ Every phase PR must follow these repository rules:
 
 ### Track A — Core
 
-- [x] **Phase 1 — `@formgraph/contract` scaffold, types, diagnostics & validation (M0a)**
+- [x] **Phase 1 — `@formgraph/schema` scaffold, types, diagnostics & validation (M0a)**
     - **Est. size:** ~35–45 files | **Depends on:** none
     - **Deliverables:**
-        - Scaffold `packages/contract` (`lib`, `core` release group, `@formgraph/tsconfig/es2020.json`) + Hatsu sync.
+        - Scaffold `packages/schema` (`lib`, `core` release group, `@formgraph/tsconfig/es2020.json`) + Hatsu sync.
         - Add ES2020 no-DOM/no-Node-global lint rule in `@formgraph/oxlint-config` (D24).
         - Implement schema-first Zod v4 enum & contract schemas (D21 `z.enum` + static module-level schemas), inferred TypeScript types (`z.infer` + `interface ... extends`), `Diagnostic` shape & code catalog (`17`), Standard Schema v1 (`@standard-schema/spec`) contract validator, `z.toJSONSchema` JSON Schema generator, `bcp-47` locale validation/normalization, migration runner (`01 §7.2`, empty steps), and load pipeline steps 1–4 & 6 (`01 §7.1`).
     - **Check:** Unit/integration tests for valid & invalid contracts, diagnostic codes, and JSON Schema output + workspace & Hatsu checks.
@@ -99,7 +99,7 @@ Every phase PR must follow these repository rules:
 - [x] **Phase 2 — Path grammar, `CompiledSchema`, limits & inspection DTOs (M0b)**
     - **Est. size:** ~25–35 files | **Depends on:** Phase 1
     - **Deliverables:**
-        - In `packages/contract`: explicit path grammar (`/`, `./`, `../`, `$…`, D11), compiler to `CompiledSchema` (`01 §7.3`, `04`), `Limits` & `allow` enforcement (`01 §7.4`, `05 §4`), inspection protocol identities & DTO schemas (`22`).
+        - In `packages/schema`: explicit path grammar (`/`, `./`, `../`, `$…`, D11), compiler to `CompiledSchema` (`01 §7.3`, `04`), `Limits` & `allow` enforcement (`01 §7.4`, `05 §4`), inspection protocol identities & DTO schemas (`22`).
         - Add CI bundle-size check script (against budgets in `docs/design/README.md`) and ES2020/Hermes CI check; update `CONTRIBUTING.md` and `docs/tooling.md`.
     - **Check:** Path resolution, bare-name rejection, `CompiledSchema`, limits, and DTO schema tests + CI size-check script.
 
@@ -124,10 +124,10 @@ Every phase PR must follow these repository rules:
         - In `packages/engine`: dependency graph & cycle detection, batched scheduler (`04 §6`), conditions (`visible`, `disabled`, `readonly`, `required`), hidden/disabled policy (D8), sync validation + implied rules (`01 §3.3.1`), Standard Schema field validators (`06 §2.1`), severity/notices model, `setInputError` (D14), regex safety hook (`06 §2.2`), `content` node controller (D29), full `FieldState` with passthrough text resolver, and tick/graph/validation inspection probes (`22 §8`).
     - **Check:** Vertical-slice worked example test, starter contract fuzzer, and **1,000-field / 100-row < 1 ms p95 keystroke benchmark** (riskiest assumption gate).
 
-- [ ] **Phase 6 — Typed registries, `defineContract`, `FormEngineWith` & plugin host API (M1d)**
+- [ ] **Phase 6 — Typed registries, `defineSchema`, `FormEngineWith` & plugin host API (M1d)**
     - **Est. size:** ~30–40 files | **Depends on:** Phase 5
     - **Deliverables:**
-        - In `packages/contract` & `packages/engine`: `Registry<E>` typed registration & `registry.extend`, `defineContract(registry, c)`, `loadContract` overloads, `ValuesOf`/`PathsOf`/`PayloadOf`/`FormEngineWith` (D26, `21`), and type-performance benchmark.
+        - In `packages/schema` & `packages/engine`: `Registry<E>` typed registration & `registry.extend`, `defineSchema(registry, c)`, `loadSchema` overloads, `ValuesOf`/`PathsOf`/`PayloadOf`/`FormEngineWith` (D26, `21`), and type-performance benchmark.
         - Plugin host API (`03 §8.1`, D23, D28): `registry.plugin(factory)`, `PluginStore` vs `PrivilegedPluginStore`, controller extension, submit-hook slots, `E_PLUGIN_MISSING` & `E_PLUGIN_CONFLICT`.
     - **Check:** Runtime + type-level (`expectTypeOf`) tests + type-performance benchmark.
 
@@ -159,7 +159,7 @@ Every phase PR must follow these repository rules:
 - [ ] **Phase 11 — Macro engine (`expandContract`), JSON Schema import/export & `@formgraph/macros` (M3c)**
     - **Est. size:** ~40–55 files | **Depends on:** Phases 6, 9
     - **Deliverables:**
-        - In `packages/contract`: macro registry, `expandContract` (load step 5 + re-normalization, depth/output limits, `sources` side map, `15`), `toPayloadSchema` (`09 §6`), `fromJsonSchema` (`01 §8`), and macro inspection probes.
+        - In `packages/schema`: macro registry, `expandContract` (load step 5 + re-normalization, depth/output limits, `sources` side map, `15`), `toPayloadSchema` (`09 §6`), `fromJsonSchema` (`01 §8`), and macro inspection probes.
         - Scaffold `packages/macros` (`@formgraph/macros`, `lib`, `follower` release group) + Hatsu sync: `hierarchy` reference macro (`15 §7.1`) + standard macro library tested against `16-cookbook.md`.
     - **Check:** Macro expansion equivalence tests against cookbook long forms + JSON Schema round-trip tests + Hatsu checks.
 
@@ -240,6 +240,6 @@ Every phase PR must follow these repository rules:
 | ---------------------------------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Keystroke tick exceeds 1 ms p95 at 1,000 fields / 100 rows       | Medium / High       | Benchmarked in Phase 5 before async/plugins/adapters; if missed, evaluate Q12 incremental aggregates before Phase 7.       |
 | Bundle size exceeds budgets (≤ 15 kB core / ≤ 23 kB default)     | Medium / Medium     | CI size-limit script lands in Phase 2 and gates every subsequent PR.                                                       |
-| TypeScript inference slowness on large `defineContract` calls    | Medium / Medium     | Type-performance benchmark in Phase 6; fall back to `formgraph typegen` (`21 §5`) if needed.                               |
+| TypeScript inference slowness on large `defineSchema` calls    | Medium / Medium     | Type-performance benchmark in Phase 6; fall back to `formgraph typegen` (`21 §5`) if needed.                               |
 | PR exceeds 100 files due to `ts-package` + Hatsu generated files | Low / Medium        | At most one new package scaffolded per PR; split tests or secondary features into a follow-up PR if approaching ~80 files. |
 | Platform-specific globals leak into `contract` or `core`         | Low / High          | ES2020 `tsconfig` + `oxlint` global ban in Phase 1 + Hermes CI check in Phase 2.                                           |

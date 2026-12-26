@@ -139,7 +139,7 @@ export function runMigrations(
                 createDiagnostic(
                     "E_MIGRATION",
                     "migrate",
-                    `Migration ${String(major)} -> ${String(step.to)} must produce a contract with schemaVersion major ${String(step.to)}.`,
+                    `Migration ${String(major)} -> ${String(step.to)} must produce a schema with schemaVersion major ${String(step.to)}.`,
                     {
                         location: { pointer: "/schemaVersion" },
                         detail: {

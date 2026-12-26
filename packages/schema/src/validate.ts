@@ -12,18 +12,18 @@ import {
 } from "./standard-schema.js";
 import type {
     AllowList,
-    ContractPipelineRegistry,
-    FormContract,
-    FormContractInput,
+    SchemaPipelineRegistry,
+    FormSchema,
+    FormSchemaInput,
     Limits,
     TextFormatChecker,
 } from "./types.js";
 import {
-    contractInputSchema as defaultContractInputSchema,
+    schemaInputValidator as defaultSchemaInputValidator,
     isExpressionLike,
     isRecord,
     ptr,
-    validateContractInputWithSchemas,
+    validateSchemaInputWithValidators,
     validateFallbackWithSchemas,
     type ValidateInputOptions,
 } from "./validate-input.js";
@@ -67,31 +67,31 @@ const FIELD_BASE_KEYS = new Set([
 ]);
 
 export interface ValidateInputResult {
-    readonly sanitized: FormContractInput;
+    readonly sanitized: FormSchemaInput;
     readonly diagnostics: Diagnostic[];
 }
 
 /**
- * Step 3 (`validate-input`) of the contract load pipeline (01 §7.1).
+ * Step 3 (`validate-input`) of the schema load pipeline (01 §7.1).
  * Powered by static module-level Zod v4 schemas; collects all schema, id,
  * reserved-key, unknown-key, locale, and message diagnostics.
  */
-export function validateContractInput(
+export function validateSchemaInput(
     input: unknown,
     opts: ValidateInputOptions = {},
 ): ValidateInputResult {
-    return validateContractInputWithSchemas(input, opts);
+    return validateSchemaInputWithValidators(input, opts);
 }
 
 /**
- * Default Standard Schema v1 validator for `FormContractInput` (01 §7),
- * backed by the static Zod v4 contract schemas.
+ * Default Standard Schema v1 validator for `FormSchemaInput` (01 §7),
+ * backed by the static Zod v4 schema schemas.
  */
-export const contractInputSchema: StandardSchemaV1<unknown, FormContractInput> =
-    defaultContractInputSchema;
+export const schemaInputValidator: StandardSchemaV1<unknown, FormSchemaInput> =
+    defaultSchemaInputValidator;
 
 export interface ValidateCoreOptions {
-    readonly registry?: ContractPipelineRegistry;
+    readonly registry?: SchemaPipelineRegistry;
     readonly limits?: Limits;
     readonly allow?: AllowList;
     readonly pointers?: ReadonlyMap<string, string>;
@@ -186,12 +186,12 @@ async function runStandardSchema(
 }
 
 /**
- * Step 6 (`validate-core`) of the contract load pipeline (01 §7.1).
+ * Step 6 (`validate-core`) of the schema load pipeline (01 §7.1).
  * Validates normalized core structure, node limits, allow lists for evaluators & fieldTypes,
  * custom field type schemas/fallbacks, evaluators, and severities.
  */
-export async function validateContractCore(
-    contract: FormContract,
+export async function validateSchemaCore(
+    schema: FormSchema,
     opts: ValidateCoreOptions = {},
 ): Promise<Diagnostic[]> {
     const diagnostics: Diagnostic[] = [];
@@ -216,7 +216,7 @@ export async function validateContractCore(
                 createDiagnostic(
                     "E_NOT_ALLOWED",
                     "validate-core",
-                    `Evaluator '${lang}' is not in the contract allow list.`,
+                    `Evaluator '${lang}' is not in the schema allow list.`,
                     {
                         location: {
                             pointer: resolvePointer(pointer, pointers),
@@ -516,9 +516,9 @@ export async function validateContractCore(
         }
     }
 
-    // Scan root-level contract expressions (e.g. title.params).
-    if (contract.title !== undefined) {
-        scanTextExpressions(contract.title, "/title");
+    // Scan root-level schema expressions (e.g. title.params).
+    if (schema.title !== undefined) {
+        scanTextExpressions(schema.title, "/title");
     }
 
     const activeNodes = new Set<object>();
@@ -534,7 +534,7 @@ export async function validateContractCore(
                     createDiagnostic(
                         "E_SCHEMA",
                         "validate-core",
-                        `Unexpanded macro node '${safeDescribe(node["macro"])}' is not allowed in a core contract.`,
+                        `Unexpanded macro node '${safeDescribe(node["macro"])}' is not allowed in a core schema.`,
                         {
                             location: {
                                 pointer: resolvePointer(pointer, pointers),
@@ -589,7 +589,7 @@ export async function validateContractCore(
                         createDiagnostic(
                             "E_NOT_ALLOWED",
                             "validate-core",
-                            `Field type '${ft}' is not in the contract allow list.`,
+                            `Field type '${ft}' is not in the schema allow list.`,
                             {
                                 location: {
                                     pointer: resolvePointer(ftPtr, pointers),
@@ -664,7 +664,7 @@ export async function validateContractCore(
                                     createDiagnostic(
                                         "E_NOT_ALLOWED",
                                         "validate-core",
-                                        `Fallback field type '${targetFt}' is not in the contract allow list.`,
+                                        `Fallback field type '${targetFt}' is not in the schema allow list.`,
                                         {
                                             location: {
                                                 pointer: resolvePointer(
@@ -750,7 +750,7 @@ export async function validateContractCore(
                             createDiagnostic(
                                 "W_FIELD_TYPE_FALLBACK",
                                 "validate-core",
-                                `Custom field type '${ft}' is not registered; using contract fallback.`,
+                                `Custom field type '${ft}' is not registered; using schema fallback.`,
                                 {
                                     location: {
                                         pointer: resolvePointer(
@@ -797,15 +797,15 @@ export async function validateContractCore(
     }
 
     try {
-        for (let i = 0; i < contract.structure.length; i++) {
-            await visitNode(contract.structure[i], ptr("/structure", i));
+        for (let i = 0; i < schema.structure.length; i++) {
+            await visitNode(schema.structure[i], ptr("/structure", i));
         }
     } catch (err) {
         diagnostics.push(
             createDiagnostic(
                 "E_SCHEMA",
                 "validate-core",
-                `Failed to validate core contract: ${err instanceof Error ? err.message : "unknown error"}`,
+                `Failed to validate core schema: ${err instanceof Error ? err.message : "unknown error"}`,
                 { location: { pointer: "/structure" } },
             ),
         );
@@ -816,7 +816,7 @@ export async function validateContractCore(
             createDiagnostic(
                 "E_LIMIT_EXCEEDED",
                 "validate-core",
-                `Contract node count ${String(nodeCount)} exceeds limit ${String(maxNodes)}.`,
+                `Schema node count ${String(nodeCount)} exceeds limit ${String(maxNodes)}.`,
                 {
                     location: { pointer: "/structure" },
                     detail: {

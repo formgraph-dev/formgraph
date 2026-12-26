@@ -4,7 +4,7 @@
 
 ## 1. Registries
 
-All registries share one shape: a typed `Map<string, T>` with `register`, `get`, `has`. The registry also has typed registration methods (`fieldType`, `validator`, `severity`, …, or one object literal to `createRegistry` / `registry.extend`) that preserve inferred entries, so contracts can be type-checked against it ([21 §1](./21-type-inference.md#1-typed-registries)); `register` itself is untyped. Everything is registered on a `Registry`, never on an engine; `loadContract` and `createFormEngine({ registry })` receive it.
+All registries share one shape: a typed `Map<string, T>` with `register`, `get`, `has`. The registry also has typed registration methods (`fieldType`, `validator`, `severity`, …, or one object literal to `createRegistry` / `registry.extend`) that preserve inferred entries, so contracts can be type-checked against it ([21 §1](./21-type-inference.md#1-typed-registries)); `register` itself is untyped. Everything is registered on a `Registry`, never on an engine; `loadSchema` and `createFormEngine({ registry })` receive it.
 
 - **Append-only.** Registering a new id is always allowed; registering an id that already exists in the same registry throws `E_REGISTRY_DUPLICATE`, so two plugins can't silently override each other. A compiled schema keeps what it resolved; later registrations don't change running engines.
 - **Overrides use a child.** `registry.extend()` creates a child that looks up its own entries first, then the parent's, so it can compatibly replace a parent id (tests, tenants, overriding a built-in validator). `registry.extend({ fieldTypes: { … }, validators: { … }, plugins: { … } })` registers entries on the new child in one call, with the same categories, inference and validation as `createRegistry({ … })` and fluent registration. Neither form modifies the parent. Duplicate own ids still fail; inherited ids use the existing compatible-override rules ([21 §1](./21-type-inference.md#1-typed-registries)). `createRegistry` creates roots; inheritance uses the instance's `extend`, not a `parent` option.
@@ -31,7 +31,7 @@ All registries share one shape: a typed `Map<string, T>` with `register`, `get`,
 | `outboundTransformers` | `SubmissionConfig.transformerId` | `OutboundTransformer` (below, 09 §4) | yes |
 | `submitTargets` | `SubmissionConfig.targetId` | `SubmitTarget` (below, 09 §4) | yes |
 | `assetStores` | `AssetConfig.storeId` | `AssetStore` (§2.1) | yes |
-| `localeSources` | `FormContract.localeSourceId` | `LocaleSource` (10 §3.3) | yes |
+| `localeSources` | `FormSchema.localeSourceId` | `LocaleSource` (10 §3.3) | yes |
 | `textFormatters` | `ui.textFormat` | `Transformer<{ text: string }, unknown>` (§1.1; renderer-specific output, 10 §2) | yes |
 | `effectHandlers` | `Effect.action` (`x-*`) | `EffectHandler` | yes |
 | `renderers` | `fieldType` / `ui.variant` / `step` | adapter-specific (11) | no |
@@ -86,7 +86,7 @@ An inbound failure while applying an **accepted submit response** is different f
 
 ```ts
 const registry = globalRegistry.extend();
-const engine = createFormEngine({ contract, registry, context });
+const engine = createFormEngine({ schema, registry, context });
 ```
 
 ## 2. Provider options

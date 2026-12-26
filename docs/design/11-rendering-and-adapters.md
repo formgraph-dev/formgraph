@@ -288,7 +288,7 @@ A field type can be registered in the engine with no renderer on this client (fo
   - adapters export them (`DevFallback`, `ProdFallback`, and `BuiltInFallback`, which picks by `platform.dev`), so a host can wrap or reuse them, for example `fallback: { field: (p) => <Tracked><ProdFallback {...p} /></Tracked> }`;
   - set `platform.dev` explicitly to choose the mode;
   - reword the production text through the resolver key `formgraph.unsupported`.
-- **Check before mounting.** `renderers.missing(schema): Array<{ fieldType: string; paths: DataPath[] }>` is pure and runs the same lookup without rendering. Hosts call it after `loadContract` to refuse the form, load another contract version, or show "update the app". Treating a non-empty result as fatal is the host's choice; the engine has no `strict` for it, because it doesn't know about renderers.
+- **Check before mounting.** `renderers.missing(schema): Array<{ fieldType: string; paths: DataPath[] }>` is pure and runs the same lookup without rendering. Hosts call it after `loadSchema` to refuse the form, load another contract version, or show "update the app". Treating a non-empty result as fatal is the host's choice; the engine has no `strict` for it, because it doesn't know about renderers.
 - **Validation is unchanged.** A `required` or otherwise invalid field without a renderer still blocks submit; the engine doesn't quietly drop rules for fields it can't show. A host that wants that can check `missing()` and exclude those paths from validation itself.
 
 ## 5. Wizards
@@ -316,7 +316,7 @@ if ((await wiz.next()).ok) await drafts.put(key, engine.snapshot());
 The core is platform-agnostic (D24); everything platform-specific lives in adapters or host code.
 
 **What the core may use.** ES2020 plus `Promise`, `Map`/`WeakMap`, `AbortController`/`AbortSignal` (constructor, `abort()`, `aborted`, `addEventListener` only; no `AbortSignal.any`/`timeout`), and `RegExp` with the `u` flag. It never *requires* `window`, `document`, DOM types, `requestAnimationFrame`, `structuredClone`, `TextEncoder`, `crypto`, `Blob`/`File` at runtime, Node built-ins, or `Intl`. The only globals it reads are the guarded `Platform` defaults below (`Date.now`, timers, `requestAnimationFrame` if present, and the `__DEV__` / `process.env.NODE_ENV` probes), and the lint rule allows exactly that set:
-- `contractBytes` counts UTF-8 bytes with a small loop; hashes (`contractHash`, cache keys, sub-schema hashes) are a bundled pure-JS hash.
+- `schemaBytes` counts UTF-8 bytes with a small loop; hashes (`contractHash`, cache keys, sub-schema hashes) are a bundled pure-JS hash.
 - Asset inputs (`Blob | PlatformFile`, [08 §2.1](./08-async-data-and-registries.md#21-asset-stores)) are passed through to the host's store untouched.
 - The `icu` plugin needs `Intl.PluralRules`/`NumberFormat` and checks for them at install and throws a plain error naming the missing API; Hermes ships them. Core `{name}` formatting needs nothing.
 
@@ -402,7 +402,7 @@ createFormEngine({ …, testIds?: { prefix?: string; format?: (path: DataPath) =
 import { createTestEngine, fakeEntitySource, fakeProvider } from '@formgraph/testing';
 
 const t = await createTestEngine({
-  contract: fixture('order@1'),                 // contract fixtures: inline or from a fixtures folder; loaded with loadContract
+  schema: fixture('order@1'),                 // contract fixtures: inline or from a fixtures folder; loaded with loadSchema
   registry: { entitySources: { order: fakeEntitySource(({ id }) => orders[id]) },
               providers: { cities: fakeProvider((query) => cityList[query.deps.country]) } },   // identity transformer: query = { state, query, deps }
   params: { id: 42 },

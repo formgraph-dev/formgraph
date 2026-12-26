@@ -1,5 +1,5 @@
-import type { FormContract, Json, Node } from "@formgraph/contract";
 import { createJsonLogicEvaluator } from "@formgraph/expr-jsonlogic";
+import type { FormSchema, Json, Node } from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
 import { createFormEngine } from "../engine.js";
@@ -31,7 +31,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
                     : true,
         });
 
-        const contract: FormContract = {
+        const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "order-form",
             validation: { mode: "change" },
@@ -99,7 +99,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
         };
 
         const engine = createFormEngine({
-            contract,
+            schema,
             values: {
                 email: "alice@example.com",
                 items: [{ name: "Widget", total: 1500 }],
@@ -139,7 +139,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
         expect(engine.validate().valid).toBe(true);
     });
 
-    it("preserves core invariants across deterministic fuzzed contracts and edit sequences", () => {
+    it("preserves core invariants across deterministic fuzzed schemas and edit sequences", () => {
         // Simple deterministic PRNG (mulberry32).
         let seed = 0x5f3759df;
         const rand = (): number => {
@@ -198,7 +198,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
             }
 
             const engine = createFormEngine({
-                contract: {
+                schema: {
                     schemaVersion: "1.0",
                     formId: `fuzz-${String(trial)}`,
                     validation: { mode: rand() > 0.5 ? "change" : "touched" },
@@ -286,7 +286,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
             }
         }
 
-        const contract: FormContract = {
+        const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "bench-1000",
             validation: { mode: "change" },
@@ -314,7 +314,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
         }
 
         const engine = createFormEngine({
-            contract,
+            schema,
             values: { rows },
             registry: { evaluators },
         });

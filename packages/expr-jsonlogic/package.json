@@ -28,7 +28,7 @@
         "access": "public"
     },
     "dependencies": {
-        "@formgraph/contract": "workspace:^",
+        "@formgraph/schema": "workspace:^",
         "json-logic-engine": "catalog:"
     },
     "devDependencies": {

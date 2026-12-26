@@ -3,7 +3,7 @@ import type {
     Diagnostic,
     Facet,
     SchemaPath,
-} from "@formgraph/contract";
+} from "@formgraph/schema";
 
 import type { WriteOrigin } from "./origins.js";
 

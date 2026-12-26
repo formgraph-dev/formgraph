@@ -1,7 +1,7 @@
 // Synchronous function registry for `fn` expressions and JSON Logic custom
 // operators (docs/design/05 §5, 08 §1).
 
-import type { DataPath, EvalScope, Json } from "@formgraph/contract";
+import type { DataPath, EvalScope, Json } from "@formgraph/schema";
 import { LogicEngine } from "json-logic-engine";
 
 import {

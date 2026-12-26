@@ -8,7 +8,7 @@
 - Anything that varies between deployments is referenced by **string ID** and resolved through client registries.
 - Every node has a stable `id`. Ids must be unique within their **data scope** (the nearest enclosing `dataScope` group, array row, or the root), because the id is the data key ([04 §3](./04-paths-and-dependency-graph.md#3-data-keys-and-scoping)). The compiler reports duplicates as `E_DUPLICATE_DATA_KEY`.
 - **Id grammar:** `^[A-Za-z_][A-Za-z0-9_-]*$` (`E_INVALID_ID`). `__proto__`, `constructor`, and `prototype` are reserved and rejected as ids, data keys, and `serializeAs` names (`E_RESERVED_KEY`). Both are checked at validate-input. State layers ([03](./03-state-model.md)) use null-prototype objects (`Object.create(null)`) regardless.
-- Unknown properties prefixed with `x-` are preserved and passed to renderers untouched. This is the extension point. The engine doesn't check `x-` keys (it owns no schema for them, and a typo can't be told from another extension); whoever uses one, such as a renderer or plugin, checks it where it reads it. `x-` keys are allowed on **every contract object**: `FormContract`, nodes, option sources, `SelectOption`, rules, effects, and expressions' host objects (not inside `expr`). Each of these types carries the `Extensible` index signature below.
+- Unknown properties prefixed with `x-` are preserved and passed to renderers untouched. This is the extension point. The engine doesn't check `x-` keys (it owns no schema for them, and a typo can't be told from another extension); whoever uses one, such as a renderer or plugin, checks it where it reads it. `x-` keys are allowed on **every contract object**: `FormSchema`, nodes, option sources, `SelectOption`, rules, effects, and expressions' host objects (not inside `expr`). Each of these types carries the `Extensible` index signature below.
 
 ## 2. Primitives
 
@@ -266,7 +266,7 @@ There's no separate "search" type: search is a `provider` options source with a 
 
 ### 3.4 Custom field types and typed ui extensions
 
-Custom types are registered with Standard Schemas. Typed registration returns a registry whose type includes the new entry, so contracts written with `defineContract` are checked against it and their values are inferred ([21](./21-type-inference.md)):
+Custom types are registered with Standard Schemas. Typed registration returns a registry whose type includes the new entry, so contracts written with `defineSchema` are checked against it and their values are inferred ([21](./21-type-inference.md)):
 
 ```ts
 const registry = coreRegistry.extend().fieldType('x-signature', {
@@ -302,7 +302,7 @@ Declaration merging (`interface FieldTypeRegistry`) remains as a fallback for re
 **Renderer sets can extend the `ui` of core types** without forking them:
 
 ```ts
-declare module '@formgraph/contract' {
+declare module '@formgraph/schema' {
   interface ChoiceUi { chipColor?: 'primary' | 'neutral' }     // interface merging: renderer packages can't see the host's registry type
 }
 registry.fieldTypes.extendUi('choice', v.object({ chipColor: v.optional(v.picklist(['primary', 'neutral'])) }));
@@ -453,9 +453,9 @@ The `item` of an array always creates a data scope (a row object), whether or no
 
 The contract package exports **two** sets of types:
 
-| | Input (`FormContractInput`, `InputNode`) | Normalized (`FormContract`, `Node`) |
+| | Input (`FormSchemaInput`, `InputNode`) | Normalized (`FormSchema`, `Node`) |
 |-|------------------------------------------|-------------------------------------|
-| Accepted by | `loadContract`, the published JSON Schema, CMS editors | the compiler, engine, `toPayloadSchema` |
+| Accepted by | `loadSchema`, the published JSON Schema, CMS editors | the compiler, engine, `toPayloadSchema` |
 | Macro nodes | allowed anywhere a node is (`MacroNode`, 15 §2) | none |
 | Short forms | bare `options` array, bare `string` text (15 §6) | expanded |
 
@@ -469,14 +469,14 @@ export type InputField = InputFieldOf<Field>;   // includes CustomField without 
 export type InputNode = InputField | Group<InputNode> | ArrayNode<InputNode> | DynamicGroup | Content | MacroNode;
 ```
 
-`DynamicGroup` has no inline children (its sub-schema comes from a `schemaSource`), so it isn't generic. `FormContractInput` is `Omit<FormContract, 'structure'> & { structure: InputNode[] }`; the published input JSON Schema is generated from these input-specific types. Normalized choice options remain `OptionsSource`-only. A macro in an array's single `item` slot must expand to exactly one non-content node, not a list of siblings ([15 §5](./15-macros.md#5-rules)). `expandContract(input, { macros }) → { contract, pointers, sources, diagnostics }` is the only bridge ([15 §8](./15-macros.md#8-tooling)).
+`DynamicGroup` has no inline children (its sub-schema comes from a `schemaSource`), so it isn't generic. `FormSchemaInput` is `Omit<FormSchema, 'structure'> & { structure: InputNode[] }`; the published input JSON Schema is generated from these input-specific types. Normalized choice options remain `OptionsSource`-only. A macro in an array's single `item` slot must expand to exactly one non-content node, not a list of siblings ([15 §5](./15-macros.md#5-rules)). `expandContract(input, { macros }) → { schema, pointers, sources, diagnostics }` is the only bridge ([15 §8](./15-macros.md#8-tooling)).
 
-**Custom fields at the wire boundary.** Both published input/core schemas have a distinct `fieldType: x-…` branch matching `CustomField`: shared field keys are checked, additional flat config keys and custom `ui` keys are allowed, and all values must be JSON. This envelope lets a `SchemaSource` return a locally registered `x-signature` without global augmentation; it does not claim that arbitrary config is valid. Validate-core resolves the actual registry entry and checks its value/config/ui schemas (or applies the documented missing-type fallback). Unknown names without `x-` still fail; only the custom branch is open. Statically authored `ContractFor<E>`/`defineContract` derives custom fields from `E`, not this permissive envelope, so ids and registered config remain checked ([21](./21-type-inference.md)). Normalization retains the same custom envelope; typed compiled schemas retain the stronger registry/contract brand.
+**Custom fields at the wire boundary.** Both published input/core schemas have a distinct `fieldType: x-…` branch matching `CustomField`: shared field keys are checked, additional flat config keys and custom `ui` keys are allowed, and all values must be JSON. This envelope lets a `SchemaSource` return a locally registered `x-signature` without global augmentation; it does not claim that arbitrary config is valid. Validate-core resolves the actual registry entry and checks its value/config/ui schemas (or applies the documented missing-type fallback). Unknown names without `x-` still fail; only the custom branch is open. Statically authored `SchemaFor<E>`/`defineSchema` derives custom fields from `E`, not this permissive envelope, so ids and registered config remain checked ([21](./21-type-inference.md)). Normalization retains the same custom envelope; typed compiled schemas retain the stronger registry/contract brand.
 
 ## 6. Document
 
 ```ts
-export interface FormContract extends Extensible {
+export interface FormSchema extends Extensible {
   $schema?: string;               // URL of the published JSON Schema
   schemaVersion: `${number}.${number}`;
   formId: string;
@@ -497,29 +497,29 @@ export interface FormContract extends Extensible {
 - `schemaVersion` is `MAJOR.MINOR`, versioning the **contract format**, independently of package versions. The first stable release of the format is `1.0`. Before that, packages are `0.x` and contracts declare `0.MINOR`; every `0.x` minor may break, and no migrations are provided between them. Major `0` means only "pre-release format"; it is never used for legacy or foreign formats (§7.2).
 - From `1.0` on, engines accept any minor version of a supported major version, and breaking changes need a new major plus a migration (§7.2).
 - **Unknown keys and newer minors:** an unknown key (not `x-`) is `E_UNKNOWN_PROPERTY` when the contract's minor version is **≤** the engine's. When the contract is **newer**, validate-input reports `W_UNKNOWN_PROPERTY_NEWER_MINOR` (with the key's pointer) and **drops** the key, so validate-core never sees it. So typos are always caught, and older engines can still load contracts that use optional newer features. Macro arguments aren't covered by this rule: each macro's own `args` schema decides ([15 §2](./15-macros.md#2-contract)).
-- `packages/contract` ships:
-  - a generated **JSON Schema** of `FormContractInput` (from the TS types) for CMS-side validation,
-  - a **runtime validator** exposed as a [Standard Schema](https://standardschema.dev) (`StandardSchemaV1<unknown, FormContractInput>`). The engine depends only on the `~standard` interface, so hosts can swap in their own Zod/Valibot/ArkType contract schema through `loadContract(json, { contractSchema })`,
+- `packages/schema` ships:
+  - a generated **JSON Schema** of `FormSchemaInput` (from the TS types) for CMS-side validation,
+  - a **runtime validator** exposed as a [Standard Schema](https://standardschema.dev) (`StandardSchemaV1<unknown, FormSchemaInput>`). The engine depends only on the `~standard` interface, so hosts can swap in their own Zod/Valibot/ArkType contract schema through `loadSchema(json, { inputValidator })`,
   - the **migration chain** (§7.2), **normalization and macro expansion** (§7.1, [15](./15-macros.md)), and `toPayloadSchema` ([09 §6](./09-loading-and-submission.md#6-json-schema-export-of-the-submitted-data)).
 
 ### 7.1 Contract load pipeline
 
 ```
-loadContract(json, { registry, strict, limits, allow, textFormat, contractSchema }) → Promise<LoadResult>   // { ok, schema?, diagnostics } (18 §1); textFormat checker: 10 §2.1; limits §7.4, allow: AllowList (05 §4)
-  1. detect          size check first (string: bytes > limits.contractBytes; object: bounded walk over
+loadSchema(json, { registry, strict, limits, allow, textFormat, inputValidator }) → Promise<LoadResult>   // { ok, schema?, diagnostics } (18 §1); textFormat checker: 10 §2.1; limits §7.4, allow: AllowList (05 §4)
+  1. detect          size check first (string: bytes > limits.schemaBytes; object: bounded walk over
                      nodes and nesting, limits.nodes / limits.jsonDepth, stopping at the first excess)
                      → E_LIMIT_EXCEEDED; then read schemaVersion; unsupported major → E_UNSUPPORTED_VERSION
   2. migrate         older major → current, one step at a time (§7.2). Runs on raw JSON. No-op today
-  3. validate-input  against the input schema (FormContractInput: macros and short forms allowed). Shape errors: E_SCHEMA.
+  3. validate-input  against the input schema (FormSchemaInput: macros and short forms allowed). Shape errors: E_SCHEMA.
                      Ids and reserved keys (§1), unknown keys (§7), inline `locales` translations (10 §3.4)
   4. normalize       short forms → full forms (15 §6). Skips the inside of macro nodes
   5. expand          macros → core nodes (15), each macro's args validated by its own schema;
                      then normalize runs again on the macro output
-  6. validate-core   against the core schema (FormContract), plus registered fieldType config/ui schemas
+  6. validate-core   against the core schema (FormSchema), plus registered fieldType config/ui schemas
   7. compile         paths, scopes, registry ids, DAG, cycles → CompiledSchema
 ```
 
-Steps 1–6 live in `@formgraph/contract` and need only a `Registry` (for evaluators, field types, and macros, [08 §1](./08-async-data-and-registries.md#1-registries)), not an engine. CMS previews and tests call them directly. Step 7 lives in core. Dynamic sub-schemas ([08 §5](./08-async-data-and-registries.md#5-dynamic-sub-forms)) go through steps 3–7 and are interpreted under the parent contract's `schemaVersion` (including the unknown-key rule above). Attaching one merges its edges into the graph ([04 §5.4](./04-paths-and-dependency-graph.md#54-dynamic-sub-schemas)).
+Steps 1–6 live in `@formgraph/schema` and need only a `Registry` (for evaluators, field types, and macros, [08 §1](./08-async-data-and-registries.md#1-registries)), not an engine. CMS previews and tests call them directly. Step 7 lives in core. Dynamic sub-schemas ([08 §5](./08-async-data-and-registries.md#5-dynamic-sub-forms)) go through steps 3–7 and are interpreted under the parent contract's `schemaVersion` (including the unknown-key rule above). Attaching one merges its edges into the graph ([04 §5.4](./04-paths-and-dependency-graph.md#54-dynamic-sub-schemas)).
 
 Message syntax checks (`E_INVALID_MESSAGE`) cover contract text/defaults and inline `locales`, using the formatter checker available to loading ([10 §2.1](./10-localization.md#21-formatter)). Translation coverage checks (`W_MISSING_TRANSLATION`, `W_UNUSED_TRANSLATION`) cover inline `locales` only. Bundles from a `localeSourceId` are loaded later and checked on arrival.
 
@@ -543,7 +543,7 @@ registry.migrations.register(m);
 - No path from the contract's major to the engine's is `E_MIGRATION_MISSING`.
 - Steps **never guess**. Input that can't be translated mechanically (for example a reference that could mean two things) is reported with its pointer. Steps that need information the old contract doesn't contain take it from `options` and fail without it.
 - Each step ships with fixture tests: input, expected output, expected diagnostics.
-- Hosts can register their own steps for later majors of this format. **Importers** for in-house legacy or foreign formats aren't migrations: they run in host code **before** `loadContract` (like `fromJsonSchema`, §8) and must output a contract with a real `schemaVersion`.
+- Hosts can register their own steps for later majors of this format. **Importers** for in-house legacy or foreign formats aren't migrations: they run in host code **before** `loadSchema` (like `fromJsonSchema`, §8) and must output a contract with a real `schemaVersion`.
 
 ### 7.3 Compile
 
@@ -585,11 +585,11 @@ Renderers and testers read config and `ui` through `compiled.node` (typed as `Fi
 
 ### 7.4 Limits
 
-Contracts are untrusted ([05 §4](./05-expressions.md#4-security-model)), so loading and evaluation are bounded. One `Limits` interface is accepted by both `loadContract(input, { limits })` and `createFormEngine({ limits })`; the engine rechecks a compiled contract against its own limits (below) and applies them to sub-schemas it loads. `createFormEngineFrom` ([18 §2](./18-api-reference.md#2-creating-an-engine)) passes the same limits to `loadContract`. Every field is optional; omitted fields use the default.
+Contracts are untrusted ([05 §4](./05-expressions.md#4-security-model)), so loading and evaluation are bounded. One `Limits` interface is accepted by both `loadSchema(input, { limits })` and `createFormEngine({ limits })`; the engine rechecks a compiled contract against its own limits (below) and applies them to sub-schemas it loads. `createFormEngineFrom` ([18 §2](./18-api-reference.md#2-creating-an-engine)) passes the same limits to `loadSchema`. Every field is optional; omitted fields use the default.
 
 ```ts
 interface Limits {
-  contractBytes?: number;      // serialized input size; default 5_000_000
+  schemaBytes?: number;      // serialized input size; default 5_000_000
   nodes?: number;              // nodes after expansion; default 10_000
   exprDepth?: number;          // nesting depth of one expression; default 32
   exprSize?: number;           // operator/operand count of one expression; default 1_000
@@ -600,13 +600,13 @@ interface Limits {
   effectDepth?: number;        // effect chain depth; default 8 (04 §6)
   macroCallDepth?: number;     // nested ctx.expand calls; default 8 (15 §5.1)
   tickSteps?: number;          // evaluation steps across one scheduler tick; default 1_000_000 (04 §6)
-  jsonDepth?: number;          // nesting depth of object input (loadContract objects, SchemaSource results); default 64
+  jsonDepth?: number;          // nesting depth of object input (loadSchema objects, SchemaSource results); default 64
 }
 ```
 
 | Limit | Checked in | On exceed |
 |-------|-----------|-----------|
-| `contractBytes` | detect (size check) | `E_LIMIT_EXCEEDED`, load stops |
+| `schemaBytes` | detect (size check) | `E_LIMIT_EXCEEDED`, load stops |
 | `jsonDepth`, `nodes` (object input) | detect (size check), before any validator runs | `E_LIMIT_EXCEEDED`, load stops |
 | `nodes` | validate-core | `E_LIMIT_EXCEEDED` |
 | `exprDepth`, `exprSize` | compile | `E_LIMIT_EXCEEDED` with the expression's pointer |
@@ -620,14 +620,14 @@ interface Limits {
 
 `E_LIMIT_EXCEEDED` has `detail: { limit, max, actual }` naming the limit.
 
-**Contracts compiled elsewhere.** A contract may be compiled with `loadContract` under one policy (at build time, in a shared cache) and run by an engine with another. The `CompiledSchema` records what it contains, not the policy it was compiled under:
+**Contracts compiled elsewhere.** A contract may be compiled with `loadSchema` under one policy (at build time, in a shared cache) and run by an engine with another. The `CompiledSchema` records what it contains, not the policy it was compiled under:
 
 ```ts
 interface CompiledStats { nodes: number; exprDepth: number; exprSize: number; regexLength: number }   // maxima
 // CompiledSchema also carries refs: Partial<Record<AllowableRegistry, string[]>>   (05 §4)
 ```
 
-`createFormEngine` checks `stats` against its own load-time limits and `refs` against its own `allow`, so the stricter side always wins without recompiling (`E_LIMIT_EXCEEDED` / `E_NOT_ALLOWED`, phase `call`, thrown synchronously). `createFormEngine` accepts only a `CompiledSchema`; it never loads raw input. `contractBytes` and `macroOutputNodes` only bound work during loading and aren't rechecked; their result is covered by `nodes`. Runtime limits (`evalSteps`, `effectDepth`, `regexInputLength`) are always the engine's.
+`createFormEngine` checks `stats` against its own load-time limits and `refs` against its own `allow`, so the stricter side always wins without recompiling (`E_LIMIT_EXCEEDED` / `E_NOT_ALLOWED`, phase `call`, thrown synchronously). `createFormEngine` accepts only a `CompiledSchema`; it never loads raw input. `schemaBytes` and `macroOutputNodes` only bound work during loading and aren't rechecked; their result is covered by `nodes`. Runtime limits (`evalSteps`, `effectDepth`, `regexInputLength`) are always the engine's.
 
 Dynamic sub-forms ([08 §5](./08-async-data-and-registries.md#5-dynamic-sub-forms)) always use the engine's `limits`, `allow` and `strict`, and go through the detect size check. Only **attached** sub-schemas count toward `nodes`: switching the discriminator subtracts the old one and adds the new one; cached, detached sub-schemas and stashed values don't count.
 
@@ -636,7 +636,7 @@ Dynamic sub-forms ([08 §5](./08-async-data-and-registries.md#5-dynamic-sub-form
 Borrowed from JSON Forms ([14](./14-prior-art.md)). This is a quick start for teams that already have JSON Schema or OpenAPI models:
 
 ```ts
-import { fromJsonSchema } from '@formgraph/contract/json-schema';
+import { fromJsonSchema } from '@formgraph/schema/json-schema';
 const contract = fromJsonSchema(personSchema, { formId: 'person', ui: uiHints });
 ```
 

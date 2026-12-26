@@ -11,7 +11,7 @@ import {
     type Facet,
     type GraphNodeKey,
     type SchemaPath,
-} from "@formgraph/contract";
+} from "@formgraph/schema";
 
 export interface DirtyTarget {
     readonly dataPath: DataPath;

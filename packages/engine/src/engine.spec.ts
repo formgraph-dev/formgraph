@@ -1,10 +1,10 @@
+import { createJsonLogicEvaluator } from "@formgraph/expr-jsonlogic";
 import {
     asSchemaPath,
     type CompiledEdge,
-    type FormContract,
+    type FormSchema,
     type GraphNodeKey,
-} from "@formgraph/contract";
-import { createJsonLogicEvaluator } from "@formgraph/expr-jsonlogic";
+} from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
 import { createFormEngine } from "./engine.js";
@@ -17,7 +17,7 @@ const evaluators = new Map([["json-logic", createJsonLogicEvaluator()]]);
 
 describe("FormEngine (Phase 5 core)", () => {
     it("evaluates conditions, parent visibility inheritance, and whenHidden: clear", () => {
-        const contract: FormContract = {
+        const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "cond-form",
             structure: [
@@ -59,7 +59,7 @@ describe("FormEngine (Phase 5 core)", () => {
         };
 
         const engine = createFormEngine({
-            contract,
+            schema,
             values: { companyName: "Acme Corp" },
             registry: { evaluators },
         });
@@ -118,7 +118,7 @@ describe("FormEngine (Phase 5 core)", () => {
         });
 
         const severities = new SeverityRegistry();
-        const contract: FormContract = {
+        const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "val-form",
             validation: { mode: "touched", bail: true },
@@ -158,7 +158,7 @@ describe("FormEngine (Phase 5 core)", () => {
         };
 
         const engine = createFormEngine({
-            contract,
+            schema,
             limits: { regexInputLength: 10 },
             registry: { evaluators, validators, severities },
         });
@@ -179,7 +179,7 @@ describe("FormEngine (Phase 5 core)", () => {
         // Regex input length cap fails closed without running regex (matching control vs over-limit).
         let regexTestCalls = 0;
         const trackedEngine = createFormEngine({
-            contract: {
+            schema: {
                 schemaVersion: "1.0",
                 formId: "regex-cap-form",
                 structure: [
@@ -229,7 +229,7 @@ describe("FormEngine (Phase 5 core)", () => {
     });
 
     it("supports setInputError, report, setBusy, external error invalidation, and probes", () => {
-        const contract: FormContract = {
+        const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "ctrl-form",
             structure: [
@@ -237,7 +237,7 @@ describe("FormEngine (Phase 5 core)", () => {
                 { kind: "field", id: "note", fieldType: "text" },
             ],
         };
-        const engine = createFormEngine({ contract, registry: { evaluators } });
+        const engine = createFormEngine({ schema, registry: { evaluators } });
         const events: CoreProbeEvent[] = [];
         const off = engine.attachProbe((e) => events.push(e));
 
@@ -302,7 +302,7 @@ describe("FormEngine (Phase 5 core)", () => {
     });
 
     it("propagates $context and parent readOnly transitively, gates whenHidden: clear on origin, preserves E_UNSAFE_PATTERN, and invalidates array row snapshots", () => {
-        const contract: FormContract = {
+        const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "review-fixes",
             structure: [
@@ -373,7 +373,7 @@ describe("FormEngine (Phase 5 core)", () => {
         };
 
         const engine = createFormEngine({
-            contract,
+            schema,
             context: { role: "admin", locked: false },
             values: {
                 secret: "keep-on-load",
@@ -411,10 +411,10 @@ describe("FormEngine (Phase 5 core)", () => {
         expect(row0Extra.get().visible).toBe(false);
         expect(row0Extra.get().value).toBe("second");
 
-        // 4. compileContract preserves E_UNSAFE_PATTERN from default regex engine.
+        // 4. compileSchema preserves E_UNSAFE_PATTERN from default regex engine.
         try {
             createFormEngine({
-                contract: {
+                schema: {
                     schemaVersion: "1.0",
                     formId: "unsafe-re",
                     structure: [
@@ -438,7 +438,7 @@ describe("FormEngine (Phase 5 core)", () => {
 
     it("covers CodeRabbit PR #7 review fixes (nested defaults, equals, bail warnings, temporal min, component validators, container notices, row-key touched/busy, tickSteps recovery)", () => {
         const engine = createFormEngine({
-            contract: {
+            schema: {
                 schemaVersion: "1.0",
                 formId: "cr-fixes",
                 structure: [

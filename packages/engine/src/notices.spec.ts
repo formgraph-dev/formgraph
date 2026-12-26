@@ -1,4 +1,4 @@
-import { asRowKeyPath } from "@formgraph/contract";
+import { asRowKeyPath } from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
 import { NoticeStore, SeverityRegistry } from "./notices.js";

@@ -1,6 +1,6 @@
 // Bounded regex safety parser and engine wrapper (docs/design/06 §2.2).
 
-import { DEFAULT_LIMITS, type RegexEngine } from "@formgraph/contract";
+import { DEFAULT_LIMITS, type RegexEngine } from "@formgraph/schema";
 
 import { EngineDiagnosticError } from "./origins.js";
 

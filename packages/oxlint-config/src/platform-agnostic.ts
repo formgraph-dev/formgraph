@@ -1,6 +1,6 @@
 import { defineConfig } from "oxlint";
 
-// Enforces D24: platform-agnostic packages (core, contract) must not depend on DOM, Node, or
+// Enforces D24: platform-agnostic packages (core, schema) must not depend on DOM, Node, or
 // Web-only globals or Node built-ins. Timing and dev probes go through the `Platform` hook.
 export const BANNED_PLATFORM_GLOBALS = [
     "window",

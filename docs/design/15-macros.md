@@ -50,7 +50,7 @@ interface MacroContext {
 registry.macros.register(choiceWithOther);   // the shared registry (08 §1); no engine needed
 ```
 
-There is no access to the rest of the contract: a macro sees only its own node, so its output depends on nothing else.
+There is no access to the rest of the schema: a macro sees only its own node, so its output depends on nothing else.
 
 ## 4. Pipeline position
 
@@ -95,7 +95,7 @@ const address: Macro = {
 - Rule 3 applies to the **combined** output: ids from the called macro (here, the `levels[].id`s) and the caller's own ids must not collide in their data scope (`E_MACRO_ID_COLLISION`).
 - **Depth limit:** calls nest at most `limits.macroCallDepth` deep, default 8 ([01 §7.4](./01-schema-contract.md#74-limits); `E_MACRO_CALL_DEPTH`, reporting the whole chain). Recursion, including a macro calling itself, is allowed within that limit, so expansion always terminates.
 - **Output limit:** one top-level expansion (including its `ctx.expand` calls) may produce at most `limits.macroOutputNodes` nodes (default 2,000, [01 §7.4](./01-schema-contract.md#74-limits)); more is `E_LIMIT_EXCEEDED` at the macro's pointer. Nodes are counted as they are produced (each `ctx.expand` result and the re-normalization of the output), so expansion stops at the limit instead of after building everything.
-- **Macros bound their own work.** Arguments come from the untrusted contract; the engine can't meter a macro's own code. A macro must keep its work proportional to its arguments and cap them in its argument schema (for example `maxItems`). The built-in macros (§7) do. Total input is already bounded by `contractBytes` and the detect size check ([01 §7.4](./01-schema-contract.md#74-limits)).
+- **Macros bound their own work.** Arguments come from the untrusted contract; the engine can't meter a macro's own code. A macro must keep its work proportional to its arguments and cap them in its argument schema (for example `maxItems`). The built-in macros (§7) do. Total input is already bounded by `schemaBytes` and the detect size check ([01 §7.4](./01-schema-contract.md#74-limits)).
 - The called macro gets the same `pointer`, and `uniqueId` derives from the called node's `id` (here `address__location__…`). The purity rules (rule 2) apply to the whole call tree. Caching applies to the top-level macro node.
 - **Sources:** nodes returned by `ctx.expand` carry their source chain under a Symbol key while expansion runs. Symbol keys are invisible to `JSON.stringify`, `Object.keys`, and validation, and survive object spread. After the top-level macro returns, the expander computes each node's final JSON Pointer, writes the side map (§8), and strips the tags. A node the caller rebuilt from scratch (new object, `structuredClone`, JSON round-trip) loses the inner hop and gets the caller's source.
 
@@ -174,11 +174,11 @@ Includes (reusable sub-contracts) are **not** a macro, because they need I/O. Th
 
 ## 8. Tooling
 
-- `expandContract(input, { macros })` is exported from `@formgraph/contract` for CMS previews, tests, and snapshot diffs. It runs normalization and expansion (pipeline steps 4–5, including normalization of macro output) and needs no engine:
+- `expandContract(input, { macros })` is exported from `@formgraph/schema` for CMS previews, tests, and snapshot diffs. It runs normalization and expansion (pipeline steps 4–5, including normalization of macro output) and needs no engine:
 
 ```ts
 interface ExpandResult {
-  contract: FormContract;                       // core nodes only
+  schema: FormSchema;                       // core nodes only
   pointers: Map<string, string>;                // every location in `contract` → its pointer in the (migrated) input
   sources: Map<string, MacroSource>;            // key: JSON Pointer of a generated node in `contract`
   diagnostics: Diagnostic[];

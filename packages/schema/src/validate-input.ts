@@ -34,7 +34,7 @@ import {
     ExpressionSchema,
     FieldFallbackSchemasByType,
     FieldPoliciesSchema,
-    FormContractInputSchema,
+    FormSchemaInputValidator,
     GroupUiSchema,
     InputArrayNodeSchema,
     InputChoiceFieldSchema,
@@ -62,14 +62,14 @@ import {
     ValidationRuleSchema,
 } from "./schemas.js";
 import type { StandardSchemaV1 } from "./standard-schema.js";
-import type { FormContractInput, TextFormatChecker } from "./types.js";
+import type { FormSchemaInput, TextFormatChecker } from "./types.js";
 
 const RESERVED_KEY_SET = new Set<string>(RESERVED_KEYS);
 const BUILTIN_FIELD_TYPE_SET = new Set<string>(BUILTIN_FIELD_TYPES);
 const CORE_FIELD_TYPE_SET = new Set<string>(CORE_FIELD_TYPES);
 
 // Static key allowlists derived directly from the module-level Zod object schemas.
-const ROOT_KEYS = new Set(Object.keys(FormContractInputSchema.shape));
+const ROOT_KEYS = new Set(Object.keys(FormSchemaInputValidator.shape));
 const POLICIES_KEYS = new Set(Object.keys(FieldPoliciesSchema.shape));
 const VALIDATION_CONFIG_KEYS = new Set(
     Object.keys(ValidationConfigSchema.shape),
@@ -1673,10 +1673,10 @@ export interface ValidateInputOptions {
     readonly textFormat?: TextFormatChecker;
 }
 
-export function validateContractInputWithSchemas(
+export function validateSchemaInputWithValidators(
     input: unknown,
     opts: ValidateInputOptions = {},
-): { sanitized: FormContractInput; diagnostics: Diagnostic[] } {
+): { sanitized: FormSchemaInput; diagnostics: Diagnostic[] } {
     const ctx: InputValidationContext = {
         diagnostics: [],
         newerMinor: opts.newerMinor ?? false,
@@ -1689,12 +1689,12 @@ export function validateContractInputWithSchemas(
             createDiagnostic(
                 "E_SCHEMA",
                 "validate-input",
-                "Form contract must be a JSON object.",
+                "Form schema must be a JSON object.",
                 { location: { pointer: "" } },
             ),
         );
         return {
-            sanitized: {} as FormContractInput,
+            sanitized: {} as FormSchemaInput,
             diagnostics: ctx.diagnostics,
         };
     }
@@ -1754,7 +1754,7 @@ export function validateContractInputWithSchemas(
         );
     }
 
-    // Validate root shell against the static FormContractInputSchema
+    // Validate root shell against the static FormSchemaInputValidator
     // (structure and inline locale objects are validated individually below so
     // newer-minor filtering and collect-all diagnostics apply per entry).
     const rootShell: Record<string, unknown> = {
@@ -1764,7 +1764,7 @@ export function validateContractInputWithSchemas(
     if (isRecord(sanitized["locales"])) {
         delete rootShell["locales"];
     }
-    const rootParsed = FormContractInputSchema.safeParse(rootShell);
+    const rootParsed = FormSchemaInputValidator.safeParse(rootShell);
     if (!rootParsed.success) {
         ctx.diagnostics.push(
             ...zodIssuesToDiagnostics(rootParsed.error.issues, ""),
@@ -1775,7 +1775,7 @@ export function validateContractInputWithSchemas(
             createDiagnostic(
                 "E_SCHEMA",
                 "validate-input",
-                "Contract 'structure' must be an array.",
+                "Schema 'structure' must be an array.",
                 { location: { pointer: "/structure" } },
             ),
         );
@@ -1950,23 +1950,23 @@ export function validateContractInputWithSchemas(
     }
 
     return {
-        sanitized: sanitized as unknown as FormContractInput,
+        sanitized: sanitized as unknown as FormSchemaInput,
         diagnostics: ctx.diagnostics,
     };
 }
 
 /**
- * Default Standard Schema v1 validator for `FormContractInput` (01 §7),
+ * Default Standard Schema v1 validator for `FormSchemaInput` (01 §7),
  * backed by the static Zod v4 schemas and Formgraph input diagnostics.
  */
-export const contractInputSchema: StandardSchemaV1<unknown, FormContractInput> =
+export const schemaInputValidator: StandardSchemaV1<unknown, FormSchemaInput> =
     {
         "~standard": {
             version: 1,
             vendor: "formgraph",
             validate(value: unknown) {
                 const { sanitized, diagnostics } =
-                    validateContractInputWithSchemas(value);
+                    validateSchemaInputWithValidators(value);
                 const errors = diagnostics.filter((d) =>
                     d.code.startsWith("E_"),
                 );

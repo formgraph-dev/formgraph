@@ -389,15 +389,15 @@ Decision D23 ([README](./README.md#key-decisions-adr-summary)). A feature may be
 
 ```ts
 import { createFormEngine } from '@formgraph/engine';           // default entry: history, drafts, wizard, icu, assets are already in the registry
-createFormEngine({ contract, registry, plugins: { history: { limit: 100 } } });   // per-engine options, by plugin name
+createFormEngine({ schema, registry, plugins: { history: { limit: 100 } } });   // per-engine options, by plugin name
 
 import { createFormEngine, createRegistry } from '@formgraph/engine/core';   // slim (README size budgets): record only what you use
 import { history, drafts } from '@formgraph/engine/plugins';
 const registry = createRegistry().plugin(history).plugin(drafts);
-createFormEngine({ contract, registry, plugins: { history: { limit: 100 } } });
+createFormEngine({ schema, registry, plugins: { history: { limit: 100 } } });
 ```
 
-A plugin is a **factory recorded in the `Registry`** ([08 §1](./08-async-data-and-registries.md#1-registries)), not something passed to the engine: `registry.plugin(factory)` registers the field types and validators it declares (so `loadContract` sees them with no engine) and records the factory. Each engine then creates its own **instance** from it, so engines sharing one registry have separate plugin state. The default entry's `createRegistry` starts with the five-plugin built-in set, and its `loadContract` / `createFormEngine` add any member of that set a registry lacks (never `debug`); the slim entry starts empty. The API is the same in both cases. Built-in plugins (`history`, `drafts`, `wizard`, `assets`, `icu`) attach their members at top level (`engine.history.undo()`, `engine.snapshot()`, `engine.wizard()`; full list in [18 §5](./18-api-reference.md#5-built-in-plugin-members)). With the slim entry, calling a method of a plugin whose factory isn't in the registry throws `E_PLUGIN_MISSING`, naming the plugin and its import. Engine types are inferred from the registry's type (§8.1), so a missing plugin is also a per-engine type error; the runtime throw remains for JS callers. Third-party plugins are reachable only as `engine.plugins[name]` (§8.1).
+A plugin is a **factory recorded in the `Registry`** ([08 §1](./08-async-data-and-registries.md#1-registries)), not something passed to the engine: `registry.plugin(factory)` registers the field types and validators it declares (so `loadSchema` sees them with no engine) and records the factory. Each engine then creates its own **instance** from it, so engines sharing one registry have separate plugin state. The default entry's `createRegistry` starts with the five-plugin built-in set, and its `loadSchema` / `createFormEngine` add any member of that set a registry lacks (never `debug`); the slim entry starts empty. The API is the same in both cases. Built-in plugins (`history`, `drafts`, `wizard`, `assets`, `icu`) attach their members at top level (`engine.history.undo()`, `engine.snapshot()`, `engine.wizard()`; full list in [18 §5](./18-api-reference.md#5-built-in-plugin-members)). With the slim entry, calling a method of a plugin whose factory isn't in the registry throws `E_PLUGIN_MISSING`, naming the plugin and its import. Engine types are inferred from the registry's type (§8.1), so a missing plugin is also a per-engine type error; the runtime throw remains for JS callers. Third-party plugins are reachable only as `engine.plugins[name]` (§8.1).
 
 `icu` and `assets` have no methods; slim core detects their absence from the contract instead: an ICU construct in a message or an `asset`/`multi-asset` field fails with `E_PLUGIN_MISSING` at compile (or, for `LocaleSource` bundles, when they arrive), naming the import. The form never runs with raw message syntax or unhandled fields.
 
@@ -408,7 +408,7 @@ function definePlugin<const Name extends string, Opts = void, Members = {}, cons
   name: Name,
   def: {
     requires?: string[];                          // other plugin names; missing → E_PLUGIN_MISSING
-    registers?: R;                                // static: { fieldTypes?, validators? }, visible to loadContract; types flow from R (21 §1)
+    registers?: R;                                // static: { fieldTypes?, validators? }, visible to loadSchema; types flow from R (21 §1)
     setup(ctx: PluginContext, opts: Opts): PluginInstance | void;   // once per engine, with that engine's options
   },
 ): PluginFactory<Name, Opts, Members, R>;
@@ -471,8 +471,8 @@ const audit = definePlugin('x-audit', {
     return { methods: { flush() { … } } };
   },
 });
-const registry = createRegistry({ … }).plugin(audit);          // 'x-audit-trail' is now known to loadContract and typed in contracts
-const engine = createFormEngine({ contract, registry, plugins: { 'x-audit': { sink } } });   // options required when Opts isn't void
+const registry = createRegistry({ … }).plugin(audit);          // 'x-audit-trail' is now known to loadSchema and typed in contracts
+const engine = createFormEngine({ schema, registry, plugins: { 'x-audit': { sink } } });   // options required when Opts isn't void
 engine.history.undo();               // HistoryApi (default entry)
 engine.plugins['x-audit'].flush();   // typed AuditApi
 ```

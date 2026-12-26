@@ -10,7 +10,7 @@ import {
     type Evaluator,
     type Json,
     type ParsedPathRef,
-} from "@formgraph/contract";
+} from "@formgraph/schema";
 import { LogicEngine } from "json-logic-engine";
 
 import {

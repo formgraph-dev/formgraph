@@ -3,7 +3,7 @@ import {
     type DataPath,
     ROOT_DATA_PATH,
     type RowKey,
-} from "@formgraph/contract";
+} from "@formgraph/schema";
 
 import {
     type ArrayHandle,

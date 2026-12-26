@@ -3,7 +3,7 @@ import {
     type Diagnostic,
     type DiagnosticCode,
     type Json,
-} from "@formgraph/contract";
+} from "@formgraph/schema";
 
 export type CoreOrigin =
     | "user"

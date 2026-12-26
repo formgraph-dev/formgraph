@@ -9,7 +9,7 @@ import {
     ROOT_SCHEMA_PATH,
 } from "./paths.js";
 
-describe("paths — explicit contract path grammar (D11)", () => {
+describe("paths — explicit schema path grammar (D11)", () => {
     it("rejects bare names with E_IMPLICIT_PATH", () => {
         for (const raw of ["email", "addresses.city", "items[0].qty"]) {
             const res = parsePathRef(raw);
