@@ -256,17 +256,34 @@ export type SchemaFor<E extends RegistryEntries> = FormSchemaInput & {
     } & Record<string, unknown>;
 };
 
-type KnownFieldTypeNames<E extends RegistryEntries> =
-    | FieldType
-    | (keyof E["fieldTypes"] & string)
-    | (keyof FieldTypeRegistry & string);
+type RegisteredCustomFieldEntries<E extends RegistryEntries> =
+    FieldTypeRegistry & E["fieldTypes"];
+
+type CustomFieldNodeFor<E extends RegistryEntries> = {
+    [K in keyof RegisteredCustomFieldEntries<E> & string]: {
+        readonly kind: "field";
+        readonly id: string;
+        readonly fieldType: K;
+        readonly ui?: RegisteredCustomFieldEntries<E>[K] extends {
+            readonly ui: infer U;
+        }
+            ? U & Record<string, unknown>
+            : Record<string, unknown>;
+    } & (RegisteredCustomFieldEntries<E>[K] extends {
+        readonly config: infer C;
+    }
+        ? C
+        : Record<string, unknown>) &
+        Record<string, unknown>;
+}[keyof RegisteredCustomFieldEntries<E> & string];
 
 type NodeFor<E extends RegistryEntries> =
     | ({
           readonly kind: "field";
           readonly id: string;
-          readonly fieldType: KnownFieldTypeNames<E>;
+          readonly fieldType: FieldType;
       } & Record<string, unknown>)
+    | CustomFieldNodeFor<E>
     | ({
           readonly kind: "group";
           readonly id: string;
@@ -335,11 +352,9 @@ type FieldValueOf<
         : Json
     : Json;
 
-type DataKeyOf<Node> = Node extends { readonly dataKey: infer K extends string }
-    ? K
-    : Node extends { readonly id: infer Id extends string }
-      ? Id
-      : never;
+type DataKeyOf<Node> = Node extends { readonly id: infer Id extends string }
+    ? Id
+    : never;
 
 type WireKeyOf<Node> = Node extends {
     readonly serializeAs: infer S extends string;
@@ -348,22 +363,42 @@ type WireKeyOf<Node> = Node extends {
     : DataKeyOf<Node>;
 
 type IsOptionalInPayload<Node> = Node extends {
-    readonly policies: { readonly whenHidden: "exclude" };
+    readonly whenHidden: "exclude";
 }
     ? true
-    : Node extends { readonly policies: { readonly whenDisabled: "exclude" } }
+    : Node extends { readonly whenDisabled: "exclude" }
       ? true
       : Node extends { readonly conditions: { readonly visible: unknown } }
-        ? true
+        ? Node extends { readonly whenHidden: "keep" | "clear" }
+            ? false
+            : true
         : Node extends { readonly conditions: { readonly hidden: unknown } }
-          ? true
-          : false;
+          ? Node extends { readonly whenHidden: "keep" | "clear" }
+              ? false
+              : true
+          : Node extends {
+                  readonly conditions: { readonly disabled: unknown };
+              }
+            ? Node extends { readonly whenDisabled: "exclude" }
+                ? true
+                : false
+            : false;
 
 type IsTransparentGroup<Node> = Node extends { readonly dataScope: true }
     ? false
-    : Node extends { readonly dataKey: string }
-      ? false
-      : true;
+    : true;
+
+type WireEntry<
+    Path extends string,
+    V,
+    Optional extends boolean,
+> = Path extends `${infer Head}.${infer Rest}`
+    ? Optional extends true
+        ? Partial<Record<Head, WireEntry<Rest, V, true>>>
+        : Record<Head, WireEntry<Rest, V, false>>
+    : Optional extends true
+      ? Partial<Record<Path, V>>
+      : Record<Path, V>;
 
 type InferNodeValue<
     E extends RegistryEntries,
@@ -453,11 +488,17 @@ type InferStructureValues<
           >
       >;
 
+type EffectiveOptional<
+    Node,
+    InheritedOptional extends boolean,
+> = InheritedOptional extends true ? true : IsOptionalInPayload<Node>;
+
 type NodeEntryPayload<
     E extends RegistryEntries,
     Node,
     Depth extends readonly unknown[],
     MaxDepth extends number,
+    InheritedOptional extends boolean = false,
 > = Node extends { readonly kind: "content" }
     ? Record<never, never>
     : Node extends {
@@ -469,91 +510,54 @@ type NodeEntryPayload<
                 E,
                 readonly Child[],
                 readonly [...Depth, unknown],
-                MaxDepth
+                MaxDepth,
+                EffectiveOptional<Node, InheritedOptional>
             >
-          : IsOptionalInPayload<Node> extends true
-            ? Partial<
-                  Record<
-                      WireKeyOf<Node>,
-                      InferStructurePayload<
-                          E,
-                          readonly Child[],
-                          readonly [...Depth, unknown],
-                          MaxDepth
-                      >
-                  >
-              >
-            : Record<
-                  WireKeyOf<Node>,
-                  InferStructurePayload<
-                      E,
-                      readonly Child[],
-                      readonly [...Depth, unknown],
-                      MaxDepth
-                  >
-              >
+          : WireEntry<
+                WireKeyOf<Node>,
+                InferStructurePayload<
+                    E,
+                    readonly Child[],
+                    readonly [...Depth, unknown],
+                    MaxDepth,
+                    false
+                >,
+                EffectiveOptional<Node, InheritedOptional>
+            >
       : Node extends { readonly kind: "dynamic-group" }
         ? IsTransparentGroup<Node> extends true
             ? Record<string, Json>
-            : Partial<Record<WireKeyOf<Node>, Json>>
+            : WireEntry<WireKeyOf<Node>, Json, true>
         : Node extends { readonly kind: "array"; readonly item: infer Item }
-          ? IsOptionalInPayload<Node> extends true
-              ? Partial<
-                    Record<
-                        WireKeyOf<Node>,
-                        Array<
-                            Item extends {
-                                readonly kind: "group";
-                                readonly children: readonly (infer Child)[];
-                            }
-                                ? InferStructurePayload<
-                                      E,
-                                      readonly Child[],
-                                      readonly [...Depth, unknown],
-                                      MaxDepth
-                                  >
-                                : InferNodeValue<
-                                      E,
-                                      Item,
-                                      readonly [...Depth, unknown],
-                                      MaxDepth
-                                  >
-                        >
-                    >
-                >
-              : Record<
-                    WireKeyOf<Node>,
-                    Array<
-                        Item extends {
-                            readonly kind: "group";
-                            readonly children: readonly (infer Child)[];
-                        }
-                            ? InferStructurePayload<
-                                  E,
-                                  readonly Child[],
-                                  readonly [...Depth, unknown],
-                                  MaxDepth
-                              >
-                            : InferNodeValue<
-                                  E,
-                                  Item,
-                                  readonly [...Depth, unknown],
-                                  MaxDepth
-                              >
-                    >
-                >
+          ? WireEntry<
+                WireKeyOf<Node>,
+                Array<
+                    Item extends {
+                        readonly kind: "group";
+                        readonly children: readonly (infer Child)[];
+                    }
+                        ? InferStructurePayload<
+                              E,
+                              readonly Child[],
+                              readonly [...Depth, unknown],
+                              MaxDepth,
+                              false
+                          >
+                        : InferNodeValue<
+                              E,
+                              Item,
+                              readonly [...Depth, unknown],
+                              MaxDepth
+                          >
+                >,
+                EffectiveOptional<Node, InheritedOptional>
+            >
           : Node extends { readonly kind: "field" | "macro" }
-            ? IsOptionalInPayload<Node> extends true
-                ? Partial<
-                      Record<
-                          WireKeyOf<Node>,
-                          InferNodeValue<E, Node, Depth, MaxDepth>
-                      >
-                  >
-                : Record<
-                      WireKeyOf<Node>,
-                      InferNodeValue<E, Node, Depth, MaxDepth>
-                  >
+            ? WireEntry<
+                  WireKeyOf<Node>,
+                  InferNodeValue<E, Node, Depth, MaxDepth>,
+                  EffectiveOptional<Node, InheritedOptional>
+              >
             : Record<never, never>;
 
 type InferStructurePayload<
@@ -561,13 +565,20 @@ type InferStructurePayload<
     Nodes extends readonly unknown[],
     Depth extends readonly unknown[],
     MaxDepth extends number,
+    InheritedOptional extends boolean = false,
 > = Depth["length"] extends MaxDepth
     ? Record<string, Json>
     : Simplify<
           UnionToIntersection<
               Nodes[number] extends infer N
                   ? N extends unknown
-                      ? NodeEntryPayload<E, N, Depth, MaxDepth>
+                      ? NodeEntryPayload<
+                            E,
+                            N,
+                            Depth,
+                            MaxDepth,
+                            InheritedOptional
+                        >
                       : never
                   : never
           >
@@ -665,6 +676,25 @@ type IsPlainRecord<T> = T extends readonly unknown[]
           : true
       : false;
 
+type ArrayItemPaths<
+    Item,
+    Prefix extends string,
+    Depth extends readonly unknown[],
+    MaxDepth extends number,
+> = Depth["length"] extends MaxDepth
+    ? never
+    : Item extends readonly (infer Inner)[]
+      ? | `${Prefix}[${number}]`
+        | ArrayItemPaths<
+              Inner,
+              `${Prefix}[${number}]`,
+              readonly [...Depth, unknown],
+              MaxDepth
+          >
+      : IsPlainRecord<Item> extends true
+        ? `${Prefix}.${PathsOfDepth<Item, readonly [...Depth, unknown], MaxDepth>}`
+        : never;
+
 type PathsOfDepth<
     V,
     Depth extends readonly unknown[],
@@ -673,17 +703,23 @@ type PathsOfDepth<
     ? never
     : V extends readonly (infer Item)[]
       ? | `[${number}]`
-        | (IsPlainRecord<Item> extends true
-              ? `[${number}].${PathsOfDepth<Item, readonly [...Depth, unknown], MaxDepth>}`
-              : never)
+        | ArrayItemPaths<
+              Item,
+              `[${number}]`,
+              readonly [...Depth, unknown],
+              MaxDepth
+          >
       : IsPlainRecord<V> extends true
         ? {
               [K in keyof V & string]: V[K] extends readonly (infer Item)[]
                   ? | K
                     | `${K}[${number}]`
-                    | (IsPlainRecord<Item> extends true
-                          ? `${K}[${number}].${PathsOfDepth<Item, readonly [...Depth, unknown], MaxDepth>}`
-                          : never)
+                    | ArrayItemPaths<
+                          Item,
+                          `${K}[${number}]`,
+                          readonly [...Depth, unknown],
+                          MaxDepth
+                      >
                   : IsPlainRecord<V[K]> extends true
                     ? | K
                       | `${K}.${PathsOfDepth<V[K], readonly [...Depth, unknown], MaxDepth>}`
@@ -703,18 +739,26 @@ export type PathsOf<V> = Json extends V
         ? string
         : PathsOfDepth<V, readonly [], ConfiguredMaxDepth>;
 
-type ResolveSegment<
+type ConsumeBrackets<
     V,
-    Seg extends string,
-> = Seg extends `${infer Arr}[${number}]`
-    ? Arr extends keyof V
-        ? V[Arr] extends readonly (infer Item)[]
-            ? Item
-            : Json
+    Rest extends string,
+> = Rest extends `[${number}]${infer Tail}`
+    ? V extends readonly (infer Item)[]
+        ? ConsumeBrackets<Item, Tail>
         : Json
-    : Seg extends keyof V
-      ? V[Seg]
+    : Rest extends ""
+      ? V
       : Json;
+
+type ResolveSegment<V, Seg extends string> = Seg extends `[${number}]${string}`
+    ? ConsumeBrackets<V, Seg>
+    : Seg extends `${infer Name}[${infer After}`
+      ? Name extends keyof V
+          ? ConsumeBrackets<V[Name], `[${After}`>
+          : Json
+      : Seg extends keyof V
+        ? V[Seg]
+        : Json;
 
 /**
  * Looks up the value type at `DataPath` literal `P` inside value tree `V`.

@@ -62,7 +62,7 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
                     id: "nickname",
                     fieldType: "text",
                     serializeAs: "nick",
-                    policies: { whenHidden: "exclude" },
+                    whenHidden: "exclude",
                 },
                 {
                     kind: "group",
@@ -224,5 +224,83 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
         type CappedValues = ValuesOf<typeof capped>;
         expectTypeOf<CappedValues["a"]>().toEqualTypeOf<Record<string, Json>>();
         expect(capped.formId).toBe("deep");
+    });
+
+    test("checks custom field config/UI, flat policies, transparent group exclusion, dotted serializeAs, and nested arrays", () => {
+        type CustomEntries = Omit<CoreRegistryEntries, "fieldTypes"> & {
+            readonly fieldTypes: CoreRegistryEntries["fieldTypes"] & {
+                readonly "x-sig": {
+                    readonly value: string | null;
+                    readonly config: { readonly minStrokes?: number };
+                    readonly ui: { readonly penColor?: string };
+                };
+            };
+        };
+        const reg = {} as RegistryLike<CustomEntries>;
+
+        // Reject invalid custom config and ui types at compile time.
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-config",
+            // @ts-expect-error invalid minStrokes and ui.penColor types
+            structure: [
+                {
+                    kind: "field",
+                    id: "s",
+                    fieldType: "x-sig",
+                    minStrokes: "three",
+                    ui: {
+                        penColor: 123,
+                    },
+                },
+            ],
+        });
+
+        const schema = defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "payload-edge-cases",
+            structure: [
+                {
+                    kind: "field",
+                    id: "name",
+                    fieldType: "text",
+                    serializeAs: "customer.email_address",
+                },
+                {
+                    kind: "field",
+                    id: "disabledField",
+                    fieldType: "text",
+                    conditions: { disabled: true },
+                    whenDisabled: "exclude",
+                },
+                {
+                    kind: "group",
+                    id: "hiddenGroup",
+                    conditions: { visible: false },
+                    whenHidden: "exclude",
+                    children: [
+                        { kind: "field", id: "inside", fieldType: "text" },
+                    ],
+                },
+            ],
+        });
+
+        type P = PayloadOf<typeof schema>;
+        expectTypeOf<P["customer"]>().toEqualTypeOf<{
+            email_address: string;
+        }>();
+        expectTypeOf<P["disabledField"]>().toEqualTypeOf<string | undefined>();
+        expectTypeOf<P["inside"]>().toEqualTypeOf<string | undefined>();
+
+        // Nested arrays & root arrays in PathsOf / ValueAt.
+        type MatrixV = { matrix: string[][] };
+        type MatrixPaths = PathsOf<MatrixV>;
+        expectTypeOf<"matrix[0][0]">().toExtend<MatrixPaths>();
+        expectTypeOf<
+            ValueAt<MatrixV, "matrix[0][0]">
+        >().toEqualTypeOf<string>();
+        expectTypeOf<"[0]">().toExtend<PathsOf<string[]>>();
+        expectTypeOf<ValueAt<string[], "[0]">>().toEqualTypeOf<string>();
+        expect(schema.formId).toBe("payload-edge-cases");
     });
 });

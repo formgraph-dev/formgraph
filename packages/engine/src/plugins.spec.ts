@@ -6,7 +6,9 @@ import {
     createRegistry,
     definePlugin,
     EngineDiagnosticError,
+    loadSchema,
     ORIGIN_POLICY,
+    type Slice,
 } from "./core.js";
 
 const BASIC_SCHEMA: FormSchema = {
@@ -371,5 +373,312 @@ describe("Plugin host API & FormEngineWith (Phase 6)", () => {
         >();
         expect(engine.canUndo()).toBe(false);
         expect(engine.plugins.history.canUndo()).toBe(false);
+    });
+
+    it("rejects validators owned by disabled plugins on raw and precompiled schemas", async () => {
+        const valPlugin = definePlugin("x-val", {
+            registers: {
+                validators: {
+                    "x-non-empty": {
+                        validate: (v: unknown) =>
+                            typeof v === "string" && v.length > 0,
+                        message: "empty",
+                    },
+                },
+            },
+            setup() {
+                return { methods: {} };
+            },
+        });
+        const reg = createRegistry().plugin(valPlugin);
+        const schemaWithValidator: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "disabled-val",
+            structure: [
+                {
+                    kind: "field",
+                    id: "code",
+                    fieldType: "text",
+                    validations: [{ type: "x-non-empty" }],
+                },
+            ],
+        };
+
+        expect(() =>
+            createFormEngine({
+                schema: schemaWithValidator,
+                registry: reg,
+                plugins: { "x-val": false },
+            }),
+        ).toThrow(/E_PLUGIN_MISSING|disabled plugin/);
+
+        const loaded = await loadSchema(schemaWithValidator, { registry: reg });
+        expect(loaded.ok).toBe(true);
+        if (!loaded.ok) return;
+        expect(() =>
+            createFormEngine({
+                schema: loaded.schema,
+                registry: reg,
+                plugins: { "x-val": false },
+            }),
+        ).toThrow(/E_PLUGIN_MISSING|disabled plugin/);
+    });
+
+    it("connects plugin value commits to the engine scheduler and stages notices until commit", () => {
+        const writer = definePlugin("x-writer", {
+            setup(ctx) {
+                ctx.origins.register("x-writer-op", {
+                    ...ORIGIN_POLICY.user,
+                });
+                return {
+                    methods: {
+                        setName(val: string) {
+                            ctx.store.commit("x-writer-op", (tx) => {
+                                tx.set(asDataPath("name"), val);
+                            });
+                        },
+                    },
+                };
+            },
+        });
+        const eqEvaluator = {
+            id: "x-eq",
+            compile: () => (scope: { readonly values: unknown }) =>
+                (scope.values as Record<string, unknown> | undefined)?.name ===
+                "show",
+            collectDeps: () => ["/name"],
+        };
+        const reg = createRegistry()
+            .evaluator("x-eq", eqEvaluator)
+            .plugin(writer);
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "plugin-sched",
+            structure: [
+                { kind: "field", id: "name", fieldType: "text" },
+                {
+                    kind: "field",
+                    id: "extra",
+                    fieldType: "text",
+                    conditions: {
+                        visible: {
+                            lang: "x-eq",
+                            expr: "name == show",
+                        },
+                    },
+                },
+            ],
+        };
+        const engine = createFormEngine({ schema, registry: reg });
+        let notified = 0;
+        engine.field("name").subscribe(() => {
+            notified += 1;
+        });
+
+        expect(engine.field("extra").get().visible).toBe(false);
+        engine.plugins["x-writer"].setName("show");
+        expect(engine.field("name").get().value).toBe("show");
+        expect(engine.field("extra").get().visible).toBe(true);
+        expect(notified).toBeGreaterThan(0);
+
+        // Privileged plugin notices must not leak when a transaction throws or aborts.
+        const priv = definePlugin("history", {
+            privileged: true,
+            setup(ctx) {
+                return {
+                    methods: {
+                        failWithNotice() {
+                            ctx.store.commit("host", (tx) => {
+                                tx.notices(asDataPath("name"), "plugin", [
+                                    { message: "should-rollback" },
+                                ]);
+                                throw new Error("boom");
+                            });
+                        },
+                        abortWithNotice() {
+                            ctx.store.commit("host", (tx) => {
+                                tx.set(asDataPath("name"), "aborted");
+                                tx.notices(asDataPath("name"), "plugin", [
+                                    { message: "should-not-publish" },
+                                ]);
+                            });
+                        },
+                        badMeta() {
+                            ctx.store.commit("host", (tx) => {
+                                tx.meta("rows", asDataPath("name"), []);
+                            });
+                        },
+                    },
+                };
+            },
+        });
+        const privReg = createRegistry()
+            .evaluator("x-eq", eqEvaluator)
+            .plugin(priv);
+        const privEngine = createFormEngine({
+            schema,
+            registry: privReg,
+        });
+        privEngine.store.addCommitHook({
+            onBeforeCommit: () => "abort",
+        });
+        expect(() => privEngine.failWithNotice()).toThrow("boom");
+        expect(privEngine.field("name").get().notices).toHaveLength(0);
+
+        privEngine.abortWithNotice();
+        expect(privEngine.field("name").get().notices).toHaveLength(0);
+
+        expect(() => privEngine.badMeta()).toThrow(/not writable/);
+    });
+
+    it("enforces slice ownership, cleans up on setup failure, tracks row-keyed extensions, and isolates dispose errors", () => {
+        // 1. Slice ownership prevents "x-a" from writing "x-a-extra"'s slice.
+        let stolenSlice: Slice<number, `x-a-${string}`> | undefined;
+        const pExtra = definePlugin("x-a-extra", {
+            setup(ctx) {
+                stolenSlice = ctx.meta.slice("x-a-extra-count", 0);
+                return { methods: {} };
+            },
+        });
+        const pA = definePlugin("x-a", {
+            setup(ctx) {
+                ctx.origins.register("x-a-op", {
+                    ...ORIGIN_POLICY.host,
+                });
+                return {
+                    methods: {
+                        steal() {
+                            ctx.store.commit("x-a-op", (tx) => {
+                                tx.slice(stolenSlice!, 99);
+                            });
+                        },
+                    },
+                };
+            },
+        });
+        const sliceEngine = createFormEngine({
+            schema: BASIC_SCHEMA,
+            registry: createRegistry().plugin(pExtra).plugin(pA),
+        });
+        expect(() => sliceEngine.plugins["x-a"].steal()).toThrow(
+            /cannot write slice/,
+        );
+
+        // 2. Setup failure runs earlier plugin onDispose hooks.
+        let cleaned = false;
+        const pOk = definePlugin("x-ok", {
+            setup(ctx) {
+                ctx.onDispose(() => {
+                    cleaned = true;
+                });
+                return { methods: {} };
+            },
+        });
+        const pFail = definePlugin("x-fail", {
+            setup() {
+                throw new Error("setup-boom");
+            },
+        });
+        expect(() =>
+            createFormEngine({
+                schema: BASIC_SCHEMA,
+                registry: createRegistry().plugin(pOk).plugin(pFail),
+            }),
+        ).toThrow("setup-boom");
+        expect(cleaned).toBe(true);
+
+        // 3. Row-keyed extension lifetime & post-dispose no-op & error isolation.
+        let rowDisposed = 0;
+        let rowCreated = 0;
+        const extPlugin = definePlugin("x-ext", {
+            setup(ctx) {
+                ctx.controllers.extend(
+                    (ctrl) => {
+                        rowCreated += 1;
+                        const unsub = ctrl.subscribe(() => {});
+                        return {
+                            members: {
+                                tag: rowCreated,
+                                readPath: () => ctrl.path,
+                                readValue: () => ctrl.get().value,
+                                writeValue: (v: string) => ctrl.set(v),
+                            },
+                            dispose() {
+                                unsub();
+                                rowDisposed += 1;
+                            },
+                        };
+                    },
+                    { fieldTypes: ["text"] },
+                );
+                ctx.onDispose(() => {
+                    throw new Error("dispose-1");
+                });
+                ctx.onDispose(() => {
+                    throw new Error("dispose-2");
+                });
+                return { methods: {} };
+            },
+        });
+        const arrSchema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "ext-arr",
+            structure: [
+                {
+                    kind: "array",
+                    id: "items",
+                    item: {
+                        kind: "group",
+                        id: "row",
+                        children: [
+                            { kind: "field", id: "label", fieldType: "text" },
+                        ],
+                    },
+                },
+            ],
+        };
+        const extEngine = createFormEngine({
+            schema: arrSchema,
+            registry: createRegistry().plugin(extPlugin),
+            values: { items: [{ label: "A" }, { label: "B" }] },
+        });
+        const c0 = extEngine.field("items[0].label") as unknown as {
+            plugins?: { "x-ext"?: { tag: number } };
+        };
+        expect(c0.plugins?.["x-ext"]?.tag).toBe(1);
+        expect(rowCreated).toBe(1);
+
+        // Moving row 0 -> 1 preserves its row-keyed extension without re-creating or disposing,
+        // and extension methods resolve the moved row's live DataPath instead of the stale index.
+        extEngine.moveRow("items", 0, 1);
+        const c1Moved = extEngine.field("items[1].label") as unknown as {
+            plugins?: {
+                "x-ext"?: {
+                    tag: number;
+                    readPath: () => string;
+                    readValue: () => unknown;
+                    writeValue: (v: string) => void;
+                };
+            };
+        };
+        expect(c1Moved.plugins?.["x-ext"]?.tag).toBe(1);
+        expect(c1Moved.plugins?.["x-ext"]?.readPath()).toBe("items[1].label");
+        expect(c1Moved.plugins?.["x-ext"]?.readValue()).toBe("A");
+        c1Moved.plugins?.["x-ext"]?.writeValue("A-moved");
+        expect(extEngine.getValue("items[1].label")).toBe("A-moved");
+        expect(extEngine.getValue("items[0].label")).toBe("B");
+        expect(rowCreated).toBe(1);
+        expect(rowDisposed).toBe(0);
+
+        // Removing row 1 disposes its extension immediately.
+        extEngine.removeRow("items", 1);
+        expect(rowDisposed).toBe(1);
+
+        // dispose() runs all hooks despite errors and throws AggregateError.
+        expect(() => extEngine.dispose()).toThrow(AggregateError);
+
+        // Post-dispose writes are no-ops.
+        extEngine.setValue("items[0].label", "mutated-after-dispose");
+        expect(extEngine.getValue("items[0].label")).toBe("B");
     });
 });

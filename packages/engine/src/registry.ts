@@ -214,7 +214,10 @@ type AddPluginToEntries<
               E,
               "fieldTypes" | "validators" | "severities" | "gates" | "plugins"
           > & {
-              readonly fieldTypes: E["fieldTypes"] & PluginFieldTypes<R>;
+              readonly fieldTypes: Overwrite<
+                  E["fieldTypes"],
+                  PluginFieldTypes<R>
+              >;
               readonly validators: E["validators"] & PluginValidators<R>;
               readonly severities: E["severities"] | PluginSeverities<R>;
               readonly gates: E["gates"] | PluginGates<R>;
@@ -327,21 +330,138 @@ export interface RegistryInit {
         | Readonly<Record<string, AnyPluginFactory>>;
 }
 
+type Overwrite<Base, Extra> = Omit<Base, keyof Extra> & Extra;
+
+type IsCompatibleFieldTypeEntry<Parent, Child> = Parent extends {
+    readonly value: infer PV;
+}
+    ? Child extends { readonly value: infer CV }
+        ? [CV] extends [PV]
+            ? true
+            : false
+        : false
+    : true;
+
+type IsCompatibleOutboundEntry<Parent, Child> = Parent extends {
+    readonly output: infer PO;
+}
+    ? Child extends { readonly output: infer CO }
+        ? [CO] extends [PO]
+            ? true
+            : false
+        : false
+    : true;
+
+type CompatibleFieldTypeOverride<
+    E extends RegistryEntries,
+    Id extends string,
+    Def,
+> = Id extends keyof E["fieldTypes"]
+    ? IsCompatibleFieldTypeEntry<
+          E["fieldTypes"][Id],
+          FieldTypeEntryFromDef<Def>
+      > extends true
+        ? Def
+        : never
+    : Def;
+
+type CompatibleOutboundOverride<
+    E extends RegistryEntries,
+    Id extends string,
+    P,
+    O,
+> = Id extends keyof E["outboundTransformers"]
+    ? IsCompatibleOutboundEntry<
+          E["outboundTransformers"][Id],
+          { readonly output: O }
+      > extends true
+        ? OutboundTransformerFn<P, O>
+        : never
+    : OutboundTransformerFn<P, O>;
+
+type CompatibleFieldTypesMap<Base extends RegistryEntries, Map> =
+    Map extends Readonly<Record<string, FieldTypePluginRegistration>>
+        ? {
+              [K in keyof Map]: K extends keyof Base["fieldTypes"]
+                  ? IsCompatibleFieldTypeEntry<
+                        Base["fieldTypes"][K],
+                        FieldTypeEntryFromDef<Map[K]>
+                    > extends true
+                      ? Map[K]
+                      : never
+                  : Map[K];
+          }
+        : Map;
+
+type CompatibleOutboundMap<Base extends RegistryEntries, Map> =
+    Map extends Readonly<Record<string, OutboundTransformerFn<any, any>>>
+        ? {
+              [K in keyof Map]: K extends keyof Base["outboundTransformers"]
+                  ? IsCompatibleOutboundEntry<
+                        Base["outboundTransformers"][K],
+                        { readonly output: Awaited<ReturnType<Map[K]>> }
+                    > extends true
+                      ? Map[K]
+                      : never
+                  : Map[K];
+          }
+        : Map;
+
+type CompatiblePluginOverride<
+    Base extends RegistryEntries,
+    F extends AnyPluginFactory,
+> =
+    F extends PluginFactory<string, any, any, infer R, any>
+        ? R extends {
+              readonly fieldTypes: infer FT extends Readonly<
+                  Record<string, FieldTypePluginRegistration>
+              >;
+          }
+            ? {
+                  [K in keyof FT]: K extends keyof Base["fieldTypes"]
+                      ? IsCompatibleFieldTypeEntry<
+                            Base["fieldTypes"][K],
+                            FieldTypeEntryFromDef<FT[K]>
+                        > extends true
+                          ? true
+                          : false
+                      : true;
+              }[keyof FT] extends true
+                ? F
+                : never
+            : F
+        : F;
+
+type CompatibleRegistryInit<
+    Base extends RegistryEntries,
+    Init extends RegistryInit,
+> = {
+    readonly [K in keyof Init]: K extends "fieldTypes"
+        ? CompatibleFieldTypesMap<Base, Init[K]>
+        : K extends "outboundTransformers"
+          ? CompatibleOutboundMap<Base, Init[K]>
+          : Init[K];
+};
+
 type EntriesFromInit<
     Base extends RegistryEntries,
     Init extends RegistryInit,
 > = {
-    readonly fieldTypes: Base["fieldTypes"] &
-        (Init["fieldTypes"] extends Readonly<
-            Record<string, FieldTypePluginRegistration>
-        >
-            ? {
-                  [K in keyof Init["fieldTypes"]]: FieldTypeEntryFromDef<
-                      Init["fieldTypes"][K]
-                  >;
-              }
-            : Record<never, FieldTypeEntry>) &
-        MergePluginFieldTypesFromInit<Init["plugins"]>;
+    readonly fieldTypes: Overwrite<
+        Overwrite<
+            Base["fieldTypes"],
+            Init["fieldTypes"] extends Readonly<
+                Record<string, FieldTypePluginRegistration>
+            >
+                ? {
+                      [K in keyof Init["fieldTypes"]]: FieldTypeEntryFromDef<
+                          Init["fieldTypes"][K]
+                      >;
+                  }
+                : Record<never, FieldTypeEntry>
+        >,
+        MergePluginFieldTypesFromInit<Init["plugins"]>
+    >;
     readonly validators: Base["validators"] &
         (Init["validators"] extends Readonly<
             Record<string, ValidatorRegistration>
@@ -377,8 +497,9 @@ type EntriesFromInit<
         (Init["macros"] extends Readonly<Record<string, unknown>>
             ? Record<keyof Init["macros"] & string, MacroEntry>
             : Record<never, MacroEntry>);
-    readonly outboundTransformers: Base["outboundTransformers"] &
-        (Init["outboundTransformers"] extends Readonly<
+    readonly outboundTransformers: Overwrite<
+        Base["outboundTransformers"],
+        Init["outboundTransformers"] extends Readonly<
             Record<string, OutboundTransformerFn<any, any>>
         >
             ? {
@@ -388,7 +509,8 @@ type EntriesFromInit<
                       >;
                   };
               }
-            : Record<never, OutboundTransformerEntry>);
+            : Record<never, OutboundTransformerEntry>
+    >;
     readonly evaluators:
         | Base["evaluators"]
         | (Init["evaluators"] extends Readonly<Record<string, Evaluator>>
@@ -443,6 +565,8 @@ type EntriesFromInit<
 
 const REGISTRY_BRAND = Symbol("formgraph.registry");
 
+export type AnyRegistry = Registry<any>;
+
 export class Registry<
     E extends RegistryEntries = CoreRegistryEntries,
 > implements RegistryLike<E> {
@@ -469,6 +593,7 @@ export class Registry<
     readonly plugins: KeyedRegistry<AnyPluginFactory>;
 
     readonly #parent: Registry<RegistryEntries> | undefined;
+    readonly #validatorOwners = new Map<string, string>();
     #regex: RegexEngine | undefined;
 
     constructor(parent?: Registry<RegistryEntries>) {
@@ -513,6 +638,13 @@ export class Registry<
         return this.#regex ?? this.#parent?.regexEngine;
     }
 
+    getValidatorOwner(id: string): string | undefined {
+        if (this.#validatorOwners.has(id)) {
+            return this.#validatorOwners.get(id);
+        }
+        return this.#parent?.getValidatorOwner(id);
+    }
+
     regex(engine: RegexEngine): this {
         this.#regex = engine;
         return this;
@@ -525,13 +657,15 @@ export class Registry<
         U extends StandardSchemaV1<unknown, unknown> | undefined = undefined,
     >(
         id: Id,
-        def: FieldTypeDef<V, C, U>,
+        def: CompatibleFieldTypeOverride<E, Id, FieldTypeDef<V, C, U>>,
     ): Registry<
         MergeEntryField<
             E,
             "fieldTypes",
-            E["fieldTypes"] &
+            Overwrite<
+                E["fieldTypes"],
                 Record<Id, FieldTypeEntryFromDef<FieldTypeDef<V, C, U>>>
+            >
         >
     > {
         this.fieldTypes.register(
@@ -542,8 +676,10 @@ export class Registry<
             MergeEntryField<
                 E,
                 "fieldTypes",
-                E["fieldTypes"] &
+                Overwrite<
+                    E["fieldTypes"],
                     Record<Id, FieldTypeEntryFromDef<FieldTypeDef<V, C, U>>>
+                >
             >
         >;
     }
@@ -631,12 +767,15 @@ export class Registry<
 
     outboundTransformer<const Id extends string, P = Json, O = Json>(
         id: Id,
-        fn: OutboundTransformerFn<P, O>,
+        fn: CompatibleOutboundOverride<E, Id, P, O>,
     ): Registry<
         MergeEntryField<
             E,
             "outboundTransformers",
-            E["outboundTransformers"] & Record<Id, { readonly output: O }>
+            Overwrite<
+                E["outboundTransformers"],
+                Record<Id, { readonly output: O }>
+            >
         >
     > {
         this.outboundTransformers.register(
@@ -647,7 +786,10 @@ export class Registry<
             MergeEntryField<
                 E,
                 "outboundTransformers",
-                E["outboundTransformers"] & Record<Id, { readonly output: O }>
+                Overwrite<
+                    E["outboundTransformers"],
+                    Record<Id, { readonly output: O }>
+                >
             >
         >;
     }
@@ -744,7 +886,7 @@ export class Registry<
     }
 
     plugin<const F extends AnyPluginFactory>(
-        factory: F,
+        factory: CompatiblePluginOverride<E, F>,
     ): Registry<AddPluginToEntries<E, F>> {
         if (this.plugins.hasOwn(factory.name)) {
             throw new EngineDiagnosticError(
@@ -800,6 +942,7 @@ export class Registry<
                 factory.registers.validators,
             )) {
                 this.validators.register(id, reg as ValidatorRegistration);
+                this.#validatorOwners.set(id, factory.name);
             }
         }
         if (factory.registers?.severities) {
@@ -815,9 +958,9 @@ export class Registry<
 
     extend(): Registry<E>;
     extend<const Init extends RegistryInit>(
-        init: Init,
+        init: Init & CompatibleRegistryInit<E, Init>,
     ): Registry<EntriesFromInit<E, Init>>;
-    extend(init?: RegistryInit): Registry<RegistryEntries> {
+    extend(init?: RegistryInit): AnyRegistry {
         const child = new Registry<RegistryEntries>(
             this as unknown as Registry<RegistryEntries>,
         );
@@ -933,7 +1076,7 @@ export function createRegistry(): Registry<CoreRegistryEntries>;
 export function createRegistry<const Init extends RegistryInit>(
     init: Init,
 ): Registry<EntriesFromInit<CoreRegistryEntries, Init>>;
-export function createRegistry(init?: RegistryInit): Registry<RegistryEntries> {
+export function createRegistry(init?: RegistryInit): AnyRegistry {
     const reg = new Registry<RegistryEntries>();
     if (init) {
         applyRegistryInit(reg, init);
@@ -941,7 +1084,7 @@ export function createRegistry(init?: RegistryInit): Registry<RegistryEntries> {
     return reg;
 }
 
-export function isRegistry(value: unknown): value is Registry<RegistryEntries> {
+export function isRegistry(value: unknown): value is AnyRegistry {
     return (
         typeof value === "object" && value !== null && REGISTRY_BRAND in value
     );

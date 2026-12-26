@@ -473,13 +473,19 @@ export type FormEngineWith<
 
 export interface PluginStoreHost {
     readonly store: FormStore;
+    readonly isDisposed?: () => boolean;
     readonly isOriginRegistered: (origin: string) => boolean;
     readonly getSlice: (name: string) => Json;
     readonly setSlice: (name: string, next: Json, origin: WriteOrigin) => void;
+    readonly getSliceOwner?: (name: string) => string | undefined;
     readonly setNotices?: (
         path: DataPath,
         source: Notice["source"],
         list: readonly NoticeInput[],
+    ) => void;
+    readonly onValuesCommitted?: (
+        paths: ReadonlySet<DataPath>,
+        origin: WriteOrigin,
     ) => void;
 }
 
@@ -506,6 +512,9 @@ export function createPluginStore<Name extends string>(
     return {
         read,
         commit(origin: string, fn: (tx: PluginTx<AllSlices>) => void): void {
+            if (host.isDisposed?.()) {
+                return;
+            }
             if (!privileged && !origin.startsWith("x-")) {
                 throw new EngineDiagnosticError(
                     "E_PLUGIN_CONFLICT",
@@ -518,13 +527,23 @@ export function createPluginStore<Name extends string>(
                     `Plugin "${pluginName}" attempted to commit under unregistered origin "${origin}".`,
                 );
             }
-            host.store.transact(origin as WriteOrigin, () => {
+            const writeOrigin = origin as WriteOrigin;
+            const changedValuePaths = new Set<DataPath>();
+            const stagedNotices: Array<{
+                readonly path: DataPath;
+                readonly source: Notice["source"];
+                readonly list: readonly NoticeInput[];
+            }> = [];
+
+            host.store.transact(writeOrigin, () => {
                 const pluginTx: PluginTx<AllSlices> = {
                     set(path: DataPath, value: Json): void {
-                        host.store.setValue(path, value, origin as WriteOrigin);
+                        host.store.setValue(path, value, writeOrigin);
+                        changedValuePaths.add(path);
                     },
                     delete(path: DataPath): void {
-                        host.store.deleteValue(path, origin as WriteOrigin);
+                        host.store.deleteValue(path, writeOrigin);
+                        changedValuePaths.add(path);
                     },
                     meta(key: CoreMetaKey, path: DataPath, patch: Json): void {
                         if (!privileged) {
@@ -534,8 +553,25 @@ export function createPluginStore<Name extends string>(
                             );
                         }
                         if (key === "touched") {
-                            host.store.setTouched(path, Boolean(patch));
+                            host.store.setTouched(
+                                path,
+                                Boolean(patch),
+                                writeOrigin,
+                            );
+                            return;
                         }
+                        if (key === "stash") {
+                            if (patch === null) {
+                                host.store.deleteStash(path, writeOrigin);
+                            } else {
+                                host.store.setStash(path, patch, writeOrigin);
+                            }
+                            return;
+                        }
+                        throw new EngineDiagnosticError(
+                            "E_PLUGIN_CONFLICT",
+                            `Core meta key "${key}" is not writable through plugin transactions.`,
+                        );
                     },
                     notices(
                         path: DataPath,
@@ -548,22 +584,39 @@ export function createPluginStore<Name extends string>(
                                 `Plugin "${pluginName}" cannot write per-path notices directly.`,
                             );
                         }
-                        host.setNotices?.(path, source, list);
+                        stagedNotices.push({ path, source, list });
                     },
                     slice<N extends string, T extends Json>(
                         s: Slice<T, N>,
                         next: T,
                     ): void {
-                        if (!privileged && !s.name.startsWith(slicePrefix)) {
-                            throw new EngineDiagnosticError(
-                                "E_PLUGIN_CONFLICT",
-                                `Plugin "${pluginName}" may only write slices prefixed with "${slicePrefix}", got "${s.name}".`,
-                            );
+                        if (!privileged) {
+                            const owner = host.getSliceOwner?.(s.name);
+                            if (
+                                (owner !== undefined && owner !== pluginName) ||
+                                !s.name.startsWith(slicePrefix)
+                            ) {
+                                throw new EngineDiagnosticError(
+                                    "E_PLUGIN_CONFLICT",
+                                    `Plugin "${pluginName}" cannot write slice "${s.name}"${owner ? ` owned by "${owner}"` : ` (must be prefixed with "${slicePrefix}")`}.`,
+                                );
+                            }
                         }
-                        host.setSlice(s.name, next, origin as WriteOrigin);
+                        host.setSlice(s.name, next, writeOrigin);
                     },
                 };
                 fn(pluginTx);
+                host.store.onTransactionCommit(() => {
+                    if (changedValuePaths.size > 0) {
+                        host.onValuesCommitted?.(
+                            changedValuePaths,
+                            writeOrigin,
+                        );
+                    }
+                    for (const entry of stagedNotices) {
+                        host.setNotices?.(entry.path, entry.source, entry.list);
+                    }
+                });
             });
         },
     };

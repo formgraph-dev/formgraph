@@ -5,10 +5,13 @@ import {
     createFormEngine,
     createFormEngineFrom,
     createRegistry,
+    definePlugin,
     defineSchema,
     EngineDiagnosticError,
     loadSchema,
     SchemaLoadError,
+    SeverityRegistry,
+    type EngineRegistry,
 } from "./core.js";
 
 function makeStandardSchema<T>(): StandardSchemaV1<unknown, T> {
@@ -113,9 +116,18 @@ describe("Registry & typed schema loading (Phase 6)", () => {
             registry: reg,
         });
 
-        expectTypeOf(engine.getValue("email")).toEqualTypeOf<string>();
-        expectTypeOf(engine.getValue("price")).toEqualTypeOf<Money | null>();
+        expectTypeOf(engine.getValue("email")).toEqualTypeOf<
+            string | undefined
+        >();
+        expectTypeOf(engine.getValue("price")).toEqualTypeOf<
+            Money | null | undefined
+        >();
         expectTypeOf(engine.field("email").get().value).toEqualTypeOf<string>();
+
+        if (false as boolean) {
+            // @ts-expect-error known path must reject incompatible value type
+            engine.setValue("email", 42);
+        }
 
         expect(engine.getValue("email")).toBe("a@b.com");
         engine.setValue("email", "updated@b.com");
@@ -143,5 +155,101 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         await expect(
             createFormEngineFrom("{not valid json", { registry: reg }),
         ).rejects.toBeInstanceOf(SchemaLoadError);
+    });
+
+    it("supports plain EngineRegistry severities and evaluators in loadSchema and rejects unknown registry IDs", async () => {
+        const severities = new SeverityRegistry();
+        severities.register("x-soft", { extends: "warning", rank: 1 });
+        const plainReg: EngineRegistry = {
+            severities,
+            evaluators: new Map([
+                [
+                    "x-eval",
+                    {
+                        id: "x-eval",
+                        compile: () => () => true,
+                        collectDeps: () => [],
+                    },
+                ],
+            ]),
+        };
+
+        const loaded = await loadSchema(
+            {
+                schemaVersion: "0.1",
+                formId: "plain-reg",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "title",
+                        fieldType: "text",
+                        conditions: {
+                            visible: { lang: "x-eval", expr: "ok" },
+                        },
+                        validations: [{ type: "required", severity: "x-soft" }],
+                    },
+                ],
+            },
+            { registry: plainReg },
+        );
+        expect(loaded.ok).toBe(true);
+
+        // Typed registry forwards all registry ID sets to compilation (rejecting unknown submit targets).
+        const typedReg = createRegistry();
+        const badSubmit = await loadSchema(
+            {
+                schemaVersion: "0.1",
+                formId: "unknown-submit",
+                structure: [{ kind: "field", id: "a", fieldType: "text" }],
+                submit: { target: "missing-target" },
+            },
+            { registry: typedReg },
+        );
+        expect(badSubmit.ok).toBe(false);
+    });
+
+    it("enforces required plugin options in createFormEngineFrom and compatible child overrides", async () => {
+        const reqPlugin = definePlugin<
+            "x-req",
+            { readonly token: string },
+            { readonly token: () => string }
+        >("x-req", {
+            setup(_ctx, opts) {
+                return { methods: { token: () => opts.token } };
+            },
+        });
+        const reg = createRegistry()
+            .fieldType("x-num", {
+                value: makeStandardSchema<number>(),
+                empty: 0,
+            })
+            .plugin(reqPlugin);
+
+        if (false as boolean) {
+            // @ts-expect-error incompatible child fieldType override must be rejected
+            reg.extend().fieldType("x-num", {
+                value: makeStandardSchema<string>(),
+                empty: "",
+            });
+            // @ts-expect-error createFormEngineFrom must require plugins for required-option plugins
+            await createFormEngineFrom("{}", { registry: reg });
+        }
+
+        const json = JSON.stringify({
+            schemaVersion: "0.1",
+            formId: "from-req",
+            structure: [{ kind: "field", id: "a", fieldType: "text" }],
+        });
+        const engine = await createFormEngineFrom(json, {
+            registry: reg,
+            plugins: { "x-req": { token: "abc" } },
+        });
+        expect(engine.plugins["x-req"].token()).toBe("abc");
+
+        const disabled = await createFormEngineFrom(json, {
+            registry: reg,
+            plugins: { "x-req": false },
+        });
+        expect("x-req" in disabled.plugins).toBe(false);
     });
 });

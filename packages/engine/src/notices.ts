@@ -122,6 +122,10 @@ export class SeverityRegistry {
         return this._entries.has(severity);
     }
 
+    names(): Set<string> {
+        return new Set(this._entries.keys());
+    }
+
     base(severity: Severity): CoreSeverity {
         return this._entries.get(severity)?.base ?? "error";
     }

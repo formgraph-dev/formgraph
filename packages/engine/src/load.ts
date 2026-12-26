@@ -21,9 +21,13 @@ import {
     type EngineRegistry,
     FormEngine,
 } from "./engine.js";
-import type { FormEngineWith, PluginOptionsOf } from "./plugins.js";
+import type {
+    FormEngineWith,
+    PluginOptionsOf,
+    RequiredPluginNames,
+} from "./plugins.js";
 import { compileSafeRegex, createDefaultRegexEngine } from "./regex.js";
-import { isRegistry, type Registry } from "./registry.js";
+import { isRegistry, type AnyRegistry, type Registry } from "./registry.js";
 import type { TextFormat } from "./text.js";
 
 // ---------------------------------------------------------------------------
@@ -44,9 +48,7 @@ export class SchemaLoadError extends Error {
 }
 
 export interface LoadOptions<
-    R extends Registry<RegistryEntries> | EngineRegistry =
-        | Registry<RegistryEntries>
-        | EngineRegistry,
+    R extends AnyRegistry | EngineRegistry = AnyRegistry | EngineRegistry,
 > {
     readonly registry?: R;
     readonly strict?: boolean;
@@ -67,15 +69,17 @@ export type LoadResult<C = unknown> =
           readonly diagnostics: readonly Diagnostic[];
       };
 
-function buildCompileRegistry(
-    reg?: Registry<RegistryEntries> | EngineRegistry,
-    limits?: Limits,
+export function buildCompileRegistry(
+    reg?: AnyRegistry | EngineRegistry,
+    limits?: Partial<Limits>,
+    validatorNamesOverride?: ReadonlySet<string>,
 ): CompileRegistry {
     const baseRegex = isRegistry(reg)
         ? (reg.regexEngine ?? createDefaultRegexEngine())
         : (reg?.regex ?? createDefaultRegexEngine());
 
     const safeRegex: RegexEngine = {
+        ...(baseRegex.linear !== undefined ? { linear: baseRegex.linear } : {}),
         compile(pattern: string, flags?: "u") {
             return compileSafeRegex(pattern, {
                 ...(flags !== undefined ? { flags } : {}),
@@ -92,14 +96,29 @@ function buildCompileRegistry(
         return {
             evaluators,
             regex: safeRegex,
-            validators: new Set(reg.validators.keys()),
+            validators:
+                validatorNamesOverride ?? new Set(reg.validators.keys()),
+            functions: new Set(reg.functions.keys()),
+            validationSources: new Set(reg.sources.keys()),
+            providers: new Set(reg.providers.keys()),
+            schemaSources: new Set(reg.schemaSources.keys()),
+            entitySources: new Set(reg.entitySources.keys()),
+            inboundTransformers: new Set(reg.inboundTransformers.keys()),
+            outboundTransformers: new Set(reg.outboundTransformers.keys()),
+            submitTargets: new Set(reg.submitTargets.keys()),
+            assetStores: new Set(reg.assetStores.keys()),
+            localeSources: new Set(reg.localeSources.keys()),
         };
     }
 
     return {
         ...(reg?.evaluators ? { evaluators: reg.evaluators } : {}),
         regex: safeRegex,
-        ...(reg?.validators ? { validators: reg.validators.names() } : {}),
+        ...(validatorNamesOverride
+            ? { validators: validatorNamesOverride }
+            : reg?.validators
+              ? { validators: reg.validators.names() }
+              : {}),
     };
 }
 
@@ -157,6 +176,21 @@ export async function loadSchema(
         const severities = new Set<string>(opts.registry.severities.keys());
         const evaluators = new Set<string>(opts.registry.evaluators.keys());
         pipelineRegistry = { fieldTypes, severities, evaluators };
+    } else if (opts.registry) {
+        const plainReg = opts.registry;
+        const severities = plainReg.severities
+            ? plainReg.severities.names()
+            : new Set<string>();
+        const evaluators = plainReg.evaluators
+            ? new Set<string>(plainReg.evaluators.keys())
+            : new Set<string>();
+        if (severities.size > 0 || evaluators.size > 0) {
+            pipelineRegistry = {
+                fieldTypes: new Map(),
+                severities,
+                evaluators,
+            };
+        }
     }
 
     const pipelineTextFormat = opts.textFormat
@@ -209,18 +243,42 @@ export async function loadSchema(
  * Throws `SchemaLoadError` if loading fails.
  */
 export async function createFormEngineFrom<
-    const R extends Registry<RegistryEntries> | EngineRegistry =
-        | Registry<RegistryEntries>
-        | EngineRegistry,
-    const O extends PluginOptionsOf<R> | undefined = undefined,
+    const R extends AnyRegistry,
+    const O extends PluginOptionsOf<R> | undefined = [
+        RequiredPluginNames<R>,
+    ] extends [never]
+        ? undefined
+        : PluginOptionsOf<R>,
 >(
     input: string | Json,
     opts: Omit<CreateFormEngineOptions<R, unknown, O>, "schema"> & {
+        readonly registry: R;
+        readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
+        readonly textFormat?: TextFormat;
+        readonly allow?: AllowList;
+    } & ([RequiredPluginNames<R>] extends [never]
+            ? Record<never, never>
+            : { readonly plugins: O & PluginOptionsOf<R> }),
+): Promise<FormEngineWith<R, Json, O>>;
+export async function createFormEngineFrom(
+    input: string | Json,
+    opts?: Omit<
+        CreateFormEngineOptions<EngineRegistry, unknown, undefined>,
+        "schema"
+    > & {
+        readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
+        readonly textFormat?: TextFormat;
+        readonly allow?: AllowList;
+    },
+): Promise<FormEngine>;
+export async function createFormEngineFrom(
+    input: string | Json,
+    opts: Omit<CreateFormEngineOptions, "schema"> & {
         readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
         readonly textFormat?: TextFormat;
         readonly allow?: AllowList;
     } = {},
-): Promise<FormEngineWith<R, Json, O>> {
+): Promise<FormEngine> {
     const res = await loadSchema(input, {
         ...(opts.registry ? { registry: opts.registry } : {}),
         ...(opts.strict !== undefined ? { strict: opts.strict } : {}),
@@ -235,9 +293,5 @@ export async function createFormEngineFrom<
     return new FormEngine({
         ...opts,
         schema: res.schema,
-    } as unknown as CreateFormEngineOptions) as unknown as FormEngineWith<
-        R,
-        Json,
-        O
-    >;
+    } as unknown as CreateFormEngineOptions);
 }

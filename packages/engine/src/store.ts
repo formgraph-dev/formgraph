@@ -117,6 +117,7 @@ interface ActiveTransaction {
     readonly entries: CommitEntry[];
     readonly changedPaths: Set<DataPath>;
     readonly dirtyCandidatePaths: Set<DataPath>;
+    readonly postCommitCallbacks: Array<() => void>;
     hasMutation: boolean;
 }
 
@@ -388,6 +389,14 @@ export class FormStore {
             : undefined;
     }
 
+    onTransactionCommit(cb: () => void): void {
+        if (this.#activeTx) {
+            this.#activeTx.postCommitCallbacks.push(cb);
+        } else {
+            cb();
+        }
+    }
+
     /**
      * Executes `fn` inside a store transaction. Nested calls merge into the
      * outermost transaction. Throwing or returning `"abort"` from `onBeforeCommit`
@@ -418,6 +427,7 @@ export class FormStore {
             entries: [],
             changedPaths: new Set(),
             dirtyCandidatePaths: new Set(),
+            postCommitCallbacks: [],
             hasMutation: false,
         };
         this.#state.dirty.beginTransaction();
@@ -437,6 +447,9 @@ export class FormStore {
             this.#state.dirty.commitTransaction();
             this.#txDepth = 0;
             this.#activeTx = null;
+            for (const cb of tx.postCommitCallbacks) {
+                cb();
+            }
             return result;
         }
 
@@ -488,6 +501,10 @@ export class FormStore {
         this.#cachedSnapshot = null;
         this.#txDepth = 0;
         this.#activeTx = null;
+
+        for (const cb of tx.postCommitCallbacks) {
+            cb();
+        }
 
         // Disabled-probe fast path: single boolean check, zero allocation when inactive.
         if (this.#inspection.active) {
