@@ -1161,11 +1161,18 @@ export class FormStore {
                 const nextBaselineRows: Record<DataPath, BaselineRowKeys> = {
                     ...this.#state.baselineRows,
                 };
-                for (const { path, keys } of topologyArrays) {
-                    const prevKeys = this.#state.baselineRows[path]?.keys;
-                    nextBaselineRows[path] = { keys: [...keys] };
+                // Process outer arrays before nested arrays so nested baselineRows
+                // entries are re-keyed to the reordered outer indices before being read.
+                const sortedTopology = [...topologyArrays].sort(
+                    (a, b) => a.path.length - b.path.length,
+                );
+                for (const { path, keys } of sortedTopology) {
+                    const prevKeys = nextBaselineRows[path]?.keys;
                     const arrSegs = parseDataPath(path);
-                    if (arrSegs.length === 0) continue;
+                    if (arrSegs.length === 0) {
+                        nextBaselineRows[path] = { keys: [...keys] };
+                        continue;
+                    }
                     const prev = getAtPath(this.#state.acknowledged, arrSegs);
                     let sourceArr: unknown[];
                     if (Array.isArray(prev)) {
@@ -1188,6 +1195,45 @@ export class FormStore {
                         for (let i = 0; i < prevKeys.length; i++) {
                             prevIndexByKey.set(prevKeys[i]!, i);
                         }
+                        // Remap nested baselineRows entries under this array to match
+                        // the new row order before nested topology entries are processed.
+                        const prefix = `${path}[`;
+                        const nestedSnapshot: Array<[string, BaselineRowKeys]> =
+                            [];
+                        for (const k of Object.keys(nextBaselineRows)) {
+                            if (k.startsWith(prefix)) {
+                                nestedSnapshot.push([
+                                    k,
+                                    nextBaselineRows[k as DataPath]!,
+                                ]);
+                                delete nextBaselineRows[k as DataPath];
+                            }
+                        }
+                        if (nestedSnapshot.length > 0) {
+                            for (
+                                let newIdx = 0;
+                                newIdx < keys.length;
+                                newIdx++
+                            ) {
+                                const oldIdx = prevIndexByKey.get(
+                                    keys[newIdx]!,
+                                );
+                                if (oldIdx === undefined) continue;
+                                const oldPrefix = `${path}[${String(oldIdx)}]`;
+                                const newPrefix = `${path}[${String(newIdx)}]`;
+                                for (const [k, entry] of nestedSnapshot) {
+                                    if (
+                                        k === oldPrefix ||
+                                        k.startsWith(`${oldPrefix}.`) ||
+                                        k.startsWith(`${oldPrefix}[`)
+                                    ) {
+                                        const remapped =
+                                            `${newPrefix}${k.slice(oldPrefix.length)}` as DataPath;
+                                        nextBaselineRows[remapped] = entry;
+                                    }
+                                }
+                            }
+                        }
                         arr = keys.map((k) => {
                             const oldIdx = prevIndexByKey.get(k);
                             if (
@@ -1201,6 +1247,7 @@ export class FormStore {
                     } else {
                         arr = sourceArr.slice(0, keys.length);
                     }
+                    nextBaselineRows[path] = { keys: [...keys] };
                     this.#state.acknowledged = setAtPath(
                         this.#state.acknowledged,
                         arrSegs,

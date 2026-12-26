@@ -46,7 +46,7 @@ export class RowKeyAllocator {
             const match = /^#k(\d+)$/.exec(key);
             if (!match) continue;
             const n = Number(match[1]);
-            if (!Number.isSafeInteger(n) || n >= Number.MAX_SAFE_INTEGER) {
+            if (!Number.isSafeInteger(n) || n > Number.MAX_SAFE_INTEGER) {
                 throw new RangeError(
                     `Resumed RowKey '${key}' exceeds supported safe integer counter range.`,
                 );

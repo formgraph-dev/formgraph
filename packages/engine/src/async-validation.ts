@@ -220,9 +220,14 @@ export class AsyncValidationManager {
     readonly #fields = new Map<RowKeyPath, Map<number, RuleRuntimeState>>();
     readonly #caches = new Map<string, LruCache>();
     readonly #waiters = new Set<() => void>();
+    #cacheEpoch = 0;
 
     constructor(host: AsyncValidationHost) {
         this.#host = host;
+    }
+
+    getCacheEpoch(): number {
+        return this.#cacheEpoch;
     }
 
     #getCache(sourceId: string, maxSize: number): LruCache {
@@ -863,6 +868,7 @@ export class AsyncValidationManager {
      * requests (called on `reload`, `restore`, `setContext`).
      */
     clearCache(): void {
+        this.#cacheEpoch += 1;
         for (const cache of this.#caches.values()) {
             cache.clear();
         }

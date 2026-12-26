@@ -25,6 +25,7 @@ import {
     type SchemaPath,
 } from "@formgraph/schema";
 
+import { dataPathToSchemaPath } from "./graph.js";
 import type { AbortSignalLike } from "./notices.js";
 import type { AsyncSource, SourceCtx } from "./options.js";
 import { createMemoReadable, type Readable } from "./readable.js";
@@ -212,6 +213,8 @@ export class DynamicGroupManager {
     readonly #host: DynamicGroupHost;
     readonly #groups = new Map<RowKeyPath, GroupRuntimeEntry>();
     readonly #waiters = new Set<() => void>();
+    #checkDepth = 0;
+    #suppressAutoDiscovery = false;
 
     constructor(host: DynamicGroupHost) {
         this.#host = host;
@@ -330,13 +333,52 @@ export class DynamicGroupManager {
 
     #ensureEntry(dp: DataPath, node: CompiledNode): GroupRuntimeEntry {
         const rk = this.#host.toRowKeyPath(dp);
+        const incoming = node.node as DynamicGroup;
         let entry = this.#groups.get(rk);
+        if (
+            entry &&
+            (entry.schemaPath !== node.schemaPath ||
+                entry.dataScope !== node.dataScope ||
+                entry.raw.schemaSourceId !== incoming.schemaSourceId ||
+                entry.raw.discriminator !== incoming.discriminator ||
+                entry.raw.orphanPolicy !== incoming.orphanPolicy ||
+                entry.raw.schemaCache !== incoming.schemaCache)
+        ) {
+            entry.generation += 1;
+            if (entry.abort !== null) {
+                entry.abort.abort();
+                entry.abort = null;
+            }
+            if (entry.childSchemaPaths.length > 0) {
+                const oldChildDps = entry.childSchemaPaths.map((sp) =>
+                    this.#materializeChildDataPath(entry!.schemaPath, dp, sp),
+                );
+                this.#host.applyOrphanPolicy(
+                    dp,
+                    entry.raw.orphanPolicy ?? "discard",
+                    entry.activeKey,
+                    null,
+                    oldChildDps,
+                );
+            }
+            this.#groups.delete(rk);
+            this.#host.graftSubSchema(
+                entry.schemaPath,
+                new Map(),
+                [],
+                [],
+                undefined,
+                dp,
+                rk,
+            );
+            entry = undefined;
+        }
         if (!entry) {
             entry = {
                 rk,
                 schemaPath: node.schemaPath,
                 dataScope: node.dataScope,
-                raw: node.node as DynamicGroup,
+                raw: incoming,
                 lastDataPath: dp,
                 status: "idle",
                 discriminator: null,
@@ -382,20 +424,29 @@ export class DynamicGroupManager {
      */
     checkDiscriminators(): void {
         if (this.#host.isDisposed()) return;
-        const instances = this.#collectDynamicGroupInstances();
-        const activeRks = new Set<RowKeyPath>();
-        for (const { dp, node } of instances) {
-            activeRks.add(this.#host.toRowKeyPath(dp));
-            const entry = this.#ensureEntry(dp, node);
-            const disc = this.#host.readDiscriminator(dp, node);
-            const discKey =
-                disc === null || disc === undefined || disc === ""
-                    ? null
-                    : JSON.stringify(disc);
-            if (discKey === entry.discriminatorKey) continue;
-            void this.#loadForDiscriminator(dp, entry, disc, false);
+        this.#checkDepth += 1;
+        try {
+            const instances = this.#collectDynamicGroupInstances();
+            for (const { dp, node } of instances) {
+                const entry = this.#ensureEntry(dp, node);
+                const disc = this.#host.readDiscriminator(dp, node);
+                const discKey =
+                    disc === null || disc === undefined || disc === ""
+                        ? null
+                        : JSON.stringify(disc);
+                if (discKey === entry.discriminatorKey) continue;
+                void this.#loadForDiscriminator(dp, entry, disc, false);
+            }
+        } finally {
+            this.#checkDepth -= 1;
         }
-        this.#pruneStaleGroups(activeRks);
+        if (this.#checkDepth === 0) {
+            const currentActiveRks = new Set<RowKeyPath>();
+            for (const { dp } of this.#collectDynamicGroupInstances()) {
+                currentActiveRks.add(this.#host.toRowKeyPath(dp));
+            }
+            this.#pruneStaleGroups(currentActiveRks);
+        }
     }
 
     #getCacheSize(raw: DynamicGroup): number {
@@ -438,19 +489,23 @@ export class DynamicGroupManager {
 
     #checkNodeBudget(
         entry: GroupRuntimeEntry,
-        newNodeCount: number,
+        newNodePaths: Iterable<SchemaPath>,
     ): Diagnostic | null {
         const hostLimits = this.#host.getLimits?.();
         const limits = resolveLimits(hostLimits);
-        const current = this.#host.getCompiledSchema();
-        const existingAttached = new Set<SchemaPath>(entry.attachedNodePaths);
-        let otherNodes = 0;
-        for (const sp of current.nodes.keys()) {
-            if (!existingAttached.has(sp)) {
-                otherNodes += 1;
+        const union = new Set<SchemaPath>(
+            this.#host.getBaseSchema().nodes.keys(),
+        );
+        for (const other of this.#groups.values()) {
+            if (other === entry) continue;
+            for (const sp of other.attachedNodePaths) {
+                union.add(sp);
             }
         }
-        if (otherNodes + newNodeCount > limits.nodes) {
+        for (const sp of newNodePaths) {
+            union.add(sp);
+        }
+        if (union.size > limits.nodes) {
             return createDiagnostic(
                 "E_LIMIT_EXCEEDED",
                 "compile",
@@ -581,44 +636,75 @@ export class DynamicGroupManager {
             rootChildPaths = wrapperNode ? [...wrapperNode.children] : [];
         }
 
-        const subNodes = new Map<SchemaPath, CompiledNode>();
-        const attachedNodePaths: SchemaPath[] = [];
-        const childSchemaPaths: SchemaPath[] = [];
-        const rootChildSet = new Set<SchemaPath>(rootChildPaths);
+        const collected = new Map<SchemaPath, CompiledNode>();
+        const renameMap = new Map<SchemaPath, SchemaPath>();
         const queue: SchemaPath[] = [...rootChildPaths];
         while (queue.length > 0) {
             const sp = queue.shift()!;
             const n = compiledRes.schema.nodes.get(sp);
-            if (!n || subNodes.has(sp)) continue;
-            const reparented: CompiledNode = rootChildSet.has(sp)
-                ? { ...n, parent: entry.schemaPath }
-                : n;
-            subNodes.set(sp, reparented);
-            attachedNodePaths.push(sp);
-            const rel = sp.startsWith(entry.schemaPath)
-                ? sp.slice(entry.schemaPath.length)
-                : sp;
+            if (!n || collected.has(sp)) continue;
+            collected.set(sp, n);
             if (
-                n.isDataNode &&
-                !rel.includes("[*]") &&
-                (n.kind === "field" || n.kind === "array")
+                !n.isDataNode &&
+                (sp.startsWith("__group__:") || sp.startsWith("__content__:"))
             ) {
-                childSchemaPaths.push(sp);
+                renameMap.set(sp, asSchemaPath(`${entry.schemaPath}::${sp}`));
             }
             for (const c of n.children) {
                 queue.push(c);
             }
         }
+        const mapPath = (sp: SchemaPath): SchemaPath => renameMap.get(sp) ?? sp;
+
+        const rootChildSet = new Set<SchemaPath>(rootChildPaths);
+        const subNodes = new Map<SchemaPath, CompiledNode>();
+        const attachedNodePaths: SchemaPath[] = [];
+        const childSchemaPaths: SchemaPath[] = [];
+        for (const [origSp, n] of collected) {
+            const mappedSp = mapPath(origSp);
+            const mappedParent = rootChildSet.has(origSp)
+                ? entry.schemaPath
+                : n.parent !== undefined
+                  ? mapPath(n.parent)
+                  : undefined;
+            const mappedChildren = n.children.map(mapPath);
+            const rewritten: CompiledNode = {
+                ...n,
+                schemaPath: mappedSp,
+                ...(mappedParent !== undefined ? { parent: mappedParent } : {}),
+                children: mappedChildren,
+            };
+            subNodes.set(mappedSp, rewritten);
+            attachedNodePaths.push(mappedSp);
+            const rel = mappedSp.startsWith(entry.schemaPath)
+                ? mappedSp.slice(entry.schemaPath.length)
+                : mappedSp;
+            if (
+                n.isDataNode &&
+                !rel.includes("[*]") &&
+                (n.kind === "field" || n.kind === "array")
+            ) {
+                childSchemaPaths.push(mappedSp);
+            }
+        }
+        const mappedRootChildPaths = rootChildPaths.map(mapPath);
 
         // Enforce `limits.nodes` across base + all attached sub-schemas.
-        const budgetErr = this.#checkNodeBudget(entry, subNodes.size);
+        const budgetErr = this.#checkNodeBudget(entry, subNodes.keys());
         if (budgetErr) {
             return { ok: false, diagnostic: budgetErr };
         }
 
-        const subEdges = compiledRes.schema.edges.filter(
-            (e) => subNodes.has(e.to) || subNodes.has(e.from as SchemaPath),
-        );
+        const subEdges = compiledRes.schema.edges
+            .filter(
+                (e) =>
+                    collected.has(e.to) || collected.has(e.from as SchemaPath),
+            )
+            .map((e) => ({
+                ...e,
+                from: mapPath(e.from as SchemaPath),
+                to: mapPath(e.to),
+            }));
 
         return {
             ok: true,
@@ -627,7 +713,7 @@ export class DynamicGroupManager {
                 hash: hashJson(rawNodes),
                 nodes: subNodes,
                 edges: subEdges,
-                rootChildPaths,
+                rootChildPaths: mappedRootChildPaths,
                 attachedNodePaths,
                 childSchemaPaths,
                 nodeCount: subNodes.size,
@@ -717,7 +803,9 @@ export class DynamicGroupManager {
 
         // Discover any nested dynamic groups introduced by the newly grafted sub-schema
         // BEFORE flushing pending waiters so `awaitPending()` waits for nested loads too.
-        this.checkDiscriminators();
+        if (!this.#suppressAutoDiscovery) {
+            this.checkDiscriminators();
+        }
         this.#flushWaiters();
     }
 
@@ -758,7 +846,7 @@ export class DynamicGroupManager {
             if (cached) {
                 const budgetErr = this.#checkNodeBudget(
                     entry,
-                    cached.nodeCount,
+                    cached.attachedNodePaths,
                 );
                 if (budgetErr) {
                     entry.status = "error";
@@ -967,13 +1055,20 @@ export class DynamicGroupManager {
         const controller: DynamicGroupController = {
             state: stateReadable,
             retry: async () => {
-                const node = this.#host
-                    .getBaseSchema()
-                    .nodes.get(targetEntry.schemaPath);
+                const liveDp = this.#host.fromRowKeyPath(targetEntry.rk);
+                if (liveDp === null) return;
+                targetEntry.lastDataPath = liveDp;
+                const node =
+                    this.#host
+                        .getCompiledSchema()
+                        .nodes.get(targetEntry.schemaPath) ??
+                    this.#host
+                        .getBaseSchema()
+                        .nodes.get(targetEntry.schemaPath);
                 if (!node) return;
-                const disc = this.#host.readDiscriminator(entryDp, node);
+                const disc = this.#host.readDiscriminator(liveDp, node);
                 await this.#loadForDiscriminator(
-                    entryDp,
+                    liveDp,
                     targetEntry,
                     disc,
                     true,
@@ -1036,7 +1131,9 @@ export class DynamicGroupManager {
         for (const entry of this.#groups.values()) {
             if (entry.status !== "ready" || entry.hash === null) continue;
             const exportKey =
-                entry.raw.dataScope === true ? entry.schemaPath : entry.raw.id;
+                entry.raw.dataScope === true || entry.rk.includes("[#")
+                    ? (entry.rk as string)
+                    : entry.raw.id;
             if (mode === "inline" && entry.rawNodes !== null) {
                 out[exportKey] = {
                     mode: "inline",
@@ -1059,102 +1156,164 @@ export class DynamicGroupManager {
         exported: Readonly<Record<string, ExportedSubSchema>> | undefined,
     ): void {
         if (!exported) return;
-        const base = this.#host.getBaseSchema();
-        for (const [spStr, item] of Object.entries(exported)) {
-            const sp = asSchemaPath(spStr);
-            let node = base.nodes.get(sp);
-            if (!node || node.kind !== "dynamic-group") {
-                for (const n of base.nodes.values()) {
-                    if (
-                        n.kind === "dynamic-group" &&
-                        (n.node as DynamicGroup).id === spStr
-                    ) {
-                        node = n;
-                        break;
-                    }
-                }
-            }
-            if (!node || node.kind !== "dynamic-group") continue;
-            const dp = asDataPath(node.schemaPath);
-            const entry = this.#ensureEntry(dp, node);
-            const discKey =
-                item.discriminator === null ||
-                item.discriminator === undefined ||
-                item.discriminator === ""
-                    ? null
-                    : JSON.stringify(item.discriminator);
+        // Restore parent dynamic groups before nested dynamic groups via a
+        // fixed-point loop (so nested groups with shorter `id` keys still
+        // resolve after their parent grafts), suppressing automatic nested
+        // fetches until saved nested entries have been applied.
+        let remaining = Object.entries(exported);
+        let progressed = true;
+        this.#suppressAutoDiscovery = true;
+        try {
+            while (remaining.length > 0 && progressed) {
+                progressed = false;
+                const nextRemaining: Array<[string, ExportedSubSchema]> = [];
+                for (const [keyStr, item] of remaining) {
+                    const composite = this.#host.getCompiledSchema();
+                    let dp: DataPath | null = null;
+                    let node: CompiledNode | undefined;
 
-            if (item.mode === "inline") {
-                const compiledRes = this.#compileSubNodes(entry, item.nodes);
-                if (!compiledRes.ok) {
-                    this.#host.onDiagnostic(
-                        createDiagnostic(
-                            "W_RESUME_SCHEMA_REJECTED",
-                            "runtime",
-                            `Resumed inline sub-schema for '${dp}' was rejected; re-fetching.`,
-                            { location: { pointer: "", schemaPath: dp } },
-                        ),
-                    );
-                    void this.#loadForDiscriminator(
-                        dp,
-                        entry,
-                        item.discriminator,
-                        true,
-                    );
-                    continue;
-                }
-                if (compiledRes.compiled.hash !== item.hash) {
-                    this.#host.onDiagnostic(
-                        createDiagnostic(
-                            "W_RESUME_SCHEMA_CHANGED",
-                            "runtime",
-                            `Resumed sub-schema hash mismatch for '${dp}'; dropping inline nodes and re-fetching.`,
-                            { location: { pointer: "", schemaPath: dp } },
-                        ),
-                    );
-                    void this.#loadForDiscriminator(
-                        dp,
-                        entry,
-                        item.discriminator,
-                        true,
-                    );
-                    continue;
-                }
-                if (discKey !== null) {
-                    this.#putInCache(entry, discKey, compiledRes.compiled);
-                }
-                this.#applyCompiled(
-                    dp,
-                    entry,
-                    item.discriminator,
-                    discKey,
-                    compiledRes.compiled,
-                );
-            } else {
-                // Reference mode: re-fetch from SchemaSource and check hash.
-                void this.#loadForDiscriminator(
-                    dp,
-                    entry,
-                    item.discriminator,
-                    true,
-                ).then(() => {
-                    if (
-                        entry.status === "ready" &&
-                        entry.hash !== null &&
-                        entry.hash !== item.hash
-                    ) {
-                        this.#host.onDiagnostic(
-                            createDiagnostic(
-                                "W_RESUME_SCHEMA_CHANGED",
-                                "runtime",
-                                `Re-fetched sub-schema for '${dp}' differs from saved hash.`,
-                                { location: { pointer: "", schemaPath: dp } },
-                            ),
+                    if (keyStr.includes("[#")) {
+                        const resolved = this.#host.fromRowKeyPath(
+                            keyStr as RowKeyPath,
                         );
+                        if (resolved !== null) {
+                            dp = resolved;
+                            const sp = dataPathToSchemaPath(resolved);
+                            node = composite.nodes.get(sp);
+                        }
                     }
-                });
+                    if (!node) {
+                        const sp = asSchemaPath(keyStr);
+                        const direct = composite.nodes.get(sp);
+                        if (direct && direct.kind === "dynamic-group") {
+                            node = direct;
+                            dp = asDataPath(direct.schemaPath);
+                        }
+                    }
+                    if (!node) {
+                        for (const n of composite.nodes.values()) {
+                            if (
+                                n.kind === "dynamic-group" &&
+                                (n.node as DynamicGroup).id === keyStr
+                            ) {
+                                node = n;
+                                dp = asDataPath(n.schemaPath);
+                                break;
+                            }
+                        }
+                    }
+                    if (!node || node.kind !== "dynamic-group" || dp === null) {
+                        nextRemaining.push([keyStr, item]);
+                        continue;
+                    }
+                    progressed = true;
+                    const entry = this.#ensureEntry(dp, node);
+                    const discKey =
+                        item.discriminator === null ||
+                        item.discriminator === undefined ||
+                        item.discriminator === ""
+                            ? null
+                            : JSON.stringify(item.discriminator);
+
+                    if (item.mode === "inline") {
+                        const compiledRes = this.#compileSubNodes(
+                            entry,
+                            item.nodes,
+                        );
+                        if (!compiledRes.ok) {
+                            this.#host.onDiagnostic(
+                                createDiagnostic(
+                                    "W_RESUME_SCHEMA_REJECTED",
+                                    "runtime",
+                                    `Resumed inline sub-schema for '${dp}' was rejected; re-fetching.`,
+                                    {
+                                        location: {
+                                            pointer: "",
+                                            schemaPath: dp,
+                                        },
+                                    },
+                                ),
+                            );
+                            void this.#loadForDiscriminator(
+                                dp,
+                                entry,
+                                item.discriminator,
+                                true,
+                            );
+                            continue;
+                        }
+                        if (compiledRes.compiled.hash !== item.hash) {
+                            this.#host.onDiagnostic(
+                                createDiagnostic(
+                                    "W_RESUME_SCHEMA_CHANGED",
+                                    "runtime",
+                                    `Resumed sub-schema hash mismatch for '${dp}'; dropping inline nodes and re-fetching.`,
+                                    {
+                                        location: {
+                                            pointer: "",
+                                            schemaPath: dp,
+                                        },
+                                    },
+                                ),
+                            );
+                            void this.#loadForDiscriminator(
+                                dp,
+                                entry,
+                                item.discriminator,
+                                true,
+                            );
+                            continue;
+                        }
+                        if (discKey !== null) {
+                            this.#putInCache(
+                                entry,
+                                discKey,
+                                compiledRes.compiled,
+                            );
+                        }
+                        this.#applyCompiled(
+                            dp,
+                            entry,
+                            item.discriminator,
+                            discKey,
+                            compiledRes.compiled,
+                        );
+                    } else {
+                        // Reference mode: re-fetch from SchemaSource and check hash.
+                        void this.#loadForDiscriminator(
+                            dp,
+                            entry,
+                            item.discriminator,
+                            true,
+                        ).then(() => {
+                            if (
+                                entry.status === "ready" &&
+                                entry.hash !== null &&
+                                entry.hash !== item.hash
+                            ) {
+                                this.#host.onDiagnostic(
+                                    createDiagnostic(
+                                        "W_RESUME_SCHEMA_CHANGED",
+                                        "runtime",
+                                        `Re-fetched sub-schema for '${dp}' differs from saved hash.`,
+                                        {
+                                            location: {
+                                                pointer: "",
+                                                schemaPath: dp,
+                                            },
+                                        },
+                                    ),
+                                );
+                            }
+                        });
+                    }
+                }
+                remaining = nextRemaining;
             }
+        } finally {
+            this.#suppressAutoDiscovery = false;
         }
+        this.checkDiscriminators();
     }
 
     clearCaches(): void {

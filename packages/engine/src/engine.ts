@@ -636,6 +636,7 @@ export class FormEngine<
         RowKeyPath,
         {
             readonly groupSchemaPath: SchemaPath;
+            readonly rowScopePrefix: string | null;
             readonly nodes: ReadonlyMap<SchemaPath, CompiledNode>;
             readonly edges: readonly CompiledSchema["edges"][number][];
             readonly childSchemaPaths: readonly SchemaPath[];
@@ -2373,6 +2374,12 @@ export class FormEngine<
                                 return notice;
                             });
                             this._notices.setComponent(rk, reporter, mapped);
+                            if (!this._disposed) {
+                                this._invalidateNode(dp);
+                                this._formSnapshot = null;
+                                this._notifyNode(dp);
+                                this._notifyForm();
+                            }
                         } catch (err) {
                             if (signal.aborted || this._disposed) return;
                             const msg =
@@ -2395,6 +2402,12 @@ export class FormEngine<
                                     severity: "error",
                                 },
                             ]);
+                            if (!this._disposed) {
+                                this._invalidateNode(dp);
+                                this._formSnapshot = null;
+                                this._notifyNode(dp);
+                                this._notifyForm();
+                            }
                         }
                     })(),
                 );
@@ -3567,9 +3580,9 @@ export class FormEngine<
         passTrigger: ValidationTrigger | "validate",
         tickId?: number,
     ): void {
-        const sp = dataPathToSchemaPath(dp);
-        const node = this.graph.getNode(sp);
+        const node = this._getEffectiveNodeForDataPath(dp);
         if (!node || !node.isDataNode) return;
+        const sp = node.schemaPath;
 
         const rk = this._toRowKeyPath(dp);
         const flags = this._getFlags(dp, node);
@@ -3869,8 +3882,13 @@ export class FormEngine<
                 this._evaluateNodeFlags(node, asDataPath(sp));
                 continue;
             }
+            const isBase = this._baseSchema.nodes.has(sp);
             for (const dp of expandSchemaPath(sp, [], getRowCount)) {
-                this._evaluateNodeFlags(node, dp);
+                const eff = isBase
+                    ? node
+                    : this._getEffectiveNodeForDataPath(dp);
+                if (!eff) continue;
+                this._evaluateNodeFlags(eff, dp);
             }
         }
     }
@@ -4137,6 +4155,36 @@ export class FormEngine<
         return true;
     }
 
+    private _getEffectiveNodeForDataPath(
+        dp: DataPath,
+    ): CompiledNode | undefined {
+        const sp = dataPathToSchemaPath(dp);
+        const baseNode = this._baseSchema.nodes.get(sp);
+        if (baseNode) return baseNode;
+        if (this._attachedSubSchemas.size === 0) return undefined;
+        const rk = this._toRowKeyPath(dp);
+        let best: CompiledNode | undefined;
+        let bestLen = -1;
+        for (const [attachKey, attached] of this._attachedSubSchemas) {
+            const candidate = attached.nodes.get(sp);
+            if (!candidate) continue;
+            const prefix = attached.rowScopePrefix;
+            if (
+                prefix !== null &&
+                rk !== prefix &&
+                !rk.startsWith(`${prefix}.`) &&
+                !rk.startsWith(`${prefix}[`)
+            ) {
+                continue;
+            }
+            if (attachKey.length > bestLen) {
+                bestLen = attachKey.length;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
     private _allConcreteDataPaths(): DataPath[] {
         const getRowCount = (arrPath: DataPath): number =>
             this.store.getRows(arrPath).length;
@@ -4144,7 +4192,11 @@ export class FormEngine<
         for (const sp of this.graph.nodeOrder) {
             const node = this.graph.getNode(sp);
             if (!node || !node.isDataNode) continue;
+            const isBase = this._baseSchema.nodes.has(sp);
             for (const dp of expandSchemaPath(sp, [], getRowCount)) {
+                if (!isBase && !this._getEffectiveNodeForDataPath(dp)) {
+                    continue;
+                }
                 out.push(dp);
             }
         }
@@ -4172,7 +4224,7 @@ export class FormEngine<
         if (cached) return cached;
 
         const sp = dataPathToSchemaPath(dp);
-        const node = this.graph.getNode(sp);
+        const node = this._getEffectiveNodeForDataPath(dp);
         const flags: NodeFlags = node
             ? this._getFlags(dp, node)
             : {
@@ -4591,7 +4643,7 @@ export class FormEngine<
             }
             if (this.schema !== schemaBefore) {
                 const preparedAfter = this._prepareInboundEntity(raw, loadCfg);
-                this._applyLoadedEntity(preparedAfter, "replace");
+                this._reapplyLoadedAfterDynamicSchema(preparedAfter, "replace");
             }
             this._phase = "ready";
             this._emitProbe({ type: "load:complete", sourceId });
@@ -4696,7 +4748,7 @@ export class FormEngine<
         }
         if (this.schema !== schemaBefore) {
             const preparedAfter = this._prepareInboundEntity(raw, loadCfg);
-            this._applyLoadedEntity(preparedAfter, policy);
+            this._reapplyLoadedAfterDynamicSchema(preparedAfter, policy);
         }
         this._asyncValidation.clearCache();
         this._phase = "ready";
@@ -4709,6 +4761,42 @@ export class FormEngine<
         this._invalidateAll();
         this._options.notifyAll();
         this._notifyAll();
+    }
+
+    private _reapplyLoadedAfterDynamicSchema(
+        preparedAfter: Json,
+        policy: ReloadPolicy,
+    ): void {
+        if (policy !== "replace") {
+            this._applyLoadedEntity(preparedAfter, policy);
+            return;
+        }
+        // Preserve any user edits accepted while awaiting dynamic schemas so the
+        // second apply for newly attached nodes never silently drops them.
+        const snap = this.store.snapshot();
+        const midLoadEdits: Array<{
+            readonly path: DataPath;
+            readonly value: Json;
+        }> = [];
+        for (const dp of snap.meta.dirty) {
+            const val = this.store.getValue(dp);
+            if (val !== undefined) {
+                midLoadEdits.push({
+                    path: dp,
+                    value: cloneJson(val as Json),
+                });
+            }
+        }
+        this._applyLoadedEntity(preparedAfter, "replace");
+        if (midLoadEdits.length > 0) {
+            this.store.transact("user", () => {
+                for (const { path, value } of midLoadEdits) {
+                    this.store.setValue(path, value, "user");
+                }
+            });
+            this._evaluateAllConditions();
+            this._dynamicGroups.checkDiscriminators();
+        }
     }
 
     private _applyLoadedEntity(prepared: Json, policy: ReloadPolicy): void {
@@ -4871,8 +4959,7 @@ export class FormEngine<
 
         // In patch mode, arrays are atomic: if an array is dirty, include the full array.
         for (const dp of allPaths) {
-            const sp = dataPathToSchemaPath(dp);
-            const node = this.graph.getNode(sp);
+            const node = this._getEffectiveNodeForDataPath(dp);
             if (!node || !node.isDataNode) continue;
 
             if (node.kind === "array") {
@@ -5042,9 +5129,19 @@ export class FormEngine<
         // Preserve local edits to uncovered/excluded paths so a server response
         // entity cannot silently discard unsent edits.
         const snap = this.store.snapshot();
-        const uncoveredEdits: Array<{
+        const uncoveredArrayEdits: Array<{
             readonly path: DataPath;
-            readonly value: unknown;
+            readonly value: Json;
+        }> = [];
+        const uncoveredLeafEdits: Array<{
+            readonly path: DataPath;
+            readonly value: Json;
+            readonly arrayPath: DataPath | null;
+            readonly rowIndex: number;
+            readonly suffix: string;
+            readonly localRow: Json | undefined;
+            readonly localArray: Json | undefined;
+            readonly baseArray: Json | undefined;
         }> = [];
         const coveredByUncoveredArray = new Set<DataPath>();
 
@@ -5054,8 +5151,7 @@ export class FormEngine<
         // not overwritten; uncovered cells inside such arrays are preserved by
         // the dirty-leaf loop below.
         for (const dp of this._allConcreteDataPaths()) {
-            const sp = dataPathToSchemaPath(dp);
-            const node = this.graph.getNode(sp);
+            const node = this._getEffectiveNodeForDataPath(dp);
             if (!node || node.kind !== "array") continue;
             if (hasCoveredDescendant(dp) || !this.store.isDirty(dp)) continue;
             // Skip nested arrays whose ancestor array is already captured.
@@ -5069,7 +5165,7 @@ export class FormEngine<
             if (hasCapturedAncestor) continue;
             const val = this.store.getValue(dp);
             if (val !== undefined) {
-                uncoveredEdits.push({
+                uncoveredArrayEdits.push({
                     path: dp,
                     value: cloneJson(val as Json),
                 });
@@ -5089,17 +5185,195 @@ export class FormEngine<
             if (underCapturedArray) continue;
             const val = this.store.getValue(dp);
             if (val === undefined) continue;
-            uncoveredEdits.push({
-                path: dp,
-                value: cloneJson(val as Json),
-            });
+            const bracketIdx = dp.indexOf("[");
+            if (bracketIdx !== -1) {
+                const closeIdx = dp.indexOf("]", bracketIdx);
+                const arrayPath = asDataPath(dp.slice(0, bracketIdx));
+                const rowIndex = Number.parseInt(
+                    dp.slice(bracketIdx + 1, closeIdx),
+                    10,
+                );
+                const suffix = dp.slice(closeIdx + 1);
+                const localArr = this.store.getValue(arrayPath);
+                const baseArr = this.store.getBaselineValue(arrayPath);
+                const localRow =
+                    Array.isArray(localArr) &&
+                    Number.isInteger(rowIndex) &&
+                    rowIndex >= 0 &&
+                    rowIndex < localArr.length
+                        ? cloneJson(localArr[rowIndex] as Json)
+                        : undefined;
+                uncoveredLeafEdits.push({
+                    path: dp,
+                    value: cloneJson(val as Json),
+                    arrayPath,
+                    rowIndex,
+                    suffix,
+                    localRow,
+                    localArray: Array.isArray(localArr)
+                        ? cloneJson(localArr as Json)
+                        : undefined,
+                    baseArray: Array.isArray(baseArr)
+                        ? cloneJson(baseArr as Json)
+                        : undefined,
+                });
+            } else {
+                uncoveredLeafEdits.push({
+                    path: dp,
+                    value: cloneJson(val as Json),
+                    arrayPath: null,
+                    rowIndex: -1,
+                    suffix: "",
+                    localRow: undefined,
+                    localArray: undefined,
+                    baseArray: undefined,
+                });
+            }
         }
 
         this._applyLoadedEntity(prepared, "replace");
 
-        if (uncoveredEdits.length > 0) {
+        const conflictedArrays = new Set<DataPath>();
+        const toReplay: Array<{
+            readonly path: DataPath;
+            readonly value: Json;
+        }> = [...uncoveredArrayEdits];
+
+        const recordArrayConflict = (
+            arrPath: DataPath,
+            baseVal: Json | undefined,
+            localVal: Json,
+            externalVal: Json,
+        ): void => {
+            const conflict: Conflict = {
+                path: arrPath,
+                base: baseVal ?? null,
+                local: localVal,
+                external: externalVal,
+            };
+            this.store.setConflict(arrPath, conflict, "load");
+            this._emitProbe({
+                type: "conflict:detect",
+                dataPath: arrPath,
+                conflictCount: this.store.getConflictCount(),
+            });
+        };
+
+        for (const edit of uncoveredLeafEdits) {
+            if (edit.arrayPath === null) {
+                toReplay.push({ path: edit.path, value: edit.value });
+                continue;
+            }
+            if (conflictedArrays.has(edit.arrayPath)) continue;
+            const serverArr = this.store.getValue(edit.arrayPath);
+            if (!Array.isArray(serverArr) || !edit.localRow) {
+                if (edit.localArray !== undefined) {
+                    conflictedArrays.add(edit.arrayPath);
+                    recordArrayConflict(
+                        edit.arrayPath,
+                        edit.baseArray,
+                        edit.localArray,
+                        (serverArr as Json) ?? null,
+                    );
+                    toReplay.push({
+                        path: edit.arrayPath,
+                        value: edit.localArray,
+                    });
+                }
+                continue;
+            }
+            // Match the local row against the response array by covered fields
+            // (preferring an explicit `id` key if present) rather than raw index.
+            let matchedIdx = -1;
+            const localObj =
+                typeof edit.localRow === "object" &&
+                edit.localRow !== null &&
+                !Array.isArray(edit.localRow)
+                    ? (edit.localRow as Record<string, Json>)
+                    : null;
+            if (localObj !== null) {
+                const localId = localObj.id;
+                if (
+                    typeof localId === "string" ||
+                    typeof localId === "number"
+                ) {
+                    const idMatches: number[] = [];
+                    for (let i = 0; i < serverArr.length; i++) {
+                        const row = serverArr[i];
+                        if (
+                            row &&
+                            typeof row === "object" &&
+                            !Array.isArray(row) &&
+                            (row as Record<string, Json>).id === localId
+                        ) {
+                            idMatches.push(i);
+                        }
+                    }
+                    if (idMatches.length === 1) {
+                        matchedIdx = idMatches[0]!;
+                    }
+                }
+                if (matchedIdx === -1) {
+                    // Compare covered non-dirty keys on the local row against response rows.
+                    const coveredKeys = Object.keys(localObj).filter((k) => {
+                        const cellDp = asDataPath(
+                            `${edit.arrayPath}[${String(edit.rowIndex)}].${k}`,
+                        );
+                        return hasCoveredDescendant(cellDp);
+                    });
+                    if (coveredKeys.length > 0) {
+                        const keyMatches: number[] = [];
+                        for (let i = 0; i < serverArr.length; i++) {
+                            const row = serverArr[i];
+                            if (
+                                !row ||
+                                typeof row !== "object" ||
+                                Array.isArray(row)
+                            ) {
+                                continue;
+                            }
+                            const rec = row as Record<string, Json>;
+                            if (
+                                coveredKeys.every((k) =>
+                                    deepEqual(rec[k], localObj[k]),
+                                )
+                            ) {
+                                keyMatches.push(i);
+                            }
+                        }
+                        if (keyMatches.length === 1) {
+                            matchedIdx = keyMatches[0]!;
+                        }
+                    }
+                }
+            }
+            if (matchedIdx !== -1) {
+                toReplay.push({
+                    path: asDataPath(
+                        `${edit.arrayPath}[${String(matchedIdx)}]${edit.suffix}`,
+                    ),
+                    value: edit.value,
+                });
+            } else if (edit.localArray !== undefined) {
+                // Row correspondence is unavailable: retain the local array as a conflict
+                // instead of transferring the edit to a different row.
+                conflictedArrays.add(edit.arrayPath);
+                recordArrayConflict(
+                    edit.arrayPath,
+                    edit.baseArray,
+                    edit.localArray,
+                    cloneJson(serverArr as Json),
+                );
+                toReplay.push({
+                    path: edit.arrayPath,
+                    value: edit.localArray,
+                });
+            }
+        }
+
+        if (toReplay.length > 0) {
             this.store.transact("user", () => {
-                for (const { path, value } of uncoveredEdits) {
+                for (const { path, value } of toReplay) {
                     this.store.setValue(path, value, "user");
                 }
             });
@@ -5141,6 +5415,8 @@ export class FormEngine<
         this._submitAbortReason = null;
         let timeoutHandle: EngineTimerHandle | null = null;
         const priorPhase = this._phase;
+        let readySettled = priorPhase !== "loading";
+        let readyFailed = false;
 
         const onExternalAbort = (): void => {
             if (this._submitAbortReason === null) {
@@ -5290,7 +5566,11 @@ export class FormEngine<
             if (result.status === "error") {
                 this._lastSubmitError = result.error;
             }
-            this._phase = priorPhase === "error" ? "error" : "ready";
+            this._phase = !readySettled
+                ? "loading"
+                : readyFailed || priorPhase === "error"
+                  ? "error"
+                  : "ready";
             this._emitProbe({
                 type: "submit:fail",
                 reason: result.status,
@@ -5331,7 +5611,10 @@ export class FormEngine<
                         reason: this._submitAbortReason ?? "cancelled",
                     });
                 }
+                readySettled = true;
             } catch (err) {
+                readySettled = true;
+                readyFailed = true;
                 return failWith({ status: "error", error: err });
             }
 
@@ -5360,6 +5643,7 @@ export class FormEngine<
             }
 
             // 2. Run sync validation, trigger eligible async rules, and run component validators.
+            let asyncEpoch = this._asyncValidation.getCacheEpoch();
             this._validateSyncForSubmit();
             const compWait = await raceAbort(
                 this._runAsyncComponentValidators(abortCtrl.signal),
@@ -5389,13 +5673,37 @@ export class FormEngine<
                     });
                 }
             } else {
-                const asyncWait = await raceAbort(
-                    this._asyncValidation.awaitPending(abortCtrl.signal),
-                );
-                if (asyncWait === ABORT_SENTINEL || abortCtrl.signal.aborted) {
+                // If `setContext()` / `clearCache()` invalidated in-flight async
+                // rules while we were awaiting them, re-run submit validation so
+                // submission never proceeds without a completed validation pass.
+                let asyncValidationSettled = false;
+                for (let attempt = 0; attempt < 5; attempt++) {
+                    const asyncWait = await raceAbort(
+                        this._asyncValidation.awaitPending(abortCtrl.signal),
+                    );
+                    if (
+                        asyncWait === ABORT_SENTINEL ||
+                        abortCtrl.signal.aborted
+                    ) {
+                        return failWith({
+                            status: "aborted",
+                            reason: this._submitAbortReason ?? "cancelled",
+                        });
+                    }
+                    const nextEpoch = this._asyncValidation.getCacheEpoch();
+                    if (nextEpoch === asyncEpoch) {
+                        asyncValidationSettled = true;
+                        break;
+                    }
+                    asyncEpoch = nextEpoch;
+                    if (attempt < 4) {
+                        this._validateSyncForSubmit();
+                    }
+                }
+                if (!asyncValidationSettled) {
                     return failWith({
                         status: "aborted",
-                        reason: this._submitAbortReason ?? "cancelled",
+                        reason: "cancelled",
                     });
                 }
             }
@@ -5979,11 +6287,17 @@ export class FormEngine<
     ): void {
         const seedDp = groupDataPath ?? asDataPath(groupSchemaPath);
         const attachKey = groupRowKeyPath ?? this._toRowKeyPath(seedDp);
+        const lastBracketClose = attachKey.lastIndexOf("]");
+        const rowScopePrefix =
+            lastBracketClose !== -1
+                ? attachKey.slice(0, lastBracketClose + 1)
+                : null;
         if (subNodes.size === 0) {
             this._attachedSubSchemas.delete(attachKey);
         } else {
             this._attachedSubSchemas.set(attachKey, {
                 groupSchemaPath,
+                rowScopePrefix,
                 nodes: subNodes,
                 edges: subEdges,
                 childSchemaPaths,

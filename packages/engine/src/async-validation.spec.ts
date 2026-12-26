@@ -361,33 +361,39 @@ describe("Async validation (Phase 8)", () => {
         };
 
         const engine = createFormEngine({ schema, registry: reg });
-        engine.setValue("primary", "same");
-        await sleep(10);
-        await engine.awaitAsyncValidation();
-        expect(calls).toBe(1);
-        expect(engine.field("primary").get().notices[0]?.severity).toBe(
-            "error",
-        );
+        vi.useFakeTimers();
+        try {
+            engine.setValue("primary", "same");
+            await vi.advanceTimersByTimeAsync(10);
+            await engine.awaitAsyncValidation();
+            expect(calls).toBe(1);
+            expect(engine.field("primary").get().notices[0]?.severity).toBe(
+                "error",
+            );
 
-        // Cache hit on secondary rule must apply secondary's warning severity.
-        engine.setValue("secondary", "same");
-        await sleep(10);
-        await engine.awaitAsyncValidation();
-        expect(calls).toBe(1);
-        expect(engine.field("secondary").get().notices[0]?.severity).toBe(
-            "warning",
-        );
+            // Cache hit on secondary rule must apply secondary's warning severity.
+            engine.setValue("secondary", "same");
+            await vi.advanceTimersByTimeAsync(10);
+            await engine.awaitAsyncValidation();
+            expect(calls).toBe(1);
+            expect(engine.field("secondary").get().notices[0]?.severity).toBe(
+                "warning",
+            );
 
-        // After TTL expires, settled value must re-validate against the source.
-        await sleep(35);
-        engine.validate("primary");
-        await engine.awaitAsyncValidation();
-        expect(calls).toBe(2);
+            // After TTL expires, settled value must re-validate against the source.
+            await vi.advanceTimersByTimeAsync(35);
+            engine.validate("primary");
+            await vi.advanceTimersByTimeAsync(0);
+            await engine.awaitAsyncValidation();
+            expect(calls).toBe(2);
 
-        // With awaitAsync: false, pending async validation stops submission instead of submitting unchecked data.
-        engine.setValue("primary", "");
-        engine.setValue("slowField", "checking");
-        await sleep(10);
+            // With awaitAsync: false, pending async validation stops submission instead of submitting unchecked data.
+            engine.setValue("primary", "");
+            engine.setValue("slowField", "checking");
+            await vi.advanceTimersByTimeAsync(10);
+        } finally {
+            vi.useRealTimers();
+        }
         const submitRes = await engine.submit();
         expect(submitRes).toEqual({ status: "skipped", reason: "validating" });
 

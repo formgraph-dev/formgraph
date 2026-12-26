@@ -698,14 +698,16 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         expect(engine.getFormState().submitting).toBe(false);
 
         // 2. Async component validator is awaited during submit and blocks when invalid.
+        let observedTrigger: string | undefined;
         const unregComp = engine
             .field("title")
             .onValidate("async-comp", async ({ trigger }) => {
-                expect(trigger).toBe("submit");
+                observedTrigger = trigger;
                 await Promise.resolve();
                 return [{ message: "Component says no", severity: "error" }];
             });
         const invalidComp = await engine.submit();
+        expect(observedTrigger).toBe("submit");
         expect(invalidComp.status).toBe("invalid");
         unregComp();
         engine.field("title").report("async-comp", null);
@@ -818,6 +820,125 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         expect(engine.getValue("items[0].label")).toBe("kept");
         expect(engine.field("items[0].label").get().dirty).toBe(false);
         expect(engine.getValue("hiddenItems")).toEqual([{ label: "h1" }]);
+        engine.dispose();
+    });
+
+    it("preserves mid-load edits across dynamic schema wait, matches reordered response rows by id, preserves loading phase on cancelled submit, and supports literal serializeAs '*'", async () => {
+        const reg = createRegistry();
+        let resolveDynamic!: (nodes: FormSchema["structure"]) => void;
+        let resolveLoad!: (entity: Json) => void;
+        reg.entitySource("slowEntity", () => {
+            return new Promise<Json>((resolve) => {
+                resolveLoad = resolve;
+            });
+        });
+        reg.schemaSource("slowDyn", () => {
+            return new Promise<FormSchema["structure"]>((resolve) => {
+                resolveDynamic = resolve;
+            });
+        });
+        reg.submitTarget("reorderTarget", async () => ({
+            entity: {
+                "*": "star-saved",
+                rows: [
+                    { id: "b", name: "B-server" },
+                    { id: "a", name: "A-server" },
+                ],
+            },
+        }));
+
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "round2-load-submit",
+            load: { entitySourceId: "slowEntity", paramKey: "id" },
+            submission: {
+                targetId: "reorderTarget",
+            },
+            structure: [
+                {
+                    kind: "field",
+                    id: "starField",
+                    fieldType: "text",
+                    serializeAs: "*",
+                },
+                { kind: "field", id: "kind", fieldType: "text" },
+                {
+                    kind: "dynamic-group",
+                    id: "extra",
+                    dataScope: true,
+                    discriminator: "/kind",
+                    schemaSourceId: "slowDyn",
+                    orphanPolicy: "discard",
+                },
+                {
+                    kind: "array",
+                    id: "rows",
+                    item: {
+                        kind: "group",
+                        id: "row",
+                        children: [
+                            { kind: "field", id: "id", fieldType: "text" },
+                            { kind: "field", id: "name", fieldType: "text" },
+                            {
+                                kind: "field",
+                                id: "privateNote",
+                                fieldType: "text",
+                                conditions: { visible: false },
+                                whenHidden: "exclude",
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            context: { id: "1" },
+        });
+        expect(engine.getFormState().phase).toBe("loading");
+
+        // Cancelling submit while still loading must keep phase === "loading".
+        const submitDuringLoad = engine.submit();
+        engine.cancelSubmit();
+        const abortedRes = await submitDuringLoad;
+        expect(abortedRes).toEqual({ status: "aborted", reason: "cancelled" });
+        expect(engine.getFormState().phase).toBe("loading");
+
+        // Finish entity load; dynamic-group schema load is now pending.
+        resolveLoad({
+            "*": "star-init",
+            kind: "ext",
+            extra: { dynField: "from-server" },
+            rows: [
+                { id: "a", name: "A", privateNote: "note-a" },
+                { id: "b", name: "B", privateNote: "note-b" },
+            ],
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+
+        // User edits starField while dynamic schema is still pending.
+        engine.setValue("starField", "mid-load-edit");
+        resolveDynamic([{ kind: "field", id: "dynField", fieldType: "text" }]);
+        await engine.ready;
+        expect(engine.getFormState().phase).toBe("ready");
+        expect(engine.getValue("starField")).toBe("mid-load-edit");
+        expect(engine.getValue("extra.dynField")).toBe("from-server");
+
+        // Edit excluded privateNote on row "a" (index 0); server returns rows reordered [b, a].
+        engine.setValue("rows[0].privateNote", "edited-a-note");
+        const submitRes = await engine.submit();
+        expect(submitRes.status).toBe("ok");
+        expect(engine.getValue("starField")).toBe("star-saved");
+        // Row "a" moved to index 1 and kept its edited privateNote; row "b" at index 0 was NOT overwritten.
+        expect(engine.getValue("rows[0].id")).toBe("b");
+        expect(engine.getValue("rows[0].privateNote")).not.toBe(
+            "edited-a-note",
+        );
+        expect(engine.getValue("rows[1].id")).toBe("a");
+        expect(engine.getValue("rows[1].privateNote")).toBe("edited-a-note");
         engine.dispose();
     });
 });

@@ -479,4 +479,116 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         ).toBe(false);
         engine.dispose();
     });
+
+    it("isolates heterogeneous row-scoped dynamic nodes in validation, serialization, and inline resume", async () => {
+        const reg = createRegistry();
+        let rowCalls = 0;
+        reg.schemaSource("vehicleSource", async ({ discriminator }) => {
+            rowCalls += 1;
+            if (discriminator === "car") {
+                return [
+                    {
+                        kind: "field" as const,
+                        id: "wheels",
+                        fieldType: "number" as const,
+                        conditions: { required: true },
+                    },
+                    {
+                        kind: "field" as const,
+                        id: "code",
+                        fieldType: "text" as const,
+                        minLength: 2,
+                    },
+                ];
+            }
+            return [
+                {
+                    kind: "field" as const,
+                    id: "sails",
+                    fieldType: "number" as const,
+                    conditions: { required: true },
+                },
+                {
+                    kind: "field" as const,
+                    id: "code",
+                    fieldType: "text" as const,
+                    minLength: 5,
+                },
+            ];
+        });
+
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "hetero-isolation",
+            structure: [
+                {
+                    kind: "array",
+                    id: "vehicles",
+                    item: {
+                        kind: "group",
+                        id: "vehicle",
+                        children: [
+                            { kind: "field", id: "type", fieldType: "text" },
+                            {
+                                kind: "dynamic-group",
+                                id: "details",
+                                dataScope: true,
+                                discriminator: "../type",
+                                schemaSourceId: "vehicleSource",
+                                orphanPolicy: "discard",
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: {
+                vehicles: [
+                    { type: "car", details: { wheels: 4, code: "AB" } },
+                    { type: "boat", details: { sails: 2, code: "ABC" } },
+                ],
+            },
+        });
+        await engine.ready;
+
+        // Car row has wheels=4 & code="AB" (minLength 2 -> valid), and must NOT fail on boat's required `sails`.
+        // Boat row has sails=2 & code="ABC" (minLength 5 -> invalid), and must NOT fail on car's required `wheels`.
+        const validation = await engine.validate();
+        expect(validation.valid).toBe(false);
+        expect(engine.field("vehicles[0].details.wheels").get().valid).toBe(
+            true,
+        );
+        expect(engine.field("vehicles[0].details.code").get().valid).toBe(true);
+        expect(engine.field("vehicles[1].details.sails").get().valid).toBe(
+            true,
+        );
+        expect(engine.field("vehicles[1].details.code").get().valid).toBe(
+            false,
+        );
+        expect(engine.summary().map((n) => n.path)).toEqual([
+            "vehicles[1].details.code",
+        ]);
+
+        // Export inline sub-schemas for both distinct rows and resume without re-fetching.
+        const exported = engine.exportState({ subSchemas: "inline" });
+        const callsBeforeResume = rowCalls;
+        const resumed = createFormEngine({
+            schema,
+            registry: reg,
+            resume: exported,
+        });
+        await resumed.ready;
+        expect(rowCalls).toBe(callsBeforeResume);
+        expect((await resumed.validate()).valid).toBe(false);
+        expect(resumed.summary().map((n) => n.path)).toEqual([
+            "vehicles[1].details.code",
+        ]);
+
+        engine.dispose();
+        resumed.dispose();
+    });
 });

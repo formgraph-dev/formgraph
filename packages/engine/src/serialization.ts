@@ -265,7 +265,8 @@ export function dataPathToWireSegments(
     return out;
 }
 
-type PatternToken = string | "*";
+const WILDCARD_TOKEN = Symbol("wildcard");
+type PatternToken = string | typeof WILDCARD_TOKEN;
 
 function parseSchemaPattern(sp: SchemaPath): readonly PatternToken[] {
     const out: PatternToken[] = [];
@@ -276,7 +277,7 @@ function parseSchemaPattern(sp: SchemaPath): readonly PatternToken[] {
             continue;
         }
         if (sp.startsWith("[*]", i)) {
-            out.push("*");
+            out.push(WILDCARD_TOKEN);
             i += 3;
             continue;
         }
@@ -304,8 +305,8 @@ function schemaPathToWirePattern(
 
     for (let i = 0; i < tokens.length; i++) {
         const tok = tokens[i]!;
-        if (tok === "*") {
-            out.push("*");
+        if (tok === WILDCARD_TOKEN) {
+            out.push(WILDCARD_TOKEN);
             schemaSegs.push("[*]");
             continue;
         }
@@ -340,7 +341,7 @@ function materializeSchemaPattern(
     const segs: DataSegment[] = [];
     let idx = 0;
     for (const tok of dataPattern) {
-        if (tok === "*") {
+        if (tok === WILDCARD_TOKEN) {
             segs.push(indices[idx++] ?? 0);
         } else {
             segs.push(tok);
@@ -404,7 +405,7 @@ export function mapWirePathToDataPath(
         for (let i = 0; i < wirePattern.length; i++) {
             const pTok = wirePattern[i]!;
             const rSeg = rebuilt[i]!;
-            if (pTok === "*") {
+            if (pTok === WILDCARD_TOKEN) {
                 if (typeof rSeg !== "number") {
                     matched = false;
                     break;
@@ -491,7 +492,7 @@ function expandPatternContainers(
         return;
     }
     const tok = tokens[idx]!;
-    if (tok === "*") {
+    if (tok === WILDCARD_TOKEN) {
         if (!Array.isArray(current)) return;
         for (let i = 0; i < current.length; i++) {
             expandPatternContainers(current[i], tokens, idx + 1, visit);
@@ -657,7 +658,7 @@ export function fillMissingEmptyValues(
     ): void => {
         if (idx >= tokens.length) return;
         const tok = tokens[idx]!;
-        if (tok === "*") {
+        if (tok === WILDCARD_TOKEN) {
             if (!Array.isArray(current)) return;
             for (let i = 0; i < current.length; i++) {
                 fillWildcardNode(current[i], tokens, idx + 1, leafValue);
@@ -672,7 +673,7 @@ export function fillMissingEmptyValues(
             return;
         }
         const nextTok = tokens[idx + 1];
-        if (nextTok === "*") {
+        if (nextTok === WILDCARD_TOKEN) {
             // Do not create rows for absent arrays.
             if (!Object.prototype.hasOwnProperty.call(current, tok)) return;
             fillWildcardNode(current[tok], tokens, idx + 1, leafValue);
