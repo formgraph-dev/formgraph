@@ -42,6 +42,15 @@ export {
     type EffectHandlerInput,
 } from "./effects.js";
 export {
+    encodeFieldIds,
+    formatTestId,
+    resolvePlatform,
+    type FieldIds,
+    type FocusDriver,
+    type Platform,
+    type TestIdsOptions,
+} from "./platform.js";
+export {
     type ArrayController,
     type ArrayMutationOptions,
     type ArrayRowInfo,

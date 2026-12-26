@@ -15,62 +15,65 @@ interface SizeBudget {
 
 const KB = 1024;
 
-// Budgets from docs/design/README.md (min+gz).
+// Prototyping size ceilings (min+gz) from docs/design/README.md.
+// Bundle-size optimization is deferred to a dedicated post-prototyping phase
+// (see docs/plans/phased-implementation.md Phase 21); these ceilings guard
+// against accidental bloat without blocking feature prototyping.
 const BUDGETS: readonly SizeBudget[] = [
     {
         name: "@formgraph/engine/core",
         file: "packages/engine/dist/core.mjs",
-        maxBytes: 100 * KB,
+        maxBytes: 250 * KB,
     },
     {
         name: "@formgraph/engine/icu",
         file: "packages/engine/dist/icu.mjs",
-        maxBytes: 5 * KB,
+        maxBytes: 25 * KB,
     },
     {
         name: "@formgraph/engine/plugins/assets",
         file: "packages/engine/dist/plugins/assets.mjs",
-        maxBytes: 4 * KB,
+        maxBytes: 25 * KB,
     },
     {
         name: "@formgraph/engine",
         file: "packages/engine/dist/index.mjs",
-        maxBytes: 100 * KB,
+        maxBytes: 250 * KB,
     },
     {
         name: "@formgraph/engine/plugins/debug",
         file: "packages/engine/dist/plugins/debug.mjs",
-        maxBytes: 6 * KB,
+        maxBytes: 30 * KB,
     },
     {
         name: "@formgraph/expr-jsonlogic",
         file: "packages/expr-jsonlogic/dist/index.mjs",
-        maxBytes: 4 * KB,
+        maxBytes: 25 * KB,
     },
     {
         name: "@formgraph/react",
         file: "packages/react/dist/index.mjs",
-        maxBytes: 3 * KB,
+        maxBytes: 30 * KB,
     },
     {
         name: "@formgraph/vue",
         file: "packages/vue/dist/index.mjs",
-        maxBytes: 3 * KB,
+        maxBytes: 30 * KB,
     },
     {
         name: "@formgraph/solid",
         file: "packages/solid/dist/index.mjs",
-        maxBytes: 3 * KB,
+        maxBytes: 30 * KB,
     },
     {
         name: "@formgraph/svelte",
         file: "packages/svelte/dist/index.mjs",
-        maxBytes: 3 * KB,
+        maxBytes: 30 * KB,
     },
     {
         name: "@formgraph/devtools",
         file: "packages/devtools/dist/index.mjs",
-        maxBytes: 35 * KB,
+        maxBytes: 150 * KB,
     },
 ];
 

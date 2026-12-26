@@ -58,5 +58,15 @@
         "bcp-47": "^3.0.1",
         "json-logic-engine": "^5.0.10",
         "zod": "^4.6.7"
+    },
+    "catalogs": {
+        "peers": {
+            "@solidjs/web": "^2.0.0",
+            "react": "^19.0.0",
+            "react-dom": "^19.0.0",
+            "solid-js": "^2.0.0",
+            "svelte": "^5.0.0",
+            "vue": "^3.5.0"
+        }
     }
 }

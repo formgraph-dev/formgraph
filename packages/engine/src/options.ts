@@ -24,6 +24,7 @@ import {
 
 import { dataPathToSchemaPath } from "./graph.js";
 import type { AbortSignalLike } from "./notices.js";
+import { type Platform, resolvePlatform } from "./platform.js";
 import type { Readable } from "./readable.js";
 import {
     resolveText,
@@ -58,20 +59,6 @@ function createAbortController(): AbortControllerLike {
             signal.aborted = true;
         },
     };
-}
-
-function scheduleTimer(callback: () => void, delayMs: number): TimerHandle {
-    if (typeof runtimeGlobals.setTimeout === "function") {
-        return runtimeGlobals.setTimeout(callback, delayMs);
-    }
-    callback();
-    return null;
-}
-
-function cancelTimer(handle: TimerHandle): void {
-    if (handle != null && typeof runtimeGlobals.clearTimeout === "function") {
-        runtimeGlobals.clearTimeout(handle);
-    }
 }
 
 // ─── Shared Function Shapes (08 §1.1, §2) ────────────────────────────────────
@@ -290,6 +277,7 @@ function isScalar(value: unknown): value is Scalar {
 
 export interface OptionsManagerHost {
     readonly formId: string;
+    readonly platform?: Platform;
     getLocale(): string;
     getContext(): Readonly<Record<string, Json>>;
     isDisposed(): boolean;
@@ -401,6 +389,7 @@ function isSuppressed(
 
 export class OptionsManager {
     readonly #host: OptionsManagerHost;
+    readonly #platform: Platform;
     readonly #entries = new Map<RowKeyPath, OptionRuntimeEntry>();
     readonly #sharedInFlight = new Map<string, SharedInFlight>();
     readonly #providerCache = new Map<string, CachedProviderEntry>();
@@ -423,6 +412,7 @@ export class OptionsManager {
 
     constructor(host: OptionsManagerHost) {
         this.#host = host;
+        this.#platform = host.platform ?? resolvePlatform();
     }
 
     beginTick(): void {
@@ -1049,7 +1039,7 @@ export class OptionsManager {
         this.#cancelActiveLoad(entry);
         this.#cancelValidityCheck(entry);
         if (entry.debounceTimer !== null) {
-            cancelTimer(entry.debounceTimer);
+            this.#platform.clearTimeout(entry.debounceTimer);
             entry.debounceTimer = null;
         }
         entry.subs.clear();
@@ -1780,7 +1770,7 @@ export class OptionsManager {
         if (
             cached &&
             (cached.ttlMs === undefined ||
-                Date.now() - cached.timestamp <= cached.ttlMs)
+                this.#platform.now() - cached.timestamp <= cached.ttlMs)
         ) {
             void Promise.resolve().then(() =>
                 deliver({ ok: true, raw: cached.raw }),
@@ -1832,7 +1822,7 @@ export class OptionsManager {
                 ) {
                     this.#providerCache.set(cacheKey, {
                         raw,
-                        timestamp: Date.now(),
+                        timestamp: this.#platform.now(),
                         ttlMs: source.cache.ttlMs,
                     });
                 }
@@ -2337,7 +2327,7 @@ export class OptionsManager {
     #cancelActiveLoad(entry: OptionRuntimeEntry): void {
         entry.generation++;
         if (entry.debounceTimer !== null) {
-            cancelTimer(entry.debounceTimer);
+            this.#platform.clearTimeout(entry.debounceTimer);
             entry.debounceTimer = null;
         }
         if (
@@ -2536,7 +2526,7 @@ export class OptionsManager {
         entry.query = query;
         this.#cancelActiveLoad(entry);
         if (entry.debounceTimer !== null) {
-            cancelTimer(entry.debounceTimer);
+            this.#platform.clearTimeout(entry.debounceTimer);
             entry.debounceTimer = null;
         }
         const debounceMs = target.source.queryDebounceMs ?? 250;
@@ -2563,7 +2553,7 @@ export class OptionsManager {
         if (debounceMs <= 0) {
             run();
         } else {
-            entry.debounceTimer = scheduleTimer(run, debounceMs);
+            entry.debounceTimer = this.#platform.setTimeout(run, debounceMs);
         }
     }
 

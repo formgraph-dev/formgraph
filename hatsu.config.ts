@@ -15,6 +15,7 @@ const FOLLOWER_NPM_GROUPS: ReadonlyArray<{
     dir: string;
 }> = [
     { id: "npm-macros", group: "@formgraph/macros", dir: "packages/macros" },
+  { id: "npm-testing", group: "@formgraph/testing", dir: "packages/testing" },
     // @anchor:new-follower-npm-package
 ];
 
@@ -80,6 +81,7 @@ export default defineConfig(githubActions(), {
                         "packages/expr-fn/**",
                         "packages/engine/**",
                         "packages/macros/**",
+              "packages/testing/**",
                         // @anchor:new-core-trigger
                     ],
                 },
@@ -118,6 +120,17 @@ export default defineConfig(githubActions(), {
                     rollup: true,
                 },
             },
+  "@formgraph/testing": {
+      role: "follower",
+      follows: "core",
+      tag: "{{groupBaseName}}-v{{version}}",
+      files: [{ path: "packages/testing/package.json", kind: "manifest" }],
+      changelog: {
+          path: "packages/testing/CHANGELOG.md",
+          scope: ["packages/testing/**"],
+          rollup: true,
+      },
+  },
             // @anchor:new-follower-package
             // @anchor:new-binding-package
             // @anchor:new-tooling-package

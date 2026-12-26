@@ -177,4 +177,42 @@ describe("this repository", () => {
     test("hatsu.config.lock.json and the workspace agree", () => {
         expect(checkRepository(root)).toEqual([]);
     });
+
+    test("every external peerDependency in published packages uses catalog:peers and exists in root catalogs.peers", () => {
+        const rootManifest = JSON.parse(
+            readFileSync(join(root, "package.json"), "utf8"),
+        ) as {
+            catalogs?: { peers?: Record<string, string> };
+        };
+        const peers = rootManifest.catalogs?.peers ?? {};
+        const violations: string[] = [];
+
+        for (const pkg of readWorkspace(root)) {
+            if (!pkg.path.startsWith("packages/")) continue;
+            const manifest = JSON.parse(
+                readFileSync(join(root, pkg.path, "package.json"), "utf8"),
+            ) as {
+                private?: boolean;
+                peerDependencies?: Record<string, string>;
+            };
+            if (manifest.private) continue;
+
+            for (const [dep, range] of Object.entries(
+                manifest.peerDependencies ?? {},
+            )) {
+                if (dep.startsWith("@formgraph/")) continue;
+                if (range !== "catalog:peers") {
+                    violations.push(
+                        `${pkg.name} peerDependencies.${dep} = "${range}" (expected "catalog:peers")`,
+                    );
+                } else if (!(dep in peers)) {
+                    violations.push(
+                        `${pkg.name} peerDependencies.${dep} missing from root catalogs.peers`,
+                    );
+                }
+            }
+        }
+
+        expect(violations).toEqual([]);
+    });
 });

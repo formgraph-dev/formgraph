@@ -15,7 +15,7 @@ Follow the guidelines in `docs/guidelines`.
 - **Plans:** `docs/plans/<short-slug>.md` (create the folder on demand when writing the first plan; no sequence numbers; delete the plan when work finishes after moving durable information to a decision record, comment, or doc).
 - **Decision records:** `docs/decisions/<short-slug>.md` (create the folder on demand when writing standalone ADRs; supersede with a new record rather than editing old ones).
 - **Assessments:** Not a separate file — place at the top of the plan, or in the change description for small work.
-- **User documentation:** `apps/docs` (create when user-facing docs are added; keep separate from `docs/guidelines` and `docs/design`).
+- **User documentation & site:** `apps/site` (create when user-facing docs and playground are added; keep separate from `docs/guidelines` and `docs/design`).
 
 ## Agent rules
 

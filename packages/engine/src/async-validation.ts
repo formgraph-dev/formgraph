@@ -22,6 +22,7 @@ import {
     type Severity,
 } from "./notices.js";
 import type { AsyncSource, SourceCtx } from "./options.js";
+import { type Platform, resolvePlatform } from "./platform.js";
 import {
     resolveTextDetailed,
     type TextBundleLookup,
@@ -85,6 +86,7 @@ interface RuleRuntimeState {
 }
 
 export interface AsyncValidationHost {
+    readonly platform?: Platform;
     isDisposed(): boolean;
     isServerMode(): boolean;
     getFormId(): string;
@@ -147,36 +149,24 @@ function createAbortController(): AbortControllerLike {
     };
 }
 
-function scheduleTimer(fn: () => void, ms: number): TimerHandle {
-    if (typeof runtimeGlobals.setTimeout === "function") {
-        return runtimeGlobals.setTimeout(fn, ms);
-    }
-    fn();
-    return null;
-}
-
-function cancelTimer(timer: TimerHandle): void {
-    if (timer != null && typeof runtimeGlobals.clearTimeout === "function") {
-        runtimeGlobals.clearTimeout(timer);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Bounded per-source LRU cache
 // ---------------------------------------------------------------------------
 
 class LruCache {
     readonly #maxSize: number;
+    readonly #now: () => number;
     readonly #map = new Map<string, CacheEntry>();
 
-    constructor(maxSize: number) {
+    constructor(maxSize: number, now: () => number) {
         this.#maxSize = Math.max(0, maxSize);
+        this.#now = now;
     }
 
     get(key: string): CacheEntry | undefined {
         const entry = this.#map.get(key);
         if (!entry) return undefined;
-        if (entry.expiresAt !== null && Date.now() >= entry.expiresAt) {
+        if (entry.expiresAt !== null && this.#now() >= entry.expiresAt) {
             this.#map.delete(key);
             return undefined;
         }
@@ -193,7 +183,7 @@ class LruCache {
     ): number | null {
         const expiresAt =
             ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0
-                ? Date.now() + ttlMs
+                ? this.#now() + ttlMs
                 : null;
         if (this.#maxSize <= 0) return expiresAt;
         if (this.#map.has(key)) {
@@ -227,6 +217,7 @@ function getAsyncRules(node: CompiledNode): readonly AsyncValidationRule[] {
 
 export class AsyncValidationManager {
     readonly #host: AsyncValidationHost;
+    readonly #platform: Platform;
     readonly #fields = new Map<RowKeyPath, Map<number, RuleRuntimeState>>();
     readonly #caches = new Map<string, LruCache>();
     readonly #waiters = new Set<() => void>();
@@ -234,6 +225,7 @@ export class AsyncValidationManager {
 
     constructor(host: AsyncValidationHost) {
         this.#host = host;
+        this.#platform = host.platform ?? resolvePlatform();
     }
 
     getCacheEpoch(): number {
@@ -243,7 +235,7 @@ export class AsyncValidationManager {
     #getCache(sourceId: string, maxSize: number): LruCache {
         let cache = this.#caches.get(sourceId);
         if (!cache) {
-            cache = new LruCache(maxSize);
+            cache = new LruCache(maxSize, () => this.#platform.now());
             this.#caches.set(sourceId, cache);
         }
         return cache;
@@ -334,7 +326,7 @@ export class AsyncValidationManager {
         const wasPending = state.pending || state.timer !== null;
         state.generation += 1;
         if (state.timer !== null) {
-            cancelTimer(state.timer);
+            this.#platform.clearTimeout(state.timer);
             state.timer = null;
         }
         if (state.abort !== null) {
@@ -547,7 +539,7 @@ export class AsyncValidationManager {
                 state.settledKey === cacheKey &&
                 !state.pending &&
                 (state.settledExpiresAt === null ||
-                    Date.now() < state.settledExpiresAt);
+                    this.#platform.now() < state.settledExpiresAt);
             if (settledValid) {
                 continue;
             }
@@ -791,7 +783,7 @@ export class AsyncValidationManager {
                 ? 0
                 : (rule.debounceMs ?? DEFAULT_DEBOUNCE_MS);
             if (debounceMs > 0 && passTrigger === "change") {
-                state.timer = scheduleTimer(run, debounceMs);
+                state.timer = this.#platform.setTimeout(run, debounceMs);
             } else {
                 run();
             }
