@@ -37,7 +37,7 @@ jobs:
     outputs:
       matrix: ${{ steps.filter.outputs.matrix }}
     env:
-      ALL_LINES: '[{"line":"core","key":"0"},{"line":"@formgraph/react","key":"1"}]'
+      ALL_LINES: '[{"line":"core","key":"0"}]'
       INPUT_LINE: ${{ inputs.line }}
     steps:
       - name: Select driver lines

@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "source": "hatsu.config.ts",
     "env": {},
-    "configHash": "sha256-29975ba4c5e899d6ce41745d0329cabf77e37785382aa2a6e62b74d3fc26b094",
+    "configHash": "sha256-28a4f467b5962500b43183b985a904a3057212fdbc29c960194cd9080827d299",
     "config": {
         "schemaVersion": 1,
         "repository": {
@@ -132,7 +132,8 @@
                             "packages/expr-fn/**",
                             "packages/engine/**",
                             "packages/macros/**",
-                            "packages/testing/**"
+                            "packages/testing/**",
+                            "packages/react/**"
                         ]
                     },
                     "tag": "v{{version}}"
@@ -182,16 +183,13 @@
                     ],
                     "changelog": {
                         "path": "packages/react/CHANGELOG.md",
+                        "scope": [
+                            "packages/react/**"
+                        ],
                         "rollup": true
                     },
-                    "role": "driver",
-                    "versionSource": "packages/react/package.json",
-                    "trigger": {
-                        "from": "paths",
-                        "include": [
-                            "packages/react/**"
-                        ]
-                    },
+                    "role": "follower",
+                    "follows": "core",
                     "tag": "{{groupBaseName}}-v{{version}}"
                 }
             }
@@ -293,7 +291,7 @@
                     "adapter": "npm",
                     "order": 4,
                     "groups": [
-                        "@formgraph/react"
+                        "core"
                     ],
                     "options": {
                         "provenance": true,

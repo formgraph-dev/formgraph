@@ -15,7 +15,8 @@ const FOLLOWER_NPM_GROUPS: ReadonlyArray<{
     dir: string;
 }> = [
     { id: "npm-macros", group: "@formgraph/macros", dir: "packages/macros" },
-  { id: "npm-testing", group: "@formgraph/testing", dir: "packages/testing" },
+    { id: "npm-testing", group: "@formgraph/testing", dir: "packages/testing" },
+    { id: "npm-react", group: "@formgraph/react", dir: "packages/react" },
     // @anchor:new-follower-npm-package
 ];
 
@@ -24,7 +25,6 @@ const INDEPENDENT_NPM_GROUPS: ReadonlyArray<{
     group: string;
     dir: string;
 }> = [
-  { id: "npm-react", group: "@formgraph/react", dir: "packages/react" },
     // @anchor:new-independent-npm-package
 ];
 
@@ -82,7 +82,8 @@ export default defineConfig(githubActions(), {
                         "packages/expr-fn/**",
                         "packages/engine/**",
                         "packages/macros/**",
-              "packages/testing/**",
+                        "packages/testing/**",
+                        "packages/react/**",
                         // @anchor:new-core-trigger
                     ],
                 },
@@ -121,26 +122,33 @@ export default defineConfig(githubActions(), {
                     rollup: true,
                 },
             },
-  "@formgraph/testing": {
-      role: "follower",
-      follows: "core",
-      tag: "{{groupBaseName}}-v{{version}}",
-      files: [{ path: "packages/testing/package.json", kind: "manifest" }],
-      changelog: {
-          path: "packages/testing/CHANGELOG.md",
-          scope: ["packages/testing/**"],
-          rollup: true,
-      },
-  },
+            "@formgraph/testing": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    { path: "packages/testing/package.json", kind: "manifest" },
+                ],
+                changelog: {
+                    path: "packages/testing/CHANGELOG.md",
+                    scope: ["packages/testing/**"],
+                    rollup: true,
+                },
+            },
+            "@formgraph/react": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    { path: "packages/react/package.json", kind: "manifest" },
+                ],
+                changelog: {
+                    path: "packages/react/CHANGELOG.md",
+                    scope: ["packages/react/**"],
+                    rollup: true,
+                },
+            },
             // @anchor:new-follower-package
-  "@formgraph/react": {
-      role: "driver",
-      versionSource: "packages/react/package.json",
-      trigger: { from: "paths", include: ["packages/react/**"] },
-      tag: "{{groupBaseName}}-v{{version}}",
-      files: [{ path: "packages/react/package.json", kind: "manifest" }],
-      changelog: { path: "packages/react/CHANGELOG.md", rollup: true },
-  },
             // @anchor:new-binding-package
             // @anchor:new-tooling-package
         },
