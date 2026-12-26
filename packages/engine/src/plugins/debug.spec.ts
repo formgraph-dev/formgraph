@@ -452,4 +452,110 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
         s2.disconnect();
         engine.dispose();
     });
+
+    it("marks opaque objects unavailable and redacts array-derived computed values and events", async () => {
+        const reg = createCoreRegistry()
+            .plugin(debug)
+            .evaluator("json-logic", createJsonLogicEvaluator());
+        const engine = createFormEngine({
+            schema: {
+                formId: "debug-array-opaque-test",
+                schemaVersion: "1.0",
+                structure: [
+                    {
+                        kind: "array",
+                        id: "items",
+                        item: {
+                            kind: "group",
+                            id: "item",
+                            dataScope: false,
+                            children: [
+                                {
+                                    kind: "field",
+                                    id: "qty",
+                                    fieldType: "number",
+                                },
+                                {
+                                    kind: "field",
+                                    id: "rowDouble",
+                                    fieldType: "number",
+                                    computed: {
+                                        expr: {
+                                            lang: "json-logic",
+                                            expr: {
+                                                "*": [{ var: "./qty" }, 2],
+                                            },
+                                        },
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                    {
+                        kind: "field",
+                        id: "totalQty",
+                        fieldType: "number",
+                        computed: {
+                            expr: {
+                                lang: "json-logic",
+                                expr: {
+                                    sum: [{ var: "/items[*].qty" }],
+                                },
+                            },
+                        },
+                    },
+                ],
+            },
+            registry: reg,
+            values: {
+                items: [{ qty: 7 }, { qty: 3 }],
+            },
+            context: {
+                createdAt: new Date("2026-01-01T00:00:00Z"),
+                nested: { pattern: /secret/ },
+            } as unknown as Record<string, Json>,
+            plugins: {
+                debug: {
+                    capture: { values: true, context: true },
+                    redact: { values: ["/items/0/qty"] },
+                },
+            },
+        });
+        await engine.ready;
+
+        // Confirm the live computed values exist before verifying debug redaction.
+        expect(engine.field("totalQty").get().value).toBe(10);
+        expect(engine.field("items[0].rowDouble").get().value).toBe(14);
+
+        const session = engine.debug.connect();
+        const snap = session.snapshot();
+        expect((snap.context as { createdAt?: unknown })?.createdAt).toBe(
+            "[UNAVAILABLE]",
+        );
+        expect(
+            (snap.context as { nested?: { pattern?: unknown } })?.nested
+                ?.pattern,
+        ).toBe("[UNAVAILABLE]");
+
+        // Aggregate derived from items[*].qty is redacted when /items/0/qty is redacted.
+        expect(session.inspectField(asDataPath("totalQty"))?.value).toBe(
+            "[REDACTED]",
+        );
+        expect(
+            session.inspectField(asDataPath("items[0].rowDouble"))?.value,
+        ).toBe("[REDACTED]");
+
+        // Trigger a commit that recomputes items[0].rowDouble and verify event values are redacted.
+        engine.field("items[0].qty").set(9);
+        expect(engine.field("items[0].rowDouble").get().value).toBe(18);
+        const evs = session.events({ limit: 50 }).events;
+        const commitEv = evs.find((e) => e.type === "commit");
+        expect(commitEv).toBeDefined();
+        const rawJson = JSON.stringify(evs);
+        expect(rawJson).not.toContain("18");
+        expect(rawJson).toContain("[REDACTED]");
+
+        session.disconnect();
+        engine.dispose();
+    });
 });

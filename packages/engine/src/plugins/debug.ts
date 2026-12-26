@@ -11,7 +11,7 @@ import { EngineDiagnosticError } from "../origins.js";
 import { definePlugin, type PluginFactory } from "../plugins.js";
 
 function dataPathToSchemaPath(dp: DataPath): SchemaPath {
-    return dp.replace(/\[\d+\]/g, "[]") as SchemaPath;
+    return dp.replace(/\[\d+\]/g, "[*]") as SchemaPath;
 }
 
 // ---------------------------------------------------------------------------
@@ -424,6 +424,13 @@ function sanitizeJson(
     if (typeof value !== "object") {
         return null;
     }
+    if (!Array.isArray(value)) {
+        const proto = Object.getPrototypeOf(value);
+        if (proto !== Object.prototype && proto !== null) {
+            budget.rem -= UNAVAILABLE_MARKER.length + 2;
+            return UNAVAILABLE_MARKER;
+        }
+    }
     if (depth >= maxDepth) {
         budget.rem -= TRUNCATED_MARKER.length + 2;
         return TRUNCATED_MARKER;
@@ -603,12 +610,25 @@ export const debug: PluginFactory<
             }
             list.push(e.from);
         }
+        const pointerSegments = (ptr: string): string[] =>
+            ptr === "" ? [] : ptr.slice(1).split("/");
         const overlapsRedacted = (
             ptr: string,
             prefixes: readonly string[],
-        ): boolean =>
-            isRedactedPointer(ptr, prefixes) ||
-            prefixes.some((p) => ptr === "" || p.startsWith(`${ptr}/`));
+        ): boolean => {
+            if (prefixes.length === 0) return false;
+            const a = pointerSegments(ptr);
+            return prefixes.some((p) => {
+                const b = pointerSegments(p);
+                const len = Math.min(a.length, b.length);
+                for (let i = 0; i < len; i++) {
+                    if (a[i] !== b[i] && a[i] !== "*" && b[i] !== "*") {
+                        return false;
+                    }
+                }
+                return true;
+            });
+        };
 
         const isDerivedRedacted = (schemaPath: SchemaPath): boolean => {
             const visited = new Set<string>();
