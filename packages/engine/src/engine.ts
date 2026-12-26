@@ -505,7 +505,10 @@ export class FormEngine<
             readonly facet: Facet;
         }
     >();
-    private readonly _pendingSuppressedSeeds = new Set<string>();
+    private readonly _pendingSeedSuppressionBatch = new Map<
+        string,
+        number | null
+    >();
     private readonly _pendingSuppressions: ReverseFillSuppression[] = [];
     private _inTick = false;
     private _reverseFillBatchSeq = 0;
@@ -2278,7 +2281,7 @@ export class FormEngine<
     private _discardPendingTick(): void {
         this._pendingSeeds.clear();
         this._pendingInvalidatingSeeds.clear();
-        this._pendingSuppressedSeeds.clear();
+        this._pendingSeedSuppressionBatch.clear();
         this._pendingContextKeys.clear();
         this._pendingChangedPaths.clear();
         this._pendingValidatePaths.clear();
@@ -2290,7 +2293,7 @@ export class FormEngine<
     private _afterDataWrite(
         dp: DataPath,
         origin: WriteOrigin,
-        suppressedByReverseFill = false,
+        suppressionBatchId: number | null = null,
     ): void {
         const sp = dataPathToSchemaPath(dp);
         const policy = this.store.origins.resolve(origin);
@@ -2344,7 +2347,7 @@ export class FormEngine<
                             descSp,
                             "value",
                             policy.invalidate,
-                            suppressedByReverseFill,
+                            suppressionBatchId,
                         );
                         this._pendingChangedPaths.add(descDp);
                         this._pendingValidatePaths.add(descDp);
@@ -2364,13 +2367,7 @@ export class FormEngine<
             }
         }
 
-        this._addSeed(
-            dp,
-            sp,
-            "value",
-            policy.invalidate,
-            suppressedByReverseFill,
-        );
+        this._addSeed(dp, sp, "value", policy.invalidate, suppressionBatchId);
         this._pendingChangedPaths.add(dp);
         this._pendingValidatePaths.add(dp);
         this._flushIfNotBatched();
@@ -2481,27 +2478,22 @@ export class FormEngine<
         schemaPath: SchemaPath,
         facet: Facet,
         invalidate = false,
-        suppressedByReverseFill = false,
+        suppressionBatchId: number | null = null,
     ): void {
         const key = `${dataPath}::${schemaPath}::${facet}`;
         if (!this._pendingSeeds.has(key)) {
             this._pendingSeeds.set(key, { dataPath, schemaPath, facet });
         }
         if (invalidate) {
-            const hadKey = this._pendingInvalidatingSeeds.has(key);
-            if (!hadKey) {
+            if (!this._pendingInvalidatingSeeds.has(key)) {
                 this._pendingInvalidatingSeeds.set(key, {
                     dataPath,
                     schemaPath,
                     facet,
                 });
-                if (suppressedByReverseFill) {
-                    this._pendingSuppressedSeeds.add(key);
-                }
-            } else if (!suppressedByReverseFill) {
-                // An unsuppressed write to this dependency overrides reverse-fill suppression.
-                this._pendingSuppressedSeeds.delete(key);
             }
+            // Record the latest writer's suppression batch (or null for unsuppressed writes).
+            this._pendingSeedSuppressionBatch.set(key, suppressionBatchId);
         }
     }
 
@@ -2521,7 +2513,7 @@ export class FormEngine<
         ) {
             this._pendingSuppressions.length = 0;
             this._pendingInvalidatingSeeds.clear();
-            this._pendingSuppressedSeeds.clear();
+            this._pendingSeedSuppressionBatch.clear();
             return;
         }
 
@@ -2536,9 +2528,7 @@ export class FormEngine<
                 this._pendingInvalidatingSeeds.entries(),
             );
             const invalidatingSeeds = invalidatingEntries.map(([, s]) => s);
-            const unsuppressedInvalidatingSeeds = invalidatingEntries
-                .filter(([k]) => !this._pendingSuppressedSeeds.has(k))
-                .map(([, s]) => s);
+            const seedBatches = new Map(this._pendingSeedSuppressionBatch);
             const contextKeys = Array.from(this._pendingContextKeys);
             const changedPaths = new Set(this._pendingChangedPaths);
             const directValidate = new Set(this._pendingValidatePaths);
@@ -2549,7 +2539,7 @@ export class FormEngine<
 
             this._pendingSeeds.clear();
             this._pendingInvalidatingSeeds.clear();
-            this._pendingSuppressedSeeds.clear();
+            this._pendingSeedSuppressionBatch.clear();
             this._pendingContextKeys.clear();
             this._pendingChangedPaths.clear();
             this._pendingValidatePaths.clear();
@@ -2578,14 +2568,44 @@ export class FormEngine<
                     }
                 }
             }
-            const unsuppressedOptionTargets = new Set<DataPath>();
-            if (unsuppressedInvalidatingSeeds.length > 0) {
-                for (const t of this.graph.collectReachable(
-                    unsuppressedInvalidatingSeeds,
-                    getRowCount,
-                )) {
-                    if (t.facet === "options") {
-                        unsuppressedOptionTargets.add(t.dataPath);
+            const suppressionsByBatchId = new Map<
+                number,
+                ReverseFillSuppression
+            >();
+            for (const s of suppressions) {
+                suppressionsByBatchId.set(s.batchId, s);
+            }
+            const optionTargetWriters = new Map<DataPath, Set<number | null>>();
+            if (suppressions.length > 0 && invalidatingEntries.length > 0) {
+                const groupedSeeds = new Map<
+                    number | null,
+                    {
+                        readonly dataPath: DataPath;
+                        readonly schemaPath: SchemaPath;
+                        readonly facet: Facet;
+                    }[]
+                >();
+                for (const [k, s] of invalidatingEntries) {
+                    const batchId = seedBatches.get(k) ?? null;
+                    let list = groupedSeeds.get(batchId);
+                    if (!list) {
+                        list = [];
+                        groupedSeeds.set(batchId, list);
+                    }
+                    list.push(s);
+                }
+                for (const [batchId, group] of groupedSeeds) {
+                    for (const t of this.graph.collectReachable(
+                        group,
+                        getRowCount,
+                    )) {
+                        if (t.facet !== "options") continue;
+                        let writers = optionTargetWriters.get(t.dataPath);
+                        if (!writers) {
+                            writers = new Set();
+                            optionTargetWriters.set(t.dataPath, writers);
+                        }
+                        writers.add(batchId);
                     }
                 }
             }
@@ -2724,13 +2744,36 @@ export class FormEngine<
                 } else if (target.facet === "options") {
                     const prevFlags = this._getFlags(target.dataPath, node);
                     const targetRk = this._toRowKeyPath(target.dataPath);
-                    const matchingSuppression = unsuppressedOptionTargets.has(
-                        target.dataPath,
-                    )
-                        ? null
-                        : (suppressions.find((s) =>
-                              s.protectedPaths.has(targetRk),
-                          ) ?? null);
+                    let matchingSuppression: ReverseFillSuppression | null =
+                        null;
+                    if (suppressions.length > 0) {
+                        const writers = optionTargetWriters.get(
+                            target.dataPath,
+                        );
+                        if (writers && writers.size > 0) {
+                            let allProtected = true;
+                            let chosen: ReverseFillSuppression | null = null;
+                            for (const writerBatchId of writers) {
+                                const writerSup =
+                                    writerBatchId === null
+                                        ? undefined
+                                        : suppressionsByBatchId.get(
+                                              writerBatchId,
+                                          );
+                                if (
+                                    !writerSup ||
+                                    !writerSup.protectedPaths.has(targetRk)
+                                ) {
+                                    allProtected = false;
+                                    break;
+                                }
+                                chosen = writerSup;
+                            }
+                            if (allProtected) {
+                                matchingSuppression = chosen;
+                            }
+                        }
+                    }
                     this._batchDepth++;
                     try {
                         this._options.onDependencyChange(
@@ -3049,6 +3092,7 @@ export class FormEngine<
     ): void {
         const selectingRk = this._toRowKeyPath(dp);
         const protectedPaths = new Set<RowKeyPath>([selectingRk]);
+        const batchId = ++this._reverseFillBatchSeq;
 
         this.batch(() => {
             const prev = this.store.getValue(dp);
@@ -3062,7 +3106,7 @@ export class FormEngine<
                 }
             }
             if (prev !== next) {
-                this._afterDataWrite(dp, origin, true);
+                this._afterDataWrite(dp, origin, batchId);
             }
 
             const baseScope = this._buildEvalScope(dp, node);
@@ -3139,13 +3183,13 @@ export class FormEngine<
                 protectedPaths.add(this._toRowKeyPath(targetDp));
                 if (targetPrev !== this.store.getValue(targetDp)) {
                     wroteAny = true;
-                    this._afterDataWrite(targetDp, "effect", true);
+                    this._afterDataWrite(targetDp, "effect", batchId);
                 }
             }
 
             if (wroteAny) {
                 this._pendingSuppressions.push({
-                    batchId: ++this._reverseFillBatchSeq,
+                    batchId,
                     protectedPaths,
                 });
             }

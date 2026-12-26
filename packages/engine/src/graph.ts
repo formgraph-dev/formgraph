@@ -317,6 +317,9 @@ export class RuntimeGraph {
             const srcIndices = extractArrayIndices(current.dataPath);
 
             for (const edge of edges) {
+                if (edge.kind === "event-only") {
+                    continue;
+                }
                 const shared = edge.aggregate
                     ? 0
                     : sharedWildcardPrefixCount(current.schemaPath, edge.to);

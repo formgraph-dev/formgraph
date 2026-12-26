@@ -1013,6 +1013,89 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         expect(engine.getValue("city")).toBeNull();
 
         engine.dispose();
+
+        // A later reverse-fill batch writing the same parent must not inherit an earlier batch's protection.
+        const overlapSchema = makeSchema([
+            {
+                kind: "field",
+                id: "country",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        { value: "US", label: "US" },
+                        { value: "CA", label: "CA" },
+                    ],
+                },
+            },
+            {
+                kind: "field",
+                id: "city",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        {
+                            value: "nyc",
+                            label: "NYC",
+                            meta: { country: "US" },
+                        },
+                        {
+                            value: "tor",
+                            label: "Toronto",
+                            meta: { country: "CA" },
+                        },
+                    ],
+                },
+                cascade: { dependsOn: ["/country"], onChange: "clear" },
+                onSelect: [
+                    {
+                        action: "set",
+                        target: "/country",
+                        value: {
+                            lang: "json-logic",
+                            expr: { var: "$selected.meta.country" },
+                        },
+                    },
+                ],
+            },
+            {
+                kind: "field",
+                id: "otherChild",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        { value: "u1", label: "U1", meta: { country: "US" } },
+                        { value: "c1", label: "C1", meta: { country: "CA" } },
+                    ],
+                },
+                cascade: { dependsOn: ["/country"], onChange: "clear" },
+                onSelect: [
+                    {
+                        action: "set",
+                        target: "/country",
+                        value: {
+                            lang: "json-logic",
+                            expr: { var: "$selected.meta.country" },
+                        },
+                    },
+                ],
+            },
+        ]);
+        const overlapEngine = createFormEngine({
+            schema: overlapSchema,
+            registry: makeBaseRegistry(),
+            values: { country: "US", city: "nyc", otherChild: "c1" },
+        });
+        overlapEngine.batch(() => {
+            overlapEngine.setValue("city", "tor", { origin: "user" });
+            overlapEngine.setValue("otherChild", "u1", { origin: "user" });
+        });
+        expect(overlapEngine.getValue("country")).toBe("US");
+        expect(overlapEngine.getValue("otherChild")).toBe("u1");
+        expect(overlapEngine.getValue("city")).toBeNull();
+        overlapEngine.dispose();
     });
 
     it("refreshes options on reset(), keeps disableWhen-disabled values on cascade, guards search() when blocked, and keys cache by deps-query", async () => {
