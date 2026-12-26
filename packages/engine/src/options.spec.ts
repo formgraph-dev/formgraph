@@ -1675,8 +1675,12 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         });
 
         engine.field("item").options!.get().search("zzz");
+        // Let the search provider promise resolve and start selected-value resolution.
+        await Promise.resolve();
+        await Promise.resolve();
         await engine.awaitPendingValidity();
 
+        expect(engine.field("item").options!.get().pendingValidity).toBe(false);
         expect(resolverCalls).toBe(1);
         expect(engine.validate().valid).toBe(true);
 
@@ -1800,5 +1804,436 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
 
         expect(e2.getValue("child")).toBe("from-subscriber");
         e2.dispose();
+    });
+
+    it("preserves blur-triggered validation errors when async option updates refresh in-options", async () => {
+        let resolveSel!: (items: readonly SelectOption[]) => void;
+        const reg = makeBaseRegistry()
+            .provider("qProv", () => ({ options: [], nextState: null }))
+            .selectedResolver(
+                "sel",
+                () =>
+                    new Promise<readonly SelectOption[]>((r) => {
+                        resolveSel = r;
+                    }),
+            );
+
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "item",
+                fieldType: "choice",
+                resolveSelectedSourceId: "sel",
+                options: {
+                    source: "provider",
+                    providerId: "qProv",
+                    trigger: "query",
+                    dependsOn: [],
+                },
+                validations: [
+                    {
+                        type: "min-length",
+                        value: 5,
+                        trigger: "blur",
+                        message: "Too short on blur",
+                    },
+                ],
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: { item: "ab" },
+        });
+
+        engine.touch("item");
+        expect(
+            engine
+                .field("item")
+                .get()
+                .notices.some((n) => n.message === "Too short on blur"),
+        ).toBe(true);
+
+        resolveSel([{ value: "ab", label: "AB" }]);
+        await engine.awaitPendingValidity();
+
+        expect(
+            engine
+                .field("item")
+                .get()
+                .notices.some((n) => n.message === "Too short on blur"),
+        ).toBe(true);
+        engine.dispose();
+    });
+
+    it("aborts pending cascades when onBeforeCommit returns 'abort' inside batch()", () => {
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "country",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        { value: "us", label: "US" },
+                        { value: "ca", label: "CA" },
+                    ],
+                },
+            },
+            {
+                kind: "field",
+                id: "city",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: { lang: "json-logic", expr: { var: "/country" } },
+                    map: {
+                        us: [{ value: "nyc", label: "NYC" }],
+                        ca: [{ value: "tor", label: "Toronto" }],
+                    },
+                },
+                cascade: { dependsOn: ["/country"], onChange: "clear" },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: makeBaseRegistry(),
+            values: { country: "us", city: "nyc" },
+        });
+
+        const unhook = engine.store.addCommitHook({
+            onBeforeCommit: () => "abort",
+        });
+
+        engine.batch(() => {
+            engine.setValue("country", "ca", { origin: "user" });
+        });
+        unhook();
+
+        expect(engine.getValue("country")).toBe("us");
+        expect(engine.getValue("city")).toBe("nyc");
+        engine.dispose();
+    });
+
+    it("preserves origin:'load' non-invalidating semantics on array setValue()", () => {
+        const schema = makeSchema([
+            {
+                kind: "array",
+                id: "rows",
+                item: {
+                    kind: "group",
+                    id: "row",
+                    children: [
+                        {
+                            kind: "field",
+                            id: "country",
+                            fieldType: "choice",
+                            options: {
+                                source: "static",
+                                items: [{ value: "us", label: "US" }],
+                            },
+                        },
+                        {
+                            kind: "field",
+                            id: "city",
+                            fieldType: "choice",
+                            options: {
+                                source: "map",
+                                key: {
+                                    lang: "json-logic",
+                                    expr: { var: "./country" },
+                                },
+                                map: {
+                                    us: [{ value: "nyc", label: "NYC" }],
+                                },
+                            },
+                            cascade: {
+                                dependsOn: ["./country"],
+                                onChange: "clear",
+                            },
+                        },
+                    ],
+                },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: makeBaseRegistry(),
+            values: { rows: [] },
+        });
+
+        engine.setValue("rows", [{ country: "us", city: "nyc" }], {
+            origin: "load",
+        });
+
+        expect(engine.getValue("rows[0].city")).toBe("nyc");
+        engine.dispose();
+    });
+
+    it("fails validation on selectedResolver rejection/malformed items, flushes waiters, and recovers via retry()", async () => {
+        let attempt = 0;
+        const reg = makeBaseRegistry()
+            .provider("qProv", () => ({ options: [], nextState: null }))
+            .selectedResolver("flaky", () => {
+                attempt += 1;
+                if (attempt === 1) {
+                    return Promise.reject(new Error("network down"));
+                }
+                if (attempt === 2) {
+                    return Promise.resolve([null as unknown as SelectOption]);
+                }
+                return Promise.resolve([{ value: "a", label: "Option A" }]);
+            });
+
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "item",
+                fieldType: "choice",
+                resolveSelectedSourceId: "flaky",
+                options: {
+                    source: "provider",
+                    providerId: "qProv",
+                    trigger: "query",
+                    dependsOn: [],
+                },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: { item: "a" },
+        });
+
+        // First validate starts selectedResolver, which rejects.
+        engine.validate();
+        await engine.awaitPendingValidity();
+        expect(engine.validate().valid).toBe(false);
+
+        // Retry #1 returns malformed `[null]`: must not hang awaitPendingValidity, stays invalid.
+        engine.field("item").options!.get().retry();
+        await engine.awaitPendingValidity();
+        expect(engine.validate().valid).toBe(false);
+
+        // Retry #2 succeeds: validation now passes.
+        engine.field("item").options!.get().retry();
+        await engine.awaitPendingValidity();
+        expect(engine.validate().valid).toBe(true);
+        engine.dispose();
+    });
+
+    it("skips stale invalidation when a subscriber mutates the parent during validity notification", async () => {
+        let resolveFirst!: (items: readonly SelectOption[]) => void;
+        let resolveSecond!: (items: readonly SelectOption[]) => void;
+        let callCount = 0;
+        const reg = makeBaseRegistry()
+            .provider("qProv", () => ({ options: [], nextState: null }))
+            .selectedResolver(
+                "res",
+                () =>
+                    new Promise<readonly SelectOption[]>((r) => {
+                        callCount += 1;
+                        if (callCount === 1) resolveFirst = r;
+                        else resolveSecond = r;
+                    }),
+            );
+
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "parent",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        { value: "p1", label: "P1" },
+                        { value: "p2", label: "P2" },
+                        { value: "p3", label: "P3" },
+                    ],
+                },
+            },
+            {
+                kind: "field",
+                id: "child",
+                fieldType: "choice",
+                resolveSelectedSourceId: "res",
+                options: {
+                    source: "provider",
+                    providerId: "qProv",
+                    trigger: "query",
+                    dependsOn: ["/parent"],
+                },
+                cascade: { dependsOn: ["/parent"], onChange: "keep-if-valid" },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: { parent: "p1", child: "keep" },
+        });
+
+        let triggered = false;
+        const unsub = engine.field("child").options!.subscribe(() => {
+            if (
+                !triggered &&
+                !engine.field("child").options!.get().pendingValidity
+            ) {
+                triggered = true;
+                engine.setValue("parent", "p3", { origin: "user" });
+            }
+        });
+
+        engine.setValue("parent", "p2", { origin: "user" });
+        resolveFirst([]);
+        await Promise.resolve();
+        await Promise.resolve();
+        // Child must not have been cleared by the stale p2 check after subscriber moved to p3.
+        expect(engine.getValue("child")).toBe("keep");
+
+        resolveSecond([{ value: "keep", label: "Keep" }]);
+        await engine.awaitPendingValidity();
+        unsub();
+        expect(engine.getValue("child")).toBe("keep");
+        engine.dispose();
+    });
+
+    it("throws E_ROW_BASELINE_UNKNOWN on reverse-fill revert when row provenance is unresolved", () => {
+        const schema = makeSchema([
+            {
+                kind: "array",
+                id: "rows",
+                item: {
+                    kind: "group",
+                    id: "row",
+                    children: [
+                        {
+                            kind: "field",
+                            id: "parent",
+                            fieldType: "choice",
+                            options: {
+                                source: "static",
+                                items: [
+                                    { value: "p1", label: "P1" },
+                                    { value: "p2", label: "P2" },
+                                ],
+                            },
+                        },
+                        {
+                            kind: "field",
+                            id: "child",
+                            fieldType: "choice",
+                            options: {
+                                source: "map",
+                                key: {
+                                    lang: "json-logic",
+                                    expr: { var: "./parent" },
+                                },
+                                map: {
+                                    p1: [
+                                        { value: "c1", label: "C1" },
+                                        { value: "c2", label: "C2" },
+                                    ],
+                                    p2: [
+                                        { value: "c1", label: "C1" },
+                                        { value: "c2", label: "C2" },
+                                    ],
+                                },
+                            },
+                            onSelect: [
+                                {
+                                    action: "revert",
+                                    target: "./parent",
+                                },
+                            ],
+                        },
+                    ],
+                },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: makeBaseRegistry(),
+            values: { rows: [{ parent: "p1", child: "c1" }] },
+        });
+
+        engine.setValue("rows[0].parent", "p2", { origin: "user" });
+        engine.store.load(
+            { rows: [{ parent: "p1", child: "c1" }] },
+            { preserveCurrent: true },
+        );
+
+        let caught: unknown;
+        try {
+            engine.setValue("rows[0].child", "c2", { origin: "user" });
+        } catch (err) {
+            caught = err;
+        }
+        expect(
+            (caught as { diagnostic?: { code?: string } })?.diagnostic?.code,
+        ).toBe("E_ROW_BASELINE_UNKNOWN");
+        expect(engine.getValue("rows[0].parent")).toBe("p2");
+        engine.dispose();
+    });
+
+    it("refreshes option labels when a label parameter changes without triggering cascade invalidation", () => {
+        const schema = makeSchema([
+            { kind: "field", id: "tag", fieldType: "text" },
+            {
+                kind: "field",
+                id: "country",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [{ value: "us", label: "US" }],
+                },
+            },
+            {
+                kind: "field",
+                id: "city",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        {
+                            value: "nyc",
+                            label: {
+                                key: "city.nyc",
+                                default: "NYC ({t})",
+                                params: {
+                                    t: {
+                                        lang: "json-logic",
+                                        expr: { var: "/tag" },
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                },
+                cascade: { dependsOn: ["/country"], onChange: "clear" },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: makeBaseRegistry(),
+            values: { tag: "v1", country: "us", city: "nyc" },
+        });
+
+        expect(engine.field("city").options!.get().items[0]?.label).toBe(
+            "NYC (v1)",
+        );
+
+        engine.setValue("tag", "v2", { origin: "user" });
+        expect(engine.field("city").options!.get().items[0]?.label).toBe(
+            "NYC (v2)",
+        );
+        expect(engine.getValue("city")).toBe("nyc");
+        engine.dispose();
     });
 });

@@ -1056,7 +1056,7 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
         }
     });
 
-    it("records option-label param dependencies on the options facet and scopes W_ARRAY_IN_KEY to cat arguments", () => {
+    it("records option-label param dependencies on the label facet and scopes W_ARRAY_IN_KEY to cat arguments", () => {
         const schema = makeSchema([
             { kind: "field", id: "tag", fieldType: "text" },
             {
@@ -1117,7 +1117,8 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
             const edges = res.schema.edges.filter(
                 (e) => e.from === "tag" && e.to === "labeled",
             );
-            expect(edges.some((e) => e.toFacet === "options")).toBe(true);
+            expect(edges.some((e) => e.toFacet === "label")).toBe(true);
+            expect(edges.some((e) => e.toFacet === "options")).toBe(false);
             expect(
                 res.diagnostics.some((d) => d.code === "W_ARRAY_IN_KEY"),
             ).toBe(false);

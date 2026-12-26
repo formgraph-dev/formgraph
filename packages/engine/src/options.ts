@@ -535,11 +535,11 @@ export class OptionsManager {
                 entry.status === "idle" &&
                 entry.selectedVerifiedKey !== valueKey
             ) {
-                if (
-                    entry.selectedFailedKey === valueKey ||
-                    (entry.blockedBy && entry.blockedBy.length > 0)
-                ) {
+                if (entry.blockedBy && entry.blockedBy.length > 0) {
                     return { valid: true, skip: true };
+                }
+                if (entry.selectedFailedKey === valueKey) {
+                    return { valid: false, skip: false };
                 }
                 if (choiceField.resolveSelectedSourceId) {
                     this.#startProviderValidityCheck(
@@ -659,6 +659,27 @@ export class OptionsManager {
             entry.snapshot = null;
             for (const sub of entry.subs) {
                 sub();
+            }
+        }
+    }
+
+    refreshLabels(dp: DataPath, node: CompiledNode): void {
+        const choiceField = getChoiceField(node);
+        const source = choiceField
+            ? normalizeOptionsSource(choiceField.options)
+            : undefined;
+        if (!choiceField || !source) return;
+        const entry = this.#ensureEntry(dp, node);
+        if (!entry.initialized) {
+            this.#initializeEntry(dp, node, entry);
+            return;
+        }
+        if (source.source === "static" || source.source === "map") {
+            if (entry.blockedBy && entry.blockedBy.length > 0) return;
+            const prevItems = entry.items;
+            this.#computeSyncOptions(dp, node, choiceField, source, entry);
+            if (entry.items !== prevItems) {
+                this.#notifyEntry(entry, dp);
             }
         }
     }
@@ -2003,47 +2024,85 @@ export class OptionsManager {
                 entry.validityShouldInvalidate = false;
                 entry.pendingValidity = false;
 
-                const liveDp = this.#host.fromRowKeyPath(entry.rk);
-                if (liveDp === null) {
-                    this.#flushPendingWaiters();
-                    return;
-                }
+                try {
+                    const liveDp = this.#host.fromRowKeyPath(entry.rk);
+                    if (liveDp === null) {
+                        return;
+                    }
 
-                const scope = this.#host.buildEvalScope(liveDp, node);
-                const textResolver = this.#host.getTextResolver();
-                const validKeys = new Set<string>();
-                for (const item of resolvedItems) {
-                    const resolved = this.#resolveOption(
-                        item,
-                        source.disableWhen,
-                        scope,
-                        textResolver,
-                    );
-                    const key = JSON.stringify(resolved.value);
-                    entry.selectedResolved.set(key, resolved);
-                    validKeys.add(key);
-                }
-                const liveValueMatchesChecked =
-                    JSON.stringify(this.#host.getValue(liveDp)) ===
-                    checkedValueKey;
-                if (liveValueMatchesChecked) {
-                    entry.selectedVerifiedKey = checkedValueKey;
-                    entry.selectedFailedKey = null;
-                }
+                    if (!Array.isArray(resolvedItems)) {
+                        throw new Error(
+                            "Selected-option resolver must return an array.",
+                        );
+                    }
 
-                this.#notifyEntry(entry, liveDp);
-                const stillMatchesInitial =
-                    JSON.stringify(this.#host.getValue(liveDp)) ===
-                    initialValueKey;
-                if (shouldInvalidate && stillMatchesInitial) {
-                    this.#applyInvalidationWithValidSet(
-                        liveDp,
+                    const scope = this.#host.buildEvalScope(liveDp, node);
+                    const textResolver = this.#host.getTextResolver();
+                    const validKeys = new Set<string>();
+                    const resolvedBatch: Array<
+                        readonly [string, ResolvedOption]
+                    > = [];
+                    for (const item of resolvedItems) {
+                        if (!isValidSelectOption(item)) {
+                            throw new Error(
+                                "Selected-option resolver returned an invalid option item.",
+                            );
+                        }
+                        const resolved = this.#resolveOption(
+                            item,
+                            source.disableWhen,
+                            scope,
+                            textResolver,
+                        );
+                        const key = JSON.stringify(resolved.value);
+                        resolvedBatch.push([key, resolved]);
+                        validKeys.add(key);
+                    }
+                    for (const [key, resolved] of resolvedBatch) {
+                        entry.selectedResolved.set(key, resolved);
+                    }
+                    const liveValueMatchesChecked =
+                        JSON.stringify(this.#host.getValue(liveDp)) ===
+                        checkedValueKey;
+                    if (liveValueMatchesChecked) {
+                        entry.selectedVerifiedKey = checkedValueKey;
+                        entry.selectedFailedKey = null;
+                    }
+
+                    this.#notifyEntry(entry, liveDp);
+                    const stillValid =
+                        !this.#host.isDisposed() &&
+                        !controller.signal.aborted &&
+                        entry.generation === loadGen &&
+                        entry.validityGen === validityGen &&
+                        JSON.stringify(this.#host.getValue(liveDp)) ===
+                            initialValueKey;
+                    if (shouldInvalidate && stillValid) {
+                        this.#applyInvalidationWithValidSet(
+                            liveDp,
+                            node,
+                            choiceField,
+                            validKeys,
+                        );
+                    }
+                } catch (err) {
+                    const msg =
+                        err instanceof Error ? err.message : String(err);
+                    entry.selectedFailedKey = checkedValueKey;
+                    entry.selectedVerifiedKey = null;
+                    this.#emitDiagnostic(
+                        "E_TRANSFORM_FAILED",
                         node,
-                        choiceField,
-                        validKeys,
+                        `Selected-option resolver '${choiceField.resolveSelectedSourceId}' failed: ${msg}`,
+                        { cause: msg },
                     );
+                    const liveDp = this.#host.fromRowKeyPath(entry.rk);
+                    if (liveDp !== null) {
+                        this.#notifyEntry(entry, liveDp);
+                    }
+                } finally {
+                    this.#flushPendingWaiters();
                 }
-                this.#flushPendingWaiters();
             },
             () => {
                 if (
@@ -2057,6 +2116,7 @@ export class OptionsManager {
                 entry.validityShouldInvalidate = false;
                 entry.pendingValidity = false;
                 entry.selectedFailedKey = checkedValueKey;
+                entry.selectedVerifiedKey = null;
                 const liveDp = this.#host.fromRowKeyPath(entry.rk);
                 if (liveDp !== null) {
                     this.#notifyEntry(entry, liveDp);
@@ -2326,6 +2386,26 @@ export class OptionsManager {
     #handleRetry(entry: OptionRuntimeEntry, node: CompiledNode): void {
         const target = this.#resolveProviderTarget(entry, node);
         if (!target || (entry.blockedBy && entry.blockedBy.length > 0)) return;
+        const hadSelectedFailure = entry.selectedFailedKey !== null;
+        entry.selectedFailedKey = null;
+        entry.selectedVerifiedKey = null;
+        if (
+            hadSelectedFailure &&
+            (target.source.trigger ?? "open") === "query" &&
+            entry.status === "idle" &&
+            entry.query === undefined &&
+            target.choiceField.resolveSelectedSourceId
+        ) {
+            this.#startProviderValidityCheck(
+                target.dp,
+                node,
+                target.choiceField,
+                target.source,
+                entry,
+                false,
+            );
+            return;
+        }
         this.#cancelActiveLoad(entry);
         this.#startProviderLoad(
             target.dp,

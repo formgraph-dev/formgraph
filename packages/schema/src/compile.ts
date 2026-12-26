@@ -1337,14 +1337,14 @@ export function compileSchema(
                 item.label,
                 compiledNode,
                 `${pointer}/${String(i)}/label`,
-                "options",
+                "label",
             );
             if (typeof item.group === "object" && item.group !== null) {
                 compileTextParams(
                     item.group.label,
                     compiledNode,
                     `${pointer}/${String(i)}/group/label`,
-                    "options",
+                    "label",
                 );
             }
         }

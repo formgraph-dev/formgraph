@@ -471,7 +471,10 @@ export class FormEngine<
 
     private _context: Record<string, Json>;
     private _flags = new Map<DataPath, NodeFlags>();
-    private _validatedOnce = new Set<RowKeyPath>();
+    private _validatedTrigger = new Map<
+        RowKeyPath,
+        ValidationTrigger | "validate"
+    >();
     private _componentValidators = new Map<
         RowKeyPath,
         Map<string, ComponentValidate>
@@ -808,8 +811,9 @@ export class FormEngine<
             onOptionsUpdated: (dp) => {
                 if (!this._inTick) {
                     const rk = this._toRowKeyPath(dp);
-                    if (this._validatedOnce.has(rk)) {
-                        this._runSyncForPath(dp, "change");
+                    const prevTrigger = this._validatedTrigger.get(rk);
+                    if (prevTrigger !== undefined) {
+                        this._runSyncForPath(dp, prevTrigger);
                     }
                 }
                 this._invalidateField(dp);
@@ -1432,7 +1436,7 @@ export class FormEngine<
         let committed = false;
         try {
             this.store.batch(fn);
-            committed = true;
+            committed = !this.store.lastTransactionAborted;
         } finally {
             this._batchDepth--;
             if (this._batchDepth === 0) {
@@ -1510,7 +1514,7 @@ export class FormEngine<
         this._groupChildNotices.clear();
         this._busyReporters.clear();
         this._deferredTargets = [];
-        this._validatedOnce.clear();
+        this._validatedTrigger.clear();
         this._submitted = false;
         this._userCleared.clear();
         this._options.resetAll();
@@ -1535,7 +1539,7 @@ export class FormEngine<
             this._notices.clearAll();
             this._groupChildNotices.clear();
             this._deferredTargets = [];
-            this._validatedOnce.clear();
+            this._validatedTrigger.clear();
             this._options.resetAll();
             this._initializeAllOptions();
             this._flags.clear();
@@ -2314,7 +2318,7 @@ export class FormEngine<
 
         const node = this.graph.getNode(sp);
         if (node?.kind === "array") {
-            this._afterArrayChange(dp);
+            this._afterArrayChange(dp, policy.invalidate);
             return;
         }
         if (node?.kind === "group") {
@@ -2373,7 +2377,7 @@ export class FormEngine<
         this._flushIfNotBatched();
     }
 
-    private _afterArrayChange(dp: DataPath): void {
+    private _afterArrayChange(dp: DataPath, invalidate = true): void {
         const sp = dataPathToSchemaPath(dp);
         this._pendingAllowsEffects = true;
         const prefix = `${dp}[`;
@@ -2455,18 +2459,18 @@ export class FormEngine<
                     matchedUnderEditedArray += 1;
                     this._options.initializeField(descDp, descNode);
                     this._evaluateNodeFlags(descNode, descDp);
-                    this._addSeed(descDp, descSp, "value", true);
+                    this._addSeed(descDp, descSp, "value", invalidate);
                     this._pendingChangedPaths.add(descDp);
                 }
             }
             if (matchedUnderEditedArray === 0) {
                 // Seed schema path even when this edited array is empty (including when a
                 // sibling parent row still has descendants) so aggregate readers re-evaluate.
-                this._addSeed(dp, descSp, "value", true);
+                this._addSeed(dp, descSp, "value", invalidate);
             }
         }
 
-        this._addSeed(dp, sp, "value", true);
+        this._addSeed(dp, sp, "value", invalidate);
         this._pendingChangedPaths.add(dp);
         this._pendingValidatePaths.add(dp);
         this._invalidateArray(dp);
@@ -2820,6 +2824,11 @@ export class FormEngine<
                             touchedFields.add(cp);
                         }
                     }
+                } else if (target.facet === "label") {
+                    if (node.kind === "field") {
+                        this._options.refreshLabels(target.dataPath, node);
+                    }
+                    touchedFields.add(target.dataPath);
                 } else if (target.facet === "validation") {
                     depValidate.add(target.dataPath);
                 }
@@ -2836,7 +2845,7 @@ export class FormEngine<
             // Dependency-triggered validation (only if target was already validated once).
             for (const dp of depValidate) {
                 const rk = this._toRowKeyPath(dp);
-                if (this._validatedOnce.has(rk)) {
+                if (this._validatedTrigger.has(rk)) {
                     this._runSyncForPath(dp, "change", tickId);
                     touchedFields.add(dp);
                 }
@@ -3011,7 +3020,15 @@ export class FormEngine<
             }
             this._replaceGroupChildNotices(rk, nextChildMap);
         }
-        this._validatedOnce.add(rk);
+        const prevTrigger = this._validatedTrigger.get(rk);
+        const rank = (t: ValidationTrigger | "validate"): number =>
+            t === "change" ? 0 : t === "blur" ? 1 : 2;
+        if (
+            prevTrigger === undefined ||
+            rank(passTrigger) >= rank(prevTrigger)
+        ) {
+            this._validatedTrigger.set(rk, passTrigger);
+        }
 
         this._emitProbe({
             type: "validation:run",

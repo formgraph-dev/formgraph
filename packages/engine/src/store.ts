@@ -196,6 +196,7 @@ export class FormStore {
     #version = 0;
     #revision = 0;
     #valueVersion = 0;
+    #lastTxAborted = false;
     #resolvedCacheVersion = -1;
     readonly #resolvedValueCache = new Map<DataPath, unknown>();
     #cachedSnapshot: FormSnapshot | null = null;
@@ -352,6 +353,10 @@ export class FormStore {
         return resolved.present ? resolved.value : undefined;
     }
 
+    get lastTransactionAborted(): boolean {
+        return this.#lastTxAborted;
+    }
+
     getRevertBaselineValue(path: DataPath): {
         readonly present: boolean;
         readonly value: unknown;
@@ -369,8 +374,11 @@ export class FormStore {
                 const rowKey = this.#state.rows[curArrPath]?.[seg];
                 const baseEntry = this.#state.loadedBaselineRows[baseArrPath];
                 if (baseEntry?.unresolved) {
-                    matchedBaseline = false;
-                    break;
+                    throw new EngineDiagnosticError(
+                        "E_ROW_BASELINE_UNKNOWN",
+                        `Cannot revert '${path}' because baseline row provenance for '${curArrPath}' is unresolved.`,
+                        { path, arrayPath: curArrPath },
+                    );
                 }
                 const baseIdx =
                     rowKey && baseEntry ? baseEntry.keys.indexOf(rowKey) : -1;
@@ -480,6 +488,7 @@ export class FormStore {
             return undefined;
         }
 
+        this.#lastTxAborted = false;
         const tx: ActiveTransaction = {
             origin,
             backup: cloneState(this.#state),
@@ -498,6 +507,7 @@ export class FormStore {
             result = fn();
         } catch (err) {
             this.#txDepth = 0;
+            this.#lastTxAborted = true;
             this.#rollback(tx, "rollback");
             throw err;
         }
@@ -526,11 +536,13 @@ export class FormStore {
                 decision = hook.onBeforeCommit(tx.entries, origin);
             } catch (err) {
                 this.#txDepth = 0;
+                this.#lastTxAborted = true;
                 this.#rollback(tx, "rollback");
                 throw err;
             }
             if (decision === "abort") {
                 this.#txDepth = 0;
+                this.#lastTxAborted = true;
                 this.#rollback(tx, "abort");
                 return result;
             }
@@ -611,6 +623,8 @@ export class FormStore {
                     logHookError(err);
                 }
             }
+            // Restore the outer transaction's own commit outcome (committed = not aborted).
+            this.#lastTxAborted = false;
         }
 
         return result;
