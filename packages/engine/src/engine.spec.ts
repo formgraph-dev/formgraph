@@ -80,7 +80,7 @@ describe("FormEngine (Phase 5 core)", () => {
         engine.setValue("type", "personal");
         expect(company.get().visible).toBe(false);
         expect(company.get().required).toBe(false);
-        expect(company.get().value).toBeNull();
+        expect(company.get().value).toBe("");
         expect(banner.get().visible).toBe(false);
         expect(bannerUpdates).toBe(1);
     });
@@ -176,11 +176,49 @@ describe("FormEngine (Phase 5 core)", () => {
         expect(coupon.get().feedback).toHaveLength(1);
         expect(coupon.get().severity).toBe("error");
 
-        // Regex input length cap fails closed without running regex.
-        const code = engine.field("code");
-        code.set("A".repeat(20));
-        code.handlers.onBlur();
-        expect(code.get().valid).toBe(false);
+        // Regex input length cap fails closed without running regex (matching control vs over-limit).
+        let regexTestCalls = 0;
+        const trackedEngine = createFormEngine({
+            contract: {
+                schemaVersion: "1.0",
+                formId: "regex-cap-form",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "code",
+                        fieldType: "text",
+                        validations: [
+                            { type: "pattern", value: "^[A-Z0-9]+$" },
+                        ],
+                    },
+                ],
+            },
+            limits: { regexInputLength: 2 },
+            registry: {
+                evaluators,
+                regex: {
+                    linear: true,
+                    compile: (src) => {
+                        const re = new RegExp(src, "u");
+                        return {
+                            test: (input) => {
+                                regexTestCalls++;
+                                return re.test(input);
+                            },
+                        };
+                    },
+                },
+            },
+        });
+        const trackedCode = trackedEngine.field("code");
+        trackedCode.set("A1");
+        trackedCode.handlers.onBlur();
+        expect(trackedCode.get().valid).toBe(true);
+        expect(regexTestCalls).toBe(1);
+        // "A12" matches ^[A-Z0-9]+$, but exceeds regexInputLength: 2 -> rejected without calling test().
+        trackedCode.set("A12");
+        expect(trackedCode.get().valid).toBe(false);
+        expect(regexTestCalls).toBe(1);
 
         // Throwing validator fails closed as a blocking error.
         const broken = engine.field("broken");
@@ -351,10 +389,10 @@ describe("FormEngine (Phase 5 core)", () => {
         engine.setValue("toggle", false, { origin: "load" });
         expect(engine.field("secret").get().visible).toBe(false);
         expect(engine.field("secret").get().value).toBe("keep-on-load");
-        // Re-show and hide with user origin -> clears value.
+        // Re-show and hide with user origin -> clears value to field type's empty value.
         engine.setValue("toggle", true, { origin: "user" });
         engine.setValue("toggle", false, { origin: "user" });
-        expect(engine.field("secret").get().value).toBeNull();
+        expect(engine.field("secret").get().value).toBe("");
 
         // 2. $context propagates transitively to child visible & readOnly.
         const note = engine.field("ctxGroup.note");
@@ -396,5 +434,131 @@ describe("FormEngine (Phase 5 core)", () => {
                 (err as { diagnostic?: { code?: string } }).diagnostic?.code,
             ).toBe("E_UNSAFE_PATTERN");
         }
+    });
+
+    it("covers CodeRabbit PR #7 review fixes (nested defaults, equals, bail warnings, temporal min, component validators, container notices, row-key touched/busy, tickSteps recovery)", () => {
+        const engine = createFormEngine({
+            contract: {
+                schemaVersion: "1.0",
+                formId: "cr-fixes",
+                structure: [
+                    {
+                        kind: "group",
+                        id: "billing",
+                        dataScope: true,
+                        children: [
+                            {
+                                kind: "field",
+                                id: "city",
+                                fieldType: "text",
+                                defaultValue: "Seattle",
+                            },
+                        ],
+                    },
+                    {
+                        kind: "field",
+                        id: "password",
+                        fieldType: "text",
+                    },
+                    {
+                        kind: "field",
+                        id: "confirmPassword",
+                        fieldType: "text",
+                        validations: [
+                            { type: "equals", value: "/password" },
+                            { type: "required", when: false },
+                        ],
+                    },
+                    {
+                        kind: "field",
+                        id: "amount",
+                        fieldType: "number",
+                        validations: [
+                            { type: "min", value: 10, severity: "error" },
+                            { type: "min", value: 5, severity: "warning" },
+                        ],
+                    },
+                    {
+                        kind: "field",
+                        id: "startTime",
+                        fieldType: "date-time",
+                        validations: [{ type: "min", value: "10:00:00" }],
+                    },
+                    {
+                        kind: "array",
+                        id: "items",
+                        validations: [{ type: "min-items", value: 1 }],
+                        item: {
+                            kind: "group",
+                            id: "row",
+                            children: [
+                                {
+                                    kind: "field",
+                                    id: "name",
+                                    fieldType: "text",
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            values: {
+                password: "secret",
+                confirmPassword: "secret",
+                amount: 1,
+                startTime: "08:00:00",
+                items: [],
+            },
+            registry: { evaluators },
+        });
+
+        // Nested literal default applied.
+        expect(engine.getValue("billing.city")).toBe("Seattle");
+
+        // Same-value setValue clears input error.
+        const amount = engine.field("amount");
+        amount.setInputError("Bad number");
+        expect(amount.get().valid).toBe(false);
+        engine.setValue("amount", 1);
+        expect(amount.get().errors.some((e) => e.source === "input")).toBe(
+            false,
+        );
+
+        // Component sync validator runs in validate().
+        const city = engine.field("billing.city");
+        city.onValidate("comp", () => [{ message: "City rejected" }]);
+
+        // Cache array snapshot before validate(), then ensure it invalidates.
+        const items = engine.array("items");
+        expect(items.get().valid).toBe(true);
+
+        const res = engine.validate();
+        expect(res.valid).toBe(false);
+        // equals "/password" succeeds when matching, and when: false skipped.
+        expect(engine.field("confirmPassword").get().valid).toBe(true);
+        // bail: true still runs warning rules after an error rule.
+        expect(amount.get().errors).toHaveLength(1);
+        expect(amount.get().feedback).toHaveLength(1);
+        // time min comparison fails for "08:00:00" < "10:00:00".
+        expect(engine.field("startTime").get().valid).toBe(false);
+        // Component validator error recorded.
+        expect(city.get().errors.some((e) => e.source === "component")).toBe(
+            true,
+        );
+        // Array container snapshot invalidated and reflects min-items error.
+        expect(items.get().valid).toBe(false);
+
+        // Touched state and busy token follow row identity across array edits.
+        items.append({ name: "A" });
+        items.append({ name: "B" });
+        engine.touch("items[0].name", { validate: false });
+        const row0Name = engine.field("items[0].name");
+        row0Name.setBusy("upload", true);
+        expect(engine.getFormState().validating).toBe(true);
+        items.move(0, 1);
+        expect(engine.field("items[1].name").get().touched).toBe(true);
+        expect(engine.field("items[0].name").get().touched).toBe(false);
+        items.remove(1);
+        expect(engine.getFormState().validating).toBe(false);
     });
 });

@@ -11,6 +11,7 @@ import {
     resolveLimits,
     resolvePathRef,
     ROOT_DATA_PATH,
+    type CompiledExpr,
     type CompiledNode,
     type CompiledSchema,
     type CompileRegistry,
@@ -19,6 +20,7 @@ import {
     type Diagnostic,
     type EvalScope,
     type Evaluator,
+    type Expression,
     type Facet,
     type Field,
     type FormContract,
@@ -39,9 +41,11 @@ import {
     expandSchemaPath,
     extractArrayIndices,
     RuntimeGraph,
+    type DirtyTarget,
 } from "./graph.js";
 import { CoreInspectionHost, type CoreProbeEvent } from "./inspection.js";
 import {
+    attachNoticeConfirmationMeta,
     NoticeStore,
     SeverityRegistry,
     type ComponentNotice,
@@ -53,9 +57,13 @@ import {
     type Severity,
 } from "./notices.js";
 import { EngineDiagnosticError, type WriteOrigin } from "./origins.js";
-import { createDefaultRegexEngine, type CompiledRegex } from "./regex.js";
+import {
+    compileSafeRegex,
+    createDefaultRegexEngine,
+    type CompiledRegex,
+} from "./regex.js";
 import { FormStore, type FormStoreOptions } from "./store.js";
-import { resolveText, type TextResolver } from "./text.js";
+import { resolveText, resolveTextDetailed, type TextResolver } from "./text.js";
 import { runSyncValidation, ValidatorRegistry } from "./validation.js";
 
 export type EngineListener = () => void;
@@ -272,6 +280,88 @@ function ancestorDataPaths(path: DataPath): DataPath[] {
     return out;
 }
 
+function emptyValueForFieldType(fieldType: string | undefined): Json {
+    switch (fieldType) {
+        case "text":
+            return "";
+        case "boolean":
+            return false;
+        case "multi-choice":
+            return [];
+        default:
+            return null;
+    }
+}
+
+function isExpressionValue(value: unknown): value is Expression {
+    return (
+        value !== null &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+        typeof (value as Record<string, unknown>)["lang"] === "string" &&
+        "expr" in (value as Record<string, unknown>)
+    );
+}
+
+function cloneJson(value: Json): Json {
+    if (value === null || typeof value !== "object") {
+        return value;
+    }
+    if (Array.isArray(value)) {
+        return value.map(cloneJson);
+    }
+    const out: Record<string, Json> = {};
+    for (const k of Object.keys(value)) {
+        out[k] = cloneJson((value as Record<string, Json>)[k]!);
+    }
+    return out;
+}
+
+function extractStaticOptions(
+    options: unknown,
+): readonly SelectOption[] | undefined {
+    if (Array.isArray(options)) {
+        return options as readonly SelectOption[];
+    }
+    if (
+        options !== null &&
+        typeof options === "object" &&
+        (options as { readonly source?: unknown }).source === "static" &&
+        Array.isArray((options as { readonly items?: unknown }).items)
+    ) {
+        return (options as { readonly items: readonly SelectOption[] }).items;
+    }
+    return undefined;
+}
+
+function setNestedDefault(
+    root: Record<string, Json>,
+    segments: readonly string[],
+    value: Json,
+): void {
+    let cur: Record<string, Json> = root;
+    for (let i = 0; i < segments.length - 1; i++) {
+        const seg = segments[i]!;
+        const existing = cur[seg];
+        if (
+            existing === null ||
+            existing === undefined ||
+            typeof existing !== "object" ||
+            Array.isArray(existing)
+        ) {
+            const next: Record<string, Json> = {};
+            cur[seg] = next;
+            cur = next;
+        } else {
+            cur = existing as Record<string, Json>;
+        }
+    }
+    const leaf = segments[segments.length - 1]!;
+    if (!Object.prototype.hasOwnProperty.call(cur, leaf)) {
+        cur[leaf] = cloneJson(value);
+    }
+}
+
 export class FormEngine {
     readonly schema: CompiledSchema;
     readonly graph: RuntimeGraph;
@@ -283,6 +373,8 @@ export class FormEngine {
     private readonly _severities: SeverityRegistry;
     private readonly _regexEngine: RegexEngine;
     private readonly _regexCache = new Map<string, CompiledRegex>();
+    private readonly _evaluators?: ReadonlyMap<string, Evaluator>;
+    private readonly _exprCache = new WeakMap<Expression, CompiledExpr>();
     private readonly _textResolver?: TextResolver;
     private readonly _inspection = new CoreInspectionHost();
     private readonly _notices: NoticeStore;
@@ -314,7 +406,9 @@ export class FormEngine {
     private _pendingChangedPaths = new Set<DataPath>();
     private _pendingContextKeys = new Set<string>();
     private _pendingValidatePaths = new Set<DataPath>();
+    private _pendingClearNoticePaths = new Set<DataPath>();
     private _pendingAllowsEffects = false;
+    private _deferredTargets: DirtyTarget[] = [];
     private readonly _groupChildNotices = new Map<
         RowKeyPath,
         Map<RowKeyPath, Notice[]>
@@ -349,20 +443,76 @@ export class FormEngine {
         this._regexEngine =
             options.registry?.regex ??
             createDefaultRegexEngine(resolvedLimits.regexLength);
+        if (options.registry?.evaluators) {
+            this._evaluators = options.registry.evaluators;
+        }
         if (options.registry?.textResolver) {
             this._textResolver = options.registry.textResolver;
         }
 
         const diags: Diagnostic[] = [];
         if (isCompiledSchema(options.contract)) {
+            const stats = options.contract.stats;
+            if (stats.nodes > resolvedLimits.nodes) {
+                throw new EngineDiagnosticError(
+                    "E_LIMIT_EXCEEDED",
+                    `Precompiled contract node count (${String(stats.nodes)}) exceeds limits.nodes (${String(resolvedLimits.nodes)}).`,
+                    {
+                        limit: "nodes",
+                        max: resolvedLimits.nodes,
+                        actual: stats.nodes,
+                    },
+                );
+            }
+            if (stats.exprDepth > resolvedLimits.exprDepth) {
+                throw new EngineDiagnosticError(
+                    "E_LIMIT_EXCEEDED",
+                    `Precompiled contract expression depth (${String(stats.exprDepth)}) exceeds limits.exprDepth (${String(resolvedLimits.exprDepth)}).`,
+                    {
+                        limit: "exprDepth",
+                        max: resolvedLimits.exprDepth,
+                        actual: stats.exprDepth,
+                    },
+                );
+            }
+            if (stats.exprSize > resolvedLimits.exprSize) {
+                throw new EngineDiagnosticError(
+                    "E_LIMIT_EXCEEDED",
+                    `Precompiled contract expression size (${String(stats.exprSize)}) exceeds limits.exprSize (${String(resolvedLimits.exprSize)}).`,
+                    {
+                        limit: "exprSize",
+                        max: resolvedLimits.exprSize,
+                        actual: stats.exprSize,
+                    },
+                );
+            }
+            if (stats.regexLength > resolvedLimits.regexLength) {
+                throw new EngineDiagnosticError(
+                    "E_LIMIT_EXCEEDED",
+                    `Precompiled contract regex length (${String(stats.regexLength)}) exceeds limits.regexLength (${String(resolvedLimits.regexLength)}).`,
+                    {
+                        limit: "regexLength",
+                        max: resolvedLimits.regexLength,
+                        actual: stats.regexLength,
+                    },
+                );
+            }
             this.schema = options.contract;
         } else {
+            const compileRegexEngine: RegexEngine = {
+                linear: true,
+                compile: (source) =>
+                    compileSafeRegex(source, {
+                        engine: this._regexEngine,
+                        maxLength: resolvedLimits.regexLength,
+                    }),
+            };
             const compileRegistry: CompileRegistry = {
                 ...(options.registry?.evaluators
                     ? { evaluators: options.registry.evaluators }
                     : {}),
                 validators: this._validators.names(),
-                regex: this._regexEngine,
+                regex: compileRegexEngine,
             };
             const compiled = compileContract(options.contract, {
                 registry: compileRegistry,
@@ -382,6 +532,31 @@ export class FormEngine {
                 );
             }
             this.schema = compiled.schema;
+        }
+
+        // Reject unsupported dynamic option sources (map/provider) until Phase 7.
+        for (const node of this.schema.nodes.values()) {
+            if (node.kind === "field") {
+                const opts = (
+                    node.node as Field & { readonly options?: unknown }
+                ).options;
+                if (
+                    opts !== undefined &&
+                    extractStaticOptions(opts) === undefined
+                ) {
+                    const rawSource =
+                        opts !== null && typeof opts === "object"
+                            ? (opts as { readonly source?: unknown }).source
+                            : undefined;
+                    const source =
+                        typeof rawSource === "string" ? rawSource : typeof opts;
+                    throw new EngineDiagnosticError(
+                        "E_SCHEMA",
+                        `Option source '${source}' at '${node.schemaPath}' is not supported by this engine build.`,
+                        { schemaPath: node.schemaPath, source },
+                    );
+                }
+            }
         }
         this.diagnostics = diags;
         this.graph = new RuntimeGraph(this.schema);
@@ -421,31 +596,62 @@ export class FormEngine {
     }
 
     private _applyStaticDefaults(target: Record<string, Json>): void {
+        // First pass: non-wildcard fields and arrays (including nested groups).
+        for (const node of this.schema.nodes.values()) {
+            if (!node.isDataNode || node.schemaPath.indexOf("[*]") !== -1) {
+                continue;
+            }
+            if (node.kind === "field" || node.kind === "array") {
+                const dv = (node.node as { readonly defaultValue?: unknown })
+                    .defaultValue;
+                if (dv !== undefined && !isExpressionValue(dv)) {
+                    setNestedDefault(
+                        target,
+                        node.schemaPath.split("."),
+                        dv as Json,
+                    );
+                }
+            }
+        }
+
+        // Second pass: apply row-field literal defaults to rows created by array defaults.
         for (const node of this.schema.nodes.values()) {
             if (
-                node.kind === "field" &&
-                node.isDataNode &&
-                node.schemaPath.indexOf("[*]") === -1 &&
-                node.schemaPath.indexOf(".") === -1
+                node.kind !== "field" ||
+                !node.isDataNode ||
+                node.schemaPath.indexOf("[*]") === -1
             ) {
-                const f = node.node as Field;
-                const dv = f.defaultValue;
-                const isExpr =
-                    dv !== null &&
-                    typeof dv === "object" &&
-                    !Array.isArray(dv) &&
-                    typeof (dv as Record<string, unknown>).lang === "string" &&
-                    "expr" in (dv as Record<string, unknown>);
-                if (
-                    dv !== undefined &&
-                    !isExpr &&
-                    !Object.prototype.hasOwnProperty.call(
-                        target,
-                        node.schemaPath,
-                    )
-                ) {
-                    target[node.schemaPath] = dv as Json;
-                }
+                continue;
+            }
+            const dv = (node.node as Field).defaultValue;
+            if (dv === undefined || isExpressionValue(dv)) {
+                continue;
+            }
+            this._applyRowFieldDefault(target, node.schemaPath, dv as Json);
+        }
+    }
+
+    private _applyRowFieldDefault(
+        root: Record<string, Json>,
+        schemaPath: SchemaPath,
+        value: Json,
+    ): void {
+        const starIdx = schemaPath.indexOf("[*]");
+        if (starIdx === -1) return;
+        const arrPath = schemaPath.slice(0, starIdx);
+        const rest = schemaPath.slice(starIdx + 3);
+        const arr = readPathFromObject(root, asDataPath(arrPath));
+        if (!Array.isArray(arr)) return;
+        const subField = rest.startsWith(".") ? rest.slice(1) : rest;
+        if (!subField || subField.indexOf("[*]") !== -1) return;
+        const segs = subField.split(".");
+        for (const row of arr) {
+            if (
+                row !== null &&
+                typeof row === "object" &&
+                !Array.isArray(row)
+            ) {
+                setNestedDefault(row as Record<string, Json>, segs, value);
             }
         }
     }
@@ -518,6 +724,17 @@ export class FormEngine {
         const prev = this.store.getValue(dp);
         this.store.setValue(dp, value, origin);
         if (prev === this.store.getValue(dp)) {
+            if (this._batchDepth > 0) {
+                this._pendingClearNoticePaths.add(dp);
+                this._pendingChangedPaths.add(dp);
+            } else {
+                const rk = this._toRowKeyPath(dp);
+                if (this._notices.setSource(rk, "input", [])) {
+                    this._invalidateNode(dp);
+                    this._notifyNode(dp);
+                    this._notifyForm();
+                }
+            }
             return;
         }
         this._afterDataWrite(dp, origin);
@@ -525,12 +742,18 @@ export class FormEngine {
 
     batch(fn: () => void): void {
         this._batchDepth++;
+        let committed = false;
         try {
             this.store.batch(fn);
+            committed = true;
         } finally {
             this._batchDepth--;
             if (this._batchDepth === 0) {
-                this._runTick();
+                if (committed) {
+                    this._runTick();
+                } else {
+                    this._discardPendingTick();
+                }
             }
         }
     }
@@ -541,11 +764,11 @@ export class FormEngine {
     ): void {
         const dp = asDataPath(path);
         this.store.setTouched(dp, true);
-        this._invalidateField(dp);
         if (opts?.validate !== false) {
             this._validateOnBlur(dp);
         }
-        this._notifyField(dp);
+        this._invalidateNode(dp);
+        this._notifyNode(dp);
         this._notifyForm();
     }
 
@@ -568,11 +791,15 @@ export class FormEngine {
     reset(nextValues?: Readonly<Record<string, Json>>): void {
         if (nextValues !== undefined) {
             this.store.load({ ...nextValues });
+            this.store.setFocused(null);
         } else {
             this.store.reset(ROOT_DATA_PATH);
         }
+        this._focusedPath = null;
         this._notices.clearAll();
         this._groupChildNotices.clear();
+        this._busyReporters.clear();
+        this._deferredTargets = [];
         this._validatedOnce.clear();
         this._submitted = false;
         this._flags.clear();
@@ -590,6 +817,7 @@ export class FormEngine {
             this.store.revert(ROOT_DATA_PATH);
             this._notices.clearAll();
             this._groupChildNotices.clear();
+            this._deferredTargets = [];
             this._validatedOnce.clear();
             this._flags.clear();
             this._evaluateAllConditions();
@@ -696,8 +924,11 @@ export class FormEngine {
             this._notices.setSource(rk, "external", list);
         }
         for (const dp of touchedPaths) {
-            this._invalidateField(dp);
-            this._notifyField(dp);
+            this._invalidateNode(dp);
+        }
+        this._formSnapshot = null;
+        for (const dp of touchedPaths) {
+            this._notifyNode(dp);
         }
         this._notifyForm();
     }
@@ -722,8 +953,14 @@ export class FormEngine {
 
         for (const dp of targets) {
             this._runSyncForPath(dp, "validate");
-            this._invalidateField(dp);
-            this._notifyField(dp);
+            this._runSyncComponentValidators(dp);
+        }
+        for (const dp of targets) {
+            this._invalidateNode(dp);
+        }
+        this._formSnapshot = null;
+        for (const dp of targets) {
+            this._notifyNode(dp);
         }
         this._notifyForm();
 
@@ -736,6 +973,108 @@ export class FormEngine {
             counts: metrics.counts,
             notices: allNotices,
         };
+    }
+
+    private _runSyncComponentValidators(dp: DataPath): void {
+        const rk = this._toRowKeyPath(dp);
+        const compMap = this._componentValidators.get(rk);
+        if (!compMap || compMap.size === 0) {
+            return;
+        }
+        const sp = dataPathToSchemaPath(dp);
+        const node = this.graph.getNode(sp);
+        if (node) {
+            const flags = this._getFlags(dp, node);
+            const skipHidden = !flags.visible && !node.policies.validateHidden;
+            const skipDisabled =
+                flags.disabled && !node.policies.validateDisabled;
+            if (skipHidden || skipDisabled) {
+                for (const reporter of compMap.keys()) {
+                    this._notices.setComponent(rk, reporter, []);
+                }
+                return;
+            }
+        }
+        const scope = node ? this._buildEvalScope(dp, node) : undefined;
+        for (const [reporter, fn] of compMap) {
+            try {
+                const raw = fn({
+                    trigger: "validate",
+                    signal: { aborted: false },
+                });
+                if (
+                    raw !== null &&
+                    (typeof raw === "object" || typeof raw === "function") &&
+                    typeof (raw as { then?: unknown }).then === "function"
+                ) {
+                    (raw as PromiseLike<unknown>).then(undefined, () => {});
+                    this._notices.setComponent(rk, reporter, [
+                        {
+                            source: "component",
+                            rule: reporter,
+                            message: "Validation failed",
+                            severity: "error",
+                        },
+                    ]);
+                    continue;
+                }
+                const list = raw as ComponentNotice[] | null | undefined;
+                if (!list || list.length === 0) {
+                    this._notices.setComponent(rk, reporter, []);
+                } else {
+                    const mapped: Notice[] = list.map((item) => {
+                        const resolved = resolveTextDetailed(item.message, {
+                            ...(scope ? { scope } : {}),
+                            ...(this._textResolver
+                                ? { resolver: this._textResolver }
+                                : {}),
+                            evalExpr: (e, s) => this._evalExpr(e, s),
+                        });
+                        const notice: Notice = {
+                            source: "component",
+                            rule: reporter,
+                            message: resolved.text,
+                            severity: item.severity ?? "error",
+                            ...(item.code !== undefined
+                                ? { code: item.code }
+                                : {}),
+                            ...(item.subPath !== undefined
+                                ? { subPath: item.subPath }
+                                : {}),
+                        };
+                        attachNoticeConfirmationMeta(notice, {
+                            ...(resolved.template !== undefined
+                                ? { template: resolved.template }
+                                : {}),
+                            ...(resolved.params !== undefined
+                                ? { params: resolved.params }
+                                : {}),
+                        });
+                        return notice;
+                    });
+                    this._notices.setComponent(rk, reporter, mapped);
+                }
+            } catch (err) {
+                const msg =
+                    err instanceof Error ? err.message : "Validation failed";
+                this._emitProbe({
+                    type: "diagnostic",
+                    diagnostic: createDiagnostic(
+                        "W_FUNCTION_THREW",
+                        "runtime",
+                        `Component validator '${reporter}' at '${dp}' threw: ${msg}`,
+                    ),
+                });
+                this._notices.setComponent(rk, reporter, [
+                    {
+                        source: "component",
+                        rule: reporter,
+                        message: "Validation failed",
+                        severity: "error",
+                    },
+                ]);
+            }
+        }
     }
 
     firstInvalid(): DataPath | null {
@@ -800,6 +1139,8 @@ export class FormEngine {
         const dp = asDataPath(path);
         let ctrl = this._fieldControllers.get(dp);
         if (ctrl) return ctrl;
+
+        const busyKeyByReporter = new Map<string, RowKeyPath>();
 
         ctrl = {
             path: dp,
@@ -880,27 +1221,44 @@ export class FormEngine {
                 };
             },
             setBusy: (reporter, busy) => {
-                const rk = this._toRowKeyPath(dp);
-                let set = this._busyReporters.get(rk);
                 if (busy) {
+                    const rk = this._toRowKeyPath(dp);
+                    const prevRk = busyKeyByReporter.get(reporter);
+                    if (prevRk !== undefined && prevRk !== rk) {
+                        const prevSet = this._busyReporters.get(prevRk);
+                        if (prevSet) {
+                            prevSet.delete(reporter);
+                            if (prevSet.size === 0)
+                                this._busyReporters.delete(prevRk);
+                        }
+                    }
+                    busyKeyByReporter.set(reporter, rk);
+                    let set = this._busyReporters.get(rk);
                     if (!set) {
                         set = new Set();
                         this._busyReporters.set(rk, set);
                     }
                     set.add(reporter);
-                } else if (set) {
-                    set.delete(reporter);
-                    if (set.size === 0) this._busyReporters.delete(rk);
+                } else {
+                    const rk =
+                        busyKeyByReporter.get(reporter) ??
+                        this._toRowKeyPath(dp);
+                    busyKeyByReporter.delete(reporter);
+                    const set = this._busyReporters.get(rk);
+                    if (set) {
+                        set.delete(reporter);
+                        if (set.size === 0) this._busyReporters.delete(rk);
+                    }
                 }
-                this._invalidateField(dp);
-                this._notifyField(dp);
+                this._invalidateNode(dp);
+                this._notifyNode(dp);
                 this._notifyForm();
             },
             handlers: {
                 onChange: (value) => this.setValue(dp, value),
                 onBlur: () => {
                     if (this._focusedPath === dp) {
-                        this._focusedPath = null;
+                        this.focus(null);
                     }
                     this.touch(dp);
                 },
@@ -1008,25 +1366,97 @@ export class FormEngine {
 
     // ─── Internal Scheduler (04 §6) ───────────────────────────────────
 
+    private _clearNoticesForWrite(dp: DataPath): DataPath[] {
+        const clearedPaths: DataPath[] = [];
+        const ancestors = new Set(ancestorDataPaths(dp));
+        this._notices.clearExternalMatching((rk) => {
+            const candidate = this._fromRowKeyPath(rk);
+            if (candidate === null) return false;
+            const match =
+                isDescendantOrSelf(candidate, dp) || ancestors.has(candidate);
+            if (match) clearedPaths.push(candidate);
+            return match;
+        });
+        const rk = this._toRowKeyPath(dp);
+        if (this._notices.setSource(rk, "input", [])) {
+            clearedPaths.push(dp);
+        }
+        return clearedPaths;
+    }
+
+    private _discardPendingTick(): void {
+        this._pendingSeeds.clear();
+        this._pendingContextKeys.clear();
+        this._pendingChangedPaths.clear();
+        this._pendingValidatePaths.clear();
+        this._pendingClearNoticePaths.clear();
+        this._pendingAllowsEffects = false;
+    }
+
     private _afterDataWrite(dp: DataPath, origin: WriteOrigin): void {
         const sp = dataPathToSchemaPath(dp);
         if (this.store.origins.resolve(origin).triggersEffects) {
             this._pendingAllowsEffects = true;
         }
-        // Clear stale external notices for user/host/effect writes (06 §5).
+        // Clear stale external/input notices for user/host/effect writes (06 §5).
+        // When inside a batch, defer until the batch commits so aborted batches keep notices.
         if (origin === "user" || origin === "host" || origin === "effect") {
-            const ancestors = new Set(ancestorDataPaths(dp));
-            this._notices.clearExternalMatching((rk) => {
-                const candidate = this._fromRowKeyPath(rk);
-                if (candidate === null) return false;
-                return (
-                    isDescendantOrSelf(candidate, dp) ||
-                    ancestors.has(candidate)
-                );
-            });
-            // Clear input error on value change.
-            const rk = this._toRowKeyPath(dp);
-            this._notices.setSource(rk, "input", []);
+            if (this._batchDepth > 0) {
+                this._pendingClearNoticePaths.add(dp);
+            } else {
+                for (const cp of this._clearNoticesForWrite(dp)) {
+                    this._pendingChangedPaths.add(cp);
+                }
+            }
+        }
+
+        const node = this.graph.getNode(sp);
+        if (node?.kind === "array") {
+            this._afterArrayChange(dp);
+            return;
+        }
+        if (node?.kind === "group") {
+            const prefixDot = `${dp}.`;
+            const prefixBracket = `${dp}[`;
+            const getRowCount = (arrPath: DataPath): number =>
+                this.store.getRows(arrPath).length;
+            const schemaPrefixDot = `${sp}.`;
+            const schemaPrefixBracket = `${sp}[`;
+            for (const descSp of this.graph.nodeOrder) {
+                if (
+                    !descSp.startsWith(schemaPrefixDot) &&
+                    !descSp.startsWith(schemaPrefixBracket)
+                ) {
+                    continue;
+                }
+                const descNode = this.graph.getNode(descSp);
+                if (!descNode || !descNode.isDataNode) continue;
+                for (const descDp of expandSchemaPath(
+                    descSp,
+                    [],
+                    getRowCount,
+                )) {
+                    if (
+                        descDp.startsWith(prefixDot) ||
+                        descDp.startsWith(prefixBracket)
+                    ) {
+                        this._addSeed(descDp, descSp, "value");
+                        this._pendingChangedPaths.add(descDp);
+                        this._pendingValidatePaths.add(descDp);
+                        if (
+                            origin === "user" ||
+                            origin === "host" ||
+                            origin === "effect"
+                        ) {
+                            if (this._batchDepth > 0) {
+                                this._pendingClearNoticePaths.add(descDp);
+                            } else {
+                                this._clearNoticesForWrite(descDp);
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         this._addSeed(dp, sp, "value");
@@ -1067,8 +1497,14 @@ export class FormEngine {
                 this._pendingChangedPaths.add(key);
             }
         }
+        // Release busy tokens belonging to removed rows.
+        for (const rk of Array.from(this._busyReporters.keys())) {
+            if (this._fromRowKeyPath(rk) === null) {
+                this._busyReporters.delete(rk);
+            }
+        }
 
-        // Re-evaluate flags for all current descendants of this array.
+        // Re-evaluate flags and seed descendant schema paths (for external aggregates).
         const getRowCount = (arrPath: DataPath): number =>
             this.store.getRows(arrPath).length;
         const schemaPrefix = `${sp}[*]`;
@@ -1076,10 +1512,17 @@ export class FormEngine {
             if (!descSp.startsWith(schemaPrefix)) continue;
             const descNode = this.graph.getNode(descSp);
             if (!descNode) continue;
-            for (const descDp of expandSchemaPath(descSp, [], getRowCount)) {
-                if (descDp.startsWith(prefix)) {
-                    this._evaluateNodeFlags(descNode, descDp);
-                    this._pendingChangedPaths.add(descDp);
+            const expanded = expandSchemaPath(descSp, [], getRowCount);
+            if (expanded.length === 0) {
+                // Seed schema path even when array is empty so aggregate readers re-evaluate.
+                this._addSeed(dp, descSp, "value");
+            } else {
+                for (const descDp of expanded) {
+                    if (descDp.startsWith(prefix)) {
+                        this._evaluateNodeFlags(descNode, descDp);
+                        this._addSeed(descDp, descSp, "value");
+                        this._pendingChangedPaths.add(descDp);
+                    }
                 }
             }
         }
@@ -1112,7 +1555,9 @@ export class FormEngine {
         if (
             this._pendingSeeds.size === 0 &&
             this._pendingContextKeys.size === 0 &&
-            this._pendingValidatePaths.size === 0
+            this._pendingValidatePaths.size === 0 &&
+            this._pendingClearNoticePaths.size === 0 &&
+            this._deferredTargets.length === 0
         ) {
             return;
         }
@@ -1124,18 +1569,42 @@ export class FormEngine {
         const contextKeys = Array.from(this._pendingContextKeys);
         const changedPaths = new Set(this._pendingChangedPaths);
         const directValidate = new Set(this._pendingValidatePaths);
+        const clearNoticePaths = Array.from(this._pendingClearNoticePaths);
         const allowsEffects = this._pendingAllowsEffects;
+        const deferred = this._deferredTargets;
 
         this._pendingSeeds.clear();
         this._pendingContextKeys.clear();
         this._pendingChangedPaths.clear();
         this._pendingValidatePaths.clear();
+        this._pendingClearNoticePaths.clear();
         this._pendingAllowsEffects = false;
+        this._deferredTargets = [];
+
+        for (const dp of clearNoticePaths) {
+            for (const cp of this._clearNoticesForWrite(dp)) {
+                changedPaths.add(cp);
+            }
+        }
 
         const getRowCount = (arrPath: DataPath): number =>
             this.store.getRows(arrPath).length;
 
         const dirtyTargets = this.graph.collectReachable(seeds, getRowCount);
+        const seen = new Set(
+            dirtyTargets.map(
+                (t) => `${t.dataPath}::${t.schemaPath}::${t.facet}`,
+            ),
+        );
+        if (deferred.length > 0) {
+            for (const t of deferred) {
+                const k = `${t.dataPath}::${t.schemaPath}::${t.facet}`;
+                if (!seen.has(k)) {
+                    seen.add(k);
+                    dirtyTargets.push(t);
+                }
+            }
+        }
         if (contextKeys.length > 0) {
             const ctxTargets = this.graph.getContextDependents(
                 contextKeys,
@@ -1145,11 +1614,6 @@ export class FormEngine {
                 ctxTargets,
                 getRowCount,
             );
-            const seen = new Set(
-                dirtyTargets.map(
-                    (t) => `${t.dataPath}::${t.schemaPath}::${t.facet}`,
-                ),
-            );
             for (const t of [...ctxTargets, ...ctxTransitive]) {
                 const k = `${t.dataPath}::${t.schemaPath}::${t.facet}`;
                 if (!seen.has(k)) {
@@ -1157,8 +1621,8 @@ export class FormEngine {
                     dirtyTargets.push(t);
                 }
             }
-            dirtyTargets.sort((a, b) => a.topoIndex - b.topoIndex);
         }
+        dirtyTargets.sort((a, b) => a.topoIndex - b.topoIndex);
 
         let steps = 0;
         const maxSteps = this.limits.tickSteps ?? DEFAULT_LIMITS.tickSteps;
@@ -1169,8 +1633,10 @@ export class FormEngine {
         const depValidate = new Set<DataPath>();
 
         // Process reachable facet updates in topological order.
-        for (const target of dirtyTargets) {
+        for (let i = 0; i < dirtyTargets.length; i++) {
+            const target = dirtyTargets[i]!;
             if (++steps > maxSteps) {
+                this._deferredTargets.push(...dirtyTargets.slice(i));
                 const diag = createDiagnostic(
                     "E_LIMIT_EXCEEDED",
                     "runtime",
@@ -1237,7 +1703,16 @@ export class FormEngine {
                         node.policies.whenHidden === "clear" &&
                         node.kind === "field"
                     ) {
-                        this.store.setValue(target.dataPath, null, "effect");
+                        this.store.setValue(
+                            target.dataPath,
+                            emptyValueForFieldType(node.fieldType),
+                            "effect",
+                        );
+                        for (const cp of this._clearNoticesForWrite(
+                            target.dataPath,
+                        )) {
+                            touchedFields.add(cp);
+                        }
                     }
                     if (prev.required !== next.required) {
                         depValidate.add(target.dataPath);
@@ -1265,27 +1740,38 @@ export class FormEngine {
             }
         }
 
-        // Invalidate & notify only affected subscribers.
+        // Pass 1: invalidate all affected snapshots before invoking any subscriber.
         for (const dp of touchedFields) {
             this._invalidateField(dp);
-            this._notifyField(dp);
-            if (this._arraySubs.has(dp)) {
+            if (this._arraySnapshots.has(dp) || this._arraySubs.has(dp)) {
                 touchedArrays.add(dp);
             }
-            if (this._scopeSubs.has(dp)) {
+            if (this._scopeSnapshots.has(dp) || this._scopeSubs.has(dp)) {
                 touchedScopes.add(dp);
             }
         }
         for (const dp of touchedArrays) {
             this._invalidateArray(dp);
-            this._notifyArray(dp);
         }
         for (const dp of touchedScopes) {
             this._invalidateScope(dp);
-            this._notifyScope(dp);
         }
         for (const id of touchedContent) {
             this._contentSnapshots.delete(id);
+        }
+        this._formSnapshot = null;
+
+        // Pass 2: notify subscribers now that all snapshots are consistent.
+        for (const dp of touchedFields) {
+            this._notifyField(dp);
+        }
+        for (const dp of touchedArrays) {
+            this._notifyArray(dp);
+        }
+        for (const dp of touchedScopes) {
+            this._notifyScope(dp);
+        }
+        for (const id of touchedContent) {
             const subs = this._contentSubs.get(id);
             if (subs) {
                 for (const fn of Array.from(subs)) fn();
@@ -1371,9 +1857,7 @@ export class FormEngine {
                 const opts = (
                     node.node as Field & { readonly options?: unknown }
                 ).options;
-                return Array.isArray(opts)
-                    ? (opts as readonly SelectOption[])
-                    : undefined;
+                return extractStaticOptions(opts);
             },
             onDiagnostic: (diag) =>
                 this._emitProbe({
@@ -1448,8 +1932,8 @@ export class FormEngine {
             this._notices.setSource(childRk, "group", combined);
             const targetDp = this._fromRowKeyPath(childRk);
             if (targetDp !== null) {
-                this._invalidateField(targetDp);
-                this._notifyField(targetDp);
+                this._invalidateNode(targetDp);
+                this._notifyNode(targetDp);
             }
         }
     }
@@ -1614,13 +2098,18 @@ export class FormEngine {
             scopePath =
                 dotIdx > 0 ? asDataPath(dp.slice(0, dotIdx)) : asDataPath("");
         } else if (!node.isDataNode) {
-            const lastBracket = dp.lastIndexOf("[");
-            const closeBracket =
-                lastBracket !== -1 ? dp.indexOf("]", lastBracket) : -1;
-            scopePath =
-                closeBracket !== -1
-                    ? asDataPath(dp.slice(0, closeBracket + 1))
-                    : asDataPath("");
+            const nearestScope =
+                node.scopeAncestors[node.scopeAncestors.length - 1] ?? "";
+            if (nearestScope === "") {
+                scopePath = asDataPath("");
+            } else {
+                let idx = 0;
+                const concrete = nearestScope.replace(/\[\*\]/g, () => {
+                    const i = indices[idx++];
+                    return `[${String(i ?? 0)}]`;
+                });
+                scopePath = asDataPath(concrete);
+            }
         } else {
             scopePath = dp;
         }
@@ -1743,6 +2232,20 @@ export class FormEngine {
 
     // ─── Snapshot Builders & Notifications ────────────────────────────
 
+    private _evalExpr(expr: Expression, scope: EvalScope): Json {
+        const cached = this._exprCache.get(expr);
+        if (cached) {
+            return cached(scope);
+        }
+        const evaluator = this._evaluators?.get(expr.lang);
+        if (!evaluator) {
+            return null;
+        }
+        const compiled = evaluator.compile(expr.expr);
+        this._exprCache.set(expr, compiled);
+        return compiled(scope);
+    }
+
     private _getFieldState(dp: DataPath): FieldState {
         const cached = this._fieldSnapshots.get(dp);
         if (cached) return cached;
@@ -1764,13 +2267,15 @@ export class FormEngine {
             node?.kind === "field"
                 ? (node.node as Field & { readonly options?: unknown })
                 : undefined;
-        const resolveOpts = this._textResolver
-            ? { resolver: this._textResolver }
+        const scope = node ? this._buildEvalScope(dp, node) : undefined;
+        const resolveOpts = {
+            ...(scope ? { scope } : {}),
+            ...(this._textResolver ? { resolver: this._textResolver } : {}),
+            evalExpr: (e: Expression, s: EvalScope) => this._evalExpr(e, s),
+        };
+        const staticOptions = fNode
+            ? extractStaticOptions(fNode.options)
             : undefined;
-        const staticOptions =
-            fNode && Array.isArray(fNode.options)
-                ? (fNode.options as readonly SelectOption[])
-                : undefined;
 
         const state: FieldState = {
             path: dp,
@@ -1811,6 +2316,7 @@ export class FormEngine {
         const resolveOpts = {
             scope,
             ...(this._textResolver ? { resolver: this._textResolver } : {}),
+            evalExpr: (e: Expression, s: EvalScope) => this._evalExpr(e, s),
         };
         const state: ContentState = {
             id: key,
@@ -1895,6 +2401,19 @@ export class FormEngine {
         };
         this._arraySnapshots.set(dp, state);
         return state;
+    }
+
+    private _invalidateNode(dp: DataPath): void {
+        this._fieldSnapshots.delete(dp);
+        this._scopeSnapshots.delete(dp);
+        this._arraySnapshots.delete(dp);
+        this._formSnapshot = null;
+    }
+
+    private _notifyNode(dp: DataPath): void {
+        this._notifyField(dp);
+        this._notifyScope(dp);
+        this._notifyArray(dp);
     }
 
     private _invalidateField(dp: DataPath): void {

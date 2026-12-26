@@ -317,10 +317,9 @@ export class RuntimeGraph {
             const srcIndices = extractArrayIndices(current.dataPath);
 
             for (const edge of edges) {
-                const shared = sharedWildcardPrefixCount(
-                    current.schemaPath,
-                    edge.to,
-                );
+                const shared = edge.aggregate
+                    ? 0
+                    : sharedWildcardPrefixCount(current.schemaPath, edge.to);
                 const bound = shared > 0 ? srcIndices.slice(0, shared) : [];
                 const targetDataPaths = expandSchemaPath(
                     edge.to,

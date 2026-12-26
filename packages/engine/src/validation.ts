@@ -17,9 +17,18 @@ import {
     type ValidationTrigger,
 } from "@formgraph/contract";
 
-import type { Notice, NoticeInput, Severity } from "./notices.js";
+import {
+    attachNoticeConfirmationMeta,
+    type Notice,
+    type NoticeInput,
+    type Severity,
+} from "./notices.js";
 import { compileSafeRegex, type CompiledRegex } from "./regex.js";
-import { resolveText, type ExprEvaluator, type TextResolver } from "./text.js";
+import {
+    resolveTextDetailed,
+    type ExprEvaluator,
+    type TextResolver,
+} from "./text.js";
 
 export interface ValidatorContext {
     readonly dataPath: DataPath;
@@ -27,6 +36,7 @@ export interface ValidatorContext {
     readonly scope: EvalScope;
     readonly trigger: ValidationTrigger | "validate";
     readonly fieldType?: string;
+    readonly isContainer?: boolean;
     readonly getValue: (ref: PathRef) => Json;
     readonly getOptions?: () =>
         | ReadonlyArray<{ readonly value: Json }>
@@ -94,6 +104,29 @@ function formatStandardPath(
     return `/${parts.join("/")}`;
 }
 
+function formatStandardRelativePath(
+    path: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>,
+): PathRef {
+    let out = ".";
+    for (const seg of path) {
+        const key =
+            typeof seg === "object" && seg !== null && "key" in seg
+                ? seg.key
+                : seg;
+        if (typeof key === "number" && Number.isInteger(key) && key >= 0) {
+            out += `[${String(key)}]`;
+        } else {
+            const s = String(key);
+            if (/^\d+$/.test(s)) {
+                out += `[${s}]`;
+            } else {
+                out += out === "." ? `/${s}` : `.${s}`;
+            }
+        }
+    }
+    return (out.startsWith(".[") ? `./${out.slice(1)}` : out) as PathRef;
+}
+
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
     return (
         value !== null &&
@@ -121,9 +154,11 @@ export class ValidatorRegistry {
         schema: StandardSchemaV1,
         options?: { readonly message?: Text },
     ): void {
-        const validate: ValidatorValidateFn = (value) => {
+        const validate: ValidatorValidateFn = (value, _param, ctx) => {
             const res = schema["~standard"].validate(value);
             if (isPromiseLike(res)) {
+                // Prevent unhandled rejection when a sync pass rejects an async schema.
+                res.then(undefined, () => {});
                 throw new Error(
                     `Standard Schema validator '${name}' returned a Promise during sync validation.`,
                 );
@@ -132,6 +167,12 @@ export class ValidatorRegistry {
                 return true;
             }
             return res.issues.map((issue) => {
+                if (ctx.isContainer && issue.path && issue.path.length > 0) {
+                    return {
+                        message: options?.message ?? issue.message,
+                        path: formatStandardRelativePath(issue.path),
+                    };
+                }
                 const subPath = formatStandardPath(issue.path);
                 return {
                     message: options?.message ?? issue.message,
@@ -185,7 +226,21 @@ export function ruleAppliesToPass(
     return TRIGGER_RANK[passTrigger] >= requiredRank;
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function isEmail(value: string): boolean {
+    if (value.length === 0 || /\s/.test(value)) {
+        return false;
+    }
+    const at = value.indexOf("@");
+    if (at <= 0 || value.indexOf("@", at + 1) !== -1) {
+        return false;
+    }
+    const domain = value.slice(at + 1);
+    const dot = domain.indexOf(".");
+    if (dot <= 0 || domain.endsWith(".")) {
+        return false;
+    }
+    return true;
+}
 
 function isEmptyValue(value: Json): boolean {
     return value === undefined || value === null || value === "";
@@ -208,14 +263,66 @@ function isUrl(value: string): boolean {
     }
 }
 
-function toComparableNumber(value: Json): number | undefined {
-    if (typeof value === "number" && !Number.isNaN(value)) {
-        return value;
+const HAS_TZ_OFFSET_RE = /(?:[Zz]|[+-]\d{2}:?\d{2})$/;
+
+function parseTimeSeconds(value: string): number | undefined {
+    const m = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/.exec(value);
+    if (!m) return undefined;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    const sec = m[3] !== undefined ? Number(m[3]) : 0;
+    const frac = m[4] !== undefined ? Number(`0.${m[4]}`) : 0;
+    return h * 3600 + min * 60 + sec + frac;
+}
+
+function compareValues(
+    value: Json,
+    bound: Json,
+    fieldType?: string,
+): number | undefined {
+    if (
+        typeof value === "number" &&
+        typeof bound === "number" &&
+        !Number.isNaN(value) &&
+        !Number.isNaN(bound)
+    ) {
+        return value - bound;
     }
-    if (typeof value === "string" && value.length > 0) {
-        const ts = Date.parse(value);
-        if (!Number.isNaN(ts)) {
-            return ts;
+    if (
+        typeof value === "string" &&
+        typeof bound === "string" &&
+        value.length > 0 &&
+        bound.length > 0
+    ) {
+        if (fieldType === "date-time" || fieldType === "time") {
+            const tv = parseTimeSeconds(value);
+            const tb = parseTimeSeconds(bound);
+            if (tv !== undefined && tb !== undefined) {
+                return tv - tb;
+            }
+        }
+        if (fieldType === "date") {
+            return value < bound ? -1 : value > bound ? 1 : 0;
+        }
+        if (fieldType === "date-time") {
+            if (HAS_TZ_OFFSET_RE.test(value) && HAS_TZ_OFFSET_RE.test(bound)) {
+                const tv = Date.parse(value);
+                const tb = Date.parse(bound);
+                if (!Number.isNaN(tv) && !Number.isNaN(tb)) {
+                    return tv - tb;
+                }
+            }
+            if (
+                !HAS_TZ_OFFSET_RE.test(value) &&
+                !HAS_TZ_OFFSET_RE.test(bound)
+            ) {
+                return value < bound ? -1 : value > bound ? 1 : 0;
+            }
+        }
+        const tv = Date.parse(value);
+        const tb = Date.parse(bound);
+        if (!Number.isNaN(tv) && !Number.isNaN(tb)) {
+            return tv - tb;
         }
     }
     return undefined;
@@ -338,30 +445,37 @@ export function runSyncValidation(
             readonly path?: PathRef;
         },
     ): void => {
-        const message = resolveText(
-            rawMessage ?? DEFAULT_MESSAGES[ruleType] ?? "Invalid value",
-            {
-                ...(params ? { params } : {}),
-                scope,
-                ...(textResolver ? { resolver: textResolver } : {}),
-                ...(evalExpr ? { evalExpr } : {}),
-            },
-        );
+        const template =
+            rawMessage ?? DEFAULT_MESSAGES[ruleType] ?? "Invalid value";
+        const resolved = resolveTextDetailed(template, {
+            ...(params ? { params } : {}),
+            scope,
+            ...(textResolver ? { resolver: textResolver } : {}),
+            ...(evalExpr ? { evalExpr } : {}),
+        });
         const notice: Notice = {
             source: defaultSource,
             rule: ruleType,
-            message,
+            message: resolved.text,
             severity,
             ...(extra?.code !== undefined ? { code: extra.code } : {}),
             ...(extra?.subPath !== undefined ? { subPath: extra.subPath } : {}),
         };
+        attachNoticeConfirmationMeta(notice, {
+            ...(resolved.template !== undefined
+                ? { template: resolved.template }
+                : {}),
+            ...(resolved.params !== undefined
+                ? { params: resolved.params }
+                : {}),
+        });
+        if (severityBase(severity) === "error") {
+            hasError = true;
+        }
         if (extra?.path !== undefined && isContainer) {
             childNotices.push({ targetRef: extra.path, notice });
         } else {
             notices.push(notice);
-            if (severityBase(severity) === "error") {
-                hasError = true;
-            }
         }
     };
 
@@ -394,9 +508,6 @@ export function runSyncValidation(
                   : isEmptyValue(value);
         if (missing) {
             pushNotice("required", DEFAULT_MESSAGES["required"], "error");
-            if (bail && hasError) {
-                return { notices, childNotices, hasError };
-            }
         }
     }
 
@@ -404,8 +515,14 @@ export function runSyncValidation(
         if (!ruleAppliesToPass(compiledRule.rule.trigger, passTrigger)) {
             continue;
         }
+        if (compiledRule.rule.when === false) {
+            continue;
+        }
         const severity: Severity =
             (compiledRule.rule.severity as Severity | undefined) ?? "error";
+        if (bail && hasError && severityBase(severity) === "error") {
+            continue;
+        }
 
         // Evaluate `when` guard (fail closed on throw).
         if (compiledRule.when) {
@@ -415,7 +532,6 @@ export function runSyncValidation(
                 }
             } catch (err) {
                 failClosed(compiledRule.type, err);
-                if (bail && hasError) break;
                 continue;
             }
         }
@@ -430,7 +546,6 @@ export function runSyncValidation(
             }
         } catch (err) {
             failClosed(compiledRule.type, err);
-            if (bail && hasError) break;
             continue;
         }
 
@@ -451,6 +566,7 @@ export function runSyncValidation(
                     ...(node.fieldType !== undefined
                         ? { fieldType: node.fieldType }
                         : {}),
+                    isContainer,
                     getValue,
                     ...(getOptions ? { getOptions } : {}),
                 });
@@ -516,25 +632,33 @@ export function runSyncValidation(
             } catch (err) {
                 failClosed(ruleType, err);
             }
-            if (bail && hasError) break;
             continue;
         }
 
         // Built-in validators.
-        const failed = evalBuiltinRule(
-            compiledRule,
-            value,
-            param,
-            node,
-            scope,
-            getValue,
-            getOptions,
-            regexEngine,
-            regexCache,
-            regexLengthLimit,
-            regexInputLengthLimit,
-            onDiagnostic,
-        );
+        let failed: {
+            readonly params?: Readonly<Record<string, Json>>;
+            readonly forceError?: boolean;
+        } | null = null;
+        try {
+            failed = evalBuiltinRule(
+                compiledRule,
+                value,
+                param,
+                node,
+                scope,
+                getValue,
+                getOptions,
+                regexEngine,
+                regexCache,
+                regexLengthLimit,
+                regexInputLengthLimit,
+                onDiagnostic,
+            );
+        } catch (err) {
+            failClosed(ruleType, err);
+            continue;
+        }
 
         if (failed !== null) {
             pushNotice(
@@ -543,7 +667,6 @@ export function runSyncValidation(
                 failed.forceError ? "error" : severity,
                 failed.params,
             );
-            if (bail && hasError) break;
         }
     }
 
@@ -601,8 +724,20 @@ function evalBuiltinRule(
 
     if (type === "equals") {
         if (isEmptyValue(value)) return null;
+        const rawRef = (compiledRule.rule as { readonly value?: unknown })
+            .value;
         const other =
-            typeof param === "string" ? getValue(param as PathRef) : param;
+            typeof rawRef === "string"
+                ? getValue(rawRef as PathRef)
+                : typeof param === "string"
+                  ? getValue(
+                        (param.startsWith("/") ||
+                        param.startsWith(".") ||
+                        param.startsWith("$")
+                            ? param
+                            : `/${param}`) as PathRef,
+                    )
+                  : param;
         return value === other ? null : {};
     }
 
@@ -648,17 +783,15 @@ function evalBuiltinRule(
     }
 
     if (type === "min") {
-        const v = toComparableNumber(value);
-        const p = toComparableNumber(param ?? null);
-        if (v === undefined || p === undefined) return null;
-        return v < p ? { params: { min: param ?? null } } : null;
+        const cmp = compareValues(value, param ?? null, node.fieldType);
+        if (cmp === undefined) return null;
+        return cmp < 0 ? { params: { min: param ?? null } } : null;
     }
 
     if (type === "max") {
-        const v = toComparableNumber(value);
-        const p = toComparableNumber(param ?? null);
-        if (v === undefined || p === undefined) return null;
-        return v > p ? { params: { max: param ?? null } } : null;
+        const cmp = compareValues(value, param ?? null, node.fieldType);
+        if (cmp === undefined) return null;
+        return cmp > 0 ? { params: { max: param ?? null } } : null;
     }
 
     if (type === "step") {
@@ -687,7 +820,7 @@ function evalBuiltinRule(
 
     if (type === "email") {
         if (typeof value !== "string") return null;
-        return EMAIL_RE.test(value) ? null : {};
+        return isEmail(value) ? null : {};
     }
 
     if (type === "url") {

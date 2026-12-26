@@ -1,6 +1,12 @@
 // Severity registry, notices model, and confirmation gates (docs/design/06 §5, §7).
 
-import type { DataPath, PathRef, RowKeyPath, Text } from "@formgraph/contract";
+import type {
+    DataPath,
+    Json,
+    PathRef,
+    RowKeyPath,
+    Text,
+} from "@formgraph/contract";
 
 import { EngineDiagnosticError } from "./origins.js";
 
@@ -148,7 +154,36 @@ export class SeverityRegistry {
     }
 }
 
+export interface NoticeConfirmationMeta {
+    readonly template?: Text;
+    readonly params?: Readonly<Record<string, Json>>;
+}
+
+const noticeConfirmationMeta = new WeakMap<Notice, NoticeConfirmationMeta>();
+
+export function attachNoticeConfirmationMeta(
+    notice: Notice,
+    meta: NoticeConfirmationMeta,
+): void {
+    noticeConfirmationMeta.set(notice, meta);
+}
+
+function canonicalizeValue(value: unknown): unknown {
+    if (value === null || typeof value !== "object") {
+        return value;
+    }
+    if (Array.isArray(value)) {
+        return value.map(canonicalizeValue);
+    }
+    const sorted: Record<string, unknown> = {};
+    for (const k of Object.keys(value as Record<string, unknown>).sort()) {
+        sorted[k] = canonicalizeValue((value as Record<string, unknown>)[k]);
+    }
+    return sorted;
+}
+
 function noticeFingerprint(key: RowKeyPath, notice: Notice): string {
+    const meta = noticeConfirmationMeta.get(notice);
     return JSON.stringify([
         key,
         notice.source,
@@ -157,6 +192,8 @@ function noticeFingerprint(key: RowKeyPath, notice: Notice): string {
         notice.subPath ?? "",
         notice.severity,
         notice.message,
+        meta?.template !== undefined ? canonicalizeValue(meta.template) : null,
+        meta?.params !== undefined ? canonicalizeValue(meta.params) : null,
     ]);
 }
 
@@ -478,7 +515,10 @@ export class NoticeStore {
             }
         }
 
-        const gates: Record<string, GateState> = {};
+        const gates: Record<string, GateState> = Object.create(null) as Record<
+            string,
+            GateState
+        >;
         for (const gate of new Set([
             ...Object.keys(this._gatePolicies),
             ...gateCounts.keys(),

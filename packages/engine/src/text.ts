@@ -43,7 +43,13 @@ export function interpolateTemplate(
     });
 }
 
-export function resolveText(
+export interface ResolvedTextDetails {
+    readonly text: string;
+    readonly template?: Text;
+    readonly params?: Readonly<Record<string, Json>>;
+}
+
+export function resolveTextDetailed(
     text: Text | undefined,
     options?: {
         readonly params?: Readonly<Record<string, Json>>;
@@ -51,12 +57,18 @@ export function resolveText(
         readonly resolver?: TextResolver;
         readonly evalExpr?: ExprEvaluator;
     },
-): string {
+): ResolvedTextDetails {
     if (text === undefined) {
-        return "";
+        return { text: "" };
     }
     if (typeof text === "string") {
-        return interpolateTemplate(text, options?.params);
+        return {
+            text: interpolateTemplate(text, options?.params),
+            template: text,
+            ...(options?.params !== undefined
+                ? { params: options.params }
+                : {}),
+        };
     }
 
     const evaluatedParams: Record<string, Json> = {
@@ -76,10 +88,30 @@ export function resolveText(
     if (options?.resolver) {
         const resolved = options.resolver(text, evaluatedParams);
         if (resolved !== undefined) {
-            return interpolateTemplate(resolved, evaluatedParams);
+            return {
+                text: interpolateTemplate(resolved, evaluatedParams),
+                template: text,
+                params: evaluatedParams,
+            };
         }
     }
 
     const fallback = text.default ?? text.key;
-    return interpolateTemplate(fallback, evaluatedParams);
+    return {
+        text: interpolateTemplate(fallback, evaluatedParams),
+        template: text,
+        params: evaluatedParams,
+    };
+}
+
+export function resolveText(
+    text: Text | undefined,
+    options?: {
+        readonly params?: Readonly<Record<string, Json>>;
+        readonly scope?: EvalScope;
+        readonly resolver?: TextResolver;
+        readonly evalExpr?: ExprEvaluator;
+    },
+): string {
+    return resolveTextDetailed(text, options).text;
 }

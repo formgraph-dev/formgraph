@@ -319,26 +319,28 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
             registry: { evaluators },
         });
 
-        // Subscribe to one field (typical active input) and warmup JIT.
+        // Subscribe to the active input and warmup JIT.
         const active = engine.field("rows[50].c0");
+        let activeNotifications = 0;
         active.subscribe(() => {
+            activeNotifications++;
             active.get();
         });
         for (let w = 0; w < 50; w++) {
-            engine.setValue(`rows[${String(w % 100)}].c0`, `warm-${String(w)}`);
+            engine.setValue("rows[50].c0", `warm-${String(w)}`);
         }
+        activeNotifications = 0;
 
-        // Measure 200 keystrokes across rows.
+        // Measure 200 keystrokes on the subscribed active input.
         const samples: number[] = [];
         for (let i = 0; i < 200; i++) {
-            const rowIdx = i % 100;
-            const path = `rows[${String(rowIdx)}].c0`;
             const t0 = nowMs();
-            engine.setValue(path, `keystroke-${String(i)}`);
+            engine.setValue("rows[50].c0", `keystroke-${String(i)}`);
             const dt = nowMs() - t0;
             samples.push(dt);
         }
 
+        expect(activeNotifications).toBe(200);
         samples.sort((a, b) => a - b);
         const p95 = samples[Math.floor(samples.length * 0.95)]!;
         expect(p95).toBeLessThan(1.0);

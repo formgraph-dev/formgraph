@@ -155,6 +155,7 @@ export interface CompiledEdge {
     readonly toFacet: Facet;
     readonly kind: DebugEdgeKind;
     readonly writerKind?: CompiledWriterKind;
+    readonly aggregate?: boolean;
 }
 
 export type GraphNodeKey = `${string}::${Facet}`;
@@ -1063,6 +1064,7 @@ export function compileContract(
     interface CompileExprOutput {
         readonly compiled?: CompiledExpr;
         readonly resolvedDeps: readonly string[];
+        readonly aggregateDeps: ReadonlySet<string>;
     }
 
     function compileExpression(
@@ -1143,10 +1145,11 @@ export function compileContract(
         );
         const evaluator = registry?.evaluators?.get(expr.lang);
         const resolvedDeps: string[] = [];
+        const aggregateDeps = new Set<string>();
         let compiled: CompiledExpr | undefined;
 
         if (!evaluatorAllowed) {
-            return { resolvedDeps };
+            return { resolvedDeps, aggregateDeps };
         }
 
         if (!evaluator) {
@@ -1167,7 +1170,7 @@ export function compileContract(
                     },
                 ),
             );
-            return { resolvedDeps };
+            return { resolvedDeps, aggregateDeps };
         }
 
         if (evaluator) {
@@ -1206,6 +1209,12 @@ export function compileContract(
                     }
                     if (resolved.resolved.kind === "node") {
                         resolvedDeps.push(resolved.resolved.schemaPath);
+                        if (
+                            parsed.parsed.kind === "absolute" &&
+                            parsed.parsed.hasWildcard
+                        ) {
+                            aggregateDeps.add(resolved.resolved.schemaPath);
+                        }
                     } else if (resolved.resolved.root === "context") {
                         resolvedDeps.push(resolved.resolved.target);
                     }
@@ -1230,6 +1239,7 @@ export function compileContract(
         return {
             ...(compiled ? { compiled } : {}),
             resolvedDeps,
+            aggregateDeps,
         };
     }
 
@@ -1975,6 +1985,9 @@ export function compileContract(
                         to: schemaPath,
                         toFacet: "visible",
                         kind: "read",
+                        ...(res.aggregateDeps.has(dep)
+                            ? { aggregate: true }
+                            : {}),
                     });
                 }
             }
@@ -1996,6 +2009,9 @@ export function compileContract(
                             to: schemaPath,
                             toFacet: "disabled",
                             kind: "read",
+                            ...(res.aggregateDeps.has(dep)
+                                ? { aggregate: true }
+                                : {}),
                         });
                     }
                 }
@@ -2014,6 +2030,9 @@ export function compileContract(
                             to: schemaPath,
                             toFacet: "read-only",
                             kind: "read",
+                            ...(res.aggregateDeps.has(dep)
+                                ? { aggregate: true }
+                                : {}),
                         });
                     }
                 }
@@ -2032,6 +2051,9 @@ export function compileContract(
                             to: schemaPath,
                             toFacet: "required",
                             kind: "read",
+                            ...(res.aggregateDeps.has(dep)
+                                ? { aggregate: true }
+                                : {}),
                         });
                     }
                 }
@@ -2242,12 +2264,16 @@ export function compileContract(
                 compiledNode.facets.default = res.compiled;
             }
             for (const dep of res.resolvedDeps) {
+                const agg = res.aggregateDeps.has(dep)
+                    ? { aggregate: true as const }
+                    : {};
                 edges.push({
                     from: dep,
                     fromFacet: "value",
                     to: schemaPath,
                     toFacet: "default",
                     kind: "read",
+                    ...agg,
                 });
                 edges.push({
                     from: dep,
@@ -2256,6 +2282,7 @@ export function compileContract(
                     toFacet: "value",
                     kind: "write",
                     writerKind: "default",
+                    ...agg,
                 });
             }
         }
@@ -2270,12 +2297,16 @@ export function compileContract(
                 compiledNode.facets.computed = res.compiled;
             }
             for (const dep of res.resolvedDeps) {
+                const agg = res.aggregateDeps.has(dep)
+                    ? { aggregate: true as const }
+                    : {};
                 edges.push({
                     from: dep,
                     fromFacet: "value",
                     to: schemaPath,
                     toFacet: "computed",
                     kind: "read",
+                    ...agg,
                 });
                 edges.push({
                     from: dep,
@@ -2284,6 +2315,7 @@ export function compileContract(
                     toFacet: "value",
                     kind: "write",
                     writerKind: "computed",
+                    ...agg,
                 });
             }
         }
