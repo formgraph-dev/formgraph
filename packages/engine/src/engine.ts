@@ -3314,7 +3314,10 @@ export class FormEngine<
         ctrl = {
             id: key,
             schemaPath: compiled.schemaPath,
-            get: () => this._getContentState(compiled),
+            get: () =>
+                this._getContentState(
+                    this._contentById.get(idOrSchemaPath) ?? compiled,
+                ),
             subscribe: (listener) => {
                 let set = this._contentSubs.get(key);
                 if (!set) {
@@ -3932,7 +3935,7 @@ export class FormEngine<
             let steps = 0;
             const maxSteps = this.limits.tickSteps ?? DEFAULT_LIMITS.tickSteps;
             const touchedFields = new Set<DataPath>(changedPaths);
-            const touchedContent = new Set<string>();
+            const touchedContent = new Map<SchemaPath, string>();
             const touchedArrays = new Set<DataPath>();
             const touchedScopes = new Set<DataPath>();
             const depValidate = new Set<DataPath>();
@@ -3976,7 +3979,7 @@ export class FormEngine<
                     if (node.kind === "content") {
                         const cNode = node as CompiledNode<Content>;
                         this._evaluateNodeFlags(cNode, target.dataPath);
-                        touchedContent.add(cNode.node.id);
+                        touchedContent.set(cNode.schemaPath, cNode.node.id);
                         this._emitProbe({
                             type: "facet:eval",
                             tickId,
@@ -4337,8 +4340,8 @@ export class FormEngine<
             for (const dp of touchedScopes) {
                 this._invalidateScope(dp);
             }
-            for (const id of touchedContent) {
-                this._contentSnapshots.delete(id);
+            for (const sp of touchedContent.keys()) {
+                this._contentSnapshots.delete(sp);
             }
             this._formSnapshot = null;
 
@@ -4355,7 +4358,10 @@ export class FormEngine<
             for (const dp of touchedScopes) {
                 this._notifyScope(dp);
             }
-            for (const id of touchedContent) {
+            const notifiedContentIds = new Set<string>();
+            for (const id of touchedContent.values()) {
+                if (notifiedContentIds.has(id)) continue;
+                notifiedContentIds.add(id);
                 const subs = this._contentSubs.get(id);
                 if (subs) {
                     for (const fn of Array.from(subs)) fn();
@@ -5825,7 +5831,7 @@ export class FormEngine<
     }
 
     private _getContentState(compiled: CompiledNode<Content>): ContentState {
-        const key = compiled.node.id;
+        const key = compiled.schemaPath;
         const cached = this._contentSnapshots.get(key);
         if (cached) return cached;
 
@@ -5835,7 +5841,7 @@ export class FormEngine<
             compiled,
         );
         const state: ContentState = {
-            id: key,
+            id: compiled.node.id,
             schemaPath: compiled.schemaPath,
             kind: "content",
             visible: flags.visible,
@@ -8212,6 +8218,27 @@ export class FormEngine<
             topoOrder: mergedTopo as CompiledSchema["topoOrder"],
         };
         this.graph = new RuntimeGraph(this.schema);
+
+        // Re-index content nodes so dynamically grafted content nodes are
+        // reachable via engine.content(...) and removed/replaced ones are pruned.
+        const prevContentById = new Map(this._contentById);
+        this._contentById.clear();
+        for (const [sp, compiledNode] of this.schema.nodes) {
+            if (compiledNode.kind === "content") {
+                const cNode = compiledNode as CompiledNode<Content>;
+                this._contentById.set(cNode.node.id, cNode);
+                this._contentById.set(sp, cNode);
+            }
+        }
+        for (const [lookupKey] of Array.from(
+            this._contentControllers.entries(),
+        )) {
+            const nextNode = this._contentById.get(lookupKey);
+            if (!nextNode || nextNode !== prevContentById.get(lookupKey)) {
+                this._contentControllers.delete(lookupKey);
+                this._contentSnapshots.delete(lookupKey);
+            }
+        }
 
         // Seed defaults BEFORE condition evaluation and subscriber notifications
         // so sibling conditions and observers see the initialized defaults.

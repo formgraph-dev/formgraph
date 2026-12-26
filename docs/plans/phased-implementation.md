@@ -187,7 +187,7 @@ Every phase PR must follow these repository rules:
         - Implement in-memory registry, fakes, controllable clock, `fill`/`expect` helpers (`11 §9`), and reusable adapter conformance test suite (`11 §10`).
     - **Check:** Unit/integration tests exercising the harness against `@formgraph/engine` + Hatsu checks.
 
-- [ ] **Phase 14 — `@formgraph/react` adapter, reference renderers & SSR glue (M4c)**
+- [x] **Phase 14 — `@formgraph/react` adapter, reference renderers & SSR glue (M4c)**
     - **Est. size:** ~40–55 files | **Depends on:** Phase 13
     - **Deliverables:**
         - Scaffold `packages/react` (`ui-lib`, `binding` release group, external peers via `"catalog:peers"`) + Hatsu sync.

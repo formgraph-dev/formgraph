@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "source": "hatsu.config.ts",
     "env": {},
-    "configHash": "sha256-862f15be0e4e29954cd2f389b6022736bf63c4f9c9911fa5df44a1d7e92938ef",
+    "configHash": "sha256-29975ba4c5e899d6ce41745d0329cabf77e37785382aa2a6e62b74d3fc26b094",
     "config": {
         "schemaVersion": 1,
         "repository": {
@@ -39,6 +39,10 @@
                         "exact": true,
                         "tag": "next"
                     },
+                    "npm-react": {
+                        "exact": true,
+                        "tag": "next"
+                    },
                     "github-release": {
                         "exact": true
                     }
@@ -65,6 +69,10 @@
                         "tag": "latest"
                     },
                     "npm-testing": {
+                        "exact": true,
+                        "tag": "latest"
+                    },
+                    "npm-react": {
                         "exact": true,
                         "tag": "latest"
                     },
@@ -164,6 +172,27 @@
                     "role": "follower",
                     "follows": "core",
                     "tag": "{{groupBaseName}}-v{{version}}"
+                },
+                "@formgraph/react": {
+                    "files": [
+                        {
+                            "path": "packages/react/package.json",
+                            "kind": "manifest"
+                        }
+                    ],
+                    "changelog": {
+                        "path": "packages/react/CHANGELOG.md",
+                        "rollup": true
+                    },
+                    "role": "driver",
+                    "versionSource": "packages/react/package.json",
+                    "trigger": {
+                        "from": "paths",
+                        "include": [
+                            "packages/react/**"
+                        ]
+                    },
+                    "tag": "{{groupBaseName}}-v{{version}}"
                 }
             }
         },
@@ -255,6 +284,23 @@
                             {
                                 "name": "@formgraph/testing",
                                 "dir": "packages/testing"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "id": "npm-react",
+                    "adapter": "npm",
+                    "order": 4,
+                    "groups": [
+                        "@formgraph/react"
+                    ],
+                    "options": {
+                        "provenance": true,
+                        "packages": [
+                            {
+                                "name": "@formgraph/react",
+                                "dir": "packages/react"
                             }
                         ]
                     }

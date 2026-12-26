@@ -47,6 +47,7 @@ export interface DynamicGroupState {
     readonly status: DynamicGroupStatus;
     readonly discriminator: Json;
     readonly childPaths: readonly DataPath[];
+    readonly rootChildPaths: readonly SchemaPath[];
     readonly loadingBehavior: LoadingBehavior;
     readonly error: Diagnostic | null;
 }
@@ -197,6 +198,7 @@ interface GroupRuntimeEntry {
     discriminator: Json;
     discriminatorKey: string | null;
     activeKey: string | null;
+    rootChildPaths: readonly SchemaPath[];
     attachedNodePaths: readonly SchemaPath[];
     childSchemaPaths: readonly SchemaPath[];
     rawNodes: readonly Node[] | null;
@@ -405,6 +407,7 @@ export class DynamicGroupManager {
                 discriminator: null,
                 discriminatorKey: null,
                 activeKey: null,
+                rootChildPaths: [],
                 attachedNodePaths: [],
                 childSchemaPaths: [],
                 rawNodes: null,
@@ -674,7 +677,7 @@ export class DynamicGroupManager {
                 !n.isDataNode &&
                 (sp.startsWith("__group__:") || sp.startsWith("__content__:"))
             ) {
-                renameMap.set(sp, asSchemaPath(`${entry.schemaPath}::${sp}`));
+                renameMap.set(sp, asSchemaPath(`${entry.rk}::${sp}`));
             }
             for (const c of n.children) {
                 queue.push(c);
@@ -778,6 +781,7 @@ export class DynamicGroupManager {
 
         if (compiled === null) {
             entry.activeKey = null;
+            entry.rootChildPaths = [];
             entry.attachedNodePaths = [];
             entry.childSchemaPaths = [];
             entry.rawNodes = null;
@@ -806,6 +810,7 @@ export class DynamicGroupManager {
         // any synchronous re-entrant discriminator change inside a subscriber
         // starts a newer generation that is not overwritten when this call unwinds.
         entry.activeKey = discKey;
+        entry.rootChildPaths = compiled.rootChildPaths;
         entry.attachedNodePaths = compiled.attachedNodePaths;
         entry.childSchemaPaths = compiled.childSchemaPaths;
         entry.rawNodes = compiled.rawNodes;
@@ -1071,6 +1076,7 @@ export class DynamicGroupManager {
                 childPaths: targetEntry.childSchemaPaths.map((sp) =>
                     asDataPath(sp),
                 ),
+                rootChildPaths: [...targetEntry.rootChildPaths],
                 loadingBehavior: targetEntry.raw.loadingBehavior ?? "empty",
                 error: targetEntry.error,
             }),
@@ -1199,9 +1205,10 @@ export class DynamicGroupManager {
 
         const makeEphemeralEntry = (
             dp: DataPath,
+            rk: RowKeyPath,
             dgNode: CompiledNode<DynamicGroup>,
         ): GroupRuntimeEntry => ({
-            rk: this.#host.toRowKeyPath(dp),
+            rk,
             schemaPath: dgNode.schemaPath,
             dataScope: dgNode.dataScope,
             raw: dgNode.node,
@@ -1210,6 +1217,7 @@ export class DynamicGroupManager {
             discriminator: null,
             discriminatorKey: null,
             activeKey: null,
+            rootChildPaths: [],
             attachedNodePaths: [],
             childSchemaPaths: [],
             rawNodes: null,
@@ -1364,7 +1372,8 @@ export class DynamicGroupManager {
                 targetExisting && configMatches(targetExisting, dgNode)
                     ? targetExisting
                     : reusableEntry;
-            const entry = reusableEntry ?? makeEphemeralEntry(dp, dgNode);
+            const entry =
+                reusableEntry ?? makeEphemeralEntry(dp, targetRk, dgNode);
             const disc = readDiscriminator(dp, dgNode);
             const discKey =
                 disc === null || disc === undefined || disc === ""
@@ -1628,6 +1637,7 @@ export class DynamicGroupManager {
                         );
                     } else if (compiled === null) {
                         entry.activeKey = null;
+                        entry.rootChildPaths = [];
                         entry.attachedNodePaths = [];
                         entry.childSchemaPaths = [];
                         entry.rawNodes = null;
@@ -1652,6 +1662,7 @@ export class DynamicGroupManager {
                             this.#putInCache(entry, discKey, compiled);
                         }
                         entry.activeKey = discKey;
+                        entry.rootChildPaths = compiled.rootChildPaths;
                         entry.attachedNodePaths = compiled.attachedNodePaths;
                         entry.childSchemaPaths = compiled.childSchemaPaths;
                         entry.rawNodes = compiled.rawNodes;
