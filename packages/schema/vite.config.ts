@@ -25,6 +25,7 @@ export default createConfig({
             lib: {
                 entry: {
                     index: "src/index.ts",
+                    "json-schema": "src/json-schema-entry.ts",
                 },
                 formats: ["es", "cjs"],
                 fileName: (format, entryName) =>

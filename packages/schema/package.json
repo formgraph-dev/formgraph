@@ -27,6 +27,16 @@
                 "types": "./dist/index.d.cts",
                 "default": "./dist/index.cjs"
             }
+        },
+        "./json-schema": {
+            "import": {
+                "types": "./dist/json-schema.d.ts",
+                "default": "./dist/json-schema.mjs"
+            },
+            "require": {
+                "types": "./dist/json-schema.d.cts",
+                "default": "./dist/json-schema.cjs"
+            }
         }
     },
     "publishConfig": {

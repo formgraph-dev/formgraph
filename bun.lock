@@ -76,6 +76,27 @@
         "vitest": "catalog:",
       },
     },
+    "packages/macros": {
+      "name": "@formgraph/macros",
+      "version": "0.0.0",
+      "dependencies": {
+        "@formgraph/schema": "workspace:^",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/expr-jsonlogic": "workspace:^",
+        "@formgraph/oxlint-config": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "oxlint": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+    },
     "packages/oxfmt-config": {
       "name": "@formgraph/oxfmt-config",
       "version": "0.0.0",
@@ -197,6 +218,8 @@
     "@formgraph/expr-fn": ["@formgraph/expr-fn@workspace:packages/expr-fn"],
 
     "@formgraph/expr-jsonlogic": ["@formgraph/expr-jsonlogic@workspace:packages/expr-jsonlogic"],
+
+    "@formgraph/macros": ["@formgraph/macros@workspace:packages/macros"],
 
     "@formgraph/oxfmt-config": ["@formgraph/oxfmt-config@workspace:packages/oxfmt-config"],
 

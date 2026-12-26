@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "source": "hatsu.config.ts",
     "env": {},
-    "configHash": "sha256-48d51504618b46b868c35022af05c54c1c6a2c82338e91bbf6598a5da90ddc2b",
+    "configHash": "sha256-35c033524adf0ffebf851b507637548ae32fbed2b8c0505d244e5887999a6292",
     "config": {
         "schemaVersion": 1,
         "repository": {
@@ -31,6 +31,10 @@
                         "exact": true,
                         "tag": "next"
                     },
+                    "npm-macros": {
+                        "exact": true,
+                        "tag": "next"
+                    },
                     "github-release": {
                         "exact": true
                     }
@@ -49,6 +53,10 @@
                 ],
                 "targets": {
                     "npm": {
+                        "exact": true,
+                        "tag": "latest"
+                    },
+                    "npm-macros": {
                         "exact": true,
                         "tag": "latest"
                     },
@@ -106,10 +114,29 @@
                             "packages/schema/**",
                             "packages/expr-jsonlogic/**",
                             "packages/expr-fn/**",
-                            "packages/engine/**"
+                            "packages/engine/**",
+                            "packages/macros/**"
                         ]
                     },
                     "tag": "v{{version}}"
+                },
+                "@formgraph/macros": {
+                    "files": [
+                        {
+                            "path": "packages/macros/package.json",
+                            "kind": "manifest"
+                        }
+                    ],
+                    "changelog": {
+                        "path": "packages/macros/CHANGELOG.md",
+                        "scope": [
+                            "packages/macros/**"
+                        ],
+                        "rollup": true
+                    },
+                    "role": "follower",
+                    "follows": "core",
+                    "tag": "{{groupBaseName}}-v{{version}}"
                 }
             }
         },
@@ -167,6 +194,23 @@
                             {
                                 "name": "@formgraph/engine",
                                 "dir": "packages/engine"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "id": "npm-macros",
+                    "adapter": "npm",
+                    "order": 2,
+                    "groups": [
+                        "core"
+                    ],
+                    "options": {
+                        "provenance": true,
+                        "packages": [
+                            {
+                                "name": "@formgraph/macros",
+                                "dir": "packages/macros"
                             }
                         ]
                     }

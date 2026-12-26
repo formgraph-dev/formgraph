@@ -1,17 +1,19 @@
-import type {
-    CoreRegistryEntries,
-    Evaluator,
-    FieldTypeEntry,
-    Json,
-    MacroEntry,
-    OutboundTransformerEntry,
-    PluginEntry,
-    RegexEngine,
-    RegistryEntries,
-    RegistryLike,
-    schemaTypes,
-    StandardSchemaV1,
-    ValidatorEntry,
+import {
+    assertValidMacroId,
+    type CoreRegistryEntries,
+    type Evaluator,
+    type FieldTypeEntry,
+    type Json,
+    type Macro,
+    type MacroEntry,
+    type OutboundTransformerEntry,
+    type PluginEntry,
+    type RegexEngine,
+    type RegistryEntries,
+    type RegistryLike,
+    type schemaTypes,
+    type StandardSchemaV1,
+    type ValidatorEntry,
 } from "@formgraph/schema";
 
 import {
@@ -721,6 +723,21 @@ export class Registry<
         this.severities = new KeyedRegistry("severity", parent?.severities);
         this.evaluators = new KeyedRegistry("evaluator", parent?.evaluators);
         this.macros = new KeyedRegistry("macro", parent?.macros);
+        const origMacroRegister = this.macros.register.bind(this.macros);
+        this.macros.register = (
+            id: string,
+            value: unknown,
+        ): KeyedRegistry<unknown> => {
+            if (
+                typeof value === "object" &&
+                value !== null &&
+                "expand" in value &&
+                typeof (value as Macro).expand === "function"
+            ) {
+                assertValidMacroId(value as Macro, id);
+            }
+            return origMacroRegister(id, value);
+        };
         this.outboundTransformers = new KeyedRegistry(
             "outboundTransformer",
             parent?.outboundTransformers,
@@ -876,7 +893,7 @@ export class Registry<
 
     macro<const Id extends string, Out = Json>(
         id: Id,
-        macro: unknown,
+        macro: Macro | unknown,
     ): Registry<
         MergeEntryField<
             E,
@@ -885,6 +902,14 @@ export class Registry<
                 Record<Id, { readonly params: unknown; readonly output: Out }>
         >
     > {
+        if (
+            typeof macro === "object" &&
+            macro !== null &&
+            "expand" in macro &&
+            typeof (macro as Macro).expand === "function"
+        ) {
+            assertValidMacroId(macro as Macro, id);
+        }
         this.macros.register(id, macro);
         return this as unknown as Registry<
             MergeEntryField<
@@ -1197,7 +1222,7 @@ function applyRegistryInit(
     }
     if (init.macros) {
         for (const [id, m] of Object.entries(init.macros)) {
-            reg.macros.register(id, m);
+            reg.macro(id, m);
         }
     }
     if (init.outboundTransformers) {

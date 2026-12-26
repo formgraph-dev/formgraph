@@ -1,4 +1,8 @@
-import { createDiagnostic, type Diagnostic } from "./diagnostics.js";
+import {
+    createDiagnostic,
+    type Diagnostic,
+    type MacroSource,
+} from "./diagnostics.js";
 import {
     BUILTIN_FIELD_TYPES,
     CORE_FIELD_TYPES,
@@ -95,6 +99,7 @@ export interface ValidateCoreOptions {
     readonly limits?: Limits;
     readonly allow?: AllowList;
     readonly pointers?: ReadonlyMap<string, string>;
+    readonly sources?: ReadonlyMap<string, MacroSource>;
     readonly newerMinor?: boolean;
     readonly textFormat?: TextFormatChecker;
 }
@@ -115,6 +120,29 @@ function safeDescribe(value: unknown): string {
         return "undefined";
     }
     return typeof value;
+}
+
+function resolveSource(
+    pointer: string,
+    sources?: ReadonlyMap<string, MacroSource>,
+): MacroSource | undefined {
+    if (!sources || sources.size === 0) {
+        return undefined;
+    }
+    const exact = sources.get(pointer);
+    if (exact !== undefined) {
+        return exact;
+    }
+    let idx = pointer.lastIndexOf("/");
+    while (idx > 0) {
+        const prefix = pointer.slice(0, idx);
+        const mapped = sources.get(prefix);
+        if (mapped !== undefined) {
+            return mapped;
+        }
+        idx = pointer.lastIndexOf("/", idx - 1);
+    }
+    return undefined;
 }
 
 function resolvePointer(
@@ -206,7 +234,7 @@ export async function validateSchemaCore(
         opts.registry?.evaluators ?? DEFAULT_EVALUATORS;
     const registeredFieldTypes = opts.registry?.fieldTypes;
     const registeredSeverities = opts.registry?.severities;
-    const pointers = opts.pointers;
+    const pointers: ReadonlyMap<string, string> | undefined = undefined;
 
     let nodeCount = 0;
 
@@ -827,6 +855,33 @@ export async function validateSchemaCore(
                 },
             ),
         );
+    }
+
+    if (opts.pointers || (opts.sources && opts.sources.size > 0)) {
+        return diagnostics.map((d) => {
+            const rawPtr = d.location?.pointer;
+            if (rawPtr === undefined) {
+                return d;
+            }
+            const src = resolveSource(rawPtr, opts.sources);
+            if (src) {
+                return {
+                    ...d,
+                    location: {
+                        ...d.location,
+                        pointer: src.pointer,
+                        source: src,
+                    },
+                };
+            }
+            return {
+                ...d,
+                location: {
+                    ...d.location,
+                    pointer: resolvePointer(rawPtr, opts.pointers),
+                },
+            };
+        });
     }
 
     return diagnostics;

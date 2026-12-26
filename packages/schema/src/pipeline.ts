@@ -1,5 +1,6 @@
 import { createDiagnostic, hasErrors, type Diagnostic } from "./diagnostics.js";
 import { DEFAULT_LIMITS } from "./enums.js";
+import { expandContract } from "./macros.js";
 import {
     CURRENT_SCHEMA_VERSION,
     parseSchemaVersion,
@@ -602,14 +603,33 @@ export async function runSchemaPipeline(
     // Step 4: normalize
     const normalized = normalizeSchema(validatedInput);
 
+    // Step 5: expand macros (+ normalize macro outputs)
+    const expanded = expandContract(
+        normalized.schema as unknown as FormSchemaInput,
+        {
+            ...(opts.registry?.macros ? { macros: opts.registry.macros } : {}),
+            ...(opts.limits ? { limits: opts.limits } : {}),
+            ...(opts.allow ? { allow: opts.allow } : {}),
+            ...(opts.macroCache ? { cache: opts.macroCache } : {}),
+            ...(opts.onMacroProbe ? { onProbe: opts.onMacroProbe } : {}),
+            pointers: normalized.pointers,
+            alreadyNormalized: true,
+        },
+    );
+    diagnostics.push(...expanded.diagnostics);
+    if (hasErrors(diagnostics, strict)) {
+        return { ok: false, diagnostics };
+    }
+
     // Step 6: validate-core
-    const coreDiagnostics = await validateSchemaCore(normalized.schema, {
+    const coreDiagnostics = await validateSchemaCore(expanded.schema, {
         ...(opts.registry ? { registry: opts.registry } : {}),
         ...(opts.limits ? { limits: opts.limits } : {}),
         ...(opts.allow ? { allow: opts.allow } : {}),
         ...(opts.textFormat ? { textFormat: opts.textFormat } : {}),
         newerMinor,
-        pointers: normalized.pointers,
+        pointers: expanded.pointers,
+        sources: expanded.sources,
     });
     diagnostics.push(...coreDiagnostics);
     if (hasErrors(diagnostics, strict)) {
@@ -618,8 +638,9 @@ export async function runSchemaPipeline(
 
     return {
         ok: true,
-        schema: normalized.schema,
-        pointers: normalized.pointers,
+        schema: expanded.schema,
+        pointers: expanded.pointers,
+        sources: expanded.sources,
         diagnostics,
     };
 }

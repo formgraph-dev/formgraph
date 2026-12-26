@@ -2,6 +2,7 @@ import {
     compileSchema,
     runSchemaPipeline,
     type AllowList,
+    type CachedMacroExpansion,
     type CompiledSchema,
     type CompileRegistry,
     type Diagnostic,
@@ -10,6 +11,8 @@ import {
     type InferenceLimits,
     type Json,
     type Limits,
+    type Macro,
+    type MacroExpansionProbeEvent,
     type RegexEngine,
     type RegistryEntries,
     type StandardSchemaV1,
@@ -61,6 +64,8 @@ export interface LoadOptions<
     readonly allow?: AllowList;
     readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
     readonly textFormat?: TextFormat;
+    readonly macroCache?: Map<string, CachedMacroExpansion>;
+    readonly onMacroProbe?: (event: MacroExpansionProbeEvent) => void;
 }
 
 export type LoadResult<C = unknown> =
@@ -219,6 +224,7 @@ export async function loadSchema(
               >;
               readonly severities?: Set<string>;
               readonly evaluators?: Set<string>;
+              readonly macros?: Map<string, Macro>;
           }
         | undefined;
     if (isRegistry(opts.registry)) {
@@ -244,10 +250,22 @@ export async function loadSchema(
             evaluatorKeys.length > 0
                 ? new Set<string>(["json-logic", "fn", ...evaluatorKeys])
                 : undefined;
+        const macros = new Map<string, Macro>();
+        for (const [id, m] of opts.registry.macros.entries()) {
+            if (
+                typeof m === "object" &&
+                m !== null &&
+                "expand" in m &&
+                typeof (m as Macro).expand === "function"
+            ) {
+                macros.set(id, m as Macro);
+            }
+        }
         pipelineRegistry = {
             fieldTypes,
             severities,
             ...(evaluators ? { evaluators } : {}),
+            ...(macros.size > 0 ? { macros } : {}),
         };
     } else if (opts.registry) {
         const plainReg = opts.registry;
@@ -286,6 +304,8 @@ export async function loadSchema(
         ...(opts.inputValidator ? { inputValidator: opts.inputValidator } : {}),
         ...(pipelineRegistry ? { registry: pipelineRegistry } : {}),
         ...(pipelineTextFormat ? { textFormat: pipelineTextFormat } : {}),
+        ...(opts.macroCache ? { macroCache: opts.macroCache } : {}),
+        ...(opts.onMacroProbe ? { onMacroProbe: opts.onMacroProbe } : {}),
     });
 
     if (!pipeRes.ok) {
@@ -298,6 +318,7 @@ export async function loadSchema(
         ...(opts.allow ? { allow: opts.allow } : {}),
         ...(opts.strict !== undefined ? { strict: opts.strict } : {}),
         pointers: pipeRes.pointers,
+        sources: pipeRes.sources,
         textFormat: chosenTextFormat,
         textFormatCustom: opts.textFormat !== undefined,
     });

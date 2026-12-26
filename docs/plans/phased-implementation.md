@@ -156,7 +156,7 @@ Every phase PR must follow these repository rules:
         - In `packages/engine`: `LocalizableString`, resolver chain (host → contract `locales` → fallback → `default`, D18), BCP 47 normalization, `localeSources`, `setLocale` (no state mutation), core `{name}` formatter, `@formgraph/engine/icu` plugin (`10 §2.1`), and localization inspection probes.
     - **Check:** Locale resolution, fallback, pluralization/ICU tests + ~2 kB `icu` size budget.
 
-- [ ] **Phase 11 — Macro engine (`expandContract`), JSON Schema import/export & `@formgraph/macros` (M3c)**
+- [x] **Phase 11 — Macro engine (`expandContract`), JSON Schema import/export & `@formgraph/macros` (M3c)**
     - **Est. size:** ~40–55 files | **Depends on:** Phases 6, 9
     - **Deliverables:**
         - In `packages/schema`: macro registry, `expandContract` (load step 5 + re-normalization, depth/output limits, `sources` side map, `15`), `toPayloadSchema` (`09 §6`), `fromJsonSchema` (`01 §8`), and macro inspection probes.
