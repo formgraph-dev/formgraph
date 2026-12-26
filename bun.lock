@@ -227,6 +227,16 @@
     "vitest": "^5.1.2",
     "zod": "^4.6.7",
   },
+  "catalogs": {
+    "peers": {
+      "@solidjs/web": "^2.0.0",
+      "react": "^19.0.0",
+      "react-dom": "^19.0.0",
+      "solid-js": "^2.0.0",
+      "svelte": "^5.0.0",
+      "vue": "^3.5.0",
+    },
+  },
   "packages": {
     "@commander-js/extra-typings": ["@commander-js/extra-typings@15.1.0", "", { "peerDependencies": { "commander": "~15.1.0" } }, "sha512-FsI7l5tFON52RyyDKyCkvwFl+peHZuP5TZ7AhxbDFGo/5T6KQd4+KE48aJ8jrDSSAQDvZ8hYKX47fmwZ5bGFNw=="],
 

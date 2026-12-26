@@ -175,6 +175,10 @@ Every phase PR must follow these repository rules:
 
 ### Track B — Integrations & Ecosystem
 
+> **Track B conventions (effective Phase 13+):**
+> - **Peer dependencies:** Every external `peerDependency` in published packages MUST reference `"catalog:peers"` from root `package.json` `catalogs.peers` (enforced by the release guard test in `packages/release/src/workspace.spec.ts`).
+> - **Bundle sizes:** Bundle-size optimization is deferred to post-prototyping **Phase 21**. Prototyping phases enforce generous ceilings in `scripts/check-size.ts` (see `docs/design/README.md`) so feature work is not blocked by micro-optimizations.
+
 - [x] **Phase 13 — `@formgraph/testing` harness & adapter conformance suite (M4b)**
     - **Est. size:** ~30–40 files | **Depends on:** Phase 12
     - **Deliverables:**
@@ -185,52 +189,66 @@ Every phase PR must follow these repository rules:
 - [ ] **Phase 14 — `@formgraph/react` adapter, reference renderers & SSR glue (M4c)**
     - **Est. size:** ~40–55 files | **Depends on:** Phase 13
     - **Deliverables:**
-        - Scaffold `packages/react` (`ui-lib`, `binding` release group) + Hatsu sync.
+        - Scaffold `packages/react` (`ui-lib`, `binding` release group, external peers via `"catalog:peers"`) + Hatsu sync.
         - Implement `useField`, `useTracked` (via `observeReads`), `useForm`, `useArray`, `useWizard`, SSR `getServerSnapshot`, ranked-tester renderer registry (`11 §4`), and unstyled accessible reference renderers (`11 §8`).
-    - **Check:** Unit + integration + Playwright browser component tests + adapter conformance suite + ≤ 3 kB adapter budget.
+    - **Check:** Unit + integration + Playwright browser component tests + adapter conformance suite + prototyping size ceiling.
 
 - [ ] **Phase 15 — `@formgraph/vue` adapter & conformance (M4d)**
     - **Est. size:** ~35–45 files | **Depends on:** Phase 13 _(parallelizable with Phases 14, 16, 17)_
     - **Deliverables:**
-        - Scaffold `packages/vue` (`ui-lib`, `binding` release group) + Hatsu sync.
+        - Scaffold `packages/vue` (`ui-lib`, `binding` release group, external peers via `"catalog:peers"`) + Hatsu sync.
         - Implement Vue reactivity bridge on `observeReads`, composables, ranked-tester renderer registry, SSR glue, and unstyled reference renderers.
-    - **Check:** Unit + integration + browser component tests + adapter conformance suite + ≤ 3 kB budget.
+    - **Check:** Unit + integration + browser component tests + adapter conformance suite + prototyping size ceiling.
 
 - [ ] **Phase 16 — `@formgraph/solid` adapter & conformance (M4e)**
     - **Est. size:** ~35–45 files | **Depends on:** Phase 13 _(parallelizable with Phases 14, 15, 17)_
     - **Deliverables:**
-        - Scaffold `packages/solid` (`ui-lib`, `binding` release group) + Hatsu sync.
+        - Scaffold `packages/solid` (`ui-lib`, `binding` release group, external peers via `"catalog:peers"`) + Hatsu sync.
         - Implement Solid signal bridge on `observeReads`, primitives, ranked-tester renderer registry, SSR glue, and unstyled reference renderers.
-    - **Check:** Unit + integration + browser component tests + adapter conformance suite + ≤ 3 kB budget.
+    - **Check:** Unit + integration + browser component tests + adapter conformance suite + prototyping size ceiling.
 
 - [ ] **Phase 17 — `@formgraph/svelte` adapter & conformance (M4f)**
     - **Est. size:** ~35–45 files | **Depends on:** Phase 13 _(parallelizable with Phases 14, 15, 16)_
     - **Deliverables:**
-        - Scaffold `packages/svelte` (`ui-lib`, `binding` release group) + Hatsu sync.
+        - Scaffold `packages/svelte` (`ui-lib`, `binding` release group, external peers via `"catalog:peers"`) + Hatsu sync.
         - Implement Svelte reactivity bridge on `observeReads`, runes/stores, ranked-tester renderer registry, SSR glue, and unstyled reference renderers.
-    - **Check:** Unit + integration + browser component tests + adapter conformance suite + ≤ 3 kB budget.
+    - **Check:** Unit + integration + browser component tests + adapter conformance suite + prototyping size ceiling.
 
 - [ ] **Phase 18 — `@formgraph/devtools` inspector UI (M4g)**
     - **Est. size:** ~40–55 files | **Depends on:** Phase 12 _(parallelizable with Phases 14–17)_
     - **Deliverables:**
-        - Scaffold `packages/devtools` (`ui-lib`, `binding` release group) + Hatsu sync.
+        - Scaffold `packages/devtools` (`ui-lib`, `binding` release group, external peers via `"catalog:peers"`) + Hatsu sync.
         - Implement read-only inspector UI consuming only the versioned `debug` plugin DTO protocol (state layers, DAG/causes, timeline, notices, redaction indicators; D30) with zero imports from core internals.
-    - **Check:** Unit + browser component tests + ≤ 35 kB budget + lint rule blocking core-internal imports.
+    - **Check:** Unit + browser component tests + prototyping size ceiling + lint rule blocking core-internal imports.
 
 - [ ] **Phase 19 — Hardening, fuzzing/property suite, security review & 1.0 readiness (M5a)**
     - **Est. size:** ~20–35 files | **Depends on:** Phases 14–18
     - **Deliverables:**
-        - Expand contract fuzzing and property tests across all subsystems; verify all perf (< 1 ms p95, disabled-probe overhead) and bundle-size budgets.
+        - Expand contract fuzzing and property tests across all subsystems; verify perf (< 1 ms p95, disabled-probe overhead).
         - Complete security review of limits, regex safety, `allow`, trust boundaries (`05 §4`), and debug redaction (`22 §5`).
         - Finalize `schemaVersion: "1.0"` and update `CONTRIBUTING.md`, `docs/tooling.md`, and `docs/patterns/`.
-    - **Check:** Full `omni -i run -f=failed check:format check:lint check:types build test` + security & benchmark pass.
+    - **Check:** Full `omni -i run -f=failed build test` + lint/format/typecheck + security & benchmark pass.
 
-- [ ] **Phase 20 — `apps/docs` user documentation site & live contract playground (M5b)**
-    - **Est. size:** ~45–75 files | **Depends on:** Phases 14, 18, 19
+- [ ] **Phase 20 — `apps/site` Solid documentation site, playground & visual debugger (M5b)**
+    - **Est. size:** ~50–90 files (split across subagents / follow-up PR if approaching 100 files) | **Depends on:** Phases 16, 18, 19
+    - **Execution note:** Prefer delegating major slices (docs authoring, playground editor/preview, debugger/builder) to subagents.
     - **Deliverables:**
-        - Scaffold `apps/docs` (kept separate from `docs/guidelines` and `docs/design` per `AGENTS.md`).
-        - Ship core user docs (getting started, contract guide, cookbook examples, adapter guides, API reference) and an interactive live contract playground powered by `@formgraph/engine`, `@formgraph/react`, and `@formgraph/devtools`.
-    - **Check:** Docs build, type-check, link/lint checks, and smoke test of the live playground.
+        - Scaffold `apps/site` starting from `../pureform-docs/apps/docs` (Solid 2 + TanStack Router, using **Solid** instead of React; kept separate from `docs/guidelines` and `docs/design` per `AGENTS.md`).
+        - Build UI with `../pureform` (`@pureform/solid`) components wherever possible, customizing via runtime tokens and per-instance custom classes rather than hand-rolling generic controls.
+        - Author comprehensive **Diátaxis-style** user documentation (tutorials, how-to guides, reference, explanation) using the `swe-docs-write` (and `swe-user-docs`) skill.
+        - Build an interactive **Playground** page:
+            - **Left pane:** Realtime JSON schema code editor with live schema validation (`@formgraph/schema`), using a headless npm code editor if suitable or a custom Shiki-highlighted editor styled with Pureform tokens.
+            - **Right pane:** Live interactive preview rendering the form via `@formgraph/solid` + Pureform form controls, wired to mocked submission targets and data sources, including a **submissions inspector** and **custom data source provisioning** controls.
+            - **Visual debugger inspector:** Integrated panel powered by `@formgraph/engine/plugins/debug` + `@formgraph/devtools` (state layers, DAG/causes, timeline, notices, redaction).
+            - **Stretch (autonomous if feasible):** Interactive visual form builder producing live FormGraph JSON schemas.
+    - **Check:** Site build, type-check, link/lint checks, and smoke test of docs navigation, playground editor/preview, submissions inspector, and debugger.
+
+- [ ] **Phase 21 — Post-Prototyping Bundle Size Optimization & Budget Tightening (M6)**
+    - **Est. size:** ~15–35 files | **Depends on:** Phase 20
+    - **Deliverables:**
+        - Profile and optimize min+gz bundle sizes across `@formgraph/engine`, plugins, expression evaluators, framework adapters, and `@formgraph/devtools`.
+        - Tighten `scripts/check-size.ts` and `docs/design/README.md` from prototyping ceilings back toward the eventual 1.0 targets.
+    - **Check:** Full workspace build, tests, benchmarks, and tightened `bun scripts/check-size.ts`.
 
 ---
 
