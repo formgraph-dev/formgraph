@@ -78,6 +78,12 @@ import {
     type DirtyTarget,
 } from "./graph.js";
 import { CoreInspectionHost, type CoreProbeEvent } from "./inspection.js";
+import {
+    INTERNAL_ENGINE,
+    type EngineInternals,
+    type FieldDebugSnapshot,
+    type FormDebugSnapshot,
+} from "./internal-bridge.js";
 import { deepEqual, parseDataPath } from "./layers.js";
 import { buildCompileRegistry } from "./load.js";
 import {
@@ -181,6 +187,13 @@ import { runSyncValidation, ValidatorRegistry } from "./validation.js";
 
 export type EngineListener = () => void;
 export type EngineUnsubscribe = () => void;
+
+export {
+    INTERNAL_ENGINE,
+    type EngineInternals,
+    type FieldDebugSnapshot,
+    type FormDebugSnapshot,
+};
 
 export interface EngineRegistry {
     readonly evaluators?: ReadonlyMap<string, Evaluator>;
@@ -749,6 +762,8 @@ export class FormEngine<
         (path: DataPath) => void | Promise<void>
     > = [];
     private readonly _disposeHooks: Array<() => void> = [];
+    private readonly _reconcileListeners = new Set<() => void>();
+    private readonly _dynamicGroupGraftListeners = new Set<() => void>();
     private _textFormat: TextFormat | undefined;
     private readonly _pluginMessages: Record<string, Text> = {};
     private _disposed = false;
@@ -1371,6 +1386,13 @@ export class FormEngine<
                 this._emitProbe({ type: "diagnostic", diagnostic: diag });
             },
             onProbe: (type, dp, sourceId, diagnostic) => {
+                if (type === "dynamic-group:graft") {
+                    for (const fn of Array.from(
+                        this._dynamicGroupGraftListeners,
+                    )) {
+                        fn();
+                    }
+                }
                 this._emitProbe({
                     type,
                     dataPath: dp,
@@ -1538,162 +1560,224 @@ export class FormEngine<
                 }
             }
         }
-        if (!registry) return;
-
-        // Collect enabled plugins in registration order.
-        const enabled: Array<
-            readonly [
-                string,
-                PluginFactory<string, unknown, Record<string, unknown>>,
-            ]
-        > = [];
-        const enabledNames = new Set<string>();
-        for (const [name, factory] of registry.plugins.entries()) {
-            const opt = pluginOptions?.[name];
-            if (opt === false) continue;
-            enabled.push([
-                name,
-                factory as PluginFactory<
+        const installedBuiltInMembers = new Set<string>();
+        if (registry) {
+            // Collect enabled plugins in registration order.
+            const enabled: Array<
+                readonly [
                     string,
-                    unknown,
-                    Record<string, unknown>
-                >,
-            ]);
-            enabledNames.add(name);
-        }
+                    PluginFactory<string, unknown, Record<string, unknown>>,
+                ]
+            > = [];
+            const enabledNames = new Set<string>();
+            for (const [name, factory] of registry.plugins.entries()) {
+                const opt = pluginOptions?.[name];
+                if (opt === false) continue;
+                enabled.push([
+                    name,
+                    factory as PluginFactory<
+                        string,
+                        unknown,
+                        Record<string, unknown>
+                    >,
+                ]);
+                enabledNames.add(name);
+            }
 
-        // Verify `requires` dependencies before instantiating any plugin.
-        for (const [name, factory] of enabled) {
-            if (!factory.requires) continue;
-            for (const req of factory.requires) {
-                if (!enabledNames.has(req)) {
-                    throw new EngineDiagnosticError(
-                        "E_PLUGIN_MISSING",
-                        `Plugin '${name}' requires plugin '${req}', which is not registered or was disabled.`,
-                        { plugin: name, required: req },
-                    );
+            // Verify `requires` dependencies before instantiating any plugin.
+            for (const [name, factory] of enabled) {
+                if (!factory.requires) continue;
+                for (const req of factory.requires) {
+                    if (!enabledNames.has(req)) {
+                        throw new EngineDiagnosticError(
+                            "E_PLUGIN_MISSING",
+                            `Plugin '${name}' requires plugin '${req}', which is not registered or was disabled.`,
+                            { plugin: name, required: req },
+                        );
+                    }
                 }
             }
-        }
 
-        // Instantiate each enabled plugin with its scoped PluginContext.
-        const installedBuiltInMembers = new Set<string>();
-        try {
-            for (const [name, factory] of enabled) {
-                const privileged = Boolean(
-                    factory.privileged && isBuiltInPluginName(name),
-                );
-                const rawOpt = pluginOptions?.[name];
-                const pluginOpt = rawOpt === true ? undefined : rawOpt;
-                const ownedOrigins = new Set<string>();
+            // Instantiate each enabled plugin with its scoped PluginContext.
+            try {
+                for (const [name, factory] of enabled) {
+                    const privileged = Boolean(
+                        factory.privileged && isBuiltInPluginName(name),
+                    );
+                    const rawOpt = pluginOptions?.[name];
+                    const pluginOpt = rawOpt === true ? undefined : rawOpt;
+                    const ownedOrigins = new Set<string>();
 
-                const pluginStore = createPluginStore(name, privileged, {
-                    store: this.store,
-                    isDisposed: () => this._disposed,
-                    isOriginRegistered: (origin) => {
-                        if (privileged && isCoreOrigin(origin)) return true;
-                        return ownedOrigins.has(origin);
-                    },
-                    getSlice: (sliceName) =>
-                        (this.store.snapshot().plugins[sliceName] as
-                            | Json
-                            | undefined) ?? null,
-                    setSlice: (sliceName, next, origin) => {
-                        this.store.setPluginSlice(sliceName, next, origin);
-                    },
-                    getSliceOwner: (sliceName) =>
-                        this._registeredPluginSlices.get(sliceName),
-                    onValuesCommitted: (paths, origin) => {
-                        for (const p of paths) {
-                            this._afterDataWrite(p, origin);
-                        }
-                    },
-                    setNotices: (path, source, list) => {
-                        const rk = this._toRowKeyPath(path);
-                        const resolved: Notice[] = list.map((n) => {
-                            const detail = this._resolveTextDetailed(n.message);
-                            const notice: Notice = {
-                                source,
-                                rule: `plugin:${name}`,
-                                message: detail.text,
-                                severity: n.severity ?? "error",
-                                ...(n.code !== undefined
-                                    ? { code: n.code }
-                                    : {}),
-                                ...(n.subPath !== undefined
-                                    ? { subPath: n.subPath }
-                                    : {}),
-                            };
-                            attachNoticeConfirmationMeta(notice, {
-                                template: n.message,
-                                ...(detail.params
-                                    ? { params: detail.params }
-                                    : {}),
-                            });
-                            return notice;
-                        });
-                        const changed =
-                            source === "component" || source === "plugin"
-                                ? this._notices.setComponent(
-                                      rk,
-                                      `plugin:${name}`,
-                                      resolved,
-                                  )
-                                : this._notices.setSource(rk, source, resolved);
-                        if (changed) {
-                            this._invalidateNode(path);
-                            this._notifyNode(path);
-                            this._notifyForm();
-                        }
-                    },
-                });
-
-                const ctx: PluginContext = {
-                    engine: this as unknown as FormEngine,
-                    store: pluginStore as unknown as PluginContext["store"],
-                    origins: {
-                        register: (
-                            originName: string,
-                            policy: OriginPolicy,
-                        ) => {
-                            if (this._disposed) return;
-                            if (!privileged && !originName.startsWith("x-")) {
-                                throw new EngineDiagnosticError(
-                                    "E_PLUGIN_CONFLICT",
-                                    `Plugin '${name}' may only register origins starting with 'x-' (got '${originName}').`,
-                                    { plugin: name, origin: originName },
-                                );
-                            }
-                            const cfg = {
-                                name: originName as CustomOrigin,
-                                extends: "host" as const,
-                                overrides: {
-                                    triggersEffects: policy.triggersEffects,
-                                    runsReconciler: policy.runsReconciler,
-                                    marksTouched: policy.marksTouched,
-                                    clearsComputedOverride:
-                                        policy.clearsComputedOverride,
-                                    setsComputedOverride:
-                                        policy.setsComputedOverride,
-                                    emitsValueEvent: policy.emitsValueEvent,
-                                    clearsDirty: policy.clearsDirty,
-                                    updatesBaseline: policy.updatesBaseline,
-                                },
-                            };
-                            if (privileged && !originName.startsWith("x-")) {
-                                this.store.origins.registerPrivileged(cfg);
-                            } else {
-                                this.store.origins.register(cfg);
-                            }
-                            ownedOrigins.add(originName);
+                    const pluginStore = createPluginStore(name, privileged, {
+                        store: this.store,
+                        isDisposed: () => this._disposed,
+                        isOriginRegistered: (origin) => {
+                            if (privileged && isCoreOrigin(origin)) return true;
+                            return ownedOrigins.has(origin);
                         },
-                    },
-                    meta: {
-                        slice: <T extends Json>(
-                            sliceName: `${string}-${string}`,
-                            init: T,
-                        ): Slice<T, `${string}-${string}`> => {
-                            if (this._disposed) {
+                        getSlice: (sliceName) =>
+                            (this.store.snapshot().plugins[sliceName] as
+                                | Json
+                                | undefined) ?? null,
+                        setSlice: (sliceName, next, origin) => {
+                            this.store.setPluginSlice(sliceName, next, origin);
+                        },
+                        getSliceOwner: (sliceName) =>
+                            this._registeredPluginSlices.get(sliceName),
+                        onValuesCommitted: (paths, origin) => {
+                            for (const p of paths) {
+                                this._afterDataWrite(p, origin);
+                            }
+                        },
+                        setNotices: (path, source, list) => {
+                            const rk = this._toRowKeyPath(path);
+                            const resolved: Notice[] = list.map((n) => {
+                                const detail = this._resolveTextDetailed(
+                                    n.message,
+                                );
+                                const notice: Notice = {
+                                    source,
+                                    rule: `plugin:${name}`,
+                                    message: detail.text,
+                                    severity: n.severity ?? "error",
+                                    ...(n.code !== undefined
+                                        ? { code: n.code }
+                                        : {}),
+                                    ...(n.subPath !== undefined
+                                        ? { subPath: n.subPath }
+                                        : {}),
+                                };
+                                attachNoticeConfirmationMeta(notice, {
+                                    template: n.message,
+                                    ...(detail.params
+                                        ? { params: detail.params }
+                                        : {}),
+                                });
+                                return notice;
+                            });
+                            const changed =
+                                source === "component" || source === "plugin"
+                                    ? this._notices.setComponent(
+                                          rk,
+                                          `plugin:${name}`,
+                                          resolved,
+                                      )
+                                    : this._notices.setSource(
+                                          rk,
+                                          source,
+                                          resolved,
+                                      );
+                            if (changed) {
+                                this._invalidateNode(path);
+                                this._notifyNode(path);
+                                this._notifyForm();
+                            }
+                        },
+                    });
+
+                    const ctx: PluginContext = {
+                        engine: this as unknown as FormEngine,
+                        store: pluginStore as unknown as PluginContext["store"],
+                        origins: {
+                            register: (
+                                originName: string,
+                                policy: OriginPolicy,
+                            ) => {
+                                if (this._disposed) return;
+                                if (
+                                    !privileged &&
+                                    !originName.startsWith("x-")
+                                ) {
+                                    throw new EngineDiagnosticError(
+                                        "E_PLUGIN_CONFLICT",
+                                        `Plugin '${name}' may only register origins starting with 'x-' (got '${originName}').`,
+                                        { plugin: name, origin: originName },
+                                    );
+                                }
+                                const cfg = {
+                                    name: originName as CustomOrigin,
+                                    extends: "host" as const,
+                                    overrides: {
+                                        triggersEffects: policy.triggersEffects,
+                                        runsReconciler: policy.runsReconciler,
+                                        marksTouched: policy.marksTouched,
+                                        clearsComputedOverride:
+                                            policy.clearsComputedOverride,
+                                        setsComputedOverride:
+                                            policy.setsComputedOverride,
+                                        emitsValueEvent: policy.emitsValueEvent,
+                                        clearsDirty: policy.clearsDirty,
+                                        updatesBaseline: policy.updatesBaseline,
+                                        ...(policy.invalidate !== undefined
+                                            ? { invalidate: policy.invalidate }
+                                            : {}),
+                                        ...(policy.history !== undefined
+                                            ? { history: policy.history }
+                                            : {}),
+                                    },
+                                };
+                                if (
+                                    privileged &&
+                                    !originName.startsWith("x-")
+                                ) {
+                                    this.store.origins.registerPrivileged(cfg);
+                                } else {
+                                    this.store.origins.register(cfg);
+                                }
+                                ownedOrigins.add(originName);
+                            },
+                        },
+                        meta: {
+                            slice: <T extends Json>(
+                                sliceName: `${string}-${string}`,
+                                init: T,
+                            ): Slice<T, `${string}-${string}`> => {
+                                if (this._disposed) {
+                                    return {
+                                        name: sliceName,
+                                        init,
+                                        get: (): T => {
+                                            const plugins =
+                                                this.store.snapshot().plugins;
+                                            return (
+                                                Object.hasOwn(
+                                                    plugins,
+                                                    sliceName,
+                                                )
+                                                    ? plugins[sliceName]
+                                                    : init
+                                            ) as T;
+                                        },
+                                    };
+                                }
+                                if (
+                                    !privileged &&
+                                    !sliceName.startsWith(`${name}-`)
+                                ) {
+                                    throw new EngineDiagnosticError(
+                                        "E_PLUGIN_CONFLICT",
+                                        `Plugin '${name}' meta slice '${sliceName}' must be prefixed with '${name}-'.`,
+                                        { plugin: name, slice: sliceName },
+                                    );
+                                }
+                                if (
+                                    this._registeredPluginSlices.has(sliceName)
+                                ) {
+                                    throw new EngineDiagnosticError(
+                                        "E_PLUGIN_CONFLICT",
+                                        `Meta slice '${sliceName}' is already registered.`,
+                                        { plugin: name, slice: sliceName },
+                                    );
+                                }
+                                this._registeredPluginSlices.set(
+                                    sliceName,
+                                    name,
+                                );
+                                this.store.setPluginSlice(
+                                    sliceName,
+                                    init,
+                                    "host",
+                                );
                                 return {
                                     name: sliceName,
                                     init,
@@ -1707,180 +1791,201 @@ export class FormEngine<
                                         ) as T;
                                     },
                                 };
-                            }
+                            },
+                        },
+                        use: (hooks: CommitHooks) => {
+                            if (this._disposed) return;
+                            const off = this.store.addCommitHook(hooks);
+                            this._disposeHooks.push(off);
+                        },
+                        submission: {
+                            on: (event: SubmitHookEvent, fn: SubmitHook) => {
+                                if (this._disposed) return;
+                                const list = this._submitHooks[event];
+                                list.push(fn);
+                                this._disposeHooks.push(() => {
+                                    const idx = list.indexOf(fn);
+                                    if (idx !== -1) list.splice(idx, 1);
+                                });
+                            },
+                        },
+                        notices: {
+                            set: (
+                                key: string,
+                                list: readonly NoticeInput[],
+                            ) => {
+                                if (this._disposed) return;
+                                const ownerKey = `${name}:${key}`;
+                                if (list.length === 0) {
+                                    this._pluginFormNotices.delete(ownerKey);
+                                } else {
+                                    const resolved: Notice[] = list.map((n) => {
+                                        const detail =
+                                            this._resolveTextDetailed(
+                                                n.message,
+                                            );
+                                        const notice: Notice = {
+                                            source: "plugin",
+                                            rule: ownerKey,
+                                            message: detail.text,
+                                            severity: n.severity ?? "error",
+                                            ...(n.code !== undefined
+                                                ? { code: n.code }
+                                                : {}),
+                                            ...(n.subPath !== undefined
+                                                ? { subPath: n.subPath }
+                                                : {}),
+                                        };
+                                        attachNoticeConfirmationMeta(notice, {
+                                            template: n.message,
+                                            ...(detail.params
+                                                ? { params: detail.params }
+                                                : {}),
+                                        });
+                                        return notice;
+                                    });
+                                    this._pluginFormNotices.set(
+                                        ownerKey,
+                                        resolved,
+                                    );
+                                }
+                                this._refreshPluginFormNotices();
+                            },
+                        },
+                        controllers: {
+                            extend: (create, opts) => {
+                                if (this._disposed) return;
+                                this._controllerExtensions.push({
+                                    pluginName: name,
+                                    ...(opts?.fieldTypes
+                                        ? { fieldTypes: opts.fieldTypes }
+                                        : {}),
+                                    create,
+                                });
+                            },
+                        },
+                        text: {
+                            setFormat: (f: TextFormat) => {
+                                if (this._disposed) return;
+                                if (this._textFormat !== undefined) {
+                                    throw new EngineDiagnosticError(
+                                        "E_PLUGIN_CONFLICT",
+                                        `Text formatter already registered; plugin '${name}' cannot register a second formatter.`,
+                                        { plugin: name },
+                                    );
+                                }
+                                this._textFormat = f;
+                            },
+                            messages: (m: Readonly<Record<string, Text>>) => {
+                                if (this._disposed) return;
+                                for (const [k, v] of Object.entries(m)) {
+                                    this._pluginMessages[k] = v;
+                                }
+                            },
+                        },
+                        onReveal: (
+                            fn: (path: DataPath) => void | Promise<void>,
+                        ) => {
+                            if (this._disposed) return;
+                            this._revealHooks.push(fn);
+                            this._disposeHooks.push(() => {
+                                const idx = this._revealHooks.indexOf(fn);
+                                if (idx !== -1)
+                                    this._revealHooks.splice(idx, 1);
+                            });
+                        },
+                        onDispose: (fn: () => void) => {
+                            if (this._disposed) return;
+                            this._disposeHooks.push(fn);
+                        },
+                    };
+
+                    const instance = factory.setup(
+                        ctx,
+                        pluginOpt,
+                    ) as PluginInstance<Record<string, unknown>> | void;
+                    if (instance) {
+                        this._pluginInstances.set(name, instance);
+                    }
+                    const methods = instance?.methods ?? {};
+                    this.plugins[name] = methods;
+
+                    if (isBuiltInPluginName(name)) {
+                        for (const [memberKey, memberVal] of Object.entries(
+                            methods,
+                        )) {
                             if (
-                                !privileged &&
-                                !sliceName.startsWith(`${name}-`)
+                                installedBuiltInMembers.has(memberKey) ||
+                                memberKey in this
                             ) {
                                 throw new EngineDiagnosticError(
                                     "E_PLUGIN_CONFLICT",
-                                    `Plugin '${name}' meta slice '${sliceName}' must be prefixed with '${name}-'.`,
-                                    { plugin: name, slice: sliceName },
+                                    `Built-in plugin '${name}' member '${memberKey}' collides with an existing engine member.`,
+                                    { plugin: name, member: memberKey },
                                 );
                             }
-                            if (this._registeredPluginSlices.has(sliceName)) {
-                                throw new EngineDiagnosticError(
-                                    "E_PLUGIN_CONFLICT",
-                                    `Meta slice '${sliceName}' is already registered.`,
-                                    { plugin: name, slice: sliceName },
-                                );
-                            }
-                            this._registeredPluginSlices.set(sliceName, name);
-                            this.store.setPluginSlice(sliceName, init, "host");
-                            return {
-                                name: sliceName,
-                                init,
-                                get: (): T => {
-                                    const plugins =
-                                        this.store.snapshot().plugins;
-                                    return (
-                                        Object.hasOwn(plugins, sliceName)
-                                            ? plugins[sliceName]
-                                            : init
-                                    ) as T;
-                                },
-                            };
-                        },
-                    },
-                    use: (hooks: CommitHooks) => {
-                        if (this._disposed) return;
-                        const off = this.store.addCommitHook(hooks);
-                        this._disposeHooks.push(off);
-                    },
-                    submission: {
-                        on: (event: SubmitHookEvent, fn: SubmitHook) => {
-                            if (this._disposed) return;
-                            const list = this._submitHooks[event];
-                            list.push(fn);
-                            this._disposeHooks.push(() => {
-                                const idx = list.indexOf(fn);
-                                if (idx !== -1) list.splice(idx, 1);
-                            });
-                        },
-                    },
-                    notices: {
-                        set: (key: string, list: readonly NoticeInput[]) => {
-                            if (this._disposed) return;
-                            const ownerKey = `${name}:${key}`;
-                            if (list.length === 0) {
-                                this._pluginFormNotices.delete(ownerKey);
-                            } else {
-                                const resolved: Notice[] = list.map((n) => {
-                                    const detail = this._resolveTextDetailed(
-                                        n.message,
-                                    );
-                                    const notice: Notice = {
-                                        source: "plugin",
-                                        rule: ownerKey,
-                                        message: detail.text,
-                                        severity: n.severity ?? "error",
-                                        ...(n.code !== undefined
-                                            ? { code: n.code }
-                                            : {}),
-                                        ...(n.subPath !== undefined
-                                            ? { subPath: n.subPath }
-                                            : {}),
-                                    };
-                                    attachNoticeConfirmationMeta(notice, {
-                                        template: n.message,
-                                        ...(detail.params
-                                            ? { params: detail.params }
-                                            : {}),
-                                    });
-                                    return notice;
-                                });
-                                this._pluginFormNotices.set(ownerKey, resolved);
-                            }
-                            this._refreshPluginFormNotices();
-                        },
-                    },
-                    controllers: {
-                        extend: (create, opts) => {
-                            if (this._disposed) return;
-                            this._controllerExtensions.push({
-                                pluginName: name,
-                                ...(opts?.fieldTypes
-                                    ? { fieldTypes: opts.fieldTypes }
-                                    : {}),
-                                create,
-                            });
-                        },
-                    },
-                    text: {
-                        setFormat: (f: TextFormat) => {
-                            if (this._disposed) return;
-                            if (this._textFormat !== undefined) {
-                                throw new EngineDiagnosticError(
-                                    "E_PLUGIN_CONFLICT",
-                                    `Text formatter already registered; plugin '${name}' cannot register a second formatter.`,
-                                    { plugin: name },
-                                );
-                            }
-                            this._textFormat = f;
-                        },
-                        messages: (m: Readonly<Record<string, Text>>) => {
-                            if (this._disposed) return;
-                            for (const [k, v] of Object.entries(m)) {
-                                this._pluginMessages[k] = v;
-                            }
-                        },
-                    },
-                    onReveal: (
-                        fn: (path: DataPath) => void | Promise<void>,
-                    ) => {
-                        if (this._disposed) return;
-                        this._revealHooks.push(fn);
-                        this._disposeHooks.push(() => {
-                            const idx = this._revealHooks.indexOf(fn);
-                            if (idx !== -1) this._revealHooks.splice(idx, 1);
-                        });
-                    },
-                    onDispose: (fn: () => void) => {
-                        if (this._disposed) return;
-                        this._disposeHooks.push(fn);
-                    },
-                };
-
-                const instance = factory.setup(
-                    ctx,
-                    pluginOpt,
-                ) as PluginInstance<Record<string, unknown>> | void;
-                if (instance) {
-                    this._pluginInstances.set(name, instance);
-                }
-                const methods = instance?.methods ?? {};
-                this.plugins[name] = methods;
-
-                if (isBuiltInPluginName(name)) {
-                    for (const [memberKey, memberVal] of Object.entries(
-                        methods,
-                    )) {
-                        if (
-                            installedBuiltInMembers.has(memberKey) ||
-                            memberKey in this
-                        ) {
-                            throw new EngineDiagnosticError(
-                                "E_PLUGIN_CONFLICT",
-                                `Built-in plugin '${name}' member '${memberKey}' collides with an existing engine member.`,
-                                { plugin: name, member: memberKey },
-                            );
+                            installedBuiltInMembers.add(memberKey);
+                            (this as unknown as Record<string, unknown>)[
+                                memberKey
+                            ] = memberVal;
                         }
-                        installedBuiltInMembers.add(memberKey);
-                        (this as unknown as Record<string, unknown>)[
-                            memberKey
-                        ] = memberVal;
                     }
                 }
-            }
-        } catch (err) {
-            for (const fn of this._disposeHooks.splice(0)) {
-                try {
-                    fn();
-                } catch {
-                    // Preserve the original plugin installation error.
+            } catch (err) {
+                for (const fn of this._disposeHooks.splice(0)) {
+                    try {
+                        fn();
+                    } catch {
+                        // Preserve the original plugin installation error.
+                    }
                 }
+                throw err;
             }
-            throw err;
+        }
+
+        // Install runtime E_PLUGIN_MISSING stubs for uninstalled built-in plugin
+        // members (docs/design/18-api-reference.md §5).
+        const missingStubs: ReadonlyArray<
+            readonly [string, string, string, "getter" | "method"]
+        > = [
+            [
+                "history",
+                "history",
+                "@formgraph/engine/plugins/history",
+                "getter",
+            ],
+            [
+                "snapshot",
+                "drafts",
+                "@formgraph/engine/plugins/drafts",
+                "method",
+            ],
+            ["restore", "drafts", "@formgraph/engine/plugins/drafts", "method"],
+            ["wizard", "wizard", "@formgraph/engine/plugins/wizard", "method"],
+            ["debug", "debug", "@formgraph/engine/plugins/debug", "getter"],
+        ];
+        for (const [member, pluginName, importPath, kind] of missingStubs) {
+            if (installedBuiltInMembers.has(member) || member in this) continue;
+            const throwMissing = (): never => {
+                throw new EngineDiagnosticError(
+                    "E_PLUGIN_MISSING",
+                    `Built-in plugin '${pluginName}' is not registered. Import it from '${importPath}' and register it on the registry.`,
+                    { plugin: pluginName, member, import: importPath },
+                );
+            };
+            if (kind === "getter") {
+                Object.defineProperty(this, member, {
+                    configurable: true,
+                    enumerable: false,
+                    get: throwMissing,
+                });
+            } else {
+                Object.defineProperty(this, member, {
+                    configurable: true,
+                    enumerable: false,
+                    value: throwMissing,
+                });
+            }
         }
     }
 
@@ -5677,6 +5782,7 @@ export class FormEngine<
 
     private _notifyForm(): void {
         this._formSnapshot = null;
+        for (const fn of Array.from(this._reconcileListeners)) fn();
         for (const fn of Array.from(this._formSubs)) fn();
     }
 
@@ -8605,6 +8711,344 @@ export class FormEngine<
                 "Multiple errors occurred during FormEngine.dispose().",
             );
         }
+    }
+
+    get [INTERNAL_ENGINE](): EngineInternals {
+        return {
+            store: this.store,
+            schema: this.schema,
+            formId: this._baseSchema.formId,
+            version: this._baseSchema.schemaVersion,
+            contractHash: this._schemaHash,
+            fieldTypes: this._fieldTypes,
+            now: () => Date.now(),
+            scheduleMicrotask: (fn) => {
+                void Promise.resolve().then(fn);
+            },
+            isSubmitting: () => this._submitting,
+            isDisposed: () => this._disposed,
+            getEffectiveNodeForDataPath: (dp) =>
+                this._getEffectiveNodeForDataPath(dp),
+            getFlags: (dp, node) => this._getFlags(dp, node),
+            getAllConcreteDataPaths: () => this._allConcreteDataPaths(),
+            getOptionDeps: () => {
+                const deps: Record<DataPath, Json> = {};
+                const allPaths = this._allConcreteDataPaths();
+                for (const dp of allPaths) {
+                    const node = this._getEffectiveNodeForDataPath(dp);
+                    if (!node || node.kind !== "field") continue;
+                    const optCfg = (node.node as { readonly options?: unknown })
+                        .options;
+                    if (!optCfg) continue;
+                    const depValues: Record<string, Json> = {};
+                    let hasDep = false;
+                    const dpIndices: string[] = [];
+                    const idxRe = /\[(\d+)\]/g;
+                    let match: RegExpExecArray | null = idxRe.exec(dp);
+                    while (match !== null) {
+                        dpIndices.push(match[1]!);
+                        match = idxRe.exec(dp);
+                    }
+                    for (const edge of this.schema.edges) {
+                        if (
+                            edge.to !== node.schemaPath ||
+                            edge.toFacet !== "options"
+                        ) {
+                            continue;
+                        }
+                        let resolved = edge.from as string;
+                        let cursor = 0;
+                        let unresolved = false;
+                        resolved = resolved.replace(/\[\*\]/g, () => {
+                            const concreteIdx = dpIndices[cursor++];
+                            if (concreteIdx === undefined) {
+                                unresolved = true;
+                                return "[*]";
+                            }
+                            return `[${concreteIdx}]`;
+                        });
+                        if (unresolved) continue;
+                        if (resolved === "$context") {
+                            depValues[resolved] =
+                                this._context as unknown as Json;
+                        } else if (resolved.startsWith("$context.")) {
+                            let cur: unknown = this._context;
+                            for (const seg of resolved
+                                .slice("$context.".length)
+                                .split(".")) {
+                                if (
+                                    cur !== null &&
+                                    typeof cur === "object" &&
+                                    !Array.isArray(cur)
+                                ) {
+                                    cur = (cur as Record<string, unknown>)[seg];
+                                } else {
+                                    cur = undefined;
+                                    break;
+                                }
+                            }
+                            depValues[resolved] = cur as Json;
+                        } else {
+                            const depPath = asDataPath(resolved);
+                            depValues[resolved] = this.store.getValue(
+                                depPath,
+                            ) as Json;
+                        }
+                        hasDep = true;
+                    }
+                    if (hasDep) {
+                        deps[dp] = depValues;
+                    }
+                }
+                return deps;
+            },
+            invalidateOptionsAfterRestore: (savedDeps) => {
+                const currentDeps = this[INTERNAL_ENGINE].getOptionDeps();
+                for (const [dpStr, saved] of Object.entries(savedDeps)) {
+                    const dp = dpStr as DataPath;
+                    const node = this._getEffectiveNodeForDataPath(dp);
+                    if (!node || node.kind !== "field") continue;
+                    const cur = currentDeps[dp];
+                    if (JSON.stringify(saved) !== JSON.stringify(cur)) {
+                        this._options.onDependencyChange(dp, node, {
+                            invalidate: true,
+                            suppression: null,
+                        });
+                    }
+                }
+            },
+            reconcileAfterRestore: () => {
+                this._evaluateAllExpressionDefaultsAndComputeds();
+                this._flags.clear();
+                this._evaluateAllConditions();
+                this._dynamicGroups.checkDiscriminators();
+                this._options.notifyAll();
+                const concretePaths = this._allConcreteDataPaths();
+                this._notices.clearAll();
+                for (const dp of concretePaths) {
+                    const node = this._getEffectiveNodeForDataPath(dp);
+                    if (node) {
+                        this._asyncValidation.invalidateFieldForValueChange(
+                            dp,
+                            node,
+                        );
+                    }
+                    this._runSyncForPath(dp, "validate");
+                    this._runSyncComponentValidators(dp);
+                }
+                this._fieldSnapshots.clear();
+                this._scopeSnapshots.clear();
+                this._arraySnapshots.clear();
+                this._formSnapshot = null;
+                this._notifyAll();
+            },
+            validateStepSubtree: async (stepPrefix, opts) => {
+                const isUnderStep = (dp: DataPath): boolean =>
+                    dp === stepPrefix ||
+                    dp.startsWith(`${stepPrefix}.`) ||
+                    dp.startsWith(`${stepPrefix}[`);
+
+                await this._dynamicGroups.awaitPending();
+                const dgErrors = this._dynamicGroups
+                    .getBlockingErrors()
+                    .filter((e) => isUnderStep(e.path));
+                if (dgErrors.length > 0) {
+                    const notices = dgErrors.map((e) => ({
+                        path: e.path,
+                        severity: "error" as const,
+                        source: "group" as const,
+                        rule: "schema",
+                        message: e.diagnostic.message,
+                        code: e.diagnostic.code,
+                    }));
+                    return { valid: false, reason: "invalid", notices };
+                }
+
+                const stepTargets =
+                    this._allConcreteDataPaths().filter(isUnderStep);
+                for (const dp of stepTargets) {
+                    this._runSyncForPath(dp, "validate");
+                    this._runSyncComponentValidators(dp);
+                }
+                for (const dp of stepTargets) {
+                    this._invalidateNode(dp);
+                }
+                this._formSnapshot = null;
+                for (const dp of stepTargets) {
+                    this._notifyNode(dp);
+                }
+                this._notifyForm();
+
+                await this._options.awaitPendingValidity();
+                await this._asyncValidation.awaitPending();
+
+                if (this._fieldTypes.size > 0) {
+                    let scan = this._scanPendingFields();
+                    const stepBusy = scan.busy.filter(isUnderStep);
+                    if (stepBusy.length > 0) {
+                        await this._awaitPendingFields({ aborted: false });
+                        scan = this._scanPendingFields();
+                    }
+                    const stepFailed = scan.failed.filter(isUnderStep);
+                    if (stepFailed.length > 0) {
+                        const failedNotices: Array<
+                            Notice & { readonly path: DataPath }
+                        > = stepFailed.map((dp) => ({
+                            path: dp,
+                            severity: "error",
+                            source: "sync",
+                            rule: "asset",
+                            message: "Upload failed.",
+                            code: "E_ASSET_FAILED",
+                        }));
+                        return {
+                            valid: false,
+                            reason: "invalid",
+                            notices: failedNotices,
+                        };
+                    }
+                }
+
+                const stepNotices = this.summary().filter((n) =>
+                    isUnderStep(n.path),
+                );
+                const metrics = this._notices.computeFormMetrics((rk) => {
+                    const dp = this._fromRowKeyPath(rk);
+                    return (
+                        dp !== null &&
+                        isUnderStep(dp) &&
+                        this._isRowKeyEligible(rk)
+                    );
+                });
+                let hasBlocking = metrics.counts.error > 0;
+                let needsConfirm = false;
+                for (const state of Object.values(metrics.gates)) {
+                    if (state.count === 0) continue;
+                    if (state.policy === "block") {
+                        hasBlocking = true;
+                    } else if (state.policy === "confirm" && !state.confirmed) {
+                        needsConfirm = true;
+                    }
+                }
+
+                if (hasBlocking) {
+                    const touchedPaths: DataPath[] = [];
+                    for (const dp of this._allConcreteDataPaths()) {
+                        if (isUnderStep(dp)) {
+                            const node = this._getEffectiveNodeForDataPath(dp);
+                            if (node?.kind === "field") {
+                                this.store.setTouched(dp, true, "host");
+                                touchedPaths.push(dp);
+                            }
+                        }
+                    }
+                    for (const dp of touchedPaths) {
+                        this._invalidateNode(dp);
+                    }
+                    this._formSnapshot = null;
+                    for (const dp of touchedPaths) {
+                        this._notifyNode(dp);
+                    }
+                    this._notifyForm();
+                    return {
+                        valid: false,
+                        reason: "invalid",
+                        notices: stepNotices,
+                    };
+                }
+                if (needsConfirm && !opts?.confirm) {
+                    return {
+                        valid: false,
+                        reason: "confirm-required",
+                        notices: stepNotices,
+                    };
+                }
+                return { valid: true, notices: stepNotices };
+            },
+            getFieldDebugSnapshot: (dp) => {
+                const node = this._getEffectiveNodeForDataPath(dp);
+                if (!node) return null;
+                const flags = this._flags.get(dp) ?? this._getFlags(dp, node);
+                const rk = this._toRowKeyPath(dp);
+                const notices = this._notices.getSummary(rk).notices;
+                const val = this.store.getValue(dp);
+                const baseline = this.store.getBaselineValue(dp);
+                const dirty = this.store.isDirty(dp);
+                const touched = this.store.isTouched(dp);
+                const hasConflict = this.store.getConflict(dp) !== undefined;
+                const validating = this._asyncValidation.isValidating(rk);
+                const ft = node.fieldType
+                    ? this._fieldTypes.get(node.fieldType)
+                    : undefined;
+                const pending = ft?.pending
+                    ? ft.pending(val) === "busy"
+                    : false;
+                const options = this._options.peekState(rk);
+                return {
+                    path: dp,
+                    schemaPath: node.schemaPath,
+                    kind: node.kind,
+                    ...(node.fieldType !== undefined
+                        ? { fieldType: node.fieldType }
+                        : {}),
+                    visible: flags.visible,
+                    enabled: !flags.disabled,
+                    readonly: flags.readOnly,
+                    required: flags.required,
+                    dirty,
+                    touched,
+                    validating,
+                    pending,
+                    hasConflict,
+                    value: val,
+                    baseline,
+                    notices,
+                    options,
+                };
+            },
+            getFormDebugSnapshot: () => {
+                const metrics = this._notices.computeFormMetrics((rk) =>
+                    this._isRowKeyEligible(rk),
+                );
+                const noticeCounts: Record<string, number> = {
+                    error: metrics.counts.error,
+                    warning: metrics.counts.warning,
+                    info: metrics.counts.info,
+                    ...metrics.counts.custom,
+                };
+                return {
+                    formId: this._baseSchema.formId,
+                    version: this._baseSchema.schemaVersion,
+                    contractHash: this._schemaHash,
+                    revision: this.store.snapshot().revision,
+                    dirty: this.store.isDirty(),
+                    valid: metrics.counts.error === 0,
+                    submitting: this._submitting,
+                    disposed: this._disposed,
+                    locale: this._locale,
+                    noticeCounts,
+                    conflictCount: this.store.getConflictCount(),
+                    plugins: Object.keys(this.plugins),
+                };
+            },
+            getContextSnapshot: () => ({ ...this._context }),
+            emitDiagnostic: (diag) => {
+                this._diagnosticsMut.push(diag);
+                this._emitProbe({ type: "diagnostic", diagnostic: diag });
+            },
+            onReconcile: (fn) => {
+                this._reconcileListeners.add(fn);
+                return () => {
+                    this._reconcileListeners.delete(fn);
+                };
+            },
+            onDynamicGroupGraft: (fn) => {
+                this._dynamicGroupGraftListeners.add(fn);
+                return () => {
+                    this._dynamicGroupGraftListeners.delete(fn);
+                };
+            },
+        };
     }
 
     private _notifyAll(): void {

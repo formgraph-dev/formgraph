@@ -22,6 +22,13 @@ export type WriteOrigin = CoreOrigin | CustomOrigin;
 
 export type ValueLayer = "default" | "loaded" | "current";
 
+export type HistoryOriginPolicy =
+    | "record"
+    | "merge"
+    | "skip"
+    | "clear"
+    | "clear-overlap";
+
 export interface OriginPolicy {
     readonly triggersEffects: boolean;
     readonly invalidate: boolean;
@@ -33,6 +40,7 @@ export interface OriginPolicy {
     readonly emitsValueEvent: boolean;
     readonly clearsDirty: boolean;
     readonly updatesBaseline: boolean;
+    readonly history?: HistoryOriginPolicy;
 }
 
 /**
@@ -51,6 +59,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
             emitsValueEvent: true,
             clearsDirty: false,
             updatesBaseline: false,
+            history: "record",
         }),
         host: Object.freeze({
             triggersEffects: true,
@@ -63,6 +72,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
             emitsValueEvent: true,
             clearsDirty: false,
             updatesBaseline: false,
+            history: "record",
         }),
         effect: Object.freeze({
             triggersEffects: true,
@@ -75,6 +85,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
             emitsValueEvent: true,
             clearsDirty: false,
             updatesBaseline: false,
+            history: "merge",
         }),
         computed: Object.freeze({
             triggersEffects: false,
@@ -87,6 +98,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
             emitsValueEvent: true,
             clearsDirty: false,
             updatesBaseline: false,
+            history: "skip",
         }),
         load: Object.freeze({
             triggersEffects: false,
@@ -99,6 +111,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
             emitsValueEvent: false,
             clearsDirty: true,
             updatesBaseline: true,
+            history: "clear",
         }),
         resume: Object.freeze({
             triggersEffects: false,
@@ -111,6 +124,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
             emitsValueEvent: false,
             clearsDirty: false,
             updatesBaseline: false,
+            history: "clear",
         }),
         external: Object.freeze({
             triggersEffects: false,
@@ -123,6 +137,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
             emitsValueEvent: false,
             clearsDirty: false,
             updatesBaseline: true,
+            history: "clear-overlap",
         }),
         reset: Object.freeze({
             triggersEffects: false,
@@ -135,6 +150,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
             emitsValueEvent: true,
             clearsDirty: true,
             updatesBaseline: false,
+            history: "clear",
         }),
         default: Object.freeze({
             triggersEffects: false,
@@ -147,6 +163,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
             emitsValueEvent: false,
             clearsDirty: false,
             updatesBaseline: false,
+            history: "skip",
         }),
     });
 
@@ -270,6 +287,11 @@ export class OriginRegistry {
             clearsDirty: overrides?.clearsDirty ?? base.clearsDirty,
             updatesBaseline: overrides?.updatesBaseline ?? base.updatesBaseline,
             invalidate: overrides?.invalidate ?? base.invalidate,
+            ...(overrides?.history !== undefined
+                ? { history: overrides.history }
+                : base.history !== undefined
+                  ? { history: base.history }
+                  : {}),
         });
         this.#custom.set(name, policy);
         return policy;

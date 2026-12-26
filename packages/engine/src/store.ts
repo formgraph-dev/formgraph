@@ -2233,6 +2233,164 @@ export class FormStore {
         });
     }
 
+    /**
+     * Atomically restores `current`, `rows`, and `stash` for the `history`
+     * plugin (docs/design/03-state-model.md §6.2).
+     */
+    applyHistorySnapshot(
+        input: {
+            readonly currentLayer: Record<string, unknown>;
+            readonly rows: Readonly<Record<DataPath, readonly RowKey[]>>;
+            readonly stash: Readonly<Record<string, unknown>>;
+        },
+        origin: WriteOrigin | "history",
+    ): void {
+        const writeOrigin = origin as WriteOrigin;
+        assertNoUndefined(input.currentLayer, ROOT_DATA_PATH);
+        this.transact(writeOrigin, () => {
+            const prevCurrent = this.#state.currentLayer;
+            const prevRows = this.#state.rows;
+            const prevStash = this.#state.stash;
+
+            const candidates = new Set<DataPath>();
+            collectLeafPaths(prevCurrent, ROOT_DATA_PATH, candidates);
+            collectLeafPaths(input.currentLayer, ROOT_DATA_PATH, candidates);
+
+            this.#state.currentLayer = { ...input.currentLayer };
+            this.#state.rows = { ...input.rows };
+            for (const keys of Object.values(input.rows)) {
+                this.#rowKeys.observeKeys(keys);
+            }
+            this.#state.stash = copyDict(input.stash);
+
+            if (this.#activeTx) {
+                for (const p of candidates) {
+                    this.#activeTx.dirtyCandidatePaths.add(p);
+                }
+            }
+            this.#recordEntry(
+                "values.current",
+                ROOT_DATA_PATH,
+                prevCurrent,
+                this.#state.currentLayer,
+                writeOrigin,
+                true,
+            );
+            if (!deepEqual(prevRows, this.#state.rows)) {
+                this.#recordEntry(
+                    "meta.rows",
+                    ROOT_DATA_PATH,
+                    prevRows,
+                    this.#state.rows,
+                    writeOrigin,
+                    true,
+                );
+            }
+            if (!deepEqual(prevStash, this.#state.stash)) {
+                this.#recordEntry(
+                    "meta.stash",
+                    ROOT_DATA_PATH,
+                    prevStash,
+                    this.#state.stash,
+                    writeOrigin,
+                    true,
+                );
+            }
+        });
+    }
+
+    /**
+     * Atomically installs a restored draft snapshot for the `drafts` plugin
+     * (docs/design/09-loading-and-submission.md §8.2).
+     */
+    applyRestoreSnapshot(
+        input: {
+            readonly currentLayer: Record<string, unknown>;
+            readonly rows: Readonly<Record<DataPath, readonly RowKey[]>>;
+            readonly baselineRows: Readonly<Record<DataPath, BaselineRowKeys>>;
+            readonly stash: Readonly<Record<string, unknown>>;
+            readonly conflict: Readonly<Record<DataPath, Conflict>>;
+            readonly touched: readonly DataPath[];
+            readonly acknowledged?: Record<string, unknown>;
+        },
+        origin: WriteOrigin | "restore",
+    ): void {
+        const writeOrigin = origin as WriteOrigin;
+        assertNoUndefined(input.currentLayer, ROOT_DATA_PATH);
+        this.transact(writeOrigin, () => {
+            const prevCurrent = this.#state.currentLayer;
+            const prevRows = this.#state.rows;
+            const prevStash = this.#state.stash;
+
+            const candidates = new Set<DataPath>();
+            collectLeafPaths(prevCurrent, ROOT_DATA_PATH, candidates);
+            collectLeafPaths(input.currentLayer, ROOT_DATA_PATH, candidates);
+            collectLeafPaths(
+                this.#state.loadedLayer,
+                ROOT_DATA_PATH,
+                candidates,
+            );
+            collectLeafPaths(
+                this.#state.defaultLayer,
+                ROOT_DATA_PATH,
+                candidates,
+            );
+
+            this.#state.currentLayer = { ...input.currentLayer };
+            this.#state.rows = { ...input.rows };
+            for (const keys of Object.values(input.rows)) {
+                this.#rowKeys.observeKeys(keys);
+            }
+            this.#state.baselineRows = { ...input.baselineRows };
+            for (const entry of Object.values(input.baselineRows)) {
+                this.#rowKeys.observeKeys(entry.keys);
+            }
+            this.#state.stash = copyDict(input.stash);
+            this.#state.conflict = copyDict(input.conflict) as Record<
+                DataPath,
+                Conflict
+            >;
+            this.#state.touched = new Set(input.touched);
+            if (input.acknowledged !== undefined) {
+                this.#state.acknowledged = { ...input.acknowledged };
+            }
+
+            if (this.#activeTx) {
+                for (const p of candidates) {
+                    this.#activeTx.dirtyCandidatePaths.add(p);
+                }
+            }
+            this.#recordEntry(
+                "values.current",
+                ROOT_DATA_PATH,
+                prevCurrent,
+                this.#state.currentLayer,
+                writeOrigin,
+                true,
+            );
+            if (!deepEqual(prevRows, this.#state.rows)) {
+                this.#recordEntry(
+                    "meta.rows",
+                    ROOT_DATA_PATH,
+                    prevRows,
+                    this.#state.rows,
+                    writeOrigin,
+                    true,
+                );
+            }
+            if (!deepEqual(prevStash, this.#state.stash)) {
+                this.#recordEntry(
+                    "meta.stash",
+                    ROOT_DATA_PATH,
+                    prevStash,
+                    this.#state.stash,
+                    writeOrigin,
+                    true,
+                );
+            }
+        });
+    }
+
     setPluginSlice(
         pluginId: string,
         value: unknown,

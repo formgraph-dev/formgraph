@@ -163,7 +163,7 @@ Every phase PR must follow these repository rules:
         - Scaffold `packages/macros` (`@formgraph/macros`, `lib`, `follower` release group) + Hatsu sync: `hierarchy` reference macro (`15 §7.1`) + standard macro library tested against `16-cookbook.md`.
     - **Check:** Macro expansion equivalence tests against cookbook long forms + JSON Schema round-trip tests + Hatsu checks.
 
-- [ ] **Phase 12 — Built-in plugins: `history`, `drafts`, `wizard` & `debug` (M4a)**
+- [x] **Phase 12 — Built-in plugins: `history`, `drafts`, `wizard` & `debug` (M4a)**
     - **Est. size:** ~35–45 files | **Depends on:** Phases 8, 9, 10
     - **Deliverables:**
         - In `packages/engine`: `@formgraph/engine/plugins/{history,drafts,wizard,debug}` + `./plugins` barrel.

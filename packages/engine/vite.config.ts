@@ -14,7 +14,12 @@ export default createConfig({
                     core: "src/core.ts",
                     interop: "src/interop.ts",
                     icu: "src/icu.ts",
+                    "plugins/index": "src/plugins/index.ts",
                     "plugins/assets": "src/plugins/assets.ts",
+                    "plugins/history": "src/plugins/history.ts",
+                    "plugins/drafts": "src/plugins/drafts.ts",
+                    "plugins/wizard": "src/plugins/wizard.ts",
+                    "plugins/debug": "src/plugins/debug.ts",
                 },
                 formats: ["es", "cjs"],
                 fileName: (format, entryName) =>

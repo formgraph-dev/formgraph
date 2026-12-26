@@ -1,0 +1,295 @@
+import type { FormSchema } from "@formgraph/schema";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+    createFormEngine as createCoreEngine,
+    createRegistry as createCoreRegistry,
+} from "../core.js";
+import { createFormEngine, createRegistry } from "../index.js";
+import { history } from "./history.js";
+
+function makeSchema(): FormSchema {
+    return {
+        formId: "history-test",
+        schemaVersion: "1.0.0",
+        structure: [
+            { kind: "field", id: "name", fieldType: "text", defaultValue: "" },
+            { kind: "field", id: "email", fieldType: "text", defaultValue: "" },
+            {
+                kind: "array",
+                id: "items",
+                item: {
+                    kind: "group",
+                    id: "itemRow",
+                    children: [
+                        {
+                            kind: "field",
+                            id: "label",
+                            fieldType: "text",
+                            defaultValue: "",
+                        },
+                    ],
+                },
+            },
+        ],
+    };
+}
+
+describe("history plugin", () => {
+    it("throws E_PLUGIN_MISSING on slim core without history plugin", () => {
+        const engine = createCoreEngine({ schema: makeSchema() });
+        expect(
+            () => (engine as unknown as { history: unknown }).history,
+        ).toThrow(/E_PLUGIN_MISSING|not registered/);
+        try {
+            void (engine as unknown as { history: unknown }).history;
+        } catch (err) {
+            expect(
+                (err as { diagnostic?: { code?: string } }).diagnostic?.code,
+            ).toBe("E_PLUGIN_MISSING");
+        }
+        engine.dispose();
+    });
+
+    it("records user edits, supports undo/redo/clear, and notifies canUndo/canRedo", () => {
+        const reg = createCoreRegistry().plugin(history);
+        const engine = createCoreEngine({
+            schema: makeSchema(),
+            registry: reg,
+            plugins: { history: { coalesceMs: 0 } },
+        });
+
+        const undoEvents: boolean[] = [];
+        const redoEvents: boolean[] = [];
+        const unsubUndo = engine.history.canUndo.subscribe(() => {
+            undoEvents.push(engine.history.canUndo.get());
+        });
+        const unsubRedo = engine.history.canRedo.subscribe(() => {
+            redoEvents.push(engine.history.canRedo.get());
+        });
+
+        expect(engine.history.canUndo.get()).toBe(false);
+        expect(engine.history.canRedo.get()).toBe(false);
+
+        engine.field("name").set("Alice");
+        engine.field("name").set("Bob");
+
+        expect(engine.history.canUndo.get()).toBe(true);
+        expect(engine.field("name").get().value).toBe("Bob");
+
+        expect(engine.history.undo()).toBe(true);
+        expect(engine.field("name").get().value).toBe("Alice");
+        expect(engine.history.canRedo.get()).toBe(true);
+
+        expect(engine.history.undo()).toBe(true);
+        expect(engine.field("name").get().value).toBe("");
+        expect(engine.history.canUndo.get()).toBe(false);
+        expect(engine.history.undo()).toBe(false);
+
+        expect(engine.history.redo()).toBe(true);
+        expect(engine.field("name").get().value).toBe("Alice");
+
+        // New edit clears redo stack.
+        engine.field("email").set("a@b.com");
+        expect(engine.history.canRedo.get()).toBe(false);
+
+        engine.history.clear();
+        expect(engine.history.canUndo.get()).toBe(false);
+        expect(engine.history.canRedo.get()).toBe(false);
+        expect(undoEvents.length).toBeGreaterThan(0);
+        expect(redoEvents.length).toBeGreaterThan(0);
+
+        unsubUndo();
+        unsubRedo();
+        engine.dispose();
+    });
+
+    it("coalesces rapid edits on the same path within coalesceMs", () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(1000);
+            const reg = createCoreRegistry().plugin(history);
+            const engine = createCoreEngine({
+                schema: makeSchema(),
+                registry: reg,
+                plugins: { history: { coalesceMs: 300 } },
+            });
+
+            engine.field("name").set("A");
+            vi.setSystemTime(1100);
+            engine.field("name").set("Al");
+            vi.setSystemTime(1200);
+            engine.field("name").set("Alice");
+
+            // All three within 300ms coalesce into a single undo step.
+            expect(engine.history.undo()).toBe(true);
+            expect(engine.field("name").get().value).toBe("");
+            expect(engine.history.canUndo.get()).toBe(false);
+
+            // Edits separated by > coalesceMs produce distinct entries.
+            engine.field("name").set("First");
+            vi.setSystemTime(2000);
+            engine.field("name").set("Second");
+            expect(engine.history.undo()).toBe(true);
+            expect(engine.field("name").get().value).toBe("First");
+            expect(engine.history.undo()).toBe(true);
+            expect(engine.field("name").get().value).toBe("");
+
+            engine.dispose();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("enforces history limit and restores array row identity on undo/redo", () => {
+        const reg = createCoreRegistry().plugin(history);
+        const engine = createCoreEngine({
+            schema: makeSchema(),
+            registry: reg,
+            plugins: { history: { limit: 2, coalesceMs: 0 } },
+        });
+
+        engine.field("name").set("1");
+        engine.field("name").set("2");
+        engine.field("name").set("3");
+
+        // Limit is 2, so only 2 undos are available.
+        expect(engine.history.undo()).toBe(true);
+        expect(engine.field("name").get().value).toBe("2");
+        expect(engine.history.undo()).toBe(true);
+        expect(engine.field("name").get().value).toBe("1");
+        expect(engine.history.undo()).toBe(false);
+
+        // Array rows are restored on undo/redo.
+        engine.history.clear();
+        const arr = engine.array("items");
+        arr.append({ label: "row-1" });
+        expect(arr.get().rows.length).toBe(1);
+        expect(engine.history.undo()).toBe(true);
+        expect(arr.get().rows.length).toBe(0);
+        expect(engine.history.redo()).toBe(true);
+        expect(arr.get().rows.length).toBe(1);
+
+        engine.dispose();
+    });
+
+    it("clears history on reset and on overlapping external updates", () => {
+        const engine = createFormEngine({
+            schema: makeSchema(),
+            plugins: { history: { coalesceMs: 0 } },
+        });
+
+        engine.field("name").set("Alice");
+        expect(engine.history.canUndo.get()).toBe(true);
+
+        // Non-overlapping external update preserves history.
+        engine.applyExternal([{ path: "email", value: "ext@example.com" }]);
+        expect(engine.history.canUndo.get()).toBe(true);
+
+        // Overlapping external update clears history.
+        engine.applyExternal([{ path: "name", value: "ServerAlice" }]);
+        expect(engine.history.canUndo.get()).toBe(false);
+
+        engine.field("name").set("Bob");
+        expect(engine.history.canUndo.get()).toBe(true);
+        engine.reset();
+        expect(engine.history.canUndo.get()).toBe(false);
+
+        engine.dispose();
+    });
+
+    it("re-runs sync validation on undo/redo and throws E_SUBMIT_BUSY during in-flight submit", async () => {
+        const schema: FormSchema = {
+            formId: "history-validate-test",
+            schemaVersion: "1.0.0",
+            submission: { targetId: "save" },
+            structure: [
+                {
+                    kind: "field",
+                    id: "name",
+                    fieldType: "text",
+                    defaultValue: "",
+                    conditions: { required: true },
+                },
+            ],
+        };
+
+        let resolveSubmit!: () => void;
+        const submitPromise = new Promise<void>((resolve) => {
+            resolveSubmit = resolve;
+        });
+
+        const engine = createFormEngine({
+            schema,
+            registry: createRegistry().submitTarget("save", async () => {
+                await submitPromise;
+                return { ok: true as const };
+            }),
+            plugins: { history: { coalesceMs: 0 } },
+        });
+        await engine.ready;
+
+        engine.field("name").set("Alice");
+        expect(engine.field("name").get().notices.length).toBe(0);
+
+        engine.history.undo();
+        expect(engine.field("name").get().value).toBe("");
+        expect(
+            engine
+                .field("name")
+                .get()
+                .notices.some((n) => n.severity === "error"),
+        ).toBe(true);
+
+        engine.history.redo();
+        expect(engine.field("name").get().value).toBe("Alice");
+        expect(engine.field("name").get().notices.length).toBe(0);
+
+        const submitting = engine.submit();
+
+        let caught: unknown;
+        try {
+            engine.history.undo();
+        } catch (err) {
+            caught = err;
+        }
+        expect(
+            (caught as { diagnostic?: { code?: string } })?.diagnostic?.code,
+        ).toBe("E_SUBMIT_BUSY");
+
+        resolveSubmit();
+        await submitting;
+        engine.dispose();
+    });
+
+    it("preserves live rows of unrelated arrays updated via applyExternal when undoing another field", async () => {
+        const engine = createFormEngine({
+            schema: {
+                formId: "history-external-array-test",
+                schemaVersion: "1.0.0",
+                structure: [
+                    { kind: "field", id: "a", fieldType: "text" },
+                    {
+                        kind: "array",
+                        id: "items",
+                        item: { kind: "field", id: "item", fieldType: "text" },
+                    },
+                ],
+            },
+            values: { a: "1", items: ["x"] },
+            plugins: { history: { coalesceMs: 0 } },
+        });
+        await engine.ready;
+
+        engine.field("a").set("2");
+        engine.applyExternal([{ path: "items", value: ["x", "y", "z"] }]);
+        expect(engine.history.canUndo.get()).toBe(true);
+        expect(engine.array("items").get().rows.length).toBe(3);
+
+        engine.history.undo();
+        expect(engine.field("a").get().value).toBe("1");
+        expect(engine.array("items").get().rows.length).toBe(3);
+
+        engine.dispose();
+    });
+});

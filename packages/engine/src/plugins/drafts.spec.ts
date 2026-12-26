@@ -1,0 +1,327 @@
+import type { FormSchema } from "@formgraph/schema";
+import { describe, expect, it } from "vitest";
+
+import {
+    createFormEngine as createCoreEngine,
+    createRegistry as createCoreRegistry,
+} from "../core.js";
+import { createFormEngine } from "../index.js";
+import { assets } from "./assets.js";
+import { drafts, type Snapshot } from "./drafts.js";
+import { history } from "./history.js";
+
+function makeSchema(version: FormSchema["schemaVersion"] = "1.0"): FormSchema {
+    return {
+        formId: "drafts-test",
+        schemaVersion: version,
+        structure: [
+            {
+                kind: "field",
+                id: "title",
+                fieldType: "text",
+                defaultValue: "Initial",
+            },
+            { kind: "field", id: "notes", fieldType: "text", defaultValue: "" },
+            {
+                kind: "field",
+                id: "attachment",
+                fieldType: "asset",
+                storeId: "mem",
+            },
+        ],
+    };
+}
+
+describe("drafts plugin", () => {
+    it("throws E_PLUGIN_MISSING on slim core without drafts plugin", () => {
+        const engine = createCoreEngine({
+            schema: {
+                formId: "slim",
+                schemaVersion: "1.0.0",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "a",
+                        fieldType: "text",
+                        defaultValue: "",
+                    },
+                ],
+            },
+        });
+        expect(() =>
+            (engine as unknown as { snapshot: () => void }).snapshot(),
+        ).toThrow(/E_PLUGIN_MISSING|not registered/);
+        expect(() =>
+            (engine as unknown as { restore: (s: unknown) => void }).restore(
+                {},
+            ),
+        ).toThrow(/E_PLUGIN_MISSING|not registered/);
+        engine.dispose();
+    });
+
+    it("snapshots and restores form state and clears history", async () => {
+        const reg = createCoreRegistry()
+            .plugin(assets)
+            .plugin(history)
+            .plugin(drafts)
+            .assetStore("mem", {
+                upload: async () => ({ ref: "ref-1" }),
+            });
+        const engine = createCoreEngine({
+            schema: makeSchema(),
+            registry: reg,
+            plugins: { history: { coalesceMs: 0 } },
+        });
+        await engine.ready;
+
+        engine.field("title").set("Draft Title");
+        engine.field("notes").set("Draft Notes");
+        engine.touch("title");
+
+        const snap = engine.snapshot();
+        expect(snap.formId).toBe("drafts-test");
+        expect(snap.version).toBe("1.0");
+        expect(snap.unsent).toContain("title");
+        expect(snap.touched).toContain("title");
+
+        engine.field("title").set("Modified Later");
+        engine.field("notes").set("Changed");
+        expect(engine.history.canUndo.get()).toBe(true);
+
+        const res = await engine.restore(snap);
+        expect(res.restored).toBe(true);
+        expect(res.stale).toBe(false);
+        expect(res.conflicts).toEqual([]);
+        expect(res.droppedPaths).toEqual([]);
+        expect(engine.field("title").get().value).toBe("Draft Title");
+        expect(engine.field("notes").get().value).toBe("Draft Notes");
+        expect(engine.history.canUndo.get()).toBe(false);
+
+        engine.dispose();
+    });
+
+    it("drops non-ready assets in snapshot with W_SNAPSHOT_ASSET_DROPPED", async () => {
+        const reg = createCoreRegistry()
+            .plugin(assets)
+            .plugin(drafts)
+            .assetStore("mem", {
+                upload: async () => ({ ref: "ref-1" }),
+            });
+        const engine = createCoreEngine({
+            schema: makeSchema(),
+            registry: reg,
+        });
+        await engine.ready;
+
+        // Place an uploading asset item in current layer.
+        engine.field("attachment").set({
+            id: "a1",
+            status: "uploading",
+            progress: 0.5,
+            name: "doc.pdf",
+        });
+
+        const snap = engine.snapshot();
+        expect(snap.current["attachment"]).toBeUndefined();
+        expect(
+            engine.diagnostics.some(
+                (d) => d.code === "W_SNAPSHOT_ASSET_DROPPED",
+            ),
+        ).toBe(true);
+
+        engine.dispose();
+    });
+
+    it("rejects malformed and mismatched snapshots with E_SNAPSHOT_INVALID / E_SNAPSHOT_MISMATCH", async () => {
+        const engine = createFormEngine({
+            schema: {
+                formId: "f1",
+                schemaVersion: "1.0.0",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "a",
+                        fieldType: "text",
+                        defaultValue: "",
+                    },
+                ],
+            },
+        });
+        await engine.ready;
+
+        await expect(
+            engine.restore({ bad: true } as unknown as Snapshot),
+        ).rejects.toMatchObject({ diagnostic: { code: "E_SNAPSHOT_INVALID" } });
+
+        const validSnap = engine.snapshot();
+        await expect(
+            engine.restore({ ...validSnap, version: "2.0.0" }),
+        ).rejects.toMatchObject({
+            diagnostic: { code: "E_SNAPSHOT_MISMATCH" },
+        });
+
+        engine.dispose();
+    });
+
+    it("drops unknown paths with W_SNAPSHOT_PATH_DROPPED and handles stale policies", async () => {
+        const engine = createFormEngine({
+            schema: {
+                formId: "stale-test",
+                schemaVersion: "1.0.0",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "title",
+                        fieldType: "text",
+                        defaultValue: "v1",
+                    },
+                    {
+                        kind: "field",
+                        id: "notes",
+                        fieldType: "text",
+                        defaultValue: "",
+                    },
+                ],
+            },
+        });
+        await engine.ready;
+
+        engine.field("title").set("My Draft");
+        const snap = engine.snapshot();
+
+        // Simulate unknown path in snapshot + server baseline advancing to "v2".
+        const mutatedSnap: Snapshot = {
+            ...snap,
+            current: { ...snap.current, removedField: "ghost" },
+        };
+        engine.applyExternal([{ path: "title", value: "Server v2" }]);
+        engine.resolveConflict("title", "external");
+
+        // Default onStale: "conflict" records a conflict and drops unknown path.
+        const conflictRes = await engine.restore(mutatedSnap);
+        expect(conflictRes.stale).toBe(true);
+        expect(conflictRes.droppedPaths).toContain("removedField");
+        expect(conflictRes.conflicts).toContain("title");
+        expect(
+            engine.diagnostics.some(
+                (d) => d.code === "W_SNAPSHOT_PATH_DROPPED",
+            ),
+        ).toBe(true);
+
+        // onStale: "keep-draft" keeps draft value without recording conflicts.
+        const keepRes = await engine.restore(snap, { onStale: "keep-draft" });
+        expect(keepRes.stale).toBe(true);
+        expect(keepRes.conflicts).toEqual([]);
+        expect(engine.field("title").get().value).toBe("My Draft");
+
+        // onStale: "drop" drops stale draft value so live baseline wins.
+        const dropRes = await engine.restore(snap, { onStale: "drop" });
+        expect(dropRes.stale).toBe(true);
+        expect(dropRes.conflicts).toEqual([]);
+        expect(engine.field("title").get().value).toBe("Server v2");
+
+        engine.dispose();
+    });
+
+    it("rejects malformed nested snapshot fields with E_SNAPSHOT_INVALID and preserves live array rows on stale drop", async () => {
+        const schema: FormSchema = {
+            formId: "drafts-array-test",
+            schemaVersion: "1.0.0",
+            structure: [
+                {
+                    kind: "array",
+                    id: "items",
+                    item: {
+                        kind: "field",
+                        id: "item",
+                        fieldType: "text",
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({
+            schema,
+            values: { items: ["a"] },
+        });
+        await engine.ready;
+
+        const snap = engine.snapshot();
+        engine.array("items").append("b");
+        const draftSnap = engine.snapshot();
+
+        // Malformed nested baselineRows must throw E_SNAPSHOT_INVALID, not TypeError.
+        const malformed = {
+            ...snap,
+            baselineRows: { items: { keys: "not-an-array" } },
+        };
+        let errCode: string | undefined;
+        try {
+            await engine.restore(malformed as unknown as typeof snap);
+        } catch (err) {
+            errCode = (err as { diagnostic?: { code?: string } })?.diagnostic
+                ?.code;
+        }
+        expect(errCode).toBe("E_SNAPSHOT_INVALID");
+
+        // Server updates baseline array; restoring draft with onStale: "drop" preserves live array and row keys.
+        engine.reset({ items: ["server-1", "server-2", "server-3"] });
+        const liveKeys = engine
+            .array("items")
+            .get()
+            .rows.map((r) => r.key);
+
+        const res = await engine.restore(draftSnap, { onStale: "drop" });
+        expect(res.stale).toBe(true);
+        expect(engine.array("items").get().rows.length).toBe(3);
+        expect(
+            engine
+                .array("items")
+                .get()
+                .rows.map((r) => r.key),
+        ).toEqual(liveKeys);
+
+        // Restoring a snapshot after deleting a row onto the same unmodified engine must not falsely report stale/conflict.
+        const engine2 = createFormEngine({
+            schema: {
+                formId: "drafts-array-clean-test",
+                schemaVersion: "1.0.0",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "title",
+                        fieldType: "text",
+                    },
+                    {
+                        kind: "array",
+                        id: "items",
+                        item: {
+                            kind: "field",
+                            id: "item",
+                            fieldType: "text",
+                        },
+                    },
+                ],
+            },
+            values: { title: "v1", items: ["a", "b"] },
+        });
+        await engine2.ready;
+        engine2.array("items").remove(1);
+        const delSnap = engine2.snapshot();
+        const cleanRes = await engine2.restore(delSnap);
+        expect(cleanRes.stale).toBe(false);
+        expect(cleanRes.conflicts).toEqual([]);
+
+        // Unmodified array in draft preserves live rows when live baseline grew.
+        engine2.reset({ title: "v1", items: ["a"] });
+        engine2.field("title").set("draft-title");
+        const titleOnlySnap = engine2.snapshot();
+        engine2.reset({ title: "v1", items: ["s1", "s2", "s3"] });
+        await engine2.restore(titleOnlySnap);
+        expect(engine2.field("title").get().value).toBe("draft-title");
+        expect(engine2.array("items").get().rows.length).toBe(3);
+
+        engine.dispose();
+        engine2.dispose();
+    });
+});

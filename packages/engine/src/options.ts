@@ -449,6 +449,20 @@ export class OptionsManager {
         }
     }
 
+    peekState(rk: RowKeyPath): {
+        readonly status: OptionsStatus;
+        readonly itemCount: number;
+        readonly hasMore: boolean;
+    } | null {
+        const entry = this.#entries.get(rk);
+        if (!entry || !entry.initialized) return null;
+        return {
+            status: entry.status,
+            itemCount: entry.items.length,
+            hasMore: entry.hasMore,
+        };
+    }
+
     getState(dp: DataPath, node: CompiledNode): OptionsState {
         const entry = this.#ensureEntry(dp, node);
         if (!entry.initialized) {
