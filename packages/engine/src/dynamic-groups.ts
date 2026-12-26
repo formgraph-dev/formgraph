@@ -94,6 +94,7 @@ export interface DynamicGroupHost {
         groupRowKeyPath?: RowKeyPath,
     ): void;
     expandSchemaPath?(sp: SchemaPath): readonly DataPath[];
+    getEffectiveNodeForDataPath?(dp: DataPath): CompiledNode | undefined;
     applyOrphanPolicy(
         groupDataPath: DataPath,
         policy: "discard" | "stash",
@@ -235,7 +236,16 @@ export class DynamicGroupManager {
                 out.push({ dp: asDataPath(node.schemaPath), node });
             } else if (this.#host.expandSchemaPath) {
                 for (const dp of this.#host.expandSchemaPath(node.schemaPath)) {
-                    out.push({ dp, node });
+                    if (this.#host.getEffectiveNodeForDataPath) {
+                        const effective =
+                            this.#host.getEffectiveNodeForDataPath(dp);
+                        if (!effective || effective.kind !== "dynamic-group") {
+                            continue;
+                        }
+                        out.push({ dp, node: effective });
+                    } else {
+                        out.push({ dp, node });
+                    }
                 }
             }
         }
@@ -816,6 +826,7 @@ export class DynamicGroupManager {
         bypassCache: boolean,
     ): Promise<void> {
         if (this.#host.isDisposed()) return;
+        if (this.#groups.get(entry.rk) !== entry) return;
 
         // Abort any in-flight load for this group.
         entry.generation += 1;
@@ -908,7 +919,8 @@ export class DynamicGroupManager {
             if (
                 this.#host.isDisposed() ||
                 controller.signal.aborted ||
-                entry.generation !== gen
+                entry.generation !== gen ||
+                this.#groups.get(entry.rk) !== entry
             ) {
                 return;
             }
@@ -968,7 +980,8 @@ export class DynamicGroupManager {
             if (
                 this.#host.isDisposed() ||
                 controller.signal.aborted ||
-                entry.generation !== gen
+                entry.generation !== gen ||
+                this.#groups.get(entry.rk) !== entry
             ) {
                 return;
             }
@@ -1055,21 +1068,24 @@ export class DynamicGroupManager {
         const controller: DynamicGroupController = {
             state: stateReadable,
             retry: async () => {
-                const liveDp = this.#host.fromRowKeyPath(targetEntry.rk);
+                const currentEntry = this.#groups.get(targetEntry.rk);
+                if (!currentEntry) return;
+                const liveDp = this.#host.fromRowKeyPath(currentEntry.rk);
                 if (liveDp === null) return;
-                targetEntry.lastDataPath = liveDp;
+                currentEntry.lastDataPath = liveDp;
                 const node =
+                    this.#host.getEffectiveNodeForDataPath?.(liveDp) ??
                     this.#host
                         .getCompiledSchema()
-                        .nodes.get(targetEntry.schemaPath) ??
+                        .nodes.get(currentEntry.schemaPath) ??
                     this.#host
                         .getBaseSchema()
-                        .nodes.get(targetEntry.schemaPath);
-                if (!node) return;
+                        .nodes.get(currentEntry.schemaPath);
+                if (!node || node.kind !== "dynamic-group") return;
                 const disc = this.#host.readDiscriminator(liveDp, node);
                 await this.#loadForDiscriminator(
                     liveDp,
-                    targetEntry,
+                    currentEntry,
                     disc,
                     true,
                 );
@@ -1179,7 +1195,11 @@ export class DynamicGroupManager {
                         if (resolved !== null) {
                             dp = resolved;
                             const sp = dataPathToSchemaPath(resolved);
-                            node = composite.nodes.get(sp);
+                            node = this.#host.getEffectiveNodeForDataPath
+                                ? this.#host.getEffectiveNodeForDataPath(
+                                      resolved,
+                                  )
+                                : composite.nodes.get(sp);
                         }
                     }
                     if (!node) {

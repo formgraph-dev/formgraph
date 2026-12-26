@@ -231,21 +231,26 @@ function getSerializeAs(node: CompiledNode): string | undefined {
 export function dataPathToWireSegments(
     dp: DataPath,
     schema: CompiledSchema,
+    resolveNode?: (dp: DataPath) => CompiledNode | undefined,
 ): readonly DataSegment[] {
     const segments = parseDataPath(dp);
     const out: DataSegment[] = [];
     const schemaSegs: string[] = [];
+    const dataSegs: string[] = [];
 
     for (let i = 0; i < segments.length; i++) {
         const seg = segments[i]!;
         if (typeof seg === "number") {
             out.push(seg);
             schemaSegs.push("[*]");
+            dataSegs.push(`[${String(seg)}]`);
             continue;
         }
         schemaSegs.push(schemaSegs.length === 0 ? seg : `.${seg}`);
+        dataSegs.push(dataSegs.length === 0 ? seg : `.${seg}`);
         const sp = schemaSegs.join("") as SchemaPath;
-        const node = schema.nodes.get(sp);
+        const prefixDp = asDataPath(dataSegs.join(""));
+        const node = resolveNode ? resolveNode(prefixDp) : schema.nodes.get(sp);
         const serializeAs = node ? getSerializeAs(node) : undefined;
         if (serializeAs) {
             // `serializeAs` replaces the full wire path for top-level / leaf fields.

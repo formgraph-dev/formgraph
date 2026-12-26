@@ -1157,6 +1157,8 @@ export class FormEngine<
                 );
             },
             expandSchemaPath: (sp) => this._expandSchemaPath(sp),
+            getEffectiveNodeForDataPath: (dp) =>
+                this._getEffectiveNodeForDataPath(dp),
             applyOrphanPolicy: (
                 groupDp,
                 policy,
@@ -4794,8 +4796,9 @@ export class FormEngine<
                     this.store.setValue(path, value, "user");
                 }
             });
-            this._evaluateAllConditions();
-            this._dynamicGroups.checkDiscriminators();
+            for (const { path } of midLoadEdits) {
+                this._afterDataWrite(path, "user");
+            }
         }
     }
 
@@ -5006,12 +5009,12 @@ export class FormEngine<
                     continue;
                 }
                 const val = this.store.getValue(dp) as Json;
-                const wireSegs = dataPathToWireSegments(dp, this.schema);
+                const wireSegs = dataPathToWireSegments(dp, this.schema, (p) =>
+                    this._getEffectiveNodeForDataPath(p),
+                );
                 const hasObjectRowFields = allPaths.some((other) => {
                     if (!other.startsWith(`${dp}[`)) return false;
-                    const otherNode = this.graph.getNode(
-                        dataPathToSchemaPath(other),
-                    );
+                    const otherNode = this._getEffectiveNodeForDataPath(other);
                     return (
                         otherNode?.kind === "field" ||
                         otherNode?.kind === "array"
@@ -5080,7 +5083,9 @@ export class FormEngine<
             }
 
             const value = readSerializedValue(dp, node);
-            const wireSegs = dataPathToWireSegments(dp, this.schema);
+            const wireSegs = dataPathToWireSegments(dp, this.schema, (p) =>
+                this._getEffectiveNodeForDataPath(p),
+            );
             setNestedValue(root, wireSegs, value);
             serializedPaths.push(dp);
             ackPaths.push(dp);
@@ -5133,15 +5138,37 @@ export class FormEngine<
             readonly path: DataPath;
             readonly value: Json;
         }> = [];
-        const uncoveredLeafEdits: Array<{
-            readonly path: DataPath;
-            readonly value: Json;
-            readonly arrayPath: DataPath | null;
-            readonly rowIndex: number;
-            readonly suffix: string;
+        interface ArrayBoundaryHop {
+            readonly localArrayPath: DataPath;
+            readonly relSuffix: string;
             readonly localRow: Json | undefined;
             readonly localArray: Json | undefined;
             readonly baseArray: Json | undefined;
+            readonly coveredKeys: readonly string[];
+        }
+        const formatSegments = (segs: readonly (string | number)[]): string => {
+            let out = "";
+            for (const seg of segs) {
+                if (typeof seg === "number") {
+                    out += `[${String(seg)}]`;
+                } else {
+                    out += out.length === 0 ? seg : `.${seg}`;
+                }
+            }
+            return out;
+        };
+        const formatSuffix = (segs: readonly (string | number)[]): string => {
+            let out = "";
+            for (const seg of segs) {
+                out += typeof seg === "number" ? `[${String(seg)}]` : `.${seg}`;
+            }
+            return out;
+        };
+        const uncoveredLeafEdits: Array<{
+            readonly path: DataPath;
+            readonly value: Json;
+            readonly hops: readonly ArrayBoundaryHop[];
+            readonly tailSuffix: string;
         }> = [];
         const coveredByUncoveredArray = new Set<DataPath>();
 
@@ -5185,48 +5212,86 @@ export class FormEngine<
             if (underCapturedArray) continue;
             const val = this.store.getValue(dp);
             if (val === undefined) continue;
-            const bracketIdx = dp.indexOf("[");
-            if (bracketIdx !== -1) {
-                const closeIdx = dp.indexOf("]", bracketIdx);
-                const arrayPath = asDataPath(dp.slice(0, bracketIdx));
-                const rowIndex = Number.parseInt(
-                    dp.slice(bracketIdx + 1, closeIdx),
-                    10,
+            const segments = parseDataPath(dp);
+            const numericIndices: number[] = [];
+            for (let i = 0; i < segments.length; i++) {
+                if (typeof segments[i] === "number") {
+                    numericIndices.push(i);
+                }
+            }
+            if (numericIndices.length > 0) {
+                const hops: ArrayBoundaryHop[] = [];
+                let prevBoundaryEnd = 0;
+                for (let h = 0; h < numericIndices.length; h++) {
+                    const numIdx = numericIndices[h]!;
+                    const rowIndex = segments[numIdx] as number;
+                    const localArrayPath = asDataPath(
+                        formatSegments(segments.slice(0, numIdx)),
+                    );
+                    const relSegs = segments.slice(prevBoundaryEnd, numIdx);
+                    const relSuffix =
+                        h === 0
+                            ? formatSegments(relSegs)
+                            : formatSuffix(relSegs);
+                    const localArr = this.store.getValue(localArrayPath);
+                    const baseArr = this.store.getBaselineValue(localArrayPath);
+                    const localRow =
+                        Array.isArray(localArr) &&
+                        Number.isInteger(rowIndex) &&
+                        rowIndex >= 0 &&
+                        rowIndex < localArr.length
+                            ? cloneJson(localArr[rowIndex] as Json)
+                            : undefined;
+                    const nextKey =
+                        h + 1 < numericIndices.length &&
+                        typeof segments[numIdx + 1] === "string"
+                            ? (segments[numIdx + 1] as string)
+                            : undefined;
+                    const coveredKeys: string[] = [];
+                    if (
+                        localRow &&
+                        typeof localRow === "object" &&
+                        !Array.isArray(localRow)
+                    ) {
+                        for (const k of Object.keys(localRow)) {
+                            if (k === nextKey) continue;
+                            const cellDp = asDataPath(
+                                `${localArrayPath}[${String(rowIndex)}].${k}`,
+                            );
+                            if (hasCoveredDescendant(cellDp)) {
+                                coveredKeys.push(k);
+                            }
+                        }
+                    }
+                    hops.push({
+                        localArrayPath,
+                        relSuffix,
+                        localRow,
+                        localArray: Array.isArray(localArr)
+                            ? cloneJson(localArr as Json)
+                            : undefined,
+                        baseArray: Array.isArray(baseArr)
+                            ? cloneJson(baseArr as Json)
+                            : undefined,
+                        coveredKeys,
+                    });
+                    prevBoundaryEnd = numIdx + 1;
+                }
+                const tailSuffix = formatSuffix(
+                    segments.slice(prevBoundaryEnd),
                 );
-                const suffix = dp.slice(closeIdx + 1);
-                const localArr = this.store.getValue(arrayPath);
-                const baseArr = this.store.getBaselineValue(arrayPath);
-                const localRow =
-                    Array.isArray(localArr) &&
-                    Number.isInteger(rowIndex) &&
-                    rowIndex >= 0 &&
-                    rowIndex < localArr.length
-                        ? cloneJson(localArr[rowIndex] as Json)
-                        : undefined;
                 uncoveredLeafEdits.push({
                     path: dp,
                     value: cloneJson(val as Json),
-                    arrayPath,
-                    rowIndex,
-                    suffix,
-                    localRow,
-                    localArray: Array.isArray(localArr)
-                        ? cloneJson(localArr as Json)
-                        : undefined,
-                    baseArray: Array.isArray(baseArr)
-                        ? cloneJson(baseArr as Json)
-                        : undefined,
+                    hops,
+                    tailSuffix,
                 });
             } else {
                 uncoveredLeafEdits.push({
                     path: dp,
                     value: cloneJson(val as Json),
-                    arrayPath: null,
-                    rowIndex: -1,
-                    suffix: "",
-                    localRow: undefined,
-                    localArray: undefined,
-                    baseArray: undefined,
+                    hops: [],
+                    tailSuffix: "",
                 });
             }
         }
@@ -5234,6 +5299,13 @@ export class FormEngine<
         this._applyLoadedEntity(prepared, "replace");
 
         const conflictedArrays = new Set<DataPath>();
+        const isConflictedOrUnderConflicted = (arrPath: DataPath): boolean => {
+            if (conflictedArrays.has(arrPath)) return true;
+            for (const c of conflictedArrays) {
+                if (arrPath.startsWith(`${c}[`)) return true;
+            }
+            return false;
+        };
         const toReplay: Array<{
             readonly path: DataPath;
             readonly value: Json;
@@ -5259,114 +5331,122 @@ export class FormEngine<
             });
         };
 
+        const matchRowInArray = (
+            serverArr: readonly unknown[],
+            localRow: Json | undefined,
+            coveredKeys: readonly string[],
+        ): number => {
+            const localObj =
+                typeof localRow === "object" &&
+                localRow !== null &&
+                !Array.isArray(localRow)
+                    ? (localRow as Record<string, Json>)
+                    : null;
+            if (localObj === null) return -1;
+            const localId = localObj.id;
+            if (typeof localId === "string" || typeof localId === "number") {
+                const idMatches: number[] = [];
+                for (let i = 0; i < serverArr.length; i++) {
+                    const row = serverArr[i];
+                    if (
+                        row &&
+                        typeof row === "object" &&
+                        !Array.isArray(row) &&
+                        (row as Record<string, Json>).id === localId
+                    ) {
+                        idMatches.push(i);
+                    }
+                }
+                if (idMatches.length === 1) {
+                    return idMatches[0]!;
+                }
+            }
+            if (coveredKeys.length > 0) {
+                const keyMatches: number[] = [];
+                for (let i = 0; i < serverArr.length; i++) {
+                    const row = serverArr[i];
+                    if (!row || typeof row !== "object" || Array.isArray(row)) {
+                        continue;
+                    }
+                    const rec = row as Record<string, Json>;
+                    if (
+                        coveredKeys.every((k) => deepEqual(rec[k], localObj[k]))
+                    ) {
+                        keyMatches.push(i);
+                    }
+                }
+                if (keyMatches.length === 1) {
+                    return keyMatches[0]!;
+                }
+            }
+            return -1;
+        };
+
         for (const edit of uncoveredLeafEdits) {
-            if (edit.arrayPath === null) {
+            if (edit.hops.length === 0) {
                 toReplay.push({ path: edit.path, value: edit.value });
                 continue;
             }
-            if (conflictedArrays.has(edit.arrayPath)) continue;
-            const serverArr = this.store.getValue(edit.arrayPath);
-            if (!Array.isArray(serverArr) || !edit.localRow) {
-                if (edit.localArray !== undefined) {
-                    conflictedArrays.add(edit.arrayPath);
-                    recordArrayConflict(
-                        edit.arrayPath,
-                        edit.baseArray,
-                        edit.localArray,
-                        (serverArr as Json) ?? null,
-                    );
-                    toReplay.push({
-                        path: edit.arrayPath,
-                        value: edit.localArray,
-                    });
-                }
-                continue;
-            }
-            // Match the local row against the response array by covered fields
-            // (preferring an explicit `id` key if present) rather than raw index.
-            let matchedIdx = -1;
-            const localObj =
-                typeof edit.localRow === "object" &&
-                edit.localRow !== null &&
-                !Array.isArray(edit.localRow)
-                    ? (edit.localRow as Record<string, Json>)
-                    : null;
-            if (localObj !== null) {
-                const localId = localObj.id;
-                if (
-                    typeof localId === "string" ||
-                    typeof localId === "number"
-                ) {
-                    const idMatches: number[] = [];
-                    for (let i = 0; i < serverArr.length; i++) {
-                        const row = serverArr[i];
-                        if (
-                            row &&
-                            typeof row === "object" &&
-                            !Array.isArray(row) &&
-                            (row as Record<string, Json>).id === localId
-                        ) {
-                            idMatches.push(i);
-                        }
-                    }
-                    if (idMatches.length === 1) {
-                        matchedIdx = idMatches[0]!;
-                    }
-                }
-                if (matchedIdx === -1) {
-                    // Compare covered non-dirty keys on the local row against response rows.
-                    const coveredKeys = Object.keys(localObj).filter((k) => {
-                        const cellDp = asDataPath(
-                            `${edit.arrayPath}[${String(edit.rowIndex)}].${k}`,
-                        );
-                        return hasCoveredDescendant(cellDp);
-                    });
-                    if (coveredKeys.length > 0) {
-                        const keyMatches: number[] = [];
-                        for (let i = 0; i < serverArr.length; i++) {
-                            const row = serverArr[i];
-                            if (
-                                !row ||
-                                typeof row !== "object" ||
-                                Array.isArray(row)
-                            ) {
-                                continue;
-                            }
-                            const rec = row as Record<string, Json>;
-                            if (
-                                coveredKeys.every((k) =>
-                                    deepEqual(rec[k], localObj[k]),
-                                )
-                            ) {
-                                keyMatches.push(i);
-                            }
-                        }
-                        if (keyMatches.length === 1) {
-                            matchedIdx = keyMatches[0]!;
-                        }
-                    }
-                }
-            }
-            if (matchedIdx !== -1) {
-                toReplay.push({
-                    path: asDataPath(
-                        `${edit.arrayPath}[${String(matchedIdx)}]${edit.suffix}`,
-                    ),
-                    value: edit.value,
-                });
-            } else if (edit.localArray !== undefined) {
-                // Row correspondence is unavailable: retain the local array as a conflict
-                // instead of transferring the edit to a different row.
-                conflictedArrays.add(edit.arrayPath);
-                recordArrayConflict(
-                    edit.arrayPath,
-                    edit.baseArray,
-                    edit.localArray,
-                    cloneJson(serverArr as Json),
+            let resolvedPrefix = "";
+            let resolvedAll = true;
+            for (let h = 0; h < edit.hops.length; h++) {
+                const hop = edit.hops[h]!;
+                const arrPath = asDataPath(
+                    h === 0
+                        ? hop.localArrayPath
+                        : `${resolvedPrefix}${hop.relSuffix}`,
                 );
+                if (isConflictedOrUnderConflicted(arrPath)) {
+                    resolvedAll = false;
+                    break;
+                }
+                const serverArr = this.store.getValue(arrPath);
+                if (!Array.isArray(serverArr) || hop.localRow === undefined) {
+                    if (hop.localArray !== undefined) {
+                        conflictedArrays.add(arrPath);
+                        recordArrayConflict(
+                            arrPath,
+                            hop.baseArray,
+                            hop.localArray,
+                            (serverArr as Json) ?? null,
+                        );
+                        toReplay.push({
+                            path: arrPath,
+                            value: hop.localArray,
+                        });
+                    }
+                    resolvedAll = false;
+                    break;
+                }
+                const matchedIdx = matchRowInArray(
+                    serverArr,
+                    hop.localRow,
+                    hop.coveredKeys,
+                );
+                if (matchedIdx !== -1) {
+                    resolvedPrefix = `${arrPath}[${String(matchedIdx)}]`;
+                } else {
+                    if (hop.localArray !== undefined) {
+                        conflictedArrays.add(arrPath);
+                        recordArrayConflict(
+                            arrPath,
+                            hop.baseArray,
+                            hop.localArray,
+                            cloneJson(serverArr as Json),
+                        );
+                        toReplay.push({
+                            path: arrPath,
+                            value: hop.localArray,
+                        });
+                    }
+                    resolvedAll = false;
+                    break;
+                }
+            }
+            if (resolvedAll) {
                 toReplay.push({
-                    path: edit.arrayPath,
-                    value: edit.localArray,
+                    path: asDataPath(`${resolvedPrefix}${edit.tailSuffix}`),
+                    value: edit.value,
                 });
             }
         }

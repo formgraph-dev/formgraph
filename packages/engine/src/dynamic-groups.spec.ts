@@ -591,4 +591,152 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         engine.dispose();
         resumed.dispose();
     });
+
+    it("scopes row-specific serializeAs aliases, nested dynamic groups, and replaced-entry controller retries", async () => {
+        const reg = createRegistry();
+        let innerACalls = 0;
+        let innerBCalls = 0;
+        reg.schemaSource("outer-kind", ({ discriminator }) => {
+            if (discriminator === "v1") {
+                return [
+                    {
+                        kind: "field" as const,
+                        id: "innerType",
+                        fieldType: "text" as const,
+                    },
+                    {
+                        kind: "dynamic-group" as const,
+                        id: "inner",
+                        dataScope: true,
+                        schemaSourceId: "inner-a",
+                        discriminator: "../innerType",
+                        orphanPolicy: "discard" as const,
+                    },
+                ];
+            }
+            return [
+                {
+                    kind: "field" as const,
+                    id: "innerType",
+                    fieldType: "text" as const,
+                },
+                {
+                    kind: "dynamic-group" as const,
+                    id: "inner",
+                    dataScope: true,
+                    schemaSourceId: "inner-b",
+                    discriminator: "../innerType",
+                    orphanPolicy: "discard" as const,
+                },
+            ];
+        });
+        reg.schemaSource("inner-a", () => {
+            innerACalls += 1;
+            return [
+                {
+                    kind: "field" as const,
+                    id: "code",
+                    fieldType: "text" as const,
+                    serializeAs: "carCode",
+                },
+            ];
+        });
+        reg.schemaSource("inner-b", () => {
+            innerBCalls += 1;
+            return [
+                {
+                    kind: "field" as const,
+                    id: "code",
+                    fieldType: "text" as const,
+                    serializeAs: "boatCode",
+                },
+            ];
+        });
+
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "row-scoped-nested-alias",
+            structure: [
+                {
+                    kind: "field",
+                    id: "outerKind",
+                    fieldType: "text",
+                },
+                {
+                    kind: "dynamic-group",
+                    id: "outer",
+                    dataScope: true,
+                    schemaSourceId: "outer-kind",
+                    discriminator: "/outerKind",
+                    orphanPolicy: "discard",
+                },
+                {
+                    kind: "array",
+                    id: "vehicles",
+                    item: {
+                        kind: "group",
+                        id: "vehicle",
+                        children: [
+                            { kind: "field", id: "kind", fieldType: "text" },
+                            {
+                                kind: "dynamic-group",
+                                id: "details",
+                                dataScope: true,
+                                schemaSourceId: "outer-kind",
+                                discriminator: "../kind",
+                                orphanPolicy: "discard",
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: {
+                outerKind: "v1",
+                outer: { innerType: "x", inner: { code: "o1" } },
+                vehicles: [
+                    {
+                        kind: "v1",
+                        details: { innerType: "x", inner: { code: "c1" } },
+                    },
+                    {
+                        kind: "v2",
+                        details: { innerType: "x", inner: { code: "b1" } },
+                    },
+                ],
+            },
+        });
+        await engine.ready;
+
+        // Each row's nested dynamic group uses its own schemaSourceId and serializeAs alias.
+        const serialized = engine.serialize() as {
+            vehicles: Array<Record<string, unknown>>;
+        };
+        expect(serialized.vehicles[0]).toEqual({
+            kind: "v1",
+            details: { innerType: "x", inner: { carCode: "c1" } },
+        });
+        expect(serialized.vehicles[1]).toEqual({
+            kind: "v2",
+            details: { innerType: "x", inner: { boatCode: "b1" } },
+        });
+
+        // Retain controller for outer.inner (currently backed by inner-a), switch outerKind to v2
+        // (replacing outer.inner's entry with inner-b), set innerType, then call retry() on the retained controller.
+        const retainedInnerCtrl = engine.dynamicGroup("outer.inner");
+        const callsABeforeSwitch = innerACalls;
+        engine.setValue("outerKind", "v2");
+        await engine.ready;
+        engine.setValue("outer.innerType", "x");
+        await engine.ready;
+        const callsBBeforeRetry = innerBCalls;
+        await retainedInnerCtrl.retry();
+        expect(innerACalls).toBe(callsABeforeSwitch);
+        expect(innerBCalls).toBe(callsBBeforeRetry + 1);
+        engine.dispose();
+    });
 });

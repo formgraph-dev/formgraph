@@ -941,4 +941,150 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         expect(engine.getValue("rows[1].privateNote")).toBe("edited-a-note");
         engine.dispose();
     });
+
+    it("resolves nested array row identity on response entity and acknowledges empty-baseline excluded rows", async () => {
+        const reg = createRegistry();
+        reg.submitTarget("save-nested", async () => ({
+            ok: true,
+            entity: {
+                orders: [
+                    {
+                        id: "o1",
+                        lines: [
+                            { id: "l2", sku: "SKU-2" },
+                            { id: "l1", sku: "SKU-1" },
+                        ],
+                    },
+                ],
+            },
+        }));
+
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "nested-row-identity-and-empty-baseline",
+            submission: {
+                targetId: "save-nested",
+                mode: "patch",
+            },
+            structure: [
+                {
+                    kind: "array",
+                    id: "orders",
+                    item: {
+                        kind: "group",
+                        id: "order",
+                        children: [
+                            { kind: "field", id: "id", fieldType: "text" },
+                            {
+                                kind: "array",
+                                id: "lines",
+                                item: {
+                                    kind: "group",
+                                    id: "line",
+                                    children: [
+                                        {
+                                            kind: "field",
+                                            id: "id",
+                                            fieldType: "text",
+                                        },
+                                        {
+                                            kind: "field",
+                                            id: "sku",
+                                            fieldType: "text",
+                                        },
+                                        {
+                                            kind: "field",
+                                            id: "privateNote",
+                                            fieldType: "text",
+                                            conditions: { visible: false },
+                                            whenHidden: "exclude",
+                                        },
+                                    ],
+                                },
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: {
+                orders: [
+                    {
+                        id: "o1",
+                        lines: [
+                            { id: "l1", sku: "SKU-1", privateNote: "n1" },
+                            { id: "l2", sku: "SKU-2", privateNote: "n2" },
+                        ],
+                    },
+                ],
+            },
+        });
+        await engine.ready;
+
+        // Edit excluded nested cell on l1 (index 0); response swaps lines to [l2, l1].
+        engine.setValue("orders[0].lines[0].privateNote", "l1-edited");
+        engine.setValue("orders[0].lines[0].sku", "SKU-1-upd");
+        const res1 = await engine.submit();
+        expect(res1.status).toBe("ok");
+        expect(engine.getValue("orders[0].lines[0].id")).toBe("l2");
+        expect(engine.getValue("orders[0].lines[0].privateNote")).not.toBe(
+            "l1-edited",
+        );
+        expect(engine.getValue("orders[0].lines[1].id")).toBe("l1");
+        expect(engine.getValue("orders[0].lines[1].privateNote")).toBe(
+            "l1-edited",
+        );
+
+        // Append `{}` to empty-baseline `items` where all fields are excluded;
+        // submitting acknowledges the row so it is no longer dirty on subsequent patch.
+        const reg2 = createRegistry();
+        const itemPayloads: Json[] = [];
+        reg2.submitTarget("save-items", async ({ payload }) => {
+            itemPayloads.push(payload);
+            return { ok: true };
+        });
+        const itemsEngine = createFormEngine({
+            schema: {
+                schemaVersion: "0.1",
+                formId: "empty-baseline-excluded-row",
+                submission: { targetId: "save-items", mode: "patch" },
+                structure: [
+                    {
+                        kind: "array",
+                        id: "items",
+                        item: {
+                            kind: "group",
+                            id: "item",
+                            children: [
+                                {
+                                    kind: "field",
+                                    id: "secret",
+                                    fieldType: "text",
+                                    conditions: { visible: false },
+                                    whenHidden: "exclude",
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            registry: reg2,
+            values: { items: [] },
+        });
+        await itemsEngine.ready;
+        itemsEngine.array("items").append({});
+        expect(itemsEngine.getFormState().dirty).toBe(true);
+        const res2 = await itemsEngine.submit();
+        expect(res2.status).toBe("ok");
+        expect(itemPayloads[0]).toEqual({ items: [{}] });
+        expect(itemsEngine.getFormState().dirty).toBe(false);
+        expect(itemsEngine.serialize({ mode: "patch" })).toEqual({});
+
+        engine.dispose();
+        itemsEngine.dispose();
+    });
 });

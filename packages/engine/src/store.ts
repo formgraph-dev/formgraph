@@ -1246,6 +1246,9 @@ export class FormStore {
                         });
                     } else {
                         arr = sourceArr.slice(0, keys.length);
+                        while (arr.length < keys.length) {
+                            arr.push({});
+                        }
                     }
                     nextBaselineRows[path] = { keys: [...keys] };
                     this.#state.acknowledged = setAtPath(
