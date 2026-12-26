@@ -1,4 +1,4 @@
-import type { FormSchema } from "@formgraph/schema";
+import { asDataPath, type FormSchema } from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -540,5 +540,144 @@ describe("drafts plugin", () => {
         expect(d1.field("kind").get().value).toBe("b");
         expect(d1.field("details.bField").get().value).toBe("draft-b");
         d1.dispose();
+    });
+
+    it("preserves loadedBaselineRows order when reconciling different row keys after an acknowledged reorder", async () => {
+        const schema: FormSchema = {
+            formId: "drafts-ack-reorder-keys",
+            schemaVersion: "1.0",
+            submission: { targetId: "ack" },
+            structure: [
+                {
+                    kind: "array",
+                    id: "people",
+                    item: {
+                        kind: "group",
+                        id: "person",
+                        dataScope: true,
+                        children: [
+                            { kind: "field", id: "name", fieldType: "text" },
+                        ],
+                    },
+                },
+            ],
+        };
+        const submitReg = createCoreRegistry().submitTarget(
+            "ack",
+            async () => ({ ok: true as const }),
+        );
+
+        // Engine 1: load [Ada, Grace], reorder to [Grace, Ada], acknowledge reorder, edit Grace, snapshot.
+        const e1 = createFormEngine({
+            schema,
+            registry: submitReg,
+            values: { people: [{ name: "Ada" }, { name: "Grace" }] },
+        });
+        await e1.ready;
+        e1.array("people").move(0, 1);
+        await e1.submit();
+        e1.field("people[0].name").set("Grace Hopper");
+        e1.field("people[1].name").set("Ada Lovelace");
+        const draft = e1.snapshot();
+
+        // Engine 2: shift row-key allocator so its keys differ from e1's keys before loading & acknowledging reorder.
+        const e2 = createFormEngine({
+            schema,
+            registry: submitReg,
+            values: {
+                people: [
+                    { name: "Shift1" },
+                    { name: "Shift2" },
+                    { name: "Shift3" },
+                ],
+            },
+        });
+        await e2.ready;
+        await e2.reload({
+            entity: { people: [{ name: "Ada" }, { name: "Grace" }] },
+            policy: "replace",
+        });
+        e2.array("people").move(0, 1);
+        await e2.submit();
+
+        // Confirm e2 has distinct live row keys from the draft before restore.
+        expect(
+            e2
+                .array("people")
+                .get()
+                .rows.map((r) => r.key),
+        ).not.toEqual(draft.rows[asDataPath("people")]);
+
+        const res = await e2.restore(draft, { onStale: "keep-draft" });
+        expect(res.restored).toBe(true);
+        // Reverting people[0].name (Grace) must restore Grace's loaded baseline, not Ada's.
+        e2.revert("people[0].name");
+        expect(e2.field("people[0].name").get().value).toBe("Grace");
+        e2.revert("people[1].name");
+        expect(e2.field("people[1].name").get().value).toBe("Ada");
+
+        e1.dispose();
+        e2.dispose();
+    });
+
+    it("invalidates snapshot caches before subscriber reads and refreshes dependent options on draft restore", async () => {
+        const providerCalls: unknown[] = [];
+        const optSchema: FormSchema = {
+            formId: "drafts-options-sub",
+            schemaVersion: "1.0",
+            structure: [
+                { kind: "field", id: "country", fieldType: "text" },
+                {
+                    kind: "field",
+                    id: "region",
+                    fieldType: "choice",
+                    options: {
+                        source: "provider",
+                        providerId: "regions",
+                        trigger: "mount",
+                        dependsOn: ["/country"],
+                    },
+                },
+            ],
+        };
+        const optReg = createCoreRegistry().provider("regions", (req) => {
+            const country = (req as { deps?: Record<string, unknown> }).deps?.[
+                "/country"
+            ];
+            providerCalls.push(country);
+            return country === "CA"
+                ? [{ value: "ON", label: "Ontario" }]
+                : [{ value: "NY", label: "New York" }];
+        });
+        const engine = createFormEngine({
+            schema: optSchema,
+            registry: optReg,
+            values: { country: "US", region: "NY" },
+        });
+        await engine.ready;
+        engine.field("country").set("CA");
+        engine.field("region").set("ON");
+        const draft = engine.snapshot();
+
+        // Reset back to US and subscribe before restoring draft.
+        engine.field("country").set("US");
+        engine.field("region").set("NY");
+        await Promise.resolve();
+        providerCalls.length = 0;
+
+        const observedCountryInSub: unknown[] = [];
+        // Prime _fieldSnapshots so a missing cache invalidation would serve stale "US".
+        expect(engine.field("country").get().value).toBe("US");
+        const unsub = engine.field("country").subscribe(() => {
+            observedCountryInSub.push(engine.field("country").get().value);
+        });
+
+        await engine.restore(draft, { onStale: "keep-draft" });
+        await Promise.resolve();
+
+        expect(observedCountryInSub).toContain("CA");
+        expect(providerCalls).toContain("CA");
+        unsub();
+        engine.dispose();
     });
 });

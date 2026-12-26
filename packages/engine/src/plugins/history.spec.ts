@@ -374,4 +374,67 @@ describe("history plugin", () => {
         unhook();
         engine.dispose();
     });
+
+    it("invalidates snapshot caches before subscriber reads and refreshes dependent options on undo and redo", async () => {
+        const providerCalls: unknown[] = [];
+        const optSchema: FormSchema = {
+            formId: "history-options-sub",
+            schemaVersion: "1.0",
+            structure: [
+                { kind: "field", id: "country", fieldType: "text" },
+                {
+                    kind: "field",
+                    id: "region",
+                    fieldType: "choice",
+                    options: {
+                        source: "provider",
+                        providerId: "regions",
+                        trigger: "mount",
+                        dependsOn: ["/country"],
+                    },
+                },
+            ],
+        };
+        const optReg = createCoreRegistry().provider("regions", (req) => {
+            const country = (req as { deps?: Record<string, unknown> }).deps?.[
+                "/country"
+            ];
+            providerCalls.push(country);
+            return country === "CA"
+                ? [{ value: "ON", label: "Ontario" }]
+                : [{ value: "NY", label: "New York" }];
+        });
+        const engine = createFormEngine({
+            schema: optSchema,
+            registry: optReg,
+            values: { country: "US", region: "NY" },
+            plugins: { history: { coalesceMs: 0 } },
+        });
+        await engine.ready;
+
+        engine.field("country").set("CA");
+        await Promise.resolve();
+        providerCalls.length = 0;
+
+        const observed: unknown[] = [];
+        // Prime _fieldSnapshots so a missing cache invalidation would serve stale "CA".
+        expect(engine.field("country").get().value).toBe("CA");
+        const unsub = engine.field("country").subscribe(() => {
+            observed.push(engine.field("country").get().value);
+        });
+
+        expect(engine.history.undo()).toBe(true);
+        await Promise.resolve();
+        expect(observed[observed.length - 1]).toBe("US");
+        expect(providerCalls).toContain("US");
+
+        providerCalls.length = 0;
+        expect(engine.history.redo()).toBe(true);
+        await Promise.resolve();
+        expect(observed[observed.length - 1]).toBe("CA");
+        expect(providerCalls).toContain("CA");
+
+        unsub();
+        engine.dispose();
+    });
 });

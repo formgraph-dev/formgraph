@@ -2416,11 +2416,45 @@ export class FormStore {
                 this.#rowKeys.observeKeys(entry.keys);
                 const dp = arrPath as DataPath;
                 if (!deepEqual(prevBaselineRows[dp], entry)) {
+                    const prevEntry = prevBaselineRows[dp];
                     const liveLoaded = this.#state.loadedBaselineRows[dp];
                     if (
-                        liveLoaded === undefined ||
+                        liveLoaded !== undefined &&
+                        prevEntry !== undefined &&
+                        prevEntry.keys.length === entry.keys.length &&
                         liveLoaded.keys.length === entry.keys.length
                     ) {
+                        const liveToRestored = new Map<RowKey, RowKey>();
+                        for (let i = 0; i < prevEntry.keys.length; i++) {
+                            liveToRestored.set(
+                                prevEntry.keys[i]!,
+                                entry.keys[i]!,
+                            );
+                        }
+                        const mappedKeys: RowKey[] = [];
+                        let allMapped = true;
+                        for (const k of liveLoaded.keys) {
+                            const mapped = liveToRestored.get(k);
+                            if (mapped === undefined) {
+                                allMapped = false;
+                                break;
+                            }
+                            mappedKeys.push(mapped);
+                        }
+                        if (allMapped) {
+                            nextLoadedBaselineRows[dp] = {
+                                keys: mappedKeys,
+                                ...(liveLoaded.unresolved || entry.unresolved
+                                    ? { unresolved: true }
+                                    : {}),
+                            };
+                        } else {
+                            nextLoadedBaselineRows[dp] = {
+                                keys: [...entry.keys],
+                                unresolved: true,
+                            };
+                        }
+                    } else if (liveLoaded === undefined) {
                         nextLoadedBaselineRows[dp] = {
                             keys: [...entry.keys],
                             ...(entry.unresolved ? { unresolved: true } : {}),

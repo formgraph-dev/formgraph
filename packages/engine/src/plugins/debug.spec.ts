@@ -549,11 +549,20 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
         engine.field("items[0].qty").set(9);
         expect(engine.field("items[0].rowDouble").get().value).toBe(18);
         const evs = session.events({ limit: 50 }).events;
-        const commitEv = evs.find((e) => e.type === "commit");
-        expect(commitEv).toBeDefined();
-        const rawJson = JSON.stringify(evs);
-        expect(rawJson).not.toContain("18");
-        expect(rawJson).toContain("[REDACTED]");
+        const rowDoubleEntry = evs
+            .filter((e) => e.type === "commit")
+            .flatMap(
+                (e) =>
+                    (e.detail.entries as Array<Record<string, unknown>>) ?? [],
+            )
+            .find(
+                (entry) =>
+                    entry.slice === "values.current" &&
+                    entry.path === "items[0].rowDouble",
+            );
+        expect(rowDoubleEntry).toBeDefined();
+        expect(rowDoubleEntry?.prev).toBe("[REDACTED]");
+        expect(rowDoubleEntry?.next).toBe("[REDACTED]");
 
         session.disconnect();
         engine.dispose();
