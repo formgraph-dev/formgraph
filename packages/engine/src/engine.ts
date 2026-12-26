@@ -5349,6 +5349,7 @@ export class FormEngine<
             serverArr: readonly unknown[],
             localRow: Json | undefined,
             coveredKeys: readonly string[],
+            localArr?: readonly unknown[],
         ): number => {
             const localObj =
                 typeof localRow === "object" &&
@@ -5359,6 +5360,20 @@ export class FormEngine<
             if (localObj === null) return -1;
             const localId = localObj.id;
             if (typeof localId === "string" || typeof localId === "number") {
+                if (localArr) {
+                    let localIdMatches = 0;
+                    for (const row of localArr) {
+                        if (
+                            row &&
+                            typeof row === "object" &&
+                            !Array.isArray(row) &&
+                            (row as Record<string, Json>).id === localId
+                        ) {
+                            localIdMatches++;
+                        }
+                    }
+                    if (localIdMatches !== 1) return -1;
+                }
                 const idMatches: number[] = [];
                 for (let i = 0; i < serverArr.length; i++) {
                     const row = serverArr[i];
@@ -5377,6 +5392,27 @@ export class FormEngine<
                 return idMatches.length === 1 ? idMatches[0]! : -1;
             }
             if (coveredKeys.length > 0) {
+                if (localArr) {
+                    let localKeyMatches = 0;
+                    for (const row of localArr) {
+                        if (
+                            !row ||
+                            typeof row !== "object" ||
+                            Array.isArray(row)
+                        ) {
+                            continue;
+                        }
+                        const rec = row as Record<string, Json>;
+                        if (
+                            coveredKeys.every((k) =>
+                                deepEqual(rec[k], localObj[k]),
+                            )
+                        ) {
+                            localKeyMatches++;
+                        }
+                    }
+                    if (localKeyMatches !== 1) return -1;
+                }
                 const keyMatches: number[] = [];
                 for (let i = 0; i < serverArr.length; i++) {
                     const row = serverArr[i];
@@ -5437,6 +5473,7 @@ export class FormEngine<
                     serverArr,
                     hop.localRow,
                     hop.coveredKeys,
+                    Array.isArray(hop.localArray) ? hop.localArray : undefined,
                 );
                 if (matchedIdx !== -1) {
                     resolvedPrefix = `${arrPath}[${String(matchedIdx)}]`;

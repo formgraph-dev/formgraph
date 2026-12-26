@@ -1231,5 +1231,65 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         expect(e2.getValue("orders[1].id")).toBe("o1");
         expect(e2.getValue("orders[1].hiddenTags")).toEqual(["t1-edited"]);
         e2.dispose();
+
+        // 4. Two local rows without `id` sharing the same covered `name` when the
+        //    response contains only one row must treat covered-field matching as
+        //    ambiguous and record a conflict rather than replaying row A's
+        //    excluded `privateNote` onto the single response row.
+        const reg3 = createRegistry().submitTarget("ambig-no-id", () => ({
+            status: "ok",
+            entity: {
+                rows: [{ name: "Same" }],
+            },
+        }));
+        const e3 = createFormEngine({
+            schema: {
+                schemaVersion: "0.1",
+                formId: "ambig-no-id-form",
+                submission: { targetId: "ambig-no-id" },
+                structure: [
+                    {
+                        kind: "array",
+                        id: "rows",
+                        item: {
+                            kind: "group",
+                            id: "row",
+                            children: [
+                                {
+                                    kind: "field",
+                                    id: "name",
+                                    fieldType: "text",
+                                },
+                                {
+                                    kind: "field",
+                                    id: "privateNote",
+                                    fieldType: "text",
+                                    conditions: { visible: false },
+                                    whenHidden: "exclude",
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            registry: reg3,
+            values: {
+                rows: [
+                    { name: "Same", privateNote: "a0" },
+                    { name: "Same", privateNote: "b0" },
+                ],
+            },
+        });
+        await e3.ready;
+        e3.setValue("rows[0].privateNote", "a-edited");
+        const r3 = await e3.submit();
+        expect(r3.status).toBe("ok");
+        expect(e3.getFormState().conflictCount).toBe(1);
+        expect(e3.field("rows").get().conflict?.path).toBe("rows");
+        expect(e3.getValue("rows")).toEqual([
+            { name: "Same", privateNote: "a-edited" },
+            { name: "Same", privateNote: "b0" },
+        ]);
+        e3.dispose();
     });
 });
