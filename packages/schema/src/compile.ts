@@ -12,6 +12,7 @@ import {
     type MacroSource,
 } from "./diagnostics.js";
 import type { AllowableRegistry, Facet } from "./enums.js";
+import type { schemaTypes } from "./inference.js";
 import {
     checkAllowId,
     measureExpressionStats,
@@ -160,7 +161,8 @@ export interface CompiledEdge {
 
 export type GraphNodeKey = `${string}::${Facet}`;
 
-export interface CompiledSchema {
+export interface CompiledSchema<C = unknown> {
+    readonly [schemaTypes]?: C;
     readonly formId: string;
     readonly schemaVersion: SchemaVersion;
     readonly schema: Readonly<FormSchema>;

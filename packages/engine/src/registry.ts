@@ -1,0 +1,948 @@
+import type {
+    CoreRegistryEntries,
+    Evaluator,
+    FieldTypeEntry,
+    Json,
+    MacroEntry,
+    OutboundTransformerEntry,
+    PluginEntry,
+    RegexEngine,
+    RegistryEntries,
+    RegistryLike,
+    schemaTypes,
+    StandardSchemaV1,
+    ValidatorEntry,
+} from "@formgraph/schema";
+
+import type { SeverityConfig } from "./notices.js";
+import { EngineDiagnosticError } from "./origins.js";
+import type {
+    FieldTypePluginRegistration,
+    PluginFactory,
+    PluginRegisters,
+} from "./plugins.js";
+import type { ValidatorRegistration } from "./validation.js";
+
+// ---------------------------------------------------------------------------
+// Standard Schema inference helpers (21 §1)
+// ---------------------------------------------------------------------------
+
+export type InferSchemaOutput<S> =
+    S extends StandardSchemaV1<unknown, infer Out> ? Out : unknown;
+
+export type InferSchemaInput<S> =
+    S extends StandardSchemaV1<infer In, unknown> ? In : unknown;
+
+export interface FieldTypeDef<
+    V extends StandardSchemaV1<unknown, unknown> = StandardSchemaV1<
+        unknown,
+        unknown
+    >,
+    C extends StandardSchemaV1<unknown, unknown> | undefined =
+        | StandardSchemaV1<unknown, unknown>
+        | undefined,
+    U extends StandardSchemaV1<unknown, unknown> | undefined =
+        | StandardSchemaV1<unknown, unknown>
+        | undefined,
+> {
+    readonly value: V;
+    readonly config?: C;
+    readonly ui?: U;
+    readonly empty: InferSchemaOutput<V>;
+    readonly equals?: (
+        a: InferSchemaOutput<V>,
+        b: InferSchemaOutput<V>,
+    ) => boolean;
+    readonly toSnapshot?: (value: InferSchemaOutput<V>) => Json;
+}
+
+export type FieldTypeEntryFromDef<Def> = Def extends {
+    readonly value: infer V;
+    readonly config?: infer C;
+    readonly ui?: infer U;
+}
+    ? {
+          readonly value: InferSchemaOutput<V>;
+          readonly config: C extends StandardSchemaV1<unknown, infer COut>
+              ? COut
+              : Record<string, unknown>;
+          readonly ui: U extends StandardSchemaV1<unknown, infer UOut>
+              ? UOut
+              : Record<string, unknown>;
+      }
+    : FieldTypeEntry;
+
+export type ValidatorEntryFromReg<Reg> = Reg extends {
+    readonly paramSchema?: infer P;
+}
+    ? {
+          readonly param: P extends StandardSchemaV1<unknown, infer POut>
+              ? POut
+              : unknown;
+      }
+    : ValidatorEntry;
+
+export type OutboundTransformerFn<P = Json, O = Json> = (input: {
+    readonly payload: P;
+    readonly mode: "full" | "patch";
+    readonly confirmed: readonly string[];
+}) => O | Promise<O>;
+
+// ---------------------------------------------------------------------------
+// Keyed sub-registry with parent-chain lookup & append-only duplicate guard
+// ---------------------------------------------------------------------------
+
+export class KeyedRegistry<T> {
+    readonly #own = new Map<string, T>();
+    readonly #parent: KeyedRegistry<T> | undefined;
+    readonly #kind: string;
+
+    constructor(kind: string, parent?: KeyedRegistry<T>) {
+        this.#kind = kind;
+        this.#parent = parent;
+    }
+
+    register(id: string, value: T): this {
+        if (this.#own.has(id)) {
+            throw new EngineDiagnosticError(
+                "E_REGISTRY_DUPLICATE",
+                `Duplicate ${this.#kind} id "${id}" in registry.`,
+            );
+        }
+        this.#own.set(id, value);
+        return this;
+    }
+
+    get(id: string): T | undefined {
+        if (this.#own.has(id)) {
+            return this.#own.get(id);
+        }
+        return this.#parent?.get(id);
+    }
+
+    has(id: string): boolean {
+        return this.#own.has(id) || (this.#parent?.has(id) ?? false);
+    }
+
+    hasOwn(id: string): boolean {
+        return this.#own.has(id);
+    }
+
+    keys(): string[] {
+        const set = new Set<string>(this.#parent?.keys() ?? []);
+        for (const k of this.#own.keys()) {
+            set.add(k);
+        }
+        return [...set];
+    }
+
+    entries(): Array<[string, T]> {
+        const map = new Map<string, T>(this.#parent?.entries() ?? []);
+        for (const [k, v] of this.#own.entries()) {
+            map.set(k, v);
+        }
+        return [...map.entries()];
+    }
+
+    toRecord(): Record<string, T> {
+        const out: Record<string, T> = Object.create(null) as Record<string, T>;
+        for (const [k, v] of this.entries()) {
+            out[k] = v;
+        }
+        return out;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Type helpers for widening Registry<E>
+// ---------------------------------------------------------------------------
+
+type MergeEntryField<
+    E extends RegistryEntries,
+    K extends keyof RegistryEntries,
+    V,
+> = Omit<E, K> & Record<K, V>;
+
+type PluginFieldTypes<R extends PluginRegisters> =
+    R["fieldTypes"] extends Readonly<
+        Record<string, FieldTypePluginRegistration>
+    >
+        ? {
+              [K in keyof R["fieldTypes"]]: FieldTypeEntryFromDef<
+                  R["fieldTypes"][K]
+              >;
+          }
+        : Record<never, FieldTypeEntry>;
+
+type PluginValidators<R extends PluginRegisters> =
+    R["validators"] extends Readonly<Record<string, ValidatorRegistration>>
+        ? {
+              [K in keyof R["validators"]]: ValidatorEntryFromReg<
+                  R["validators"][K]
+              >;
+          }
+        : Record<never, ValidatorEntry>;
+
+type PluginSeverities<R extends PluginRegisters> =
+    R["severities"] extends Readonly<Record<string, SeverityConfig>>
+        ? keyof R["severities"] & string
+        : never;
+
+type PluginGates<R extends PluginRegisters> =
+    R["severities"] extends Readonly<Record<string, SeverityConfig>>
+        ? {
+              [K in keyof R["severities"]]: R["severities"][K] extends {
+                  readonly gate: infer G extends string;
+              }
+                  ? G
+                  : never;
+          }[keyof R["severities"]]
+        : never;
+
+type AddPluginToEntries<
+    E extends RegistryEntries,
+    F extends PluginFactory<string, any, any, any, any>,
+> =
+    F extends PluginFactory<
+        infer Name,
+        infer Opts,
+        infer Members,
+        infer R,
+        infer TopLevel
+    >
+        ? Omit<
+              E,
+              "fieldTypes" | "validators" | "severities" | "gates" | "plugins"
+          > & {
+              readonly fieldTypes: E["fieldTypes"] & PluginFieldTypes<R>;
+              readonly validators: E["validators"] & PluginValidators<R>;
+              readonly severities: E["severities"] | PluginSeverities<R>;
+              readonly gates: E["gates"] | PluginGates<R>;
+              readonly plugins: E["plugins"] &
+                  Record<
+                      Name,
+                      {
+                          readonly opts: Opts;
+                          readonly members: Members;
+                          readonly topLevel: TopLevel;
+                      }
+                  >;
+          }
+        : E;
+
+type ExtractFactoryUnion<P> = P extends readonly (infer Item)[]
+    ? Item
+    : P extends Readonly<Record<string, infer Val>>
+      ? Val
+      : never;
+
+type UnionToIntersection<U> = (
+    U extends unknown ? (k: U) => void : never
+) extends (k: infer I) => void
+    ? I
+    : never;
+
+type MergePluginsFromInit<P> = [ExtractFactoryUnion<P>] extends [never]
+    ? Record<never, PluginEntry>
+    : UnionToIntersection<
+          ExtractFactoryUnion<P> extends infer F
+              ? F extends PluginFactory<
+                    infer Name,
+                    infer Opts,
+                    infer Members,
+                    infer _R,
+                    infer TopLevel
+                >
+                  ? Record<
+                        Name,
+                        {
+                            readonly opts: Opts;
+                            readonly members: Members;
+                            readonly topLevel: TopLevel;
+                        }
+                    >
+                  : Record<never, PluginEntry>
+              : Record<never, PluginEntry>
+      >;
+
+type MergePluginFieldTypesFromInit<P> = [ExtractFactoryUnion<P>] extends [never]
+    ? Record<never, FieldTypeEntry>
+    : UnionToIntersection<
+          ExtractFactoryUnion<P> extends infer F
+              ? F extends PluginFactory<string, any, any, infer R, any>
+                  ? PluginFieldTypes<R>
+                  : Record<never, FieldTypeEntry>
+              : Record<never, FieldTypeEntry>
+      >;
+
+type MergePluginValidatorsFromInit<P> = [ExtractFactoryUnion<P>] extends [never]
+    ? Record<never, ValidatorEntry>
+    : UnionToIntersection<
+          ExtractFactoryUnion<P> extends infer F
+              ? F extends PluginFactory<string, any, any, infer R, any>
+                  ? PluginValidators<R>
+                  : Record<never, ValidatorEntry>
+              : Record<never, ValidatorEntry>
+      >;
+
+type MergePluginSeveritiesFromInit<P> = [ExtractFactoryUnion<P>] extends [never]
+    ? never
+    : ExtractFactoryUnion<P> extends infer F
+      ? F extends PluginFactory<string, any, any, infer R, any>
+          ? PluginSeverities<R>
+          : never
+      : never;
+
+type MergePluginGatesFromInit<P> = [ExtractFactoryUnion<P>] extends [never]
+    ? never
+    : ExtractFactoryUnion<P> extends infer F
+      ? F extends PluginFactory<string, any, any, infer R, any>
+          ? PluginGates<R>
+          : never
+      : never;
+
+type AnyPluginFactory = PluginFactory<string, any, any, any, any>;
+
+export interface RegistryInit {
+    readonly fieldTypes?: Readonly<Record<string, FieldTypePluginRegistration>>;
+    readonly validators?: Readonly<Record<string, ValidatorRegistration>>;
+    readonly severities?: Readonly<Record<string, SeverityConfig>>;
+    readonly evaluators?: Readonly<Record<string, Evaluator>>;
+    readonly macros?: Readonly<Record<string, unknown>>;
+    readonly outboundTransformers?: Readonly<
+        Record<string, OutboundTransformerFn<any, any>>
+    >;
+    readonly inboundTransformers?: Readonly<Record<string, unknown>>;
+    readonly providers?: Readonly<Record<string, unknown>>;
+    readonly sources?: Readonly<Record<string, unknown>>;
+    readonly schemaSources?: Readonly<Record<string, unknown>>;
+    readonly entitySources?: Readonly<Record<string, unknown>>;
+    readonly submitTargets?: Readonly<Record<string, unknown>>;
+    readonly localeSources?: Readonly<Record<string, unknown>>;
+    readonly assetStores?: Readonly<Record<string, unknown>>;
+    readonly functions?: Readonly<Record<string, (...args: Json[]) => Json>>;
+    readonly regex?: RegexEngine;
+    readonly plugins?:
+        | readonly AnyPluginFactory[]
+        | Readonly<Record<string, AnyPluginFactory>>;
+}
+
+type EntriesFromInit<
+    Base extends RegistryEntries,
+    Init extends RegistryInit,
+> = {
+    readonly fieldTypes: Base["fieldTypes"] &
+        (Init["fieldTypes"] extends Readonly<
+            Record<string, FieldTypePluginRegistration>
+        >
+            ? {
+                  [K in keyof Init["fieldTypes"]]: FieldTypeEntryFromDef<
+                      Init["fieldTypes"][K]
+                  >;
+              }
+            : Record<never, FieldTypeEntry>) &
+        MergePluginFieldTypesFromInit<Init["plugins"]>;
+    readonly validators: Base["validators"] &
+        (Init["validators"] extends Readonly<
+            Record<string, ValidatorRegistration>
+        >
+            ? {
+                  [K in keyof Init["validators"]]: ValidatorEntryFromReg<
+                      Init["validators"][K]
+                  >;
+              }
+            : Record<never, ValidatorEntry>) &
+        MergePluginValidatorsFromInit<Init["plugins"]>;
+    readonly severities:
+        | Base["severities"]
+        | (Init["severities"] extends Readonly<Record<string, SeverityConfig>>
+              ? keyof Init["severities"] & string
+              : never)
+        | MergePluginSeveritiesFromInit<Init["plugins"]>;
+    readonly gates:
+        | Base["gates"]
+        | (Init["severities"] extends Readonly<Record<string, SeverityConfig>>
+              ? {
+                    [
+                        K in keyof Init["severities"]
+                    ]: Init["severities"][K] extends {
+                        readonly gate: infer G extends string;
+                    }
+                        ? G
+                        : never;
+                }[keyof Init["severities"]]
+              : never)
+        | MergePluginGatesFromInit<Init["plugins"]>;
+    readonly macros: Base["macros"] &
+        (Init["macros"] extends Readonly<Record<string, unknown>>
+            ? Record<keyof Init["macros"] & string, MacroEntry>
+            : Record<never, MacroEntry>);
+    readonly outboundTransformers: Base["outboundTransformers"] &
+        (Init["outboundTransformers"] extends Readonly<
+            Record<string, OutboundTransformerFn<any, any>>
+        >
+            ? {
+                  [K in keyof Init["outboundTransformers"]]: {
+                      readonly output: Awaited<
+                          ReturnType<Init["outboundTransformers"][K]>
+                      >;
+                  };
+              }
+            : Record<never, OutboundTransformerEntry>);
+    readonly evaluators:
+        | Base["evaluators"]
+        | (Init["evaluators"] extends Readonly<Record<string, Evaluator>>
+              ? keyof Init["evaluators"] & string
+              : never);
+    readonly providers:
+        | Base["providers"]
+        | (Init["providers"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["providers"] & string
+              : never);
+    readonly sources:
+        | Base["sources"]
+        | (Init["sources"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["sources"] & string
+              : never);
+    readonly schemaSources:
+        | Base["schemaSources"]
+        | (Init["schemaSources"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["schemaSources"] & string
+              : never);
+    readonly entitySources:
+        | Base["entitySources"]
+        | (Init["entitySources"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["entitySources"] & string
+              : never);
+    readonly submitTargets:
+        | Base["submitTargets"]
+        | (Init["submitTargets"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["submitTargets"] & string
+              : never);
+    readonly inboundTransformers:
+        | Base["inboundTransformers"]
+        | (Init["inboundTransformers"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["inboundTransformers"] & string
+              : never);
+    readonly localeSources:
+        | Base["localeSources"]
+        | (Init["localeSources"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["localeSources"] & string
+              : never);
+    readonly assetStores:
+        | Base["assetStores"]
+        | (Init["assetStores"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["assetStores"] & string
+              : never);
+    readonly plugins: Base["plugins"] & MergePluginsFromInit<Init["plugins"]>;
+};
+
+// ---------------------------------------------------------------------------
+// Registry<E> implementation (docs/design/08 §1, 18 §5, 21 §1)
+// ---------------------------------------------------------------------------
+
+const REGISTRY_BRAND = Symbol("formgraph.registry");
+
+export class Registry<
+    E extends RegistryEntries = CoreRegistryEntries,
+> implements RegistryLike<E> {
+    readonly [REGISTRY_BRAND] = true;
+    declare readonly [schemaTypes]?: E;
+
+    readonly fieldTypes: KeyedRegistry<FieldTypePluginRegistration>;
+    readonly validators: KeyedRegistry<ValidatorRegistration>;
+    readonly severities: KeyedRegistry<SeverityConfig>;
+    readonly evaluators: KeyedRegistry<Evaluator>;
+    readonly macros: KeyedRegistry<unknown>;
+    readonly outboundTransformers: KeyedRegistry<
+        OutboundTransformerFn<any, any>
+    >;
+    readonly inboundTransformers: KeyedRegistry<unknown>;
+    readonly providers: KeyedRegistry<unknown>;
+    readonly sources: KeyedRegistry<unknown>;
+    readonly schemaSources: KeyedRegistry<unknown>;
+    readonly entitySources: KeyedRegistry<unknown>;
+    readonly submitTargets: KeyedRegistry<unknown>;
+    readonly localeSources: KeyedRegistry<unknown>;
+    readonly assetStores: KeyedRegistry<unknown>;
+    readonly functions: KeyedRegistry<(...args: Json[]) => Json>;
+    readonly plugins: KeyedRegistry<AnyPluginFactory>;
+
+    readonly #parent: Registry<RegistryEntries> | undefined;
+    #regex: RegexEngine | undefined;
+
+    constructor(parent?: Registry<RegistryEntries>) {
+        this.#parent = parent;
+        this.fieldTypes = new KeyedRegistry("fieldType", parent?.fieldTypes);
+        this.validators = new KeyedRegistry("validator", parent?.validators);
+        this.severities = new KeyedRegistry("severity", parent?.severities);
+        this.evaluators = new KeyedRegistry("evaluator", parent?.evaluators);
+        this.macros = new KeyedRegistry("macro", parent?.macros);
+        this.outboundTransformers = new KeyedRegistry(
+            "outboundTransformer",
+            parent?.outboundTransformers,
+        );
+        this.inboundTransformers = new KeyedRegistry(
+            "inboundTransformer",
+            parent?.inboundTransformers,
+        );
+        this.providers = new KeyedRegistry("provider", parent?.providers);
+        this.sources = new KeyedRegistry("source", parent?.sources);
+        this.schemaSources = new KeyedRegistry(
+            "schemaSource",
+            parent?.schemaSources,
+        );
+        this.entitySources = new KeyedRegistry(
+            "entitySource",
+            parent?.entitySources,
+        );
+        this.submitTargets = new KeyedRegistry(
+            "submitTarget",
+            parent?.submitTargets,
+        );
+        this.localeSources = new KeyedRegistry(
+            "localeSource",
+            parent?.localeSources,
+        );
+        this.assetStores = new KeyedRegistry("assetStore", parent?.assetStores);
+        this.functions = new KeyedRegistry("function", parent?.functions);
+        this.plugins = new KeyedRegistry("plugin", parent?.plugins);
+    }
+
+    get regexEngine(): RegexEngine | undefined {
+        return this.#regex ?? this.#parent?.regexEngine;
+    }
+
+    regex(engine: RegexEngine): this {
+        this.#regex = engine;
+        return this;
+    }
+
+    fieldType<
+        const Id extends string,
+        V extends StandardSchemaV1<unknown, unknown>,
+        C extends StandardSchemaV1<unknown, unknown> | undefined = undefined,
+        U extends StandardSchemaV1<unknown, unknown> | undefined = undefined,
+    >(
+        id: Id,
+        def: FieldTypeDef<V, C, U>,
+    ): Registry<
+        MergeEntryField<
+            E,
+            "fieldTypes",
+            E["fieldTypes"] &
+                Record<Id, FieldTypeEntryFromDef<FieldTypeDef<V, C, U>>>
+        >
+    > {
+        this.fieldTypes.register(
+            id,
+            def as unknown as FieldTypePluginRegistration,
+        );
+        return this as unknown as Registry<
+            MergeEntryField<
+                E,
+                "fieldTypes",
+                E["fieldTypes"] &
+                    Record<Id, FieldTypeEntryFromDef<FieldTypeDef<V, C, U>>>
+            >
+        >;
+    }
+
+    validator<const Id extends string, const Reg extends ValidatorRegistration>(
+        id: Id,
+        reg: Reg,
+    ): Registry<
+        MergeEntryField<
+            E,
+            "validators",
+            E["validators"] & Record<Id, ValidatorEntryFromReg<Reg>>
+        >
+    > {
+        this.validators.register(id, reg);
+        return this as unknown as Registry<
+            MergeEntryField<
+                E,
+                "validators",
+                E["validators"] & Record<Id, ValidatorEntryFromReg<Reg>>
+            >
+        >;
+    }
+
+    severity<const Name extends string, const Cfg extends SeverityConfig>(
+        name: Name,
+        config: Cfg,
+    ): Registry<
+        Omit<E, "severities" | "gates"> & {
+            readonly severities: E["severities"] | Name;
+            readonly gates:
+                | E["gates"]
+                | (Cfg extends { readonly gate: infer G extends string }
+                      ? G
+                      : never);
+        }
+    > {
+        this.severities.register(name, config);
+        return this as unknown as Registry<
+            Omit<E, "severities" | "gates"> & {
+                readonly severities: E["severities"] | Name;
+                readonly gates:
+                    | E["gates"]
+                    | (Cfg extends { readonly gate: infer G extends string }
+                          ? G
+                          : never);
+            }
+        >;
+    }
+
+    evaluator<const Lang extends string>(
+        lang: Lang,
+        evaluator: Evaluator,
+    ): Registry<MergeEntryField<E, "evaluators", E["evaluators"] | Lang>> {
+        this.evaluators.register(lang, evaluator);
+        return this as unknown as Registry<
+            MergeEntryField<E, "evaluators", E["evaluators"] | Lang>
+        >;
+    }
+
+    macro<const Id extends string, Out = Json>(
+        id: Id,
+        macro: unknown,
+    ): Registry<
+        MergeEntryField<
+            E,
+            "macros",
+            E["macros"] &
+                Record<Id, { readonly params: unknown; readonly output: Out }>
+        >
+    > {
+        this.macros.register(id, macro);
+        return this as unknown as Registry<
+            MergeEntryField<
+                E,
+                "macros",
+                E["macros"] &
+                    Record<
+                        Id,
+                        { readonly params: unknown; readonly output: Out }
+                    >
+            >
+        >;
+    }
+
+    outboundTransformer<const Id extends string, P = Json, O = Json>(
+        id: Id,
+        fn: OutboundTransformerFn<P, O>,
+    ): Registry<
+        MergeEntryField<
+            E,
+            "outboundTransformers",
+            E["outboundTransformers"] & Record<Id, { readonly output: O }>
+        >
+    > {
+        this.outboundTransformers.register(
+            id,
+            fn as OutboundTransformerFn<any, any>,
+        );
+        return this as unknown as Registry<
+            MergeEntryField<
+                E,
+                "outboundTransformers",
+                E["outboundTransformers"] & Record<Id, { readonly output: O }>
+            >
+        >;
+    }
+
+    inboundTransformer<const Id extends string>(
+        id: Id,
+        fn: unknown,
+    ): Registry<
+        MergeEntryField<E, "inboundTransformers", E["inboundTransformers"] | Id>
+    > {
+        this.inboundTransformers.register(id, fn);
+        return this as unknown as Registry<
+            MergeEntryField<
+                E,
+                "inboundTransformers",
+                E["inboundTransformers"] | Id
+            >
+        >;
+    }
+
+    provider<const Id extends string>(
+        id: Id,
+        fn: unknown,
+    ): Registry<MergeEntryField<E, "providers", E["providers"] | Id>> {
+        this.providers.register(id, fn);
+        return this as unknown as Registry<
+            MergeEntryField<E, "providers", E["providers"] | Id>
+        >;
+    }
+
+    source<const Id extends string>(
+        id: Id,
+        fn: unknown,
+    ): Registry<MergeEntryField<E, "sources", E["sources"] | Id>> {
+        this.sources.register(id, fn);
+        return this as unknown as Registry<
+            MergeEntryField<E, "sources", E["sources"] | Id>
+        >;
+    }
+
+    schemaSource<const Id extends string>(
+        id: Id,
+        fn: unknown,
+    ): Registry<MergeEntryField<E, "schemaSources", E["schemaSources"] | Id>> {
+        this.schemaSources.register(id, fn);
+        return this as unknown as Registry<
+            MergeEntryField<E, "schemaSources", E["schemaSources"] | Id>
+        >;
+    }
+
+    entitySource<const Id extends string>(
+        id: Id,
+        fn: unknown,
+    ): Registry<MergeEntryField<E, "entitySources", E["entitySources"] | Id>> {
+        this.entitySources.register(id, fn);
+        return this as unknown as Registry<
+            MergeEntryField<E, "entitySources", E["entitySources"] | Id>
+        >;
+    }
+
+    submitTarget<const Id extends string>(
+        id: Id,
+        fn: unknown,
+    ): Registry<MergeEntryField<E, "submitTargets", E["submitTargets"] | Id>> {
+        this.submitTargets.register(id, fn);
+        return this as unknown as Registry<
+            MergeEntryField<E, "submitTargets", E["submitTargets"] | Id>
+        >;
+    }
+
+    localeSource<const Id extends string>(
+        id: Id,
+        fn: unknown,
+    ): Registry<MergeEntryField<E, "localeSources", E["localeSources"] | Id>> {
+        this.localeSources.register(id, fn);
+        return this as unknown as Registry<
+            MergeEntryField<E, "localeSources", E["localeSources"] | Id>
+        >;
+    }
+
+    assetStore<const Id extends string>(
+        id: Id,
+        store: unknown,
+    ): Registry<MergeEntryField<E, "assetStores", E["assetStores"] | Id>> {
+        this.assetStores.register(id, store);
+        return this as unknown as Registry<
+            MergeEntryField<E, "assetStores", E["assetStores"] | Id>
+        >;
+    }
+
+    function(name: string, fn: (...args: Json[]) => Json): this {
+        this.functions.register(name, fn);
+        return this;
+    }
+
+    plugin<const F extends AnyPluginFactory>(
+        factory: F,
+    ): Registry<AddPluginToEntries<E, F>> {
+        if (this.plugins.hasOwn(factory.name)) {
+            throw new EngineDiagnosticError(
+                "E_PLUGIN_DUPLICATE",
+                `Duplicate plugin "${factory.name}" in registry.`,
+            );
+        }
+        // Pre-validate all plugin-declared registrations so a duplicate error
+        // never leaves the registry partially mutated.
+        if (factory.registers?.fieldTypes) {
+            for (const id of Object.keys(factory.registers.fieldTypes)) {
+                if (this.fieldTypes.hasOwn(id)) {
+                    throw new EngineDiagnosticError(
+                        "E_REGISTRY_DUPLICATE",
+                        `Duplicate fieldType "${id}" in registry.`,
+                    );
+                }
+            }
+        }
+        if (factory.registers?.validators) {
+            for (const id of Object.keys(factory.registers.validators)) {
+                if (this.validators.hasOwn(id)) {
+                    throw new EngineDiagnosticError(
+                        "E_REGISTRY_DUPLICATE",
+                        `Duplicate validator "${id}" in registry.`,
+                    );
+                }
+            }
+        }
+        if (factory.registers?.severities) {
+            for (const name of Object.keys(factory.registers.severities)) {
+                if (this.severities.hasOwn(name)) {
+                    throw new EngineDiagnosticError(
+                        "E_REGISTRY_DUPLICATE",
+                        `Duplicate severity "${name}" in registry.`,
+                    );
+                }
+            }
+        }
+        // Register plugin-declared types, validators, and severities on the same registry.
+        if (factory.registers?.fieldTypes) {
+            for (const [id, def] of Object.entries(
+                factory.registers.fieldTypes,
+            )) {
+                this.fieldTypes.register(
+                    id,
+                    def as FieldTypePluginRegistration,
+                );
+            }
+        }
+        if (factory.registers?.validators) {
+            for (const [id, reg] of Object.entries(
+                factory.registers.validators,
+            )) {
+                this.validators.register(id, reg as ValidatorRegistration);
+            }
+        }
+        if (factory.registers?.severities) {
+            for (const [name, cfg] of Object.entries(
+                factory.registers.severities,
+            )) {
+                this.severities.register(name, cfg as SeverityConfig);
+            }
+        }
+        this.plugins.register(factory.name, factory);
+        return this as unknown as Registry<AddPluginToEntries<E, F>>;
+    }
+
+    extend(): Registry<E>;
+    extend<const Init extends RegistryInit>(
+        init: Init,
+    ): Registry<EntriesFromInit<E, Init>>;
+    extend(init?: RegistryInit): Registry<RegistryEntries> {
+        const child = new Registry<RegistryEntries>(
+            this as unknown as Registry<RegistryEntries>,
+        );
+        if (init) {
+            applyRegistryInit(child, init);
+        }
+        return child;
+    }
+}
+
+function applyRegistryInit(
+    reg: Registry<RegistryEntries>,
+    init: RegistryInit,
+): void {
+    if (init.regex) {
+        reg.regex(init.regex);
+    }
+    if (init.fieldTypes) {
+        for (const [id, def] of Object.entries(init.fieldTypes)) {
+            reg.fieldTypes.register(id, def);
+        }
+    }
+    if (init.validators) {
+        for (const [id, v] of Object.entries(init.validators)) {
+            reg.validators.register(id, v);
+        }
+    }
+    if (init.severities) {
+        for (const [name, cfg] of Object.entries(init.severities)) {
+            reg.severities.register(name, cfg);
+        }
+    }
+    if (init.evaluators) {
+        for (const [lang, ev] of Object.entries(init.evaluators)) {
+            reg.evaluators.register(lang, ev);
+        }
+    }
+    if (init.macros) {
+        for (const [id, m] of Object.entries(init.macros)) {
+            reg.macros.register(id, m);
+        }
+    }
+    if (init.outboundTransformers) {
+        for (const [id, fn] of Object.entries(init.outboundTransformers)) {
+            reg.outboundTransformers.register(id, fn);
+        }
+    }
+    if (init.inboundTransformers) {
+        for (const [id, fn] of Object.entries(init.inboundTransformers)) {
+            reg.inboundTransformers.register(id, fn);
+        }
+    }
+    if (init.providers) {
+        for (const [id, fn] of Object.entries(init.providers)) {
+            reg.providers.register(id, fn);
+        }
+    }
+    if (init.sources) {
+        for (const [id, fn] of Object.entries(init.sources)) {
+            reg.sources.register(id, fn);
+        }
+    }
+    if (init.schemaSources) {
+        for (const [id, fn] of Object.entries(init.schemaSources)) {
+            reg.schemaSources.register(id, fn);
+        }
+    }
+    if (init.entitySources) {
+        for (const [id, fn] of Object.entries(init.entitySources)) {
+            reg.entitySources.register(id, fn);
+        }
+    }
+    if (init.submitTargets) {
+        for (const [id, fn] of Object.entries(init.submitTargets)) {
+            reg.submitTargets.register(id, fn);
+        }
+    }
+    if (init.localeSources) {
+        for (const [id, fn] of Object.entries(init.localeSources)) {
+            reg.localeSources.register(id, fn);
+        }
+    }
+    if (init.assetStores) {
+        for (const [id, s] of Object.entries(init.assetStores)) {
+            reg.assetStores.register(id, s);
+        }
+    }
+    if (init.functions) {
+        for (const [name, fn] of Object.entries(init.functions)) {
+            reg.functions.register(name, fn);
+        }
+    }
+    if (init.plugins) {
+        if (Array.isArray(init.plugins)) {
+            for (const factory of init.plugins) {
+                reg.plugin(factory);
+            }
+        } else {
+            for (const [key, factory] of Object.entries(init.plugins)) {
+                if (key !== factory.name) {
+                    throw new EngineDiagnosticError(
+                        "E_PLUGIN_CONFLICT",
+                        `Plugin map key "${key}" must match factory name "${factory.name}".`,
+                    );
+                }
+                reg.plugin(factory);
+            }
+        }
+    }
+}
+
+export function createRegistry(): Registry<CoreRegistryEntries>;
+export function createRegistry<const Init extends RegistryInit>(
+    init: Init,
+): Registry<EntriesFromInit<CoreRegistryEntries, Init>>;
+export function createRegistry(init?: RegistryInit): Registry<RegistryEntries> {
+    const reg = new Registry<RegistryEntries>();
+    if (init) {
+        applyRegistryInit(reg, init);
+    }
+    return reg;
+}
+
+export function isRegistry(value: unknown): value is Registry<RegistryEntries> {
+    return (
+        typeof value === "object" && value !== null && REGISTRY_BRAND in value
+    );
+}

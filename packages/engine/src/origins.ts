@@ -189,6 +189,26 @@ export class OriginRegistry {
                 { origin: name },
             );
         }
+        return this.#registerInternal(name, config);
+    }
+
+    /**
+     * Internal registration path for privileged built-in plugins (e.g. "history",
+     * "restore"). Still rejects core-origin collisions and duplicate names.
+     */
+    registerPrivileged(config: CustomOriginConfig): OriginPolicy {
+        const name = config.name as string;
+        if (isCoreOrigin(name)) {
+            throw new EngineDiagnosticError(
+                "E_RESERVED_ORIGIN",
+                `Built-in plugin origin '${name}' cannot shadow a core origin.`,
+                { origin: name },
+            );
+        }
+        return this.#registerInternal(name, config);
+    }
+
+    #registerInternal(name: string, config: CustomOriginConfig): OriginPolicy {
         if (this.#custom.has(name)) {
             throw new EngineDiagnosticError(
                 "E_RESERVED_ORIGIN",

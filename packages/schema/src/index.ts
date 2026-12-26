@@ -2,6 +2,7 @@ export * from "./compile.js";
 export * from "./debug-protocol.js";
 export * from "./diagnostics.js";
 export * from "./enums.js";
+export * from "./inference.js";
 export * from "./json-schema.js";
 export * from "./limits.js";
 export * from "./locales.js";
