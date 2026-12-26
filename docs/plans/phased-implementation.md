@@ -131,7 +131,7 @@ Every phase PR must follow these repository rules:
         - Plugin host API (`03 §8.1`, D23, D28): `registry.plugin(factory)`, `PluginStore` vs `PrivilegedPluginStore`, controller extension, submit-hook slots, `E_PLUGIN_MISSING` & `E_PLUGIN_CONFLICT`.
     - **Check:** Runtime + type-level (`expectTypeOf`) tests + type-performance benchmark.
 
-- [ ] **Phase 7 — Option sources, cascading selects & provider async options (M2a)**
+- [x] **Phase 7 — Option sources, cascading selects & provider async options (M2a)**
     - **Est. size:** ~30–40 files | **Depends on:** Phase 6
     - **Deliverables:**
         - In `packages/engine`: static & map option sources, provider options with pagination/cancellation/generation checks (D9, D17), origin-aware cascade invalidation (D12), async cascade validity checks, reverse fill, `in-options`, `whenEmpty`, auto-select, and multi-select parents with `E_AMBIGUOUS_OPTION` & `groupBy` (`13`).

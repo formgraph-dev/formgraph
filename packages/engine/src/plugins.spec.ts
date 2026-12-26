@@ -296,6 +296,7 @@ describe("Plugin host API & FormEngineWith (Phase 6)", () => {
                     emitsValueEvent: false,
                     clearsDirty: false,
                     updatesBaseline: false,
+                    invalidate: false,
                     targetLayer: "current",
                 });
                 return {};
@@ -326,6 +327,7 @@ describe("Plugin host API & FormEngineWith (Phase 6)", () => {
                     emitsValueEvent: false,
                     clearsDirty: false,
                     updatesBaseline: false,
+                    invalidate: false,
                     targetLayer: "current",
                 });
                 return {

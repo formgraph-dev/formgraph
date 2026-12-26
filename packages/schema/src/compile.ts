@@ -1299,7 +1299,7 @@ export function compileSchema(
         text: Text | undefined,
         compiledNode: MutableCompiledNode,
         pointer: string,
-        facet: "label" | "message",
+        facet: "label" | "message" | "options",
     ): void {
         if (!text || typeof text === "string" || !text.params) {
             return;
@@ -1392,6 +1392,45 @@ export function compileSchema(
                     if (dataPaths.has(resolved as SchemaPath)) {
                         addOptionsDep(target, resolved as SchemaPath);
                     }
+                    const parentNode = nodes.get(resolved as SchemaPath);
+                    if (
+                        parentNode?.kind === "field" &&
+                        parentNode.fieldType === "multi-choice"
+                    ) {
+                        const seen = new Map<string, string>();
+                        for (const [mapKey, items] of Object.entries(
+                            options.map,
+                        )) {
+                            for (const item of items) {
+                                const valKey = JSON.stringify(item.value);
+                                const firstKey = seen.get(valKey);
+                                if (firstKey !== undefined) {
+                                    diagnostics.push(
+                                        createDiagnostic(
+                                            "E_AMBIGUOUS_OPTION",
+                                            "compile",
+                                            `Duplicate option value ${valKey} in map under keys '${firstKey}' and '${mapKey}' for multi-choice parent '${resolved}'.`,
+                                            {
+                                                location: {
+                                                    pointer: mapPointer(
+                                                        `${pointer}/map/${mapKey}`,
+                                                        pointers,
+                                                    ),
+                                                    schemaPath: target,
+                                                },
+                                                detail: {
+                                                    value: item.value,
+                                                    keys: [firstKey, mapKey],
+                                                },
+                                            },
+                                        ),
+                                    );
+                                } else {
+                                    seen.set(valKey, mapKey);
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
                 const res = compileExpression(options.key, {
@@ -1408,6 +1447,59 @@ export function compileSchema(
                     });
                     if (dataPaths.has(dep as SchemaPath)) {
                         addOptionsDep(target, dep as SchemaPath);
+                    }
+                }
+                if (options.key.lang === "json-logic") {
+                    const catVarRefs = collectJsonLogicOpVarRefs(
+                        options.key.expr,
+                        "cat",
+                    );
+                    let catReadsMultiChoice = false;
+                    for (const ref of catVarRefs) {
+                        const parsed = parsePathRef(ref, {
+                            pointer: mapPointer(`${pointer}/key`, pointers),
+                            schemaPath: target,
+                        });
+                        if (!parsed.ok) continue;
+                        const resolved = resolvePathRef(
+                            parsed.parsed,
+                            compiledNode.scopeAncestors,
+                            {
+                                mode: "read",
+                                pointer: mapPointer(`${pointer}/key`, pointers),
+                                schemaPath: target,
+                                knownPaths: dataPaths,
+                            },
+                        );
+                        if (!resolved.ok || resolved.resolved.kind !== "node") {
+                            continue;
+                        }
+                        const depNode = nodes.get(resolved.resolved.schemaPath);
+                        if (
+                            depNode?.kind === "field" &&
+                            depNode.fieldType === "multi-choice"
+                        ) {
+                            catReadsMultiChoice = true;
+                            break;
+                        }
+                    }
+                    if (catReadsMultiChoice) {
+                        diagnostics.push(
+                            createDiagnostic(
+                                "W_ARRAY_IN_KEY",
+                                "compile",
+                                `Map key expression at '${target}' mixes a multi-choice array value into a string operator ('cat').`,
+                                {
+                                    location: {
+                                        pointer: mapPointer(
+                                            `${pointer}/key`,
+                                            pointers,
+                                        ),
+                                        schemaPath: target,
+                                    },
+                                },
+                            ),
+                        );
                     }
                 }
             }
@@ -2499,7 +2591,29 @@ export function compileSchema(
                     writerKind: "auto-select",
                 });
             }
-            const onChange = choiceNode.cascade?.onChange;
+            const onChange = choiceNode.cascade?.onChange ?? "keep-if-valid";
+            if (
+                choiceNode.options?.source === "provider" &&
+                choiceNode.options.dependsOn !== undefined &&
+                choiceNode.options.dependsOn.length > 0 &&
+                onChange === "keep-if-valid" &&
+                choiceNode.resolveSelectedSourceId === undefined &&
+                choiceNode.options.trigger === "query"
+            ) {
+                diagnostics.push(
+                    createDiagnostic(
+                        "W_CASCADE_UNVERIFIABLE",
+                        "compile",
+                        `Search-based provider at '${schemaPath}' uses onChange='keep-if-valid' without 'resolveSelectedSourceId'; cascading will fall back to clearing the value.`,
+                        {
+                            location: {
+                                pointer: mapPointer(pointer, pointers),
+                                schemaPath,
+                            },
+                        },
+                    ),
+                );
+            }
             if (onChange === "clear" || onChange === "reset") {
                 const deps = optionsDepsByNode.get(schemaPath);
                 if (deps) {
@@ -2790,4 +2904,51 @@ export function compileSchema(
     };
 
     return { ok: true, schema: compiled, diagnostics };
+}
+
+function collectJsonLogicVarRefs(expr: Json, out: Set<string>): void {
+    if (expr === null || typeof expr !== "object") {
+        return;
+    }
+    if (Array.isArray(expr)) {
+        for (const item of expr) {
+            collectJsonLogicVarRefs(item, out);
+        }
+        return;
+    }
+    for (const [k, v] of Object.entries(expr)) {
+        if (k === "var") {
+            if (typeof v === "string") {
+                out.add(v);
+            } else if (Array.isArray(v) && typeof v[0] === "string") {
+                out.add(v[0]);
+            }
+        } else {
+            collectJsonLogicVarRefs(v, out);
+        }
+    }
+}
+
+function collectJsonLogicOpVarRefs(expr: Json, opName: string): Set<string> {
+    const out = new Set<string>();
+    const visit = (node: Json): void => {
+        if (node === null || typeof node !== "object") {
+            return;
+        }
+        if (Array.isArray(node)) {
+            for (const item of node) {
+                visit(item);
+            }
+            return;
+        }
+        for (const [k, v] of Object.entries(node)) {
+            if (k === opName) {
+                collectJsonLogicVarRefs(v, out);
+            } else {
+                visit(v);
+            }
+        }
+    };
+    visit(expr);
+    return out;
 }

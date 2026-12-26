@@ -833,8 +833,120 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
                 ),
             ).toBe(true);
         }
+    });
 
-        // 7. Two independent certified reverse-fill pairs compile cleanly without false positives
+    it("reports E_AMBIGUOUS_OPTION, W_ARRAY_IN_KEY, and W_CASCADE_UNVERIFIABLE for option sources", () => {
+        // 1. E_AMBIGUOUS_OPTION: duplicate option values across map keys for multi-choice parent
+        const ambiguous = makeSchema([
+            {
+                kind: "field",
+                id: "regions",
+                fieldType: "multi-choice",
+                options: {
+                    source: "static",
+                    items: [
+                        { value: "eu", label: "EU" },
+                        { value: "us", label: "US" },
+                    ],
+                },
+            },
+            {
+                kind: "field",
+                id: "city",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/regions",
+                    map: {
+                        eu: [{ value: "shared", label: "Shared EU" }],
+                        us: [{ value: "shared", label: "Shared US" }],
+                    },
+                },
+            },
+        ]);
+        const ambiguousRes = compileSchema(ambiguous, {
+            registry: baseRegistry,
+        });
+        expect(ambiguousRes.ok).toBe(false);
+        if (!ambiguousRes.ok) {
+            expect(
+                ambiguousRes.diagnostics.some(
+                    (d) => d.code === "E_AMBIGUOUS_OPTION",
+                ),
+            ).toBe(true);
+        }
+
+        // 2. W_ARRAY_IN_KEY: map key expression using cat over multi-choice parent
+        const arrayInKey = makeSchema([
+            {
+                kind: "field",
+                id: "tags",
+                fieldType: "multi-choice",
+                options: {
+                    source: "static",
+                    items: [{ value: "a", label: "A" }],
+                },
+            },
+            {
+                kind: "field",
+                id: "sub",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: {
+                        lang: "json-logic",
+                        expr: { cat: [{ var: "/tags" }, "-x"] },
+                    },
+                    map: { "a-x": [{ value: "1", label: "One" }] },
+                },
+            },
+        ]);
+        const arrayInKeyRes = compileSchema(arrayInKey, {
+            registry: baseRegistry,
+        });
+        expect(arrayInKeyRes.ok).toBe(true);
+        if (arrayInKeyRes.ok) {
+            expect(
+                arrayInKeyRes.diagnostics.some(
+                    (d) => d.code === "W_ARRAY_IN_KEY",
+                ),
+            ).toBe(true);
+        }
+
+        // 3. W_CASCADE_UNVERIFIABLE: trigger: 'query' provider with keep-if-valid and no resolveSelectedSourceId
+        const unverifiable = makeSchema([
+            { kind: "field", id: "country", fieldType: "text" },
+            {
+                kind: "field",
+                id: "city",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "cities",
+                    trigger: "query",
+                    dependsOn: ["/country"],
+                },
+                cascade: { onChange: "keep-if-valid" },
+            },
+        ]);
+        const unverifiableRes = compileSchema(unverifiable, {
+            registry: {
+                ...baseRegistry,
+                providers: new Set(["cities"]),
+            },
+            allow: { providers: ["cities"] },
+        });
+        expect(unverifiableRes.ok).toBe(true);
+        if (unverifiableRes.ok) {
+            expect(
+                unverifiableRes.diagnostics.some(
+                    (d) => d.code === "W_CASCADE_UNVERIFIABLE",
+                ),
+            ).toBe(true);
+        }
+    });
+
+    it("compiles two independent certified reverse-fill pairs without false positives", () => {
         const twoIndependentPairs = makeSchema([
             {
                 kind: "field",
@@ -941,6 +1053,75 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
             expect(
                 crossBatchRes.diagnostics.some((d) => d.code === "E_CYCLE"),
             ).toBe(true);
+        }
+    });
+
+    it("records option-label param dependencies on the label facet and scopes W_ARRAY_IN_KEY to cat arguments", () => {
+        const schema = makeSchema([
+            { kind: "field", id: "tag", fieldType: "text" },
+            {
+                kind: "field",
+                id: "tags",
+                fieldType: "multi-choice",
+                options: {
+                    source: "static",
+                    items: [{ value: "a", label: "A" }],
+                },
+            },
+            {
+                kind: "field",
+                id: "labeled",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        {
+                            value: "x",
+                            label: {
+                                key: "lbl.x",
+                                default: "Item {t}",
+                                params: {
+                                    t: {
+                                        lang: "json-logic",
+                                        expr: { var: "/tag" },
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                },
+            },
+            {
+                kind: "field",
+                id: "nonCatArrayKey",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: {
+                        lang: "json-logic",
+                        expr: {
+                            if: [
+                                { in: ["a", { var: "/tags" }] },
+                                { cat: ["prefix-", { var: "/tag" }] },
+                                "none",
+                            ],
+                        },
+                    },
+                    map: { "prefix-1": [{ value: "v", label: "V" }] },
+                },
+            },
+        ]);
+        const res = compileSchema(schema, { registry: baseRegistry });
+        expect(res.ok).toBe(true);
+        if (res.ok) {
+            const edges = res.schema.edges.filter(
+                (e) => e.from === "tag" && e.to === "labeled",
+            );
+            expect(edges.some((e) => e.toFacet === "label")).toBe(true);
+            expect(edges.some((e) => e.toFacet === "options")).toBe(false);
+            expect(
+                res.diagnostics.some((d) => d.code === "W_ARRAY_IN_KEY"),
+            ).toBe(false);
         }
     });
 });

@@ -15,6 +15,16 @@ import type {
 } from "@formgraph/schema";
 
 import type { SeverityConfig } from "./notices.js";
+import {
+    DEFAULT_PROVIDER_VARIES,
+    type OptionsProvider,
+    type ProviderRegistration,
+    type ProviderVaries,
+    type QueryTransformer,
+    type ResultTransformer,
+    type SelectedResolver,
+    type SelectedResolverRegistration,
+} from "./options.js";
 import { EngineDiagnosticError } from "./origins.js";
 import type {
     FieldTypePluginRegistration,
@@ -97,52 +107,52 @@ export type OutboundTransformerFn<P = Json, O = Json> = (input: {
 // ---------------------------------------------------------------------------
 
 export class KeyedRegistry<T> {
-    readonly #own = new Map<string, T>();
-    readonly #parent: KeyedRegistry<T> | undefined;
-    readonly #kind: string;
+    private readonly _own = new Map<string, T>();
+    private readonly _parent: KeyedRegistry<T> | undefined;
+    private readonly _kind: string;
 
     constructor(kind: string, parent?: KeyedRegistry<T>) {
-        this.#kind = kind;
-        this.#parent = parent;
+        this._kind = kind;
+        this._parent = parent;
     }
 
     register(id: string, value: T): this {
-        if (this.#own.has(id)) {
+        if (this._own.has(id)) {
             throw new EngineDiagnosticError(
                 "E_REGISTRY_DUPLICATE",
-                `Duplicate ${this.#kind} id "${id}" in registry.`,
+                `Duplicate ${this._kind} id "${id}" in registry.`,
             );
         }
-        this.#own.set(id, value);
+        this._own.set(id, value);
         return this;
     }
 
     get(id: string): T | undefined {
-        if (this.#own.has(id)) {
-            return this.#own.get(id);
+        if (this._own.has(id)) {
+            return this._own.get(id);
         }
-        return this.#parent?.get(id);
+        return this._parent?.get(id);
     }
 
     has(id: string): boolean {
-        return this.#own.has(id) || (this.#parent?.has(id) ?? false);
+        return this._own.has(id) || (this._parent?.has(id) ?? false);
     }
 
     hasOwn(id: string): boolean {
-        return this.#own.has(id);
+        return this._own.has(id);
     }
 
     keys(): string[] {
-        const set = new Set<string>(this.#parent?.keys() ?? []);
-        for (const k of this.#own.keys()) {
+        const set = new Set<string>(this._parent?.keys() ?? []);
+        for (const k of this._own.keys()) {
             set.add(k);
         }
         return [...set];
     }
 
     entries(): Array<[string, T]> {
-        const map = new Map<string, T>(this.#parent?.entries() ?? []);
-        for (const [k, v] of this.#own.entries()) {
+        const map = new Map<string, T>(this._parent?.entries() ?? []);
+        for (const [k, v] of this._own.entries()) {
             map.set(k, v);
         }
         return [...map.entries()];
@@ -320,7 +330,14 @@ export interface RegistryInit {
         Record<string, OutboundTransformerFn<any, any>>
     >;
     readonly inboundTransformers?: Readonly<Record<string, unknown>>;
-    readonly providers?: Readonly<Record<string, unknown>>;
+    readonly providers?: Readonly<
+        Record<string, OptionsProvider | ProviderRegistration>
+    >;
+    readonly queryTransformers?: Readonly<Record<string, QueryTransformer>>;
+    readonly resultTransformers?: Readonly<Record<string, ResultTransformer>>;
+    readonly selectedResolvers?: Readonly<
+        Record<string, SelectedResolver | SelectedResolverRegistration>
+    >;
     readonly sources?: Readonly<Record<string, unknown>>;
     readonly schemaSources?: Readonly<Record<string, unknown>>;
     readonly entitySources?: Readonly<Record<string, unknown>>;
@@ -583,6 +600,21 @@ type EntriesFromInit<
         | (Init["providers"] extends Readonly<Record<string, unknown>>
               ? keyof Init["providers"] & string
               : never);
+    readonly queryTransformers:
+        | Base["queryTransformers"]
+        | (Init["queryTransformers"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["queryTransformers"] & string
+              : never);
+    readonly resultTransformers:
+        | Base["resultTransformers"]
+        | (Init["resultTransformers"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["resultTransformers"] & string
+              : never);
+    readonly selectedResolvers:
+        | Base["selectedResolvers"]
+        | (Init["selectedResolvers"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["selectedResolvers"] & string
+              : never);
     readonly sources:
         | Base["sources"]
         | (Init["sources"] extends Readonly<Record<string, unknown>>
@@ -644,7 +676,10 @@ export class Registry<
         OutboundTransformerFn<any, any>
     >;
     readonly inboundTransformers: KeyedRegistry<unknown>;
-    readonly providers: KeyedRegistry<unknown>;
+    readonly providers: KeyedRegistry<ProviderRegistration>;
+    readonly queryTransformers: KeyedRegistry<QueryTransformer>;
+    readonly resultTransformers: KeyedRegistry<ResultTransformer>;
+    readonly selectedResolvers: KeyedRegistry<SelectedResolverRegistration>;
     readonly sources: KeyedRegistry<unknown>;
     readonly schemaSources: KeyedRegistry<unknown>;
     readonly entitySources: KeyedRegistry<unknown>;
@@ -654,12 +689,12 @@ export class Registry<
     readonly functions: KeyedRegistry<(...args: Json[]) => Json>;
     readonly plugins: KeyedRegistry<AnyPluginFactory>;
 
-    readonly #parent: Registry<RegistryEntries> | undefined;
-    readonly #validatorOwners = new Map<string, string>();
-    #regex: RegexEngine | undefined;
+    private readonly _parent: Registry<RegistryEntries> | undefined;
+    private readonly _validatorOwners = new Map<string, string>();
+    private _regex: RegexEngine | undefined;
 
     constructor(parent?: Registry<RegistryEntries>) {
-        this.#parent = parent;
+        this._parent = parent;
         this.fieldTypes = new KeyedRegistry("fieldType", parent?.fieldTypes);
         this.validators = new KeyedRegistry("validator", parent?.validators);
         this.severities = new KeyedRegistry("severity", parent?.severities);
@@ -674,6 +709,18 @@ export class Registry<
             parent?.inboundTransformers,
         );
         this.providers = new KeyedRegistry("provider", parent?.providers);
+        this.queryTransformers = new KeyedRegistry(
+            "queryTransformer",
+            parent?.queryTransformers,
+        );
+        this.resultTransformers = new KeyedRegistry(
+            "resultTransformer",
+            parent?.resultTransformers,
+        );
+        this.selectedResolvers = new KeyedRegistry(
+            "selectedResolver",
+            parent?.selectedResolvers,
+        );
         this.sources = new KeyedRegistry("source", parent?.sources);
         this.schemaSources = new KeyedRegistry(
             "schemaSource",
@@ -697,18 +744,18 @@ export class Registry<
     }
 
     get regexEngine(): RegexEngine | undefined {
-        return this.#regex ?? this.#parent?.regexEngine;
+        return this._regex ?? this._parent?.regexEngine;
     }
 
     getValidatorOwner(id: string): string | undefined {
-        if (this.#validatorOwners.has(id)) {
-            return this.#validatorOwners.get(id);
+        if (this._validatorOwners.has(id)) {
+            return this._validatorOwners.get(id);
         }
-        return this.#parent?.getValidatorOwner(id);
+        return this._parent?.getValidatorOwner(id);
     }
 
     regex(engine: RegexEngine): this {
-        this.#regex = engine;
+        this._regex = engine;
         return this;
     }
 
@@ -874,11 +921,59 @@ export class Registry<
 
     provider<const Id extends string>(
         id: Id,
-        fn: unknown,
+        fn: OptionsProvider,
+        opts?: { readonly varies?: ProviderVaries },
     ): Registry<MergeEntryField<E, "providers", E["providers"] | Id>> {
-        this.providers.register(id, fn);
+        this.providers.register(id, {
+            fn,
+            varies: opts?.varies ?? DEFAULT_PROVIDER_VARIES,
+        });
         return this as unknown as Registry<
             MergeEntryField<E, "providers", E["providers"] | Id>
+        >;
+    }
+
+    queryTransformer<const Id extends string>(
+        id: Id,
+        fn: QueryTransformer,
+    ): Registry<
+        MergeEntryField<E, "queryTransformers", E["queryTransformers"] | Id>
+    > {
+        this.queryTransformers.register(id, fn);
+        return this as unknown as Registry<
+            MergeEntryField<E, "queryTransformers", E["queryTransformers"] | Id>
+        >;
+    }
+
+    resultTransformer<const Id extends string>(
+        id: Id,
+        fn: ResultTransformer,
+    ): Registry<
+        MergeEntryField<E, "resultTransformers", E["resultTransformers"] | Id>
+    > {
+        this.resultTransformers.register(id, fn);
+        return this as unknown as Registry<
+            MergeEntryField<
+                E,
+                "resultTransformers",
+                E["resultTransformers"] | Id
+            >
+        >;
+    }
+
+    selectedResolver<const Id extends string>(
+        id: Id,
+        fn: SelectedResolver,
+        opts?: { readonly varies?: ProviderVaries },
+    ): Registry<
+        MergeEntryField<E, "selectedResolvers", E["selectedResolvers"] | Id>
+    > {
+        this.selectedResolvers.register(id, {
+            fn,
+            varies: opts?.varies ?? DEFAULT_PROVIDER_VARIES,
+        });
+        return this as unknown as Registry<
+            MergeEntryField<E, "selectedResolvers", E["selectedResolvers"] | Id>
         >;
     }
 
@@ -1004,7 +1099,7 @@ export class Registry<
                 factory.registers.validators,
             )) {
                 this.validators.register(id, reg as ValidatorRegistration);
-                this.#validatorOwners.set(id, factory.name);
+                this._validatorOwners.set(id, factory.name);
             }
         }
         if (factory.registers?.severities) {
@@ -1076,8 +1171,31 @@ function applyRegistryInit(
         }
     }
     if (init.providers) {
-        for (const [id, fn] of Object.entries(init.providers)) {
-            reg.providers.register(id, fn);
+        for (const [id, entry] of Object.entries(init.providers)) {
+            const normalized: ProviderRegistration =
+                typeof entry === "function"
+                    ? { fn: entry, varies: DEFAULT_PROVIDER_VARIES }
+                    : entry;
+            reg.providers.register(id, normalized);
+        }
+    }
+    if (init.queryTransformers) {
+        for (const [id, fn] of Object.entries(init.queryTransformers)) {
+            reg.queryTransformers.register(id, fn);
+        }
+    }
+    if (init.resultTransformers) {
+        for (const [id, fn] of Object.entries(init.resultTransformers)) {
+            reg.resultTransformers.register(id, fn);
+        }
+    }
+    if (init.selectedResolvers) {
+        for (const [id, entry] of Object.entries(init.selectedResolvers)) {
+            const normalized: SelectedResolverRegistration =
+                typeof entry === "function"
+                    ? { fn: entry, varies: DEFAULT_PROVIDER_VARIES }
+                    : entry;
+            reg.selectedResolvers.register(id, normalized);
         }
     }
     if (init.sources) {
