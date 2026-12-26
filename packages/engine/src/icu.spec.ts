@@ -103,6 +103,13 @@ describe("@formgraph/engine/icu — ICU MessageFormat subset", () => {
                 "en-US",
             ),
         ).toBe("Other");
+        expect(
+            icuFormat(
+                "{n, plural, =1.0 {exact} other {fallback}}",
+                { n: 1 },
+                "en",
+            ),
+        ).toBe("exact");
     });
 
     it("rejects unsupported ICU syntax at parse time with E_INVALID_MESSAGE", () => {

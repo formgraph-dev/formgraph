@@ -277,6 +277,31 @@ const EMPTY_SUMMARY: FieldNoticeSummary = {
     severity: null,
 };
 
+export function reResolveNoticeList(
+    list: readonly Notice[],
+    resolve: (
+        template: Text,
+        params?: Readonly<Record<string, Json>>,
+    ) => string,
+): readonly Notice[] {
+    let changed = false;
+    const next = list.map((notice) => {
+        const meta = noticeConfirmationMeta.get(notice);
+        if (!meta || meta.template === undefined) {
+            return notice;
+        }
+        const message = resolve(meta.template, meta.params);
+        if (message === notice.message) {
+            return notice;
+        }
+        changed = true;
+        const updated: Notice = { ...notice, message };
+        noticeConfirmationMeta.set(updated, meta);
+        return updated;
+    });
+    return changed ? next : list;
+}
+
 export class NoticeStore {
     private readonly _buckets = new Map<RowKeyPath, NodeNoticeBucket>();
     private readonly _summaries = new Map<RowKeyPath, FieldNoticeSummary>();
@@ -484,24 +509,8 @@ export class NoticeStore {
             params?: Readonly<Record<string, Json>>,
         ) => string,
     ): boolean {
-        const updateList = (list: readonly Notice[]): readonly Notice[] => {
-            let changed = false;
-            const next = list.map((notice) => {
-                const meta = noticeConfirmationMeta.get(notice);
-                if (!meta || meta.template === undefined) {
-                    return notice;
-                }
-                const message = resolve(meta.template, meta.params);
-                if (message === notice.message) {
-                    return notice;
-                }
-                changed = true;
-                const updated: Notice = { ...notice, message };
-                noticeConfirmationMeta.set(updated, meta);
-                return updated;
-            });
-            return changed ? next : list;
-        };
+        const updateList = (list: readonly Notice[]): readonly Notice[] =>
+            reResolveNoticeList(list, resolve);
 
         let anyChanged = false;
         const nextForm = updateList(this._formNotices);

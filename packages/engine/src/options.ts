@@ -18,6 +18,7 @@ import {
     type Scalar,
     type SchemaPath,
     type SelectOption,
+    type Text,
     type StaticSource,
 } from "@formgraph/schema";
 
@@ -404,6 +405,17 @@ export class OptionsManager {
     readonly #sharedInFlight = new Map<string, SharedInFlight>();
     readonly #providerCache = new Map<string, CachedProviderEntry>();
     readonly #staticMemo = new Map<string, readonly ResolvedOption[]>();
+    readonly #optionTextMeta = new WeakMap<
+        ResolvedOption,
+        {
+            readonly labelTemplate: Text;
+            readonly groupTemplate?: {
+                readonly value: Scalar;
+                readonly label: Text;
+            };
+            readonly scope: EvalScope;
+        }
+    >();
     readonly #pendingWaiters = new Set<() => void>();
     readonly #pendingTickNotifications = new Map<RowKeyPath, DataPath>();
     #inTick = false;
@@ -898,18 +910,32 @@ export class OptionsManager {
         this.#flushPendingWaiters();
     }
 
-    onLocaleChanged(): void {
+    /**
+     * Prepares all option entries for a locale change without notifying
+     * subscribers or triggering validation callbacks (10 §3.3).
+     * Recomputes static/map entries in parent-first order (so `groupBy: "parent"`
+     * sees the parent's newly localized label) and re-resolves provider option
+     * labels and `selectedResolved` labels in place without refetching.
+     */
+    prepareLocaleChange(): void {
         this.#staticMemo.clear();
-        for (const entry of this.#entries.values()) {
-            const dp = this.#host.fromRowKeyPath(entry.rk);
-            if (dp === null) {
-                continue;
-            }
+        const visited = new Set<RowKeyPath>();
+
+        const refreshEntry = (rk: RowKeyPath): void => {
+            if (visited.has(rk)) return;
+            visited.add(rk);
+
+            const entry = this.#entries.get(rk);
+            if (!entry) return;
+            const dp = this.#host.fromRowKeyPath(rk);
+            if (dp === null) return;
+
             const node = this.#host.getNode(dataPathToSchemaPath(dp));
             const choiceField = node ? getChoiceField(node) : undefined;
             const source = choiceField
                 ? normalizeOptionsSource(choiceField.options)
                 : undefined;
+
             if (
                 node &&
                 choiceField &&
@@ -917,9 +943,58 @@ export class OptionsManager {
                 (source.source === "static" || source.source === "map") &&
                 (!entry.blockedBy || entry.blockedBy.length === 0)
             ) {
+                if (source.source === "map" && source.groupBy === "parent") {
+                    const parentRef =
+                        typeof source.key === "string"
+                            ? source.key
+                            : (this.#host
+                                  .collectExprDeps(source.key)
+                                  .find((ref) => !ref.startsWith("$")) as
+                                  | PathRef
+                                  | undefined);
+                    const parentDp = parentRef
+                        ? this.#host.resolvePathRef(dp, node, parentRef)
+                        : null;
+                    if (parentDp) {
+                        const parentRk = this.#host.toRowKeyPath(parentDp);
+                        if (this.#entries.has(parentRk)) {
+                            refreshEntry(parentRk);
+                        }
+                    }
+                }
                 this.#computeSyncOptions(dp, node, choiceField, source, entry);
+            } else {
+                // Re-resolve stored provider items & selectedResolved labels in place.
+                if (entry.items.length > 0) {
+                    entry.items = entry.items.map((opt) =>
+                        this.#reResolveOptionText(opt),
+                    );
+                }
+                if (entry.selectedResolved.size > 0) {
+                    const nextSelected = new Map<string, ResolvedOption>();
+                    for (const [k, opt] of entry.selectedResolved) {
+                        nextSelected.set(k, this.#reResolveOptionText(opt));
+                    }
+                    entry.selectedResolved = nextSelected;
+                }
             }
-            this.#notifyEntry(entry, dp);
+            entry.snapshot = null;
+        };
+
+        for (const rk of this.#entries.keys()) {
+            refreshEntry(rk);
+        }
+    }
+
+    /**
+     * Notifies option subscribers after a locale change without invoking
+     * validation callbacks (`onOptionsUpdated`).
+     */
+    notifyLocaleChange(): void {
+        for (const entry of this.#entries.values()) {
+            for (const listener of Array.from(entry.subs)) {
+                listener();
+            }
         }
     }
 
@@ -1257,13 +1332,62 @@ export class OptionsManager {
                       }),
                   }
                 : undefined);
-        return {
+        const resolved: ResolvedOption = {
             value: item.value,
             label,
             ...(disabled ? { disabled: true } : {}),
             ...(item.meta !== undefined ? { meta: item.meta } : {}),
             ...(resolvedGroup !== undefined ? { group: resolvedGroup } : {}),
         };
+        this.#optionTextMeta.set(resolved, {
+            labelTemplate: item.label,
+            ...(group === undefined && item.group !== undefined
+                ? { groupTemplate: item.group }
+                : {}),
+            scope,
+        });
+        return resolved;
+    }
+
+    #reResolveOptionText(opt: ResolvedOption): ResolvedOption {
+        const meta = this.#optionTextMeta.get(opt);
+        if (!meta) return opt;
+        const resolver = this.#host.getTextResolver();
+        const lookup = this.#host.getTextLookup?.();
+        const format = this.#host.getTextFormat?.();
+        const locale = this.#host.getLocale();
+        const label = resolveText(meta.labelTemplate, {
+            scope: meta.scope,
+            ...(resolver ? { resolver } : {}),
+            ...(lookup ? { lookup } : {}),
+            ...(format ? { format } : {}),
+            ...(locale ? { locale } : {}),
+            evalExpr: (expr, evalScope) => this.#host.evalExpr(expr, evalScope),
+        });
+        const resolvedGroup =
+            meta.groupTemplate !== undefined
+                ? {
+                      value: meta.groupTemplate.value,
+                      label: resolveText(meta.groupTemplate.label, {
+                          scope: meta.scope,
+                          ...(resolver ? { resolver } : {}),
+                          ...(lookup ? { lookup } : {}),
+                          ...(format ? { format } : {}),
+                          ...(locale ? { locale } : {}),
+                          evalExpr: (expr, evalScope) =>
+                              this.#host.evalExpr(expr, evalScope),
+                      }),
+                  }
+                : opt.group;
+        const next: ResolvedOption = {
+            value: opt.value,
+            label,
+            ...(opt.disabled ? { disabled: true } : {}),
+            ...(opt.meta !== undefined ? { meta: opt.meta } : {}),
+            ...(resolvedGroup !== undefined ? { group: resolvedGroup } : {}),
+        };
+        this.#optionTextMeta.set(next, meta);
+        return next;
     }
 
     #hasDynamicTextParams(source: StaticSource | MapSource): boolean {

@@ -540,7 +540,7 @@ export function runSyncValidation(
                 ? value.length === 0
                 : isEmptyValue(value);
         if (missing) {
-            pushNotice("required", DEFAULT_MESSAGES["required"], "error");
+            pushNotice("required", undefined, "error");
         }
     }
 

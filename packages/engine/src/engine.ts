@@ -83,6 +83,7 @@ import { buildCompileRegistry } from "./load.js";
 import {
     attachNoticeConfirmationMeta,
     NoticeStore,
+    reResolveNoticeList,
     SeverityRegistry,
     type AbortSignalLike,
     type ComponentNotice,
@@ -814,6 +815,7 @@ export class FormEngine<
     private readonly _options: OptionsManager;
     private readonly _localeSources = new Map<string, LocaleSource>();
     private readonly _loadedLocaleBundles = new Map<LocaleTag, LocaleBundle>();
+    private readonly _inlineLocales = new Map<LocaleTag, LocaleBundle>();
     private readonly _i18nResolve?: I18nResolver;
     private readonly _i18nFormat?: TextFormat;
     private readonly _compiledTextFormat?: TextFormat;
@@ -824,6 +826,7 @@ export class FormEngine<
     private _localeStatus: LocaleStatus = "ready";
     private _localeGen = 0;
     private _localeAbort: EngineAbortControllerLike | null = null;
+    private _localeCancelWaiter: (() => void) | null = null;
 
     // Cached lazy controllers & snapshots
     private readonly _fieldControllers = new Map<DataPath, FieldController>();
@@ -1071,16 +1074,6 @@ export class FormEngine<
         if (options.i18n?.format) {
             this._i18nFormat = options.i18n.format;
         }
-        if (options.resume?.localeBundles) {
-            for (const [rawTag, bundle] of Object.entries(
-                options.resume.localeBundles,
-            )) {
-                const tag = isValidBcp47Tag(rawTag)
-                    ? normalizeBcp47Tag(rawTag)
-                    : rawTag;
-                this._loadedLocaleBundles.set(tag, bundle);
-            }
-        }
 
         this._serverMode = options.server === true;
         this._params = { ...(options.params ?? {}) };
@@ -1204,6 +1197,23 @@ export class FormEngine<
         }
         const collectedMessages = collectSchemaMessages(this.schema.schema);
         this._referencedTextKeys = collectedMessages.referencedKeys;
+        if (this.schema.schema.locales) {
+            for (const [rawTag, bundle] of Object.entries(
+                this.schema.schema.locales,
+            )) {
+                const tag = isValidBcp47Tag(rawTag)
+                    ? normalizeBcp47Tag(rawTag)
+                    : rawTag;
+                if (wasRawSchema && this._inlineLocales.has(tag)) {
+                    throw new EngineDiagnosticError(
+                        "E_INVALID_LOCALE",
+                        `Duplicate locale key '${rawTag}' after BCP 47 normalization to '${tag}'.`,
+                        { locale: rawTag, normalized: tag },
+                    );
+                }
+                this._inlineLocales.set(tag, bundle);
+            }
+        }
         this._diagnosticsMut = diags;
         this.diagnostics = diags;
         this.graph = new RuntimeGraph(this.schema);
@@ -1442,6 +1452,19 @@ export class FormEngine<
         if (wasRawSchema || activeTextFormat !== this._compiledTextFormat) {
             for (const entry of collectedMessages.messages) {
                 validateTextMessage(activeTextFormat, entry.message);
+            }
+        }
+
+        // Hydrate resumed SSR locale bundles through the same validation and
+        // null-prototype storage path as runtime LocaleSource bundles.
+        if (options.resume?.localeBundles) {
+            for (const [rawTag, bundle] of Object.entries(
+                options.resume.localeBundles,
+            )) {
+                const tag = isValidBcp47Tag(rawTag)
+                    ? normalizeBcp47Tag(rawTag)
+                    : rawTag;
+                this._installRuntimeLocaleBundle(tag, bundle);
             }
         }
 
@@ -2371,6 +2394,8 @@ export class FormEngine<
             readonly severity?: Severity;
             readonly code?: string;
             readonly subPath?: string;
+            readonly _template?: Text;
+            readonly _params?: Readonly<Record<string, Json>>;
         }>,
     ): void {
         if (this._disposed) return;
@@ -2387,6 +2412,14 @@ export class FormEngine<
                 ...(err.code !== undefined ? { code: err.code } : {}),
                 ...(err.subPath !== undefined ? { subPath: err.subPath } : {}),
             };
+            if (err._template !== undefined) {
+                attachNoticeConfirmationMeta(notice, {
+                    template: err._template,
+                    ...(err._params !== undefined
+                        ? { params: err._params }
+                        : {}),
+                });
+            }
             if (!err.path) {
                 formNotices.push(notice);
             } else {
@@ -7517,14 +7550,25 @@ export class FormEngine<
             readonly severity?: Severity;
             readonly code?: string;
             readonly subPath?: string;
+            readonly _template?: Text;
+            readonly _params?: Readonly<Record<string, Json>>;
         }> = [];
 
         for (const item of errors) {
-            const text = this._resolveText(item.message);
+            const resolvedText = this._resolveTextDetailed(item.message);
             const resolved = mapWirePathToDataPath(item.path, this.schema);
+            const templateMeta = {
+                ...(resolvedText.template !== undefined
+                    ? { _template: resolvedText.template }
+                    : {}),
+                ...(resolvedText.params !== undefined
+                    ? { _params: resolvedText.params }
+                    : {}),
+            };
             if (!resolved) {
                 mapped.push({
-                    message: text,
+                    message: resolvedText.text,
+                    ...templateMeta,
                     ...(item.severity !== undefined
                         ? { severity: item.severity }
                         : {}),
@@ -7533,7 +7577,8 @@ export class FormEngine<
             } else {
                 mapped.push({
                     path: resolved.dataPath,
-                    message: text,
+                    message: resolvedText.text,
+                    ...templateMeta,
                     ...(item.severity !== undefined
                         ? { severity: item.severity }
                         : {}),
@@ -7999,7 +8044,6 @@ export class FormEngine<
                 this._locale,
                 this._fallbackLocales,
             );
-            const inlineLocales = this.schema.schema.locales;
             const req = {
                 key,
                 default: defaultText,
@@ -8012,16 +8056,27 @@ export class FormEngine<
                         return { template: hit, locale: candidate };
                     }
                 }
-                const loaded =
-                    this._loadedLocaleBundles.get(candidate)?.translations?.[
-                        key
-                    ];
-                if (loaded !== undefined) {
-                    return { template: loaded, locale: candidate };
+                const loadedMap =
+                    this._loadedLocaleBundles.get(candidate)?.translations;
+                if (
+                    loadedMap !== undefined &&
+                    Object.prototype.hasOwnProperty.call(loadedMap, key)
+                ) {
+                    const loaded = loadedMap[key];
+                    if (loaded !== undefined) {
+                        return { template: loaded, locale: candidate };
+                    }
                 }
-                const inline = inlineLocales?.[candidate]?.translations?.[key];
-                if (inline !== undefined) {
-                    return { template: inline, locale: candidate };
+                const inlineMap =
+                    this._inlineLocales.get(candidate)?.translations;
+                if (
+                    inlineMap !== undefined &&
+                    Object.prototype.hasOwnProperty.call(inlineMap, key)
+                ) {
+                    const inline = inlineMap[key];
+                    if (inline !== undefined) {
+                        return { template: inline, locale: candidate };
+                    }
                 }
             }
             return undefined;
@@ -8051,7 +8106,9 @@ export class FormEngine<
         rawBundle: LocaleBundle,
     ): void {
         const fmt = this._getActiveTextFormat();
-        const validTranslations: Record<string, string> = {};
+        const validTranslations: Record<string, string> = Object.create(
+            null,
+        ) as Record<string, string>;
         const translations = rawBundle.translations ?? {};
 
         for (const [key, msg] of Object.entries(translations)) {
@@ -8084,12 +8141,19 @@ export class FormEngine<
         // Dev-mode warnings for missing / unused keys (10 §3.4; never errors).
         if (this._referencedTextKeys.size > 0) {
             const inlineTranslations =
-                this.schema.schema.locales?.[tag]?.translations;
+                this._inlineLocales.get(tag)?.translations;
             for (const refKey of this._referencedTextKeys) {
-                if (
-                    validTranslations[refKey] === undefined &&
-                    inlineTranslations?.[refKey] === undefined
-                ) {
+                const hasLoaded = Object.prototype.hasOwnProperty.call(
+                    validTranslations,
+                    refKey,
+                );
+                const hasInline =
+                    inlineTranslations !== undefined &&
+                    Object.prototype.hasOwnProperty.call(
+                        inlineTranslations,
+                        refKey,
+                    );
+                if (!hasLoaded && !hasInline) {
                     const diag = createDiagnostic(
                         "W_MISSING_TRANSLATION",
                         "runtime",
@@ -8136,6 +8200,11 @@ export class FormEngine<
             this._localeAbort.abort();
             this._localeAbort = null;
         }
+        if (this._localeCancelWaiter) {
+            const wake = this._localeCancelWaiter;
+            this._localeCancelWaiter = null;
+            wake();
+        }
 
         const sourceId = this.schema.schema.localeSourceId;
         const source = sourceId ? this._localeSources.get(sourceId) : undefined;
@@ -8158,7 +8227,13 @@ export class FormEngine<
                 this._notifyForm();
             }
 
-            const results = await Promise.all(
+            let resolveCancel!: () => void;
+            const cancelPromise = new Promise<null>((resolve) => {
+                resolveCancel = () => resolve(null);
+            });
+            this._localeCancelWaiter = resolveCancel;
+
+            const fetchPromise = Promise.all(
                 missing.map(async (tag) => {
                     try {
                         const bundle = await source(
@@ -8177,7 +8252,13 @@ export class FormEngine<
                 }),
             );
 
+            const results = await Promise.race([fetchPromise, cancelPromise]);
+            if (this._localeCancelWaiter === resolveCancel) {
+                this._localeCancelWaiter = null;
+            }
+
             if (
+                results === null ||
                 this._disposed ||
                 gen !== this._localeGen ||
                 abort.signal.aborted
@@ -8230,7 +8311,10 @@ export class FormEngine<
         const lookup = this._createTextLookup();
         const fmt = this._getActiveTextFormat();
         const activeLocale = this._locale;
-        this._notices.reResolveMessages((rawText, resolvedParams) => {
+        const reResolve = (
+            rawText: Text,
+            resolvedParams?: Readonly<Record<string, Json>>,
+        ): string => {
             if (typeof rawText === "string") {
                 return resolveTextDetailed(rawText, {
                     ...(this._textResolver
@@ -8251,9 +8335,36 @@ export class FormEngine<
                 format: fmt,
                 locale: activeLocale,
             }).text;
-        });
-        this._options.onLocaleChanged();
+        };
+
+        this._notices.reResolveMessages(reResolve);
+        if (this._externalFormNotices.length > 0) {
+            this._externalFormNotices = reResolveNoticeList(
+                this._externalFormNotices,
+                reResolve,
+            );
+        }
+        for (const [ownerKey, list] of this._pluginFormNotices) {
+            const next = reResolveNoticeList(list, reResolve);
+            if (next !== list) {
+                this._pluginFormNotices.set(ownerKey, next);
+            }
+        }
+        for (const perContainer of this._groupChildNotices.values()) {
+            for (const [childRk, list] of perContainer) {
+                const next = reResolveNoticeList(list, reResolve);
+                if (next !== list) {
+                    perContainer.set(childRk, [...next]);
+                }
+            }
+        }
+        this._asyncValidation.reResolveMessages(reResolve);
+
+        // Prepare every option entry and invalidate all snapshots before
+        // notifying any subscriber so callbacks observe a consistent locale.
+        this._options.prepareLocaleChange();
         this._invalidateAll();
+        this._options.notifyLocaleChange();
         this._notifyAll();
     }
 
@@ -8424,6 +8535,11 @@ export class FormEngine<
         if (this._localeAbort) {
             this._localeAbort.abort();
             this._localeAbort = null;
+        }
+        if (this._localeCancelWaiter) {
+            const wake = this._localeCancelWaiter;
+            this._localeCancelWaiter = null;
+            wake();
         }
         if (this._submitAbort) {
             this._submitAbortReason = "disposed";

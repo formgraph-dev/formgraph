@@ -150,13 +150,18 @@ function parseMessage(src: string): readonly AstNode[] {
         while (pos < len && src.charAt(pos) !== "}") {
             const sel = readIdent();
             if (!sel) fail(`Expected selector at index ${String(pos)}.`);
+            let selectorKey = sel;
             if (isPlural) {
                 const exact = /^=-?\d+(?:\.\d+)?$/.test(sel);
                 if (!exact && !PLURAL_CATS.has(sel)) {
                     fail(`Unsupported plural selector '${sel}'.`);
                 }
+                if (exact) {
+                    const num = Number(sel.slice(1));
+                    selectorKey = `=${String(num === 0 ? 0 : num)}`;
+                }
             }
-            if (branches.has(sel)) {
+            if (branches.has(selectorKey)) {
                 fail(`Duplicate selector '${sel}'.`);
             }
             skipWs();
@@ -169,7 +174,7 @@ function parseMessage(src: string): readonly AstNode[] {
                 fail(`Unclosed branch for selector '${sel}'.`);
             }
             pos++;
-            branches.set(sel, body);
+            branches.set(selectorKey, body);
             skipWs();
         }
         if (!branches.has("other")) {

@@ -157,6 +157,17 @@ export function getLocaleFallbackChain(
                 break;
             }
             cur = cur.slice(0, dash);
+            // Strip any trailing BCP 47 extension/private-use singleton (e.g. "en-x" -> "en").
+            while (true) {
+                const prevDash = cur.lastIndexOf("-");
+                if (prevDash === -1) break;
+                const lastSubtag = cur.slice(prevDash + 1);
+                if (lastSubtag.length === 1) {
+                    cur = cur.slice(0, prevDash);
+                } else {
+                    break;
+                }
+            }
         }
     };
 
@@ -209,6 +220,9 @@ export function collectSchemaMessages(
         }
     };
 
+    const escapePtr = (segment: string): string =>
+        segment.replace(/~/g, "~0").replace(/\//g, "~1");
+
     const recordOptionList = (items: unknown, basePtr: string): void => {
         if (!Array.isArray(items)) return;
         for (let j = 0; j < items.length; j++) {
@@ -244,7 +258,10 @@ export function collectSchemaMessages(
             } else if (src.source === "map") {
                 if (src.map && typeof src.map === "object") {
                     for (const [mapKey, opts] of Object.entries(src.map)) {
-                        recordOptionList(opts, `${basePtr}/map/${mapKey}`);
+                        recordOptionList(
+                            opts,
+                            `${basePtr}/map/${escapePtr(mapKey)}`,
+                        );
                     }
                 }
                 if (src.fallback) {
@@ -264,92 +281,103 @@ export function collectSchemaMessages(
         recordText(u.suffix, `${basePtr}/suffix`);
     };
 
+    const visitNode = (node: Node, nodePtr: string): void => {
+        if ("label" in node) {
+            recordText(node.label, `${nodePtr}/label`);
+        }
+        if ("description" in node) {
+            recordText(node.description, `${nodePtr}/description`);
+        }
+        if (node.kind === "field") {
+            recordText(node.placeholder, `${nodePtr}/placeholder`);
+            if (node.validations) {
+                for (let j = 0; j < node.validations.length; j++) {
+                    recordText(
+                        node.validations[j]!.message,
+                        `${nodePtr}/validations/${String(j)}/message`,
+                    );
+                }
+            }
+            if ("options" in node) {
+                recordOptionsField(node.options, `${nodePtr}/options`);
+            }
+            if ("ui" in node) {
+                recordFieldUi(node.ui, `${nodePtr}/ui`);
+            }
+            if (
+                "fallback" in node &&
+                node.fallback &&
+                typeof node.fallback === "object"
+            ) {
+                const fb = node.fallback as {
+                    readonly options?: unknown;
+                    readonly ui?: unknown;
+                };
+                if (fb.options !== undefined) {
+                    recordOptionsField(
+                        fb.options,
+                        `${nodePtr}/fallback/options`,
+                    );
+                }
+                if (fb.ui !== undefined) {
+                    recordFieldUi(fb.ui, `${nodePtr}/fallback/ui`);
+                }
+            }
+            if (node.asyncValidations) {
+                for (let j = 0; j < node.asyncValidations.length; j++) {
+                    recordText(
+                        node.asyncValidations[j]!.pendingMessage,
+                        `${nodePtr}/asyncValidations/${String(j)}/pendingMessage`,
+                    );
+                }
+            }
+        } else if (node.kind === "group") {
+            if (node.children) {
+                visitNodes(node.children, `${nodePtr}/children`);
+            }
+            if (node.validations) {
+                for (let j = 0; j < node.validations.length; j++) {
+                    recordText(
+                        node.validations[j]!.message,
+                        `${nodePtr}/validations/${String(j)}/message`,
+                    );
+                }
+            }
+        } else if (node.kind === "dynamic-group") {
+            if (node.validations) {
+                for (let j = 0; j < node.validations.length; j++) {
+                    recordText(
+                        node.validations[j]!.message,
+                        `${nodePtr}/validations/${String(j)}/message`,
+                    );
+                }
+            }
+        } else if (node.kind === "array") {
+            if (node.ui && typeof node.ui === "object") {
+                const u = node.ui as {
+                    readonly addLabel?: Text;
+                    readonly emptyText?: Text;
+                };
+                recordText(u.addLabel, `${nodePtr}/ui/addLabel`);
+                recordText(u.emptyText, `${nodePtr}/ui/emptyText`);
+            }
+            if (node.item) {
+                visitNode(node.item, `${nodePtr}/item`);
+            }
+            if (node.validations) {
+                for (let j = 0; j < node.validations.length; j++) {
+                    recordText(
+                        node.validations[j]!.message,
+                        `${nodePtr}/validations/${String(j)}/message`,
+                    );
+                }
+            }
+        }
+    };
+
     const visitNodes = (nodes: readonly Node[], basePointer: string): void => {
         for (let i = 0; i < nodes.length; i++) {
-            const node = nodes[i]!;
-            const nodePtr = `${basePointer}/${String(i)}`;
-            if ("label" in node) {
-                recordText(node.label, `${nodePtr}/label`);
-            }
-            if ("description" in node) {
-                recordText(node.description, `${nodePtr}/description`);
-            }
-            if (node.kind === "field") {
-                recordText(node.placeholder, `${nodePtr}/placeholder`);
-                if (node.validations) {
-                    for (let j = 0; j < node.validations.length; j++) {
-                        recordText(
-                            node.validations[j]!.message,
-                            `${nodePtr}/validations/${String(j)}/message`,
-                        );
-                    }
-                }
-                if ("options" in node) {
-                    recordOptionsField(node.options, `${nodePtr}/options`);
-                }
-                if ("ui" in node) {
-                    recordFieldUi(node.ui, `${nodePtr}/ui`);
-                }
-                if (
-                    "fallback" in node &&
-                    node.fallback &&
-                    typeof node.fallback === "object"
-                ) {
-                    const fb = node.fallback as {
-                        readonly options?: unknown;
-                        readonly ui?: unknown;
-                    };
-                    if (fb.options !== undefined) {
-                        recordOptionsField(
-                            fb.options,
-                            `${nodePtr}/fallback/options`,
-                        );
-                    }
-                    if (fb.ui !== undefined) {
-                        recordFieldUi(fb.ui, `${nodePtr}/fallback/ui`);
-                    }
-                }
-                if (node.asyncValidations) {
-                    for (let j = 0; j < node.asyncValidations.length; j++) {
-                        recordText(
-                            node.asyncValidations[j]!.pendingMessage,
-                            `${nodePtr}/asyncValidations/${String(j)}/pendingMessage`,
-                        );
-                    }
-                }
-            } else if (node.kind === "group") {
-                if (node.children) {
-                    visitNodes(node.children, `${nodePtr}/children`);
-                }
-                if (node.validations) {
-                    for (let j = 0; j < node.validations.length; j++) {
-                        recordText(
-                            node.validations[j]!.message,
-                            `${nodePtr}/validations/${String(j)}/message`,
-                        );
-                    }
-                }
-            } else if (node.kind === "array") {
-                if (node.ui && typeof node.ui === "object") {
-                    const u = node.ui as {
-                        readonly addLabel?: Text;
-                        readonly emptyText?: Text;
-                    };
-                    recordText(u.addLabel, `${nodePtr}/ui/addLabel`);
-                    recordText(u.emptyText, `${nodePtr}/ui/emptyText`);
-                }
-                if (node.item) {
-                    visitNodes([node.item], `${nodePtr}/item`);
-                }
-                if (node.validations) {
-                    for (let j = 0; j < node.validations.length; j++) {
-                        recordText(
-                            node.validations[j]!.message,
-                            `${nodePtr}/validations/${String(j)}/message`,
-                        );
-                    }
-                }
-            }
+            visitNode(nodes[i]!, `${basePointer}/${String(i)}`);
         }
     };
 
@@ -362,7 +390,7 @@ export function collectSchemaMessages(
                 for (const [k, v] of Object.entries(bundle.translations)) {
                     messages.push({
                         message: v,
-                        pointer: `/locales/${tag}/translations/${k}`,
+                        pointer: `/locales/${escapePtr(tag)}/translations/${escapePtr(k)}`,
                     });
                 }
             }

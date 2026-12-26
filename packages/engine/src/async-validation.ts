@@ -9,11 +9,13 @@ import {
     type Json,
     type PathRef,
     type RowKeyPath,
+    type Text,
     type ValidationTrigger,
 } from "@formgraph/schema";
 
 import {
     attachNoticeConfirmationMeta,
+    reResolveNoticeList,
     type AbortSignalLike,
     type Notice,
     type NoticeInput,
@@ -965,6 +967,23 @@ export class AsyncValidationManager {
         this.#fields.clear();
         this.clearCache();
         this.#flushWaiters();
+    }
+
+    reResolveMessages(
+        resolve: (
+            template: Text,
+            params?: Readonly<Record<string, Json>>,
+        ) => string,
+    ): void {
+        for (const perRule of this.#fields.values()) {
+            for (const state of perRule.values()) {
+                if (state.notices.length > 0) {
+                    state.notices = [
+                        ...reResolveNoticeList(state.notices, resolve),
+                    ];
+                }
+            }
+        }
     }
 
     dispose(): void {

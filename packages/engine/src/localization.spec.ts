@@ -575,4 +575,90 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
         expect(engine.getFormState().localeStatus).toBe("error");
         expect(probes.some((p) => p.type === "locale:error")).toBe(true);
     });
+
+    it("settles superseded setLocale immediately even if LocaleSource ignores abort, handles own-property keys and raw inline locale tags, and re-resolves external errors without re-running validators", async () => {
+        expect(getLocaleFallbackChain("en-x-acme")).toEqual([
+            "en-x-acme",
+            "en",
+        ]);
+
+        let validatorCalls = 0;
+        const neverSettling = new Promise<LocaleBundle>(() => {});
+        const source: LocaleSource = ({ locale }) => {
+            if (locale === "fr") return neverSettling;
+            if (locale === "es") {
+                return {
+                    translations: {
+                        "ext.err": "Error ES",
+                    },
+                };
+            }
+            return null;
+        };
+
+        const reg = createCoreRegistry()
+            .localeSource("loc", source)
+            .validator("countCalls", {
+                validate: () => {
+                    validatorCalls++;
+                    return true;
+                },
+            });
+
+        const engine = createCoreEngine({
+            registry: reg,
+            i18n: { locale: "en-US" },
+            schema: {
+                schemaVersion: "0.1",
+                formId: "cr-regressions",
+                localeSourceId: "loc",
+                locales: {
+                    "en-us": {
+                        translations: {
+                            "lbl.a": "Normalized EN-US",
+                            "ext.err": "Error EN",
+                        },
+                    },
+                },
+                structure: [
+                    {
+                        kind: "field",
+                        id: "a",
+                        fieldType: "text",
+                        label: { key: "lbl.a", default: "Default A" },
+                        validations: [{ type: "countCalls" }],
+                    },
+                    {
+                        kind: "field",
+                        id: "b",
+                        fieldType: "text",
+                        label: { key: "constructor", default: "Safe Fallback" },
+                    },
+                ],
+            },
+        });
+        await engine.ready;
+        expect(engine.field("a").get().label).toBe("Normalized EN-US");
+        expect(engine.field("b").get().label).toBe("Safe Fallback");
+
+        engine.validate();
+        const callsBefore = validatorCalls;
+
+        engine.mapExternalErrors([
+            {
+                path: "/a",
+                message: { key: "ext.err", default: "Error Default" },
+            },
+        ]);
+        expect(engine.field("a").get().errors[0]?.message).toBe("Error EN");
+
+        // Superseded setLocale("fr") settles promptly even though source never resolves
+        const pFr = engine.setLocale("fr");
+        const pEs = engine.setLocale("es");
+        await Promise.all([pFr, pEs]);
+
+        expect(engine.locale).toBe("es");
+        expect(engine.field("a").get().errors[0]?.message).toBe("Error ES");
+        expect(validatorCalls).toBe(callsBefore);
+    });
 });
