@@ -1087,4 +1087,149 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         engine.dispose();
         itemsEngine.dispose();
     });
+
+    it("handles post-target inbound transformer failure without failing accepted save, rejects fallback after id mismatch, and follows parent row identity for excluded nested arrays", async () => {
+        // 1. Post-target inbound transformer throw preserves accepted save.
+        const reg1 = createRegistry();
+        let throwInbound = false;
+        reg1.entitySource("noopEntity", async () => ({ title: "init" }));
+        reg1.inboundTransformer("badInbound", (_raw, mapped) => {
+            if (throwInbound) throw new Error("inbound boom");
+            return mapped;
+        });
+        reg1.submitTarget("acceptTarget", async () => ({
+            ok: true,
+            entity: { title: "server-title" },
+        }));
+        const e1 = createFormEngine({
+            schema: {
+                schemaVersion: "0.1",
+                formId: "post-target-inbound-fail",
+                load: {
+                    entitySourceId: "noopEntity",
+                    paramKey: "id",
+                    transformerId: "badInbound",
+                },
+                submission: { targetId: "acceptTarget", mode: "patch" },
+                structure: [{ kind: "field", id: "title", fieldType: "text" }],
+            },
+            registry: reg1,
+            values: { title: "init" },
+        });
+        await e1.ready;
+        e1.setValue("title", "edited");
+        throwInbound = true;
+        const r1 = await e1.submit();
+        expect(r1.status).toBe("ok");
+        expect(e1.getFormState().phase).toBe("submitted");
+        expect(e1.getFormState().dirty).toBe(false);
+        e1.dispose();
+
+        // 2. Missing `id` does NOT fall back to covered `name` match (records conflict instead),
+        //    and excluded nested array follows parent row identity across reorder.
+        const reg2 = createRegistry();
+        reg2.submitTarget("save-orders", async () => ({
+            ok: true,
+            entity: {
+                rows: [{ id: "b", name: "Same" }],
+                orders: [
+                    { id: "o2", title: "Two" },
+                    { id: "o1", title: "One" },
+                ],
+            },
+        }));
+        const e2 = createFormEngine({
+            schema: {
+                schemaVersion: "0.1",
+                formId: "strict-id-and-nested-excluded-array",
+                submission: { targetId: "save-orders", mode: "patch" },
+                structure: [
+                    {
+                        kind: "array",
+                        id: "rows",
+                        item: {
+                            kind: "group",
+                            id: "row",
+                            children: [
+                                {
+                                    kind: "field",
+                                    id: "id",
+                                    fieldType: "text",
+                                    conditions: { visible: false },
+                                    whenHidden: "exclude",
+                                },
+                                {
+                                    kind: "field",
+                                    id: "name",
+                                    fieldType: "text",
+                                },
+                                {
+                                    kind: "field",
+                                    id: "privateNote",
+                                    fieldType: "text",
+                                    conditions: { visible: false },
+                                    whenHidden: "exclude",
+                                },
+                            ],
+                        },
+                    },
+                    {
+                        kind: "array",
+                        id: "orders",
+                        item: {
+                            kind: "group",
+                            id: "order",
+                            children: [
+                                { kind: "field", id: "id", fieldType: "text" },
+                                {
+                                    kind: "field",
+                                    id: "title",
+                                    fieldType: "text",
+                                },
+                                {
+                                    kind: "array",
+                                    id: "hiddenTags",
+                                    conditions: { visible: false },
+                                    whenHidden: "exclude",
+                                    item: {
+                                        kind: "field",
+                                        id: "tag",
+                                        fieldType: "text",
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            registry: reg2,
+            values: {
+                rows: [
+                    { id: "a", name: "Same", privateNote: "a0" },
+                    { id: "b", name: "Same", privateNote: "b0" },
+                ],
+                orders: [
+                    { id: "o1", title: "One", hiddenTags: ["t1"] },
+                    { id: "o2", title: "Two", hiddenTags: ["t2"] },
+                ],
+            },
+        });
+        await e2.ready;
+        e2.setValue("rows[0].privateNote", "a-edited");
+        e2.setValue("rows[0].name", "Same");
+        e2.setValue("orders[0].title", "One-upd");
+        e2.setValue("orders[0].hiddenTags", ["t1-edited"]);
+        const r2 = await e2.submit();
+        expect(r2.status).toBe("ok");
+        // Row "a" was absent from response -> must NOT apply "a-edited" onto row "b";
+        // must record a conflict on `rows` instead.
+        expect(e2.getFormState().conflictCount).toBe(1);
+        expect(e2.field("rows").get().conflict?.path).toBe("rows");
+        // Excluded nested array `hiddenTags` followed order "o1" to index 1.
+        expect(e2.getValue("orders[0].id")).toBe("o2");
+        expect(e2.getValue("orders[0].hiddenTags")).not.toEqual(["t1-edited"]);
+        expect(e2.getValue("orders[1].id")).toBe("o1");
+        expect(e2.getValue("orders[1].hiddenTags")).toEqual(["t1-edited"]);
+        e2.dispose();
+    });
 });

@@ -1,3 +1,4 @@
+import { createJsonLogicEvaluator } from "@formgraph/expr-jsonlogic";
 import type { FormSchema, Node } from "@formgraph/schema";
 import { describe, expect, it, vi } from "vitest";
 
@@ -737,6 +738,114 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         await retainedInnerCtrl.retry();
         expect(innerACalls).toBe(callsABeforeSwitch);
         expect(innerBCalls).toBe(callsBBeforeRetry + 1);
+        engine.dispose();
+    });
+
+    it("evaluates row-specific conditions on dependency changes in heterogeneous rows", async () => {
+        const reg = createRegistry().evaluator(
+            "json-logic",
+            createJsonLogicEvaluator(),
+        );
+        reg.schemaSource("cond-vehicle", ({ discriminator }) => {
+            if (discriminator === "car") {
+                return [
+                    {
+                        kind: "field" as const,
+                        id: "flag",
+                        fieldType: "text" as const,
+                    },
+                    {
+                        kind: "field" as const,
+                        id: "code",
+                        fieldType: "text" as const,
+                        conditions: {
+                            required: {
+                                lang: "json-logic" as const,
+                                expr: { "==": [{ var: "./flag" }, "car-req"] },
+                            },
+                        },
+                    },
+                ];
+            }
+            return [
+                {
+                    kind: "field" as const,
+                    id: "flag",
+                    fieldType: "text" as const,
+                },
+                {
+                    kind: "field" as const,
+                    id: "code",
+                    fieldType: "text" as const,
+                    conditions: {
+                        required: {
+                            lang: "json-logic" as const,
+                            expr: { "==": [{ var: "./flag" }, "boat-req"] },
+                        },
+                    },
+                },
+            ];
+        });
+
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "row-scoped-conditions",
+            structure: [
+                {
+                    kind: "array",
+                    id: "vehicles",
+                    item: {
+                        kind: "group",
+                        id: "vehicle",
+                        children: [
+                            { kind: "field", id: "type", fieldType: "text" },
+                            {
+                                kind: "dynamic-group",
+                                id: "details",
+                                dataScope: true,
+                                discriminator: "../type",
+                                schemaSourceId: "cond-vehicle",
+                                orphanPolicy: "discard",
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: {
+                vehicles: [
+                    { type: "car", details: { flag: "none", code: "" } },
+                    { type: "boat", details: { flag: "none", code: "" } },
+                ],
+            },
+        });
+        await engine.ready;
+        expect(engine.field("vehicles[0].details.code").get().required).toBe(
+            false,
+        );
+        expect(engine.field("vehicles[1].details.code").get().required).toBe(
+            false,
+        );
+
+        // Changing flag on row 0 to "car-req" must evaluate row 0's car condition (true),
+        // not row 1's merged boat condition (false).
+        engine.setValue("vehicles[0].details.flag", "car-req");
+        expect(engine.field("vehicles[0].details.code").get().required).toBe(
+            true,
+        );
+        expect(engine.field("vehicles[1].details.code").get().required).toBe(
+            false,
+        );
+
+        // Changing flag on row 1 to "boat-req" evaluates row 1's boat condition (true).
+        engine.setValue("vehicles[1].details.flag", "boat-req");
+        expect(engine.field("vehicles[1].details.code").get().required).toBe(
+            true,
+        );
         engine.dispose();
     });
 });

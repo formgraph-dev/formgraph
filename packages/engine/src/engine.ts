@@ -3306,7 +3306,7 @@ export class FormEngine<
                     break;
                 }
 
-                const node = this.graph.getNode(target.schemaPath);
+                const node = this._getEffectiveNodeForDataPath(target.dataPath);
                 if (!node) continue;
 
                 if (node.kind === "content") {
@@ -5172,11 +5172,100 @@ export class FormEngine<
         }> = [];
         const coveredByUncoveredArray = new Set<DataPath>();
 
+        const captureEditWithHops = (
+            dp: DataPath,
+            val: Json,
+        ): {
+            readonly path: DataPath;
+            readonly value: Json;
+            readonly hops: readonly ArrayBoundaryHop[];
+            readonly tailSuffix: string;
+        } => {
+            const segments = parseDataPath(dp);
+            const numericIndices: number[] = [];
+            for (let i = 0; i < segments.length; i++) {
+                if (typeof segments[i] === "number") {
+                    numericIndices.push(i);
+                }
+            }
+            if (numericIndices.length === 0) {
+                return {
+                    path: dp,
+                    value: cloneJson(val),
+                    hops: [],
+                    tailSuffix: "",
+                };
+            }
+            const hops: ArrayBoundaryHop[] = [];
+            let prevBoundaryEnd = 0;
+            for (let h = 0; h < numericIndices.length; h++) {
+                const numIdx = numericIndices[h]!;
+                const rowIndex = segments[numIdx] as number;
+                const localArrayPath = asDataPath(
+                    formatSegments(segments.slice(0, numIdx)),
+                );
+                const relSegs = segments.slice(prevBoundaryEnd, numIdx);
+                const relSuffix =
+                    h === 0 ? formatSegments(relSegs) : formatSuffix(relSegs);
+                const localArr = this.store.getValue(localArrayPath);
+                const baseArr = this.store.getBaselineValue(localArrayPath);
+                const localRow =
+                    Array.isArray(localArr) &&
+                    Number.isInteger(rowIndex) &&
+                    rowIndex >= 0 &&
+                    rowIndex < localArr.length
+                        ? cloneJson(localArr[rowIndex] as Json)
+                        : undefined;
+                const nextKey =
+                    h + 1 < numericIndices.length &&
+                    typeof segments[numIdx + 1] === "string"
+                        ? (segments[numIdx + 1] as string)
+                        : undefined;
+                const coveredKeys: string[] = [];
+                if (
+                    localRow &&
+                    typeof localRow === "object" &&
+                    !Array.isArray(localRow)
+                ) {
+                    for (const k of Object.keys(localRow)) {
+                        if (k === nextKey) continue;
+                        const cellDp = asDataPath(
+                            `${localArrayPath}[${String(rowIndex)}].${k}`,
+                        );
+                        if (hasCoveredDescendant(cellDp)) {
+                            coveredKeys.push(k);
+                        }
+                    }
+                }
+                hops.push({
+                    localArrayPath,
+                    relSuffix,
+                    localRow,
+                    localArray: Array.isArray(localArr)
+                        ? cloneJson(localArr as Json)
+                        : undefined,
+                    baseArray: Array.isArray(baseArr)
+                        ? cloneJson(baseArr as Json)
+                        : undefined,
+                    coveredKeys,
+                });
+                prevBoundaryEnd = numIdx + 1;
+            }
+            const tailSuffix = formatSuffix(segments.slice(prevBoundaryEnd));
+            return {
+                path: dp,
+                value: cloneJson(val),
+                hops,
+                tailSuffix,
+            };
+        };
+
         // Capture dirty uncovered arrays whole (handling removed rows cleanly)
         // before scanning remaining dirty leaves. Skip arrays that are covered
         // or have any covered descendant so server-canonicalized row values are
         // not overwritten; uncovered cells inside such arrays are preserved by
-        // the dirty-leaf loop below.
+        // the dirty-leaf loop below. Nested uncovered arrays under a covered
+        // parent array are resolved by parent row identity via `uncoveredLeafEdits`.
         for (const dp of this._allConcreteDataPaths()) {
             const node = this._getEffectiveNodeForDataPath(dp);
             if (!node || node.kind !== "array") continue;
@@ -5192,10 +5281,16 @@ export class FormEngine<
             if (hasCapturedAncestor) continue;
             const val = this.store.getValue(dp);
             if (val !== undefined) {
-                uncoveredArrayEdits.push({
-                    path: dp,
-                    value: cloneJson(val as Json),
-                });
+                if (dp.includes("[")) {
+                    uncoveredLeafEdits.push(
+                        captureEditWithHops(dp, val as Json),
+                    );
+                } else {
+                    uncoveredArrayEdits.push({
+                        path: dp,
+                        value: cloneJson(val as Json),
+                    });
+                }
                 coveredByUncoveredArray.add(dp);
             }
         }
@@ -5212,88 +5307,7 @@ export class FormEngine<
             if (underCapturedArray) continue;
             const val = this.store.getValue(dp);
             if (val === undefined) continue;
-            const segments = parseDataPath(dp);
-            const numericIndices: number[] = [];
-            for (let i = 0; i < segments.length; i++) {
-                if (typeof segments[i] === "number") {
-                    numericIndices.push(i);
-                }
-            }
-            if (numericIndices.length > 0) {
-                const hops: ArrayBoundaryHop[] = [];
-                let prevBoundaryEnd = 0;
-                for (let h = 0; h < numericIndices.length; h++) {
-                    const numIdx = numericIndices[h]!;
-                    const rowIndex = segments[numIdx] as number;
-                    const localArrayPath = asDataPath(
-                        formatSegments(segments.slice(0, numIdx)),
-                    );
-                    const relSegs = segments.slice(prevBoundaryEnd, numIdx);
-                    const relSuffix =
-                        h === 0
-                            ? formatSegments(relSegs)
-                            : formatSuffix(relSegs);
-                    const localArr = this.store.getValue(localArrayPath);
-                    const baseArr = this.store.getBaselineValue(localArrayPath);
-                    const localRow =
-                        Array.isArray(localArr) &&
-                        Number.isInteger(rowIndex) &&
-                        rowIndex >= 0 &&
-                        rowIndex < localArr.length
-                            ? cloneJson(localArr[rowIndex] as Json)
-                            : undefined;
-                    const nextKey =
-                        h + 1 < numericIndices.length &&
-                        typeof segments[numIdx + 1] === "string"
-                            ? (segments[numIdx + 1] as string)
-                            : undefined;
-                    const coveredKeys: string[] = [];
-                    if (
-                        localRow &&
-                        typeof localRow === "object" &&
-                        !Array.isArray(localRow)
-                    ) {
-                        for (const k of Object.keys(localRow)) {
-                            if (k === nextKey) continue;
-                            const cellDp = asDataPath(
-                                `${localArrayPath}[${String(rowIndex)}].${k}`,
-                            );
-                            if (hasCoveredDescendant(cellDp)) {
-                                coveredKeys.push(k);
-                            }
-                        }
-                    }
-                    hops.push({
-                        localArrayPath,
-                        relSuffix,
-                        localRow,
-                        localArray: Array.isArray(localArr)
-                            ? cloneJson(localArr as Json)
-                            : undefined,
-                        baseArray: Array.isArray(baseArr)
-                            ? cloneJson(baseArr as Json)
-                            : undefined,
-                        coveredKeys,
-                    });
-                    prevBoundaryEnd = numIdx + 1;
-                }
-                const tailSuffix = formatSuffix(
-                    segments.slice(prevBoundaryEnd),
-                );
-                uncoveredLeafEdits.push({
-                    path: dp,
-                    value: cloneJson(val as Json),
-                    hops,
-                    tailSuffix,
-                });
-            } else {
-                uncoveredLeafEdits.push({
-                    path: dp,
-                    value: cloneJson(val as Json),
-                    hops: [],
-                    tailSuffix: "",
-                });
-            }
+            uncoveredLeafEdits.push(captureEditWithHops(dp, val as Json));
         }
 
         this._applyLoadedEntity(prepared, "replace");
@@ -5357,9 +5371,10 @@ export class FormEngine<
                         idMatches.push(i);
                     }
                 }
-                if (idMatches.length === 1) {
-                    return idMatches[0]!;
-                }
+                // When the local row has an explicit `id`, do not fall back to
+                // covered-field matching if that `id` is missing or ambiguous;
+                // return -1 so the array is retained as a conflict instead.
+                return idMatches.length === 1 ? idMatches[0]! : -1;
             }
             if (coveredKeys.length > 0) {
                 const keyMatches: number[] = [];
@@ -6011,12 +6026,41 @@ export class FormEngine<
 
             // 8. Commit post-submit baseline updates.
             if (response?.entity !== undefined) {
-                const prepared = this._prepareInboundEntity(
-                    response.entity,
-                    this.schema.schema.load,
-                );
-                const covered = response.acknowledgedPaths ?? ackPaths;
-                this._applyResponseEntity(prepared, covered);
+                try {
+                    const prepared = this._prepareInboundEntity(
+                        response.entity,
+                        this.schema.schema.load,
+                    );
+                    const covered = response.acknowledgedPaths ?? ackPaths;
+                    this._applyResponseEntity(prepared, covered);
+                } catch (err) {
+                    // The submit target already accepted the save; emit a diagnostic
+                    // and fall back to acknowledging the submitted snapshot rather than
+                    // reporting an accepted save as a failed submission.
+                    this._emitProbe({
+                        type: "diagnostic",
+                        diagnostic: createDiagnostic(
+                            "W_FUNCTION_THREW",
+                            "runtime",
+                            `Post-submit response entity reconciliation failed: ${
+                                err instanceof Error ? err.message : String(err)
+                            }`,
+                        ),
+                    });
+                    if (response.acknowledgedPaths !== undefined) {
+                        if (response.acknowledgedPaths.length > 0) {
+                            this.store.acknowledge(response.acknowledgedPaths);
+                        }
+                    } else if (
+                        snapshotValues.length > 0 ||
+                        topologyArrays.length > 0
+                    ) {
+                        this.store.acknowledgeSnapshot(
+                            snapshotValues,
+                            topologyArrays,
+                        );
+                    }
+                }
             } else if (response?.acknowledgedPaths !== undefined) {
                 if (response.acknowledgedPaths.length > 0) {
                     this.store.acknowledge(response.acknowledgedPaths);
