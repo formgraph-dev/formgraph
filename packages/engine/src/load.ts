@@ -1,0 +1,312 @@
+import {
+    compileSchema,
+    runSchemaPipeline,
+    type AllowList,
+    type CompiledSchema,
+    type CompileRegistry,
+    type Diagnostic,
+    type Evaluator,
+    type FormSchemaInput,
+    type InferenceLimits,
+    type Json,
+    type Limits,
+    type RegexEngine,
+    type RegistryEntries,
+    type StandardSchemaV1,
+    type TypedSchema,
+} from "@formgraph/schema";
+
+import {
+    type CreateFormEngineOptions,
+    type EngineRegistry,
+    FormEngine,
+} from "./engine.js";
+import type {
+    FormEngineWith,
+    PluginOptionsOf,
+    RequiredPluginNames,
+} from "./plugins.js";
+import { compileSafeRegex, createDefaultRegexEngine } from "./regex.js";
+import { isRegistry, type AnyRegistry, type Registry } from "./registry.js";
+import type { TextFormat } from "./text.js";
+
+// ---------------------------------------------------------------------------
+// SchemaLoadError & LoadResult (docs/design/18-api-reference.md §1–§2)
+// ---------------------------------------------------------------------------
+
+export class SchemaLoadError extends Error {
+    readonly diagnostics: readonly Diagnostic[];
+
+    constructor(diagnostics: readonly Diagnostic[], message?: string) {
+        super(
+            message ??
+                `Failed to load schema (${String(diagnostics.length)} diagnostic(s)): ${diagnostics[0]?.message ?? "unknown error"}`,
+        );
+        this.name = "SchemaLoadError";
+        this.diagnostics = diagnostics;
+    }
+}
+
+export interface LoadOptions<
+    R extends AnyRegistry | EngineRegistry = AnyRegistry | EngineRegistry,
+> {
+    readonly registry?: R;
+    readonly strict?: boolean;
+    readonly limits?: Limits;
+    readonly allow?: AllowList;
+    readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
+    readonly textFormat?: TextFormat;
+}
+
+export type LoadResult<C = unknown> =
+    | {
+          readonly ok: true;
+          readonly schema: CompiledSchema<C>;
+          readonly diagnostics: readonly Diagnostic[];
+      }
+    | {
+          readonly ok: false;
+          readonly diagnostics: readonly Diagnostic[];
+      };
+
+export function buildCompileRegistry(
+    reg?: AnyRegistry | EngineRegistry,
+    limits?: Partial<Limits>,
+    validatorNamesOverride?: ReadonlySet<string>,
+): CompileRegistry {
+    const baseRegex = isRegistry(reg)
+        ? (reg.regexEngine ?? createDefaultRegexEngine())
+        : (reg?.regex ?? createDefaultRegexEngine());
+
+    const safeRegex: RegexEngine = {
+        ...(baseRegex.linear !== undefined ? { linear: baseRegex.linear } : {}),
+        compile(pattern: string, flags?: "u") {
+            return compileSafeRegex(pattern, {
+                ...(flags !== undefined ? { flags } : {}),
+                engine: baseRegex,
+                ...(limits?.regexLength !== undefined
+                    ? { maxLength: limits.regexLength }
+                    : {}),
+            });
+        },
+    };
+
+    if (isRegistry(reg)) {
+        const evaluators = new Map<string, Evaluator>(reg.evaluators.entries());
+        return {
+            evaluators,
+            regex: safeRegex,
+            validators:
+                validatorNamesOverride ?? new Set(reg.validators.keys()),
+            functions: new Set(reg.functions.keys()),
+            validationSources: new Set(reg.sources.keys()),
+            providers: new Set(reg.providers.keys()),
+            schemaSources: new Set(reg.schemaSources.keys()),
+            entitySources: new Set(reg.entitySources.keys()),
+            inboundTransformers: new Set(reg.inboundTransformers.keys()),
+            outboundTransformers: new Set(reg.outboundTransformers.keys()),
+            submitTargets: new Set(reg.submitTargets.keys()),
+            assetStores: new Set(reg.assetStores.keys()),
+            localeSources: new Set(reg.localeSources.keys()),
+        };
+    }
+
+    return {
+        ...(reg?.evaluators ? { evaluators: reg.evaluators } : {}),
+        regex: safeRegex,
+        ...(validatorNamesOverride
+            ? { validators: validatorNamesOverride }
+            : reg?.validators
+              ? { validators: reg.validators.names() }
+              : {}),
+    };
+}
+
+/**
+ * Loads, validates, normalizes, and compiles a schema (docs/design/18-api-reference.md §1).
+ * Typed schemas retain their phantom type `TypedSchema<E, C, L>` into `CompiledSchema<C>`.
+ * Runtime JSON/strings widen to `CompiledSchema<unknown>`.
+ */
+export async function loadSchema<
+    const E extends RegistryEntries,
+    const C,
+    const L extends InferenceLimits,
+>(
+    input: TypedSchema<E, C, L>,
+    opts?: LoadOptions<Registry<NoInfer<E>>>,
+): Promise<LoadResult<TypedSchema<E, C, L>>>;
+export async function loadSchema(
+    input: unknown,
+    opts?: LoadOptions,
+): Promise<LoadResult<unknown>>;
+export async function loadSchema(
+    input: unknown,
+    opts: LoadOptions = {},
+): Promise<LoadResult<unknown>> {
+    let pipelineRegistry:
+        | {
+              readonly fieldTypes?: Map<
+                  string,
+                  {
+                      readonly config?: StandardSchemaV1<unknown, unknown>;
+                      readonly ui?: StandardSchemaV1<unknown, unknown>;
+                  }
+              >;
+              readonly severities?: Set<string>;
+              readonly evaluators?: Set<string>;
+          }
+        | undefined;
+    if (isRegistry(opts.registry)) {
+        const fieldTypes = new Map<
+            string,
+            {
+                readonly config?: StandardSchemaV1<unknown, unknown>;
+                readonly ui?: StandardSchemaV1<unknown, unknown>;
+            }
+        >();
+        for (const [id, def] of opts.registry.fieldTypes.entries()) {
+            const entry: {
+                config?: StandardSchemaV1<unknown, unknown>;
+                ui?: StandardSchemaV1<unknown, unknown>;
+            } = {};
+            if (def.config) entry.config = def.config;
+            if (def.ui) entry.ui = def.ui;
+            fieldTypes.set(id, entry);
+        }
+        const severities = new Set<string>(opts.registry.severities.keys());
+        const evaluatorKeys = opts.registry.evaluators.keys();
+        const evaluators =
+            evaluatorKeys.length > 0
+                ? new Set<string>(["json-logic", "fn", ...evaluatorKeys])
+                : undefined;
+        pipelineRegistry = {
+            fieldTypes,
+            severities,
+            ...(evaluators ? { evaluators } : {}),
+        };
+    } else if (opts.registry) {
+        const plainReg = opts.registry;
+        const severities = plainReg.severities
+            ? plainReg.severities.names()
+            : undefined;
+        const evaluators =
+            plainReg.evaluators && plainReg.evaluators.size > 0
+                ? new Set<string>([
+                      "json-logic",
+                      "fn",
+                      ...plainReg.evaluators.keys(),
+                  ])
+                : undefined;
+        if (
+            (severities && severities.size > 0) ||
+            (evaluators && evaluators.size > 0)
+        ) {
+            pipelineRegistry = {
+                ...(severities && severities.size > 0 ? { severities } : {}),
+                ...(evaluators && evaluators.size > 0 ? { evaluators } : {}),
+            };
+        }
+    }
+
+    const pipelineTextFormat = opts.textFormat
+        ? {
+              id: opts.textFormat.id,
+              validate: (template: string) => {
+                  const err = opts.textFormat?.validate?.(template);
+                  if (err) {
+                      throw new Error(err);
+                  }
+              },
+          }
+        : undefined;
+
+    const pipeRes = await runSchemaPipeline(input, {
+        ...(opts.limits ? { limits: opts.limits } : {}),
+        ...(opts.allow ? { allow: opts.allow } : {}),
+        ...(opts.strict !== undefined ? { strict: opts.strict } : {}),
+        ...(opts.inputValidator ? { inputValidator: opts.inputValidator } : {}),
+        ...(pipelineRegistry ? { registry: pipelineRegistry } : {}),
+        ...(pipelineTextFormat ? { textFormat: pipelineTextFormat } : {}),
+    });
+
+    if (!pipeRes.ok) {
+        return { ok: false, diagnostics: pipeRes.diagnostics };
+    }
+
+    const compileRes = compileSchema(pipeRes.schema, {
+        registry: buildCompileRegistry(opts.registry, opts.limits),
+        ...(opts.limits ? { limits: opts.limits } : {}),
+        ...(opts.allow ? { allow: opts.allow } : {}),
+        ...(opts.strict !== undefined ? { strict: opts.strict } : {}),
+        pointers: pipeRes.pointers,
+    });
+
+    const diagnostics = [...pipeRes.diagnostics, ...compileRes.diagnostics];
+    if (!compileRes.ok) {
+        return { ok: false, diagnostics };
+    }
+
+    return {
+        ok: true,
+        schema: compileRes.schema,
+        diagnostics,
+    };
+}
+
+/**
+ * Convenience helper: loads runtime JSON/string input and creates a `FormEngine` (18 §2).
+ * Throws `SchemaLoadError` if loading fails.
+ */
+export async function createFormEngineFrom<
+    const R extends AnyRegistry,
+    const O extends PluginOptionsOf<R> | undefined = [
+        RequiredPluginNames<R>,
+    ] extends [never]
+        ? undefined
+        : PluginOptionsOf<R>,
+>(
+    input: string | Json,
+    opts: Omit<CreateFormEngineOptions<R, unknown, O>, "schema"> & {
+        readonly registry: R;
+        readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
+        readonly textFormat?: TextFormat;
+        readonly allow?: AllowList;
+    } & ([RequiredPluginNames<R>] extends [never]
+            ? Record<never, never>
+            : { readonly plugins: O & PluginOptionsOf<R> }),
+): Promise<FormEngineWith<R, Json, O>>;
+export async function createFormEngineFrom(
+    input: string | Json,
+    opts?: Omit<
+        CreateFormEngineOptions<EngineRegistry, unknown, undefined>,
+        "schema"
+    > & {
+        readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
+        readonly textFormat?: TextFormat;
+        readonly allow?: AllowList;
+    },
+): Promise<FormEngine>;
+export async function createFormEngineFrom(
+    input: string | Json,
+    opts: Omit<CreateFormEngineOptions, "schema"> & {
+        readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
+        readonly textFormat?: TextFormat;
+        readonly allow?: AllowList;
+    } = {},
+): Promise<FormEngine> {
+    const res = await loadSchema(input, {
+        ...(opts.registry ? { registry: opts.registry } : {}),
+        ...(opts.strict !== undefined ? { strict: opts.strict } : {}),
+        ...(opts.limits ? { limits: opts.limits } : {}),
+        ...(opts.allow ? { allow: opts.allow } : {}),
+        ...(opts.inputValidator ? { inputValidator: opts.inputValidator } : {}),
+        ...(opts.textFormat ? { textFormat: opts.textFormat } : {}),
+    });
+    if (!res.ok) {
+        throw new SchemaLoadError(res.diagnostics);
+    }
+    return new FormEngine({
+        ...opts,
+        schema: res.schema,
+    } as unknown as CreateFormEngineOptions);
+}

@@ -12,6 +12,7 @@ import {
     type MacroSource,
 } from "./diagnostics.js";
 import type { AllowableRegistry, Facet } from "./enums.js";
+import type { schemaTypes } from "./inference.js";
 import {
     checkAllowId,
     measureExpressionStats,
@@ -160,7 +161,8 @@ export interface CompiledEdge {
 
 export type GraphNodeKey = `${string}::${Facet}`;
 
-export interface CompiledSchema {
+export interface CompiledSchema<C = unknown> {
+    readonly [schemaTypes]?: C;
     readonly formId: string;
     readonly schemaVersion: SchemaVersion;
     readonly schema: Readonly<FormSchema>;
@@ -1743,6 +1745,9 @@ export function compileSchema(
                                 to: compiledNode.schemaPath,
                                 toFacet: "validation",
                                 kind: "read",
+                                ...(res.aggregateDeps.has(dep)
+                                    ? { aggregate: true }
+                                    : {}),
                             });
                         }
                     } else {
@@ -1763,6 +1768,9 @@ export function compileSchema(
                             to: compiledNode.schemaPath,
                             toFacet: "validation",
                             kind: "read",
+                            ...(res.aggregateDeps.has(dep)
+                                ? { aggregate: true }
+                                : {}),
                         });
                     }
                 } else {
@@ -1784,6 +1792,9 @@ export function compileSchema(
                         to: compiledNode.schemaPath,
                         toFacet: "validation",
                         kind: "read",
+                        ...(res.aggregateDeps.has(dep)
+                            ? { aggregate: true }
+                            : {}),
                     });
                 }
             }
@@ -1807,6 +1818,10 @@ export function compileSchema(
                             to: compiledNode.schemaPath,
                             toFacet: "validation",
                             kind: "read",
+                            ...(depRef.startsWith("/") &&
+                            resolved.includes("[*]")
+                                ? { aggregate: true }
+                                : {}),
                         });
                     }
                 }

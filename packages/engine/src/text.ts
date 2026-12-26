@@ -13,6 +13,16 @@ export type TextResolver = (
     params: Readonly<Record<string, Json>>,
 ) => string | undefined;
 
+export interface TextFormat {
+    readonly id: string;
+    format(
+        template: string,
+        params: Readonly<Record<string, Json>>,
+        locale?: string,
+    ): string;
+    validate?(template: string): string | null;
+}
+
 export type ExprEvaluator = (expr: Expression, scope: EvalScope) => Json;
 
 function isExpr(value: unknown): value is Expression {

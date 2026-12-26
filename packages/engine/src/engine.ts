@@ -14,7 +14,6 @@ import {
     type CompiledExpr,
     type CompiledNode,
     type CompiledSchema,
-    type CompileRegistry,
     type Content,
     type DataPath,
     type Diagnostic,
@@ -24,16 +23,24 @@ import {
     type Facet,
     type Field,
     type FormSchema,
+    type FormSchemaInput,
     type Json,
     type Limits,
+    type PatchOf,
+    type PatchPayloadOf,
     type PathRef,
+    type PathsOf,
+    type PayloadOf,
     type RegexEngine,
     type RowKey,
     type RowKeyPath,
     type SchemaPath,
     type SelectOption,
+    type Text,
     type ValidationConfig,
     type ValidationTrigger,
+    type ValueAt,
+    type ValuesOf,
 } from "@formgraph/schema";
 
 import {
@@ -44,6 +51,7 @@ import {
     type DirtyTarget,
 } from "./graph.js";
 import { CoreInspectionHost, type CoreProbeEvent } from "./inspection.js";
+import { buildCompileRegistry } from "./load.js";
 import {
     attachNoticeConfirmationMeta,
     NoticeStore,
@@ -54,16 +62,41 @@ import {
     type GateState,
     type Notice,
     type NoticeCounts,
+    type NoticeInput,
     type Severity,
 } from "./notices.js";
-import { EngineDiagnosticError, type WriteOrigin } from "./origins.js";
 import {
-    compileSafeRegex,
-    createDefaultRegexEngine,
-    type CompiledRegex,
-} from "./regex.js";
-import { FormStore, type FormStoreOptions } from "./store.js";
-import { resolveText, resolveTextDetailed, type TextResolver } from "./text.js";
+    EngineDiagnosticError,
+    isCoreOrigin,
+    type CustomOrigin,
+    type OriginPolicy,
+    type WriteOrigin,
+} from "./origins.js";
+import {
+    createPluginStore,
+    isBuiltInPluginName,
+    type ControllerExtensionRegistration,
+    type FormEngineWith,
+    type PluginContext,
+    type PluginFactory,
+    type PluginInstance,
+    type PluginOptionsOf,
+    type RequiredPluginNames,
+    type Slice,
+    type SubmitHook,
+    type SubmitHookEvent,
+    type SubmitHookPayload,
+    type SubmitHookResult,
+} from "./plugins.js";
+import { createDefaultRegexEngine, type CompiledRegex } from "./regex.js";
+import { isRegistry, type AnyRegistry } from "./registry.js";
+import { FormStore, type CommitHooks, type FormStoreOptions } from "./store.js";
+import {
+    resolveText,
+    resolveTextDetailed,
+    type TextFormat,
+    type TextResolver,
+} from "./text.js";
 import { runSyncValidation, ValidatorRegistry } from "./validation.js";
 
 export type EngineListener = () => void;
@@ -77,21 +110,26 @@ export interface EngineRegistry {
     readonly textResolver?: TextResolver;
 }
 
-export interface CreateFormEngineOptions {
-    readonly schema: FormSchema | CompiledSchema;
+export interface CreateFormEngineOptions<
+    R extends AnyRegistry | EngineRegistry = AnyRegistry | EngineRegistry,
+    C = unknown,
+    O = unknown,
+> {
+    readonly schema: FormSchema | FormSchemaInput | CompiledSchema<C>;
     readonly values?: Readonly<Record<string, Json>>;
     readonly context?: Readonly<Record<string, Json>>;
-    readonly registry?: EngineRegistry;
+    readonly registry?: R;
+    readonly plugins?: O;
     readonly limits?: Limits;
     readonly strict?: boolean;
     readonly gates?: Readonly<Record<string, GatePolicy>>;
     readonly storeOptions?: Omit<FormStoreOptions, "limits" | "inspection">;
 }
 
-export interface FieldState {
+export interface FieldState<V = Json> {
     readonly path: DataPath;
     readonly schemaPath: SchemaPath;
-    readonly value: Json;
+    readonly value: V;
     readonly visible: boolean;
     readonly disabled: boolean;
     readonly readOnly: boolean;
@@ -168,11 +206,11 @@ export interface FormState {
     readonly notices: readonly Notice[];
 }
 
-export interface FieldController {
+export interface FieldController<V = Json> {
     readonly path: DataPath;
-    get(): FieldState;
+    get(): FieldState<V>;
     subscribe(listener: EngineListener): EngineUnsubscribe;
-    set(value: Json): void;
+    set(value: V): void;
     setInputError(
         message: string | null,
         opts?: { readonly code?: string },
@@ -181,10 +219,13 @@ export interface FieldController {
     onValidate(reporter: string, fn: ComponentValidate): EngineUnsubscribe;
     setBusy(reporter: string, busy: boolean): void;
     readonly handlers: {
-        readonly onChange: (value: Json) => void;
+        readonly onChange: (value: V) => void;
         readonly onBlur: () => void;
         readonly onFocus: () => void;
     };
+    readonly plugins?: Readonly<
+        Record<string, Readonly<Record<string, unknown>>>
+    >;
 }
 
 export interface ContentController {
@@ -229,7 +270,7 @@ interface NodeFlags {
 }
 
 function isCompiledSchema(
-    input: FormSchema | CompiledSchema,
+    input: FormSchema | FormSchemaInput | CompiledSchema,
 ): input is CompiledSchema {
     return (
         "nodes" in input &&
@@ -283,6 +324,7 @@ function ancestorDataPaths(path: DataPath): DataPath[] {
 function emptyValueForFieldType(fieldType: string | undefined): Json {
     switch (fieldType) {
         case "text":
+        case "date-time":
             return "";
         case "boolean":
             return false;
@@ -362,12 +404,22 @@ function setNestedDefault(
     }
 }
 
-export class FormEngine {
+export class FormEngine<
+    V = Json,
+    Paths extends string = string,
+    Payload = Json,
+    PatchPayload = PatchOf<Payload>,
+> {
     readonly schema: CompiledSchema;
     readonly graph: RuntimeGraph;
     readonly store: FormStore;
     readonly limits: Required<Limits>;
     readonly diagnostics: readonly Diagnostic[];
+    readonly plugins: Record<string, Record<string, unknown>> = {};
+
+    /** Phantom type markers for `Payload` / `PatchPayload` inference. */
+    declare readonly __payloadType?: Payload;
+    declare readonly __patchPayloadType?: PatchPayload;
 
     private readonly _validators: ValidatorRegistry;
     private readonly _severities: SeverityRegistry;
@@ -379,6 +431,33 @@ export class FormEngine {
     private readonly _inspection = new CoreInspectionHost();
     private readonly _notices: NoticeStore;
     private readonly _validationConfig: Required<ValidationConfig>;
+
+    // Plugin host state (docs/design/18-api-reference.md §10)
+    private readonly _registeredPluginSlices = new Map<string, string>();
+    private readonly _pluginFormNotices = new Map<string, readonly Notice[]>();
+    private _externalFormNotices: readonly Notice[] = [];
+    private readonly _controllerExtensions: ControllerExtensionRegistration[] =
+        [];
+    private readonly _extensionDisposers = new Map<
+        RowKeyPath,
+        Array<() => void>
+    >();
+    private readonly _rowExtensions = new Map<
+        RowKeyPath,
+        Record<string, Record<string, unknown>>
+    >();
+    private readonly _submitHooks: Record<SubmitHookEvent, SubmitHook[]> = {
+        before: [],
+        success: [],
+        failure: [],
+    };
+    private readonly _revealHooks: Array<
+        (path: DataPath) => void | Promise<void>
+    > = [];
+    private readonly _disposeHooks: Array<() => void> = [];
+    private _textFormat: TextFormat | undefined;
+    private readonly _pluginMessages: Record<string, Text> = {};
+    private _disposed = false;
 
     private _context: Record<string, Json>;
     private _flags = new Map<DataPath, NodeFlags>();
@@ -434,20 +513,63 @@ export class FormEngine {
     constructor(options: CreateFormEngineOptions) {
         const resolvedLimits = resolveLimits(options.limits);
         this.limits = resolvedLimits;
-        this._validators = options.registry?.validators
-            ? options.registry.validators.clone()
-            : new ValidatorRegistry();
-        this._severities = options.registry?.severities
-            ? options.registry.severities.clone()
-            : new SeverityRegistry();
-        this._regexEngine =
-            options.registry?.regex ??
-            createDefaultRegexEngine(resolvedLimits.regexLength);
-        if (options.registry?.evaluators) {
-            this._evaluators = options.registry.evaluators;
+
+        const reg = options.registry;
+        const typedReg = isRegistry(reg) ? reg : undefined;
+        const plainReg = typedReg
+            ? undefined
+            : (reg as EngineRegistry | undefined);
+        const disabledPlugins = new Set<string>();
+        if (options.plugins) {
+            for (const [pluginName, pluginCfg] of Object.entries(
+                options.plugins as Record<string, unknown>,
+            )) {
+                if (pluginCfg === false) {
+                    disabledPlugins.add(pluginName);
+                }
+            }
         }
-        if (options.registry?.textResolver) {
-            this._textResolver = options.registry.textResolver;
+
+        if (typedReg) {
+            this._validators = new ValidatorRegistry();
+            for (const [id, fn] of typedReg.validators.entries()) {
+                const owner = typedReg.getValidatorOwner(id);
+                if (owner !== undefined && disabledPlugins.has(owner)) {
+                    continue;
+                }
+                this._validators.register(id, fn);
+            }
+            this._severities = new SeverityRegistry();
+            for (const [id, def] of typedReg.severities.entries()) {
+                this._severities.register(id, def);
+            }
+            this._regexEngine =
+                typedReg.regexEngine ??
+                createDefaultRegexEngine(resolvedLimits.regexLength);
+            const evEntries = typedReg.evaluators.entries();
+            if (evEntries.length > 0) {
+                const map = new Map<string, Evaluator>();
+                for (const [id, ev] of evEntries) {
+                    map.set(id, ev);
+                }
+                this._evaluators = map;
+            }
+        } else {
+            this._validators = plainReg?.validators
+                ? plainReg.validators.clone()
+                : new ValidatorRegistry();
+            this._severities = plainReg?.severities
+                ? plainReg.severities.clone()
+                : new SeverityRegistry();
+            this._regexEngine =
+                plainReg?.regex ??
+                createDefaultRegexEngine(resolvedLimits.regexLength);
+            if (plainReg?.evaluators) {
+                this._evaluators = plainReg.evaluators;
+            }
+            if (plainReg?.textResolver) {
+                this._textResolver = plainReg.textResolver;
+            }
         }
 
         const diags: Diagnostic[] = [];
@@ -499,22 +621,14 @@ export class FormEngine {
             }
             this.schema = options.schema;
         } else {
-            const compileRegexEngine: RegexEngine = {
-                linear: true,
-                compile: (source) =>
-                    compileSafeRegex(source, {
-                        engine: this._regexEngine,
-                        maxLength: resolvedLimits.regexLength,
-                    }),
-            };
-            const compileRegistry: CompileRegistry = {
-                ...(options.registry?.evaluators
-                    ? { evaluators: options.registry.evaluators }
-                    : {}),
-                validators: this._validators.names(),
-                regex: compileRegexEngine,
-            };
-            const compiled = compileSchema(options.schema, {
+            const compileRegistry = buildCompileRegistry(
+                reg,
+                resolvedLimits,
+                typedReg
+                    ? new Set(typedReg.validators.keys())
+                    : this._validators.names(),
+            );
+            const compiled = compileSchema(options.schema as FormSchema, {
                 registry: compileRegistry,
                 limits: resolvedLimits,
                 ...(options.strict !== undefined
@@ -532,6 +646,19 @@ export class FormEngine {
                 );
             }
             this.schema = compiled.schema;
+        }
+
+        if (typedReg && disabledPlugins.size > 0) {
+            for (const validatorId of this.schema.refs.validators ?? []) {
+                const owner = typedReg.getValidatorOwner(validatorId);
+                if (owner !== undefined && disabledPlugins.has(owner)) {
+                    throw new EngineDiagnosticError(
+                        "E_PLUGIN_MISSING",
+                        `Schema references validator '${validatorId}' from disabled plugin '${owner}'.`,
+                        { validator: validatorId, plugin: owner },
+                    );
+                }
+            }
         }
 
         // Reject unsupported dynamic option sources (map/provider) until Phase 7.
@@ -593,65 +720,457 @@ export class FormEngine {
 
         // Initial evaluation of all conditions (visible, disabled, readOnly, required).
         this._evaluateAllConditions();
+
+        // Install enabled registry plugins (docs/design/18-api-reference.md §10).
+        this._initPlugins(
+            typedReg,
+            options.plugins as Readonly<Record<string, unknown>> | undefined,
+        );
     }
 
-    private _applyStaticDefaults(target: Record<string, Json>): void {
-        // First pass: non-wildcard fields and arrays (including nested groups).
-        for (const node of this.schema.nodes.values()) {
-            if (!node.isDataNode || node.schemaPath.indexOf("[*]") !== -1) {
-                continue;
+    private _initPlugins(
+        registry: AnyRegistry | undefined,
+        pluginOptions: Readonly<Record<string, unknown>> | undefined,
+    ): void {
+        if (pluginOptions) {
+            for (const [name, opt] of Object.entries(pluginOptions)) {
+                if (opt === false) continue;
+                if (!registry || !registry.plugins.has(name)) {
+                    throw new EngineDiagnosticError(
+                        "E_PLUGIN_MISSING",
+                        `Plugin '${name}' was configured in options.plugins but is not registered in the registry.`,
+                        { plugin: name },
+                    );
+                }
             }
-            if (node.kind === "field" || node.kind === "array") {
-                const dv = (node.node as { readonly defaultValue?: unknown })
-                    .defaultValue;
-                if (dv !== undefined && !isExpressionValue(dv)) {
-                    setNestedDefault(
-                        target,
-                        node.schemaPath.split("."),
-                        dv as Json,
+        }
+        if (!registry) return;
+
+        // Collect enabled plugins in registration order.
+        const enabled: Array<
+            readonly [
+                string,
+                PluginFactory<string, unknown, Record<string, unknown>>,
+            ]
+        > = [];
+        const enabledNames = new Set<string>();
+        for (const [name, factory] of registry.plugins.entries()) {
+            const opt = pluginOptions?.[name];
+            if (opt === false) continue;
+            enabled.push([
+                name,
+                factory as PluginFactory<
+                    string,
+                    unknown,
+                    Record<string, unknown>
+                >,
+            ]);
+            enabledNames.add(name);
+        }
+
+        // Verify `requires` dependencies before instantiating any plugin.
+        for (const [name, factory] of enabled) {
+            if (!factory.requires) continue;
+            for (const req of factory.requires) {
+                if (!enabledNames.has(req)) {
+                    throw new EngineDiagnosticError(
+                        "E_PLUGIN_MISSING",
+                        `Plugin '${name}' requires plugin '${req}', which is not registered or was disabled.`,
+                        { plugin: name, required: req },
                     );
                 }
             }
         }
 
-        // Second pass: apply row-field literal defaults to rows created by array defaults.
-        for (const node of this.schema.nodes.values()) {
-            if (
-                node.kind !== "field" ||
-                !node.isDataNode ||
-                node.schemaPath.indexOf("[*]") === -1
-            ) {
-                continue;
+        // Instantiate each enabled plugin with its scoped PluginContext.
+        const installedBuiltInMembers = new Set<string>();
+        try {
+            for (const [name, factory] of enabled) {
+                const privileged = Boolean(
+                    factory.privileged && isBuiltInPluginName(name),
+                );
+                const rawOpt = pluginOptions?.[name];
+                const pluginOpt = rawOpt === true ? undefined : rawOpt;
+                const ownedOrigins = new Set<string>();
+
+                const pluginStore = createPluginStore(name, privileged, {
+                    store: this.store,
+                    isDisposed: () => this._disposed,
+                    isOriginRegistered: (origin) => {
+                        if (privileged && isCoreOrigin(origin)) return true;
+                        return ownedOrigins.has(origin);
+                    },
+                    getSlice: (sliceName) =>
+                        (this.store.snapshot().plugins[sliceName] as
+                            | Json
+                            | undefined) ?? null,
+                    setSlice: (sliceName, next, origin) => {
+                        this.store.setPluginSlice(sliceName, next, origin);
+                    },
+                    getSliceOwner: (sliceName) =>
+                        this._registeredPluginSlices.get(sliceName),
+                    onValuesCommitted: (paths, origin) => {
+                        for (const p of paths) {
+                            this._afterDataWrite(p, origin);
+                        }
+                    },
+                    setNotices: (path, source, list) => {
+                        const rk = this._toRowKeyPath(path);
+                        const resolved: Notice[] = list.map((n) => ({
+                            source,
+                            rule: `plugin:${name}`,
+                            message: resolveText(n.message, {
+                                ...(this._textResolver
+                                    ? { resolver: this._textResolver }
+                                    : {}),
+                            }),
+                            severity: n.severity ?? "error",
+                            ...(n.code !== undefined ? { code: n.code } : {}),
+                            ...(n.subPath !== undefined
+                                ? { subPath: n.subPath }
+                                : {}),
+                        }));
+                        const changed =
+                            source === "component" || source === "plugin"
+                                ? this._notices.setComponent(
+                                      rk,
+                                      `plugin:${name}`,
+                                      resolved,
+                                  )
+                                : this._notices.setSource(rk, source, resolved);
+                        if (changed) {
+                            this._invalidateNode(path);
+                            this._notifyNode(path);
+                            this._notifyForm();
+                        }
+                    },
+                });
+
+                const ctx: PluginContext = {
+                    engine: this as unknown as FormEngine,
+                    store: pluginStore as unknown as PluginContext["store"],
+                    origins: {
+                        register: (
+                            originName: string,
+                            policy: OriginPolicy,
+                        ) => {
+                            if (this._disposed) return;
+                            if (!privileged && !originName.startsWith("x-")) {
+                                throw new EngineDiagnosticError(
+                                    "E_PLUGIN_CONFLICT",
+                                    `Plugin '${name}' may only register origins starting with 'x-' (got '${originName}').`,
+                                    { plugin: name, origin: originName },
+                                );
+                            }
+                            const cfg = {
+                                name: originName as CustomOrigin,
+                                extends: "host" as const,
+                                overrides: {
+                                    triggersEffects: policy.triggersEffects,
+                                    runsReconciler: policy.runsReconciler,
+                                    marksTouched: policy.marksTouched,
+                                    clearsComputedOverride:
+                                        policy.clearsComputedOverride,
+                                    setsComputedOverride:
+                                        policy.setsComputedOverride,
+                                    emitsValueEvent: policy.emitsValueEvent,
+                                    clearsDirty: policy.clearsDirty,
+                                    updatesBaseline: policy.updatesBaseline,
+                                },
+                            };
+                            if (privileged && !originName.startsWith("x-")) {
+                                this.store.origins.registerPrivileged(cfg);
+                            } else {
+                                this.store.origins.register(cfg);
+                            }
+                            ownedOrigins.add(originName);
+                        },
+                    },
+                    meta: {
+                        slice: <T extends Json>(
+                            sliceName: `${string}-${string}`,
+                            init: T,
+                        ): Slice<T, `${string}-${string}`> => {
+                            if (this._disposed) {
+                                return {
+                                    name: sliceName,
+                                    init,
+                                    get: (): T => {
+                                        const plugins =
+                                            this.store.snapshot().plugins;
+                                        return (
+                                            Object.hasOwn(plugins, sliceName)
+                                                ? plugins[sliceName]
+                                                : init
+                                        ) as T;
+                                    },
+                                };
+                            }
+                            if (
+                                !privileged &&
+                                !sliceName.startsWith(`${name}-`)
+                            ) {
+                                throw new EngineDiagnosticError(
+                                    "E_PLUGIN_CONFLICT",
+                                    `Plugin '${name}' meta slice '${sliceName}' must be prefixed with '${name}-'.`,
+                                    { plugin: name, slice: sliceName },
+                                );
+                            }
+                            if (this._registeredPluginSlices.has(sliceName)) {
+                                throw new EngineDiagnosticError(
+                                    "E_PLUGIN_CONFLICT",
+                                    `Meta slice '${sliceName}' is already registered.`,
+                                    { plugin: name, slice: sliceName },
+                                );
+                            }
+                            this._registeredPluginSlices.set(sliceName, name);
+                            this.store.setPluginSlice(sliceName, init, "host");
+                            return {
+                                name: sliceName,
+                                init,
+                                get: (): T => {
+                                    const plugins =
+                                        this.store.snapshot().plugins;
+                                    return (
+                                        Object.hasOwn(plugins, sliceName)
+                                            ? plugins[sliceName]
+                                            : init
+                                    ) as T;
+                                },
+                            };
+                        },
+                    },
+                    use: (hooks: CommitHooks) => {
+                        if (this._disposed) return;
+                        const off = this.store.addCommitHook(hooks);
+                        this._disposeHooks.push(off);
+                    },
+                    submission: {
+                        on: (event: SubmitHookEvent, fn: SubmitHook) => {
+                            if (this._disposed) return;
+                            const list = this._submitHooks[event];
+                            list.push(fn);
+                            this._disposeHooks.push(() => {
+                                const idx = list.indexOf(fn);
+                                if (idx !== -1) list.splice(idx, 1);
+                            });
+                        },
+                    },
+                    notices: {
+                        set: (key: string, list: readonly NoticeInput[]) => {
+                            if (this._disposed) return;
+                            const ownerKey = `${name}:${key}`;
+                            if (list.length === 0) {
+                                this._pluginFormNotices.delete(ownerKey);
+                            } else {
+                                const resolved: Notice[] = list.map((n) => ({
+                                    source: "plugin",
+                                    rule: ownerKey,
+                                    message: resolveText(n.message, {
+                                        ...(this._textResolver
+                                            ? { resolver: this._textResolver }
+                                            : {}),
+                                    }),
+                                    severity: n.severity ?? "error",
+                                    ...(n.code !== undefined
+                                        ? { code: n.code }
+                                        : {}),
+                                    ...(n.subPath !== undefined
+                                        ? { subPath: n.subPath }
+                                        : {}),
+                                }));
+                                this._pluginFormNotices.set(ownerKey, resolved);
+                            }
+                            this._refreshPluginFormNotices();
+                        },
+                    },
+                    controllers: {
+                        extend: (create, opts) => {
+                            if (this._disposed) return;
+                            this._controllerExtensions.push({
+                                pluginName: name,
+                                ...(opts?.fieldTypes
+                                    ? { fieldTypes: opts.fieldTypes }
+                                    : {}),
+                                create,
+                            });
+                        },
+                    },
+                    text: {
+                        setFormat: (f: TextFormat) => {
+                            if (this._disposed) return;
+                            if (this._textFormat !== undefined) {
+                                throw new EngineDiagnosticError(
+                                    "E_PLUGIN_CONFLICT",
+                                    `Text formatter already registered; plugin '${name}' cannot register a second formatter.`,
+                                    { plugin: name },
+                                );
+                            }
+                            this._textFormat = f;
+                        },
+                        messages: (m: Readonly<Record<string, Text>>) => {
+                            if (this._disposed) return;
+                            for (const [k, v] of Object.entries(m)) {
+                                this._pluginMessages[k] = v;
+                            }
+                        },
+                    },
+                    onReveal: (
+                        fn: (path: DataPath) => void | Promise<void>,
+                    ) => {
+                        if (this._disposed) return;
+                        this._revealHooks.push(fn);
+                        this._disposeHooks.push(() => {
+                            const idx = this._revealHooks.indexOf(fn);
+                            if (idx !== -1) this._revealHooks.splice(idx, 1);
+                        });
+                    },
+                    onDispose: (fn: () => void) => {
+                        if (this._disposed) return;
+                        this._disposeHooks.push(fn);
+                    },
+                };
+
+                const instance = factory.setup(
+                    ctx,
+                    pluginOpt,
+                ) as PluginInstance<Record<string, unknown>> | void;
+                const methods = instance?.methods ?? {};
+                this.plugins[name] = methods;
+
+                if (isBuiltInPluginName(name)) {
+                    for (const [memberKey, memberVal] of Object.entries(
+                        methods,
+                    )) {
+                        if (
+                            installedBuiltInMembers.has(memberKey) ||
+                            memberKey in this
+                        ) {
+                            throw new EngineDiagnosticError(
+                                "E_PLUGIN_CONFLICT",
+                                `Built-in plugin '${name}' member '${memberKey}' collides with an existing engine member.`,
+                                { plugin: name, member: memberKey },
+                            );
+                        }
+                        installedBuiltInMembers.add(memberKey);
+                        (this as unknown as Record<string, unknown>)[
+                            memberKey
+                        ] = memberVal;
+                    }
+                }
             }
-            const dv = (node.node as Field).defaultValue;
-            if (dv === undefined || isExpressionValue(dv)) {
-                continue;
+        } catch (err) {
+            for (const fn of this._disposeHooks.splice(0)) {
+                try {
+                    fn();
+                } catch {
+                    // Preserve the original plugin installation error.
+                }
             }
-            this._applyRowFieldDefault(target, node.schemaPath, dv as Json);
+            throw err;
         }
     }
 
-    private _applyRowFieldDefault(
+    private _refreshPluginFormNotices(): void {
+        this._syncFormNotices();
+        this._formSnapshot = null;
+        this._notifyForm();
+    }
+
+    private _syncFormNotices(): void {
+        const combined: Notice[] = [...this._externalFormNotices];
+        for (const list of this._pluginFormNotices.values()) {
+            for (const n of list) {
+                combined.push(n);
+            }
+        }
+        this._notices.setFormNotices(combined);
+    }
+
+    private _applyStaticDefaults(target: Record<string, Json>): void {
+        // Collect literal defaults for both fields and arrays, ordered by wildcard
+        // depth so parent arrays are populated before nested arrays and fields
+        // inside nested array rows (e.g. orders -> orders[*].lines -> orders[*].lines[*].sku).
+        const byDepth = new Map<
+            number,
+            Array<{ schemaPath: SchemaPath; value: Json }>
+        >();
+        let maxDepth = 0;
+
+        for (const node of this.schema.nodes.values()) {
+            if (!node.isDataNode) continue;
+            if (node.kind !== "field" && node.kind !== "array") continue;
+            const dv = (node.node as { readonly defaultValue?: unknown })
+                .defaultValue;
+            if (dv === undefined || isExpressionValue(dv)) continue;
+
+            let depth = 0;
+            let idx = 0;
+            while (true) {
+                const found = node.schemaPath.indexOf("[*]", idx);
+                if (found === -1) break;
+                depth += 1;
+                idx = found + 3;
+            }
+            if (depth > maxDepth) maxDepth = depth;
+            let list = byDepth.get(depth);
+            if (!list) {
+                list = [];
+                byDepth.set(depth, list);
+            }
+            list.push({ schemaPath: node.schemaPath, value: dv as Json });
+        }
+
+        for (let depth = 0; depth <= maxDepth; depth++) {
+            const entries = byDepth.get(depth);
+            if (!entries) continue;
+            for (const entry of entries) {
+                if (depth === 0) {
+                    setNestedDefault(
+                        target,
+                        entry.schemaPath.split("."),
+                        entry.value,
+                    );
+                } else {
+                    this._applyWildcardDefault(
+                        target,
+                        entry.schemaPath,
+                        entry.value,
+                    );
+                }
+            }
+        }
+    }
+
+    private _applyWildcardDefault(
         root: Record<string, Json>,
-        schemaPath: SchemaPath,
+        schemaPath: string,
         value: Json,
     ): void {
         const starIdx = schemaPath.indexOf("[*]");
-        if (starIdx === -1) return;
+        if (starIdx === -1) {
+            if (schemaPath.length > 0) {
+                setNestedDefault(root, schemaPath.split("."), value);
+            }
+            return;
+        }
         const arrPath = schemaPath.slice(0, starIdx);
         const rest = schemaPath.slice(starIdx + 3);
         const arr = readPathFromObject(root, asDataPath(arrPath));
         if (!Array.isArray(arr)) return;
-        const subField = rest.startsWith(".") ? rest.slice(1) : rest;
-        if (!subField || subField.indexOf("[*]") !== -1) return;
-        const segs = subField.split(".");
+        const subPath = rest.startsWith(".") ? rest.slice(1) : rest;
+        if (!subPath) return;
         for (const row of arr) {
             if (
                 row !== null &&
                 typeof row === "object" &&
                 !Array.isArray(row)
             ) {
-                setNestedDefault(row as Record<string, Json>, segs, value);
+                this._applyWildcardDefault(
+                    row as Record<string, Json>,
+                    subPath,
+                    value,
+                );
             }
         }
     }
@@ -690,6 +1209,7 @@ export class FormEngine {
     }
 
     setContext(patch: Readonly<Record<string, Json>>): void {
+        if (this._disposed) return;
         const changed: string[] = [];
         for (const key of Object.keys(patch)) {
             if (this._context[key] !== patch[key]) {
@@ -706,19 +1226,32 @@ export class FormEngine {
         this._flushIfNotBatched();
     }
 
-    getValues(): Json {
-        return this.store.getValue(ROOT_DATA_PATH) as Json;
+    getValues(): V {
+        return this.store.getValue(ROOT_DATA_PATH) as V;
     }
 
-    getValue(path: DataPath | string): Json {
+    getValue<P extends Paths>(path: P): ValueAt<V, P> | undefined;
+    getValue(path: DataPath | string): Json;
+    getValue(path: DataPath | string): unknown {
         return this.store.getValue(asDataPath(path)) as Json;
     }
 
-    setValue(
-        path: DataPath | string,
+    setValue<P extends Paths>(
+        path: P,
+        value: ValueAt<V, P>,
+        opts?: { readonly origin?: WriteOrigin },
+    ): void;
+    setValue<P extends DataPath | string>(
+        path: P extends Paths ? never : P,
         value: Json,
         opts?: { readonly origin?: WriteOrigin },
+    ): void;
+    setValue(
+        path: DataPath | string,
+        value: unknown,
+        opts?: { readonly origin?: WriteOrigin },
     ): void {
+        if (this._disposed) return;
         const dp = asDataPath(path);
         const origin: WriteOrigin = opts?.origin ?? "user";
         const prev = this.store.getValue(dp);
@@ -741,6 +1274,7 @@ export class FormEngine {
     }
 
     batch(fn: () => void): void {
+        if (this._disposed) return;
         this._batchDepth++;
         let committed = false;
         try {
@@ -762,6 +1296,7 @@ export class FormEngine {
         path: DataPath | string,
         opts?: { readonly validate?: boolean },
     ): void {
+        if (this._disposed) return;
         const dp = asDataPath(path);
         this.store.setTouched(dp, true);
         if (opts?.validate !== false) {
@@ -773,6 +1308,7 @@ export class FormEngine {
     }
 
     focus(path: DataPath | string | null): void {
+        if (this._disposed) return;
         const next = path === null ? null : asDataPath(path);
         if (this._focusedPath === next) return;
         const prev = this._focusedPath;
@@ -789,13 +1325,28 @@ export class FormEngine {
     }
 
     reset(nextValues?: Readonly<Record<string, Json>>): void {
+        if (this._disposed) return;
         if (nextValues !== undefined) {
             this.store.load({ ...nextValues });
             this.store.setFocused(null);
         } else {
             this.store.reset(ROOT_DATA_PATH);
         }
+        for (const disposers of this._extensionDisposers.values()) {
+            for (const fn of disposers) {
+                try {
+                    fn();
+                } catch {
+                    // Best-effort cleanup on reset.
+                }
+            }
+        }
+        this._extensionDisposers.clear();
+        this._rowExtensions.clear();
+        this._fieldControllers.clear();
         this._focusedPath = null;
+        this._externalFormNotices = [];
+        this._pluginFormNotices.clear();
         this._notices.clearAll();
         this._groupChildNotices.clear();
         this._busyReporters.clear();
@@ -809,12 +1360,15 @@ export class FormEngine {
     }
 
     revert(path?: DataPath | string): void {
+        if (this._disposed) return;
         if (path !== undefined) {
             const dp = asDataPath(path);
             this.store.revert(dp);
             this._afterDataWrite(dp, "host");
         } else {
             this.store.revert(ROOT_DATA_PATH);
+            this._externalFormNotices = [];
+            this._pluginFormNotices.clear();
             this._notices.clearAll();
             this._groupChildNotices.clear();
             this._deferredTargets = [];
@@ -829,6 +1383,7 @@ export class FormEngine {
     // ─── Array Operations ─────────────────────────────────────────────
 
     appendRow(path: DataPath | string, row?: Json): void {
+        if (this._disposed) return;
         const dp = asDataPath(path);
         const handle = this.store.array(dp);
         handle.insert(handle.rows().length, row ?? {});
@@ -836,24 +1391,28 @@ export class FormEngine {
     }
 
     insertRow(path: DataPath | string, index: number, row?: Json): void {
+        if (this._disposed) return;
         const dp = asDataPath(path);
         this.store.array(dp).insert(index, row ?? {});
         this._afterArrayChange(dp);
     }
 
     removeRow(path: DataPath | string, index: number): void {
+        if (this._disposed) return;
         const dp = asDataPath(path);
         this.store.array(dp).remove(index);
         this._afterArrayChange(dp);
     }
 
     moveRow(path: DataPath | string, from: number, to: number): void {
+        if (this._disposed) return;
         const dp = asDataPath(path);
         this.store.array(dp).move(from, to);
         this._afterArrayChange(dp);
     }
 
     swapRows(path: DataPath | string, a: number, b: number): void {
+        if (this._disposed) return;
         const dp = asDataPath(path);
         if (a === b) return;
         const arr = this.store.getValue(dp);
@@ -889,6 +1448,7 @@ export class FormEngine {
             readonly subPath?: string;
         }>,
     ): void {
+        if (this._disposed) return;
         const byKey = new Map<RowKeyPath, Notice[]>();
         const formNotices: Notice[] = [];
         const touchedPaths = new Set<DataPath>();
@@ -918,7 +1478,8 @@ export class FormEngine {
         }
 
         if (formNotices.length > 0) {
-            this._notices.setFormNotices(formNotices);
+            this._externalFormNotices = formNotices;
+            this._syncFormNotices();
         }
         for (const [rk, list] of byKey) {
             this._notices.setSource(rk, "external", list);
@@ -934,11 +1495,13 @@ export class FormEngine {
     }
 
     confirmGate(gate: string): void {
+        if (this._disposed) return;
         this._notices.confirm(gate, (rk) => this._isRowKeyEligible(rk));
         this._notifyForm();
     }
 
     unconfirmGate(gate: string): void {
+        if (this._disposed) return;
         this._notices.unconfirm(gate);
         this._notifyForm();
     }
@@ -1135,17 +1698,18 @@ export class FormEngine {
         };
     }
 
-    field(path: DataPath | string): FieldController {
-        const dp = asDataPath(path);
-        let ctrl = this._fieldControllers.get(dp);
-        if (ctrl) return ctrl;
-
+    private _createBaseFieldController(
+        resolveDp: () => DataPath,
+    ): FieldController {
         const busyKeyByReporter = new Map<string, RowKeyPath>();
 
-        ctrl = {
-            path: dp,
-            get: () => this._getFieldState(dp),
+        return {
+            get path(): DataPath {
+                return resolveDp();
+            },
+            get: () => this._getFieldState(resolveDp()),
             subscribe: (listener) => {
+                const dp = resolveDp();
                 let set = this._fieldSubs.get(dp);
                 if (!set) {
                     set = new Set();
@@ -1157,8 +1721,14 @@ export class FormEngine {
                     if (set!.size === 0) this._fieldSubs.delete(dp);
                 };
             },
-            set: (value) => this.setValue(dp, value),
+            set: (value) =>
+                (this.setValue as (p: DataPath, v: unknown) => void)(
+                    resolveDp(),
+                    value,
+                ),
             setInputError: (message, opts) => {
+                if (this._disposed) return;
+                const dp = resolveDp();
                 const rk = this._toRowKeyPath(dp);
                 const list: Notice[] =
                     message === null
@@ -1181,24 +1751,43 @@ export class FormEngine {
                 }
             },
             report: (reporter, notices) => {
+                if (this._disposed) return;
+                const dp = resolveDp();
                 const rk = this._toRowKeyPath(dp);
                 const mapped: Notice[] | null =
                     notices === null
                         ? null
-                        : notices.map((n) => ({
-                              source: "component",
-                              rule: reporter,
-                              message: resolveText(n.message, {
-                                  ...(this._textResolver
-                                      ? { resolver: this._textResolver }
+                        : notices.map((n) => {
+                              const resolvedText = resolveTextDetailed(
+                                  n.message,
+                                  {
+                                      ...(this._textResolver
+                                          ? { resolver: this._textResolver }
+                                          : {}),
+                                  },
+                              );
+                              const notice: Notice = {
+                                  source: "component",
+                                  rule: reporter,
+                                  message: resolvedText.text,
+                                  severity: n.severity ?? "error",
+                                  ...(n.code !== undefined
+                                      ? { code: n.code }
                                       : {}),
-                              }),
-                              severity: n.severity ?? "error",
-                              ...(n.code !== undefined ? { code: n.code } : {}),
-                              ...(n.subPath !== undefined
-                                  ? { subPath: n.subPath }
-                                  : {}),
-                          }));
+                                  ...(n.subPath !== undefined
+                                      ? { subPath: n.subPath }
+                                      : {}),
+                              };
+                              attachNoticeConfirmationMeta(notice, {
+                                  ...(resolvedText.template !== undefined
+                                      ? { template: resolvedText.template }
+                                      : {}),
+                                  ...(resolvedText.params !== undefined
+                                      ? { params: resolvedText.params }
+                                      : {}),
+                              });
+                              return notice;
+                          });
                 if (this._notices.setComponent(rk, reporter, mapped)) {
                     this._invalidateField(dp);
                     this._notifyField(dp);
@@ -1206,6 +1795,10 @@ export class FormEngine {
                 }
             },
             onValidate: (reporter, fn) => {
+                if (this._disposed) {
+                    return () => {};
+                }
+                const dp = resolveDp();
                 const rk = this._toRowKeyPath(dp);
                 let map = this._componentValidators.get(rk);
                 if (!map) {
@@ -1221,6 +1814,8 @@ export class FormEngine {
                 };
             },
             setBusy: (reporter, busy) => {
+                if (this._disposed) return;
+                const dp = resolveDp();
                 if (busy) {
                     const rk = this._toRowKeyPath(dp);
                     const prevRk = busyKeyByReporter.get(reporter);
@@ -1255,16 +1850,134 @@ export class FormEngine {
                 this._notifyForm();
             },
             handlers: {
-                onChange: (value) => this.setValue(dp, value),
+                onChange: (value) =>
+                    (this.setValue as (p: DataPath, v: unknown) => void)(
+                        resolveDp(),
+                        value,
+                    ),
                 onBlur: () => {
+                    const dp = resolveDp();
                     if (this._focusedPath === dp) {
                         this.focus(null);
                     }
                     this.touch(dp);
                 },
-                onFocus: () => this.focus(dp),
+                onFocus: () => this.focus(resolveDp()),
             },
         };
+    }
+
+    field<P extends Paths>(path: P): FieldController<ValueAt<V, P>>;
+    field(path: DataPath | string): FieldController;
+    field(path: DataPath | string): FieldController<any> {
+        const dp = asDataPath(path);
+        let ctrl = this._fieldControllers.get(dp);
+        if (ctrl) return ctrl;
+
+        ctrl = this._createBaseFieldController(() => dp);
+
+        // Apply matching plugin controller extensions (docs/design/03-state-model.md §8.1).
+        // Third-party plugin members attach under `ctrl.plugins[pluginName]`.
+        if (this._controllerExtensions.length > 0) {
+            const rk = this._toRowKeyPath(dp);
+            const existingRowExt = this._rowExtensions.get(rk);
+            if (existingRowExt) {
+                (ctrl as { plugins?: Record<string, unknown> }).plugins =
+                    existingRowExt;
+            } else {
+                const sp = dataPathToSchemaPath(dp);
+                const node = this.graph.getNode(sp);
+                const fieldType =
+                    node?.kind === "field"
+                        ? (node.node as { readonly fieldType?: string })
+                              .fieldType
+                        : undefined;
+                const pluginExtensions: Record<
+                    string,
+                    Record<string, unknown>
+                > = Object.create(null) as Record<
+                    string,
+                    Record<string, unknown>
+                >;
+                const extCtrl = this._createBaseFieldController(
+                    () => this._fromRowKeyPath(rk) ?? dp,
+                );
+                const pendingDisposers: Array<() => void> = [];
+                let hasPluginExtensions = false;
+                try {
+                    for (const ext of this._controllerExtensions) {
+                        const allowedTypes = ext.fieldTypes;
+                        if (
+                            allowedTypes &&
+                            (fieldType === undefined ||
+                                !allowedTypes.includes(fieldType))
+                        ) {
+                            continue;
+                        }
+                        const extra = ext.create(extCtrl);
+                        if (!extra) continue;
+                        let bucket = pluginExtensions[ext.pluginName];
+                        if (!bucket) {
+                            bucket = Object.create(null) as Record<
+                                string,
+                                unknown
+                            >;
+                            pluginExtensions[ext.pluginName] = bucket;
+                        }
+                        for (const [key, val] of Object.entries(
+                            extra.members,
+                        )) {
+                            if (key in bucket) {
+                                if (extra.dispose) {
+                                    try {
+                                        extra.dispose();
+                                    } catch {
+                                        // Preserve collision error.
+                                    }
+                                }
+                                throw new EngineDiagnosticError(
+                                    "E_PLUGIN_CONFLICT",
+                                    `Controller extension from plugin '${ext.pluginName}' collides on member '${key}' at '${dp}'.`,
+                                    {
+                                        plugin: ext.pluginName,
+                                        member: key,
+                                        path: dp,
+                                    },
+                                );
+                            }
+                            bucket[key] = val;
+                            hasPluginExtensions = true;
+                        }
+                        if (extra.dispose) {
+                            pendingDisposers.push(extra.dispose.bind(extra));
+                        }
+                    }
+                } catch (err) {
+                    for (const fn of pendingDisposers) {
+                        try {
+                            fn();
+                        } catch {
+                            // Preserve the original extension creation error.
+                        }
+                    }
+                    throw err;
+                }
+                if (hasPluginExtensions) {
+                    (ctrl as { plugins?: Record<string, unknown> }).plugins =
+                        pluginExtensions;
+                    this._rowExtensions.set(rk, pluginExtensions);
+                }
+                if (pendingDisposers.length > 0) {
+                    const list = this._extensionDisposers.get(rk);
+                    if (list) {
+                        list.push(...pendingDisposers);
+                    } else {
+                        this._extensionDisposers.set(rk, pendingDisposers);
+                    }
+                }
+            }
+        }
+
         this._fieldControllers.set(dp, ctrl);
         return ctrl;
     }
@@ -1503,6 +2216,33 @@ export class FormEngine {
                 this._busyReporters.delete(rk);
             }
         }
+        // Dispose controller extensions belonging to removed rows and evict
+        // stale index-keyed field controllers under this array.
+        for (const [rk, disposers] of Array.from(
+            this._extensionDisposers.entries(),
+        )) {
+            if (this._fromRowKeyPath(rk) === null) {
+                this._extensionDisposers.delete(rk);
+                this._rowExtensions.delete(rk);
+                for (const fn of disposers) {
+                    try {
+                        fn();
+                    } catch {
+                        // Best-effort cleanup for removed rows.
+                    }
+                }
+            }
+        }
+        for (const rk of Array.from(this._rowExtensions.keys())) {
+            if (this._fromRowKeyPath(rk) === null) {
+                this._rowExtensions.delete(rk);
+            }
+        }
+        for (const key of Array.from(this._fieldControllers.keys())) {
+            if (key.startsWith(prefix)) {
+                this._fieldControllers.delete(key);
+            }
+        }
 
         // Re-evaluate flags and seed descendant schema paths (for external aggregates).
         const getRowCount = (arrPath: DataPath): number =>
@@ -1513,17 +2253,19 @@ export class FormEngine {
             const descNode = this.graph.getNode(descSp);
             if (!descNode) continue;
             const expanded = expandSchemaPath(descSp, [], getRowCount);
-            if (expanded.length === 0) {
-                // Seed schema path even when array is empty so aggregate readers re-evaluate.
-                this._addSeed(dp, descSp, "value");
-            } else {
-                for (const descDp of expanded) {
-                    if (descDp.startsWith(prefix)) {
-                        this._evaluateNodeFlags(descNode, descDp);
-                        this._addSeed(descDp, descSp, "value");
-                        this._pendingChangedPaths.add(descDp);
-                    }
+            let matchedUnderEditedArray = 0;
+            for (const descDp of expanded) {
+                if (descDp.startsWith(prefix)) {
+                    matchedUnderEditedArray += 1;
+                    this._evaluateNodeFlags(descNode, descDp);
+                    this._addSeed(descDp, descSp, "value");
+                    this._pendingChangedPaths.add(descDp);
                 }
+            }
+            if (matchedUnderEditedArray === 0) {
+                // Seed schema path even when this edited array is empty (including when a
+                // sibling parent row still has descendants) so aggregate readers re-evaluate.
+                this._addSeed(dp, descSp, "value");
             }
         }
 
@@ -2465,6 +3207,98 @@ export class FormEngine {
         for (const fn of Array.from(this._formSubs)) fn();
     }
 
+    // ─── Hooks, Reveal & Disposal ─────────────────────────────────────
+
+    /**
+     * Installs host-level commit hooks on the underlying store.
+     * Because plugins register their hooks during construction, host hooks
+     * automatically run after plugin commit hooks.
+     */
+    use(hooks: CommitHooks): EngineUnsubscribe {
+        return this.store.addCommitHook(hooks);
+    }
+
+    /**
+     * Runs reveal hooks registered by plugins (e.g. step navigation) for `path`.
+     */
+    async reveal(path: DataPath | string): Promise<void> {
+        if (this._disposed) return;
+        const dp = asDataPath(path);
+        for (const fn of Array.from(this._revealHooks)) {
+            await fn(dp);
+        }
+    }
+
+    /**
+     * Runs submit hooks registered by plugins for `event`.
+     */
+    async runSubmitHooks(
+        event: SubmitHookEvent,
+        payload: SubmitHookPayload,
+    ): Promise<SubmitHookResult> {
+        const hooks = this._submitHooks[event];
+        for (const fn of Array.from(hooks)) {
+            const res = await fn(payload);
+            if (res && res.stop) {
+                return res;
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * Tears down plugins, controller extensions, plugin-owned notices, and
+     * all subscriptions. Idempotent.
+     */
+    dispose(): void {
+        if (this._disposed) return;
+        this._disposed = true;
+        const errors: unknown[] = [];
+        for (const fn of this._disposeHooks.splice(0)) {
+            try {
+                fn();
+            } catch (err) {
+                errors.push(err);
+            }
+        }
+        for (const disposers of this._extensionDisposers.values()) {
+            for (const fn of disposers) {
+                try {
+                    fn();
+                } catch (err) {
+                    errors.push(err);
+                }
+            }
+        }
+        this._extensionDisposers.clear();
+        this._rowExtensions.clear();
+        if (this._pluginFormNotices.size > 0) {
+            this._pluginFormNotices.clear();
+            this._syncFormNotices();
+            this._formSnapshot = null;
+        }
+        this._controllerExtensions.length = 0;
+        this._registeredPluginSlices.clear();
+        this._fieldSubs.clear();
+        this._contentSubs.clear();
+        this._scopeSubs.clear();
+        this._arraySubs.clear();
+        this._formSubs.clear();
+        this._fieldControllers.clear();
+        this._contentControllers.clear();
+        this._scopeControllers.clear();
+        this._arrayControllers.clear();
+        if (errors.length === 1) {
+            throw errors[0];
+        }
+        if (errors.length > 1) {
+            throw new AggregateError(
+                errors,
+                "Multiple errors occurred during FormEngine.dispose().",
+            );
+        }
+    }
+
     private _notifyAll(): void {
         for (const subs of this._fieldSubs.values()) {
             for (const fn of Array.from(subs)) fn();
@@ -2482,6 +3316,29 @@ export class FormEngine {
     }
 }
 
+export function createFormEngine<
+    const R extends AnyRegistry,
+    C = unknown,
+    const O extends PluginOptionsOf<R> | undefined = [
+        RequiredPluginNames<R>,
+    ] extends [never]
+        ? undefined
+        : PluginOptionsOf<R>,
+>(
+    options: CreateFormEngineOptions<R, C, O> & {
+        readonly registry: R;
+    } & ([RequiredPluginNames<R>] extends [never]
+            ? Record<never, never>
+            : { readonly plugins: O & PluginOptionsOf<R> }),
+): FormEngineWith<R, ValuesOf<C>, O, PayloadOf<C>, PatchPayloadOf<C>>;
+export function createFormEngine<C = unknown>(
+    options: CreateFormEngineOptions<EngineRegistry, C>,
+): FormEngine<
+    ValuesOf<C>,
+    PathsOf<ValuesOf<C>>,
+    PayloadOf<C>,
+    PatchPayloadOf<C>
+>;
 export function createFormEngine(options: CreateFormEngineOptions): FormEngine {
     return new FormEngine(options);
 }

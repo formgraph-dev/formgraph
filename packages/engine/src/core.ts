@@ -1,4 +1,22 @@
 export {
+    defineSchema,
+    type CoreFieldTypeEntries,
+    type CoreRegistryEntries,
+    type FieldFor,
+    type InferenceLimits,
+    type PatchOf,
+    type PatchPayloadOf,
+    type PathsOf,
+    type PayloadOf,
+    type RegistryEntries,
+    type RegistryLike,
+    type SchemaFor,
+    type TypeConfig,
+    type TypedSchema,
+    type ValueAt,
+    type ValuesOf,
+} from "@formgraph/schema";
+export {
     type ArrayHandle,
     type BaselineRowKeys,
     RowKeyAllocator,
@@ -80,6 +98,39 @@ export {
     type WriteOrigin,
 } from "./origins.js";
 export {
+    createFormEngineFrom,
+    type LoadOptions,
+    type LoadResult,
+    loadSchema,
+    SchemaLoadError,
+} from "./load.js";
+export {
+    BUILT_IN_PLUGIN_NAMES,
+    type ControllerExtensionRegistration,
+    type ControllerExtensionResult,
+    createPluginStore,
+    definePlugin,
+    type FieldTypePluginRegistration,
+    type FormEngineWith,
+    isBuiltInPluginName,
+    type PluginContext,
+    type PluginFactory,
+    type PluginInstance,
+    type PluginMap,
+    type PluginMembers,
+    type PluginOptionsOf,
+    type PluginStore,
+    type PluginStoreHost,
+    type PluginTx,
+    type PrivilegedPluginStore,
+    type Slice,
+    type StoreReader,
+    type SubmitHook,
+    type SubmitHookEvent,
+    type SubmitHookPayload,
+    type SubmitHookResult,
+} from "./plugins.js";
+export {
     createMemoReadable,
     observeReads,
     type Readable,
@@ -95,6 +146,14 @@ export {
     isSafeRegexPattern,
 } from "./regex.js";
 export {
+    createRegistry,
+    type FieldTypeDef,
+    isRegistry,
+    KeyedRegistry,
+    Registry,
+    type RegistryInit,
+} from "./registry.js";
+export {
     type CommitHooks,
     type FormSnapshot,
     FormStore,
@@ -106,6 +165,7 @@ export {
     type ExprEvaluator,
     interpolateTemplate,
     resolveText,
+    type TextFormat,
     type TextResolver,
 } from "./text.js";
 export {

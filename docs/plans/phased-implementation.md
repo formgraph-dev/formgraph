@@ -124,7 +124,7 @@ Every phase PR must follow these repository rules:
         - In `packages/engine`: dependency graph & cycle detection, batched scheduler (`04 §6`), conditions (`visible`, `disabled`, `readonly`, `required`), hidden/disabled policy (D8), sync validation + implied rules (`01 §3.3.1`), Standard Schema field validators (`06 §2.1`), severity/notices model, `setInputError` (D14), regex safety hook (`06 §2.2`), `content` node controller (D29), full `FieldState` with passthrough text resolver, and tick/graph/validation inspection probes (`22 §8`).
     - **Check:** Vertical-slice worked example test, starter contract fuzzer, and **1,000-field / 100-row < 1 ms p95 keystroke benchmark** (riskiest assumption gate).
 
-- [ ] **Phase 6 — Typed registries, `defineSchema`, `FormEngineWith` & plugin host API (M1d)**
+- [x] **Phase 6 — Typed registries, `defineSchema`, `FormEngineWith` & plugin host API (M1d)**
     - **Est. size:** ~30–40 files | **Depends on:** Phase 5
     - **Deliverables:**
         - In `packages/schema` & `packages/engine`: `Registry<E>` typed registration & `registry.extend`, `defineSchema(registry, c)`, `loadSchema` overloads, `ValuesOf`/`PathsOf`/`PayloadOf`/`FormEngineWith` (D26, `21`), and type-performance benchmark.
@@ -240,6 +240,6 @@ Every phase PR must follow these repository rules:
 | ---------------------------------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Keystroke tick exceeds 1 ms p95 at 1,000 fields / 100 rows       | Medium / High       | Benchmarked in Phase 5 before async/plugins/adapters; if missed, evaluate Q12 incremental aggregates before Phase 7.       |
 | Bundle size exceeds budgets (≤ 15 kB core / ≤ 23 kB default)     | Medium / Medium     | CI size-limit script lands in Phase 2 and gates every subsequent PR.                                                       |
-| TypeScript inference slowness on large `defineSchema` calls    | Medium / Medium     | Type-performance benchmark in Phase 6; fall back to `formgraph typegen` (`21 §5`) if needed.                               |
+| TypeScript inference slowness on large `defineSchema` calls      | Medium / Medium     | Type-performance benchmark in Phase 6; fall back to `formgraph typegen` (`21 §5`) if needed.                               |
 | PR exceeds 100 files due to `ts-package` + Hatsu generated files | Low / Medium        | At most one new package scaffolded per PR; split tests or secondary features into a follow-up PR if approaching ~80 files. |
 | Platform-specific globals leak into `contract` or `core`         | Low / High          | ES2020 `tsconfig` + `oxlint` global ban in Phase 1 + Hermes CI check in Phase 2.                                           |
