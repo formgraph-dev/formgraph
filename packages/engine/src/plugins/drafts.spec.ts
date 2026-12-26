@@ -934,5 +934,177 @@ describe("drafts plugin", () => {
         });
         expect(dgEngine.field("note").get().value).toBe("newer-live-edit");
         dgEngine.dispose();
+
+        // 4. Pending reload started while restore is staging supersedes the restore.
+        let resolveDg2!: (nodes: FormSchema["structure"]) => void;
+        let resolveReload!: (entity: Record<string, string>) => void;
+        let entityCalls = 0;
+        const reloadReg = createCoreRegistry()
+            .schemaSource(
+                "slow-dg-reload",
+                () =>
+                    new Promise((resolve) => {
+                        resolveDg2 = resolve;
+                    }),
+            )
+            .entitySource("deferred-entity", () => {
+                entityCalls += 1;
+                if (entityCalls === 1) {
+                    return { kind: "", note: "initial" };
+                }
+                return new Promise<Record<string, string>>((resolve) => {
+                    resolveReload = resolve;
+                });
+            });
+        const reloadEngine = createFormEngine({
+            schema: {
+                formId: "reload-supersedes-restore",
+                schemaVersion: "1.0",
+                load: { entitySourceId: "deferred-entity", paramKey: "id" },
+                structure: [
+                    { kind: "field", id: "kind", fieldType: "text" },
+                    { kind: "field", id: "note", fieldType: "text" },
+                    {
+                        kind: "dynamic-group",
+                        id: "details",
+                        discriminator: "/kind",
+                        schemaSourceId: "slow-dg-reload",
+                    },
+                ],
+            },
+            registry: reloadReg,
+            context: { id: "1" },
+        });
+        await reloadEngine.ready;
+        const reloadBaseSnap = reloadEngine.snapshot();
+        const reloadRestore = reloadEngine.restore(
+            {
+                ...reloadBaseSnap,
+                current: {
+                    ...reloadBaseSnap.current,
+                    kind: "card",
+                    note: "stale-draft",
+                },
+            },
+            { onStale: "keep-draft" },
+        );
+        await Promise.resolve();
+        // Start reload while restore is still awaiting dynamic-group staging,
+        // and leave the reload entity source unresolved until after staging finishes.
+        const pendingReload = reloadEngine.reload();
+        resolveDg2([{ kind: "field", id: "last4", fieldType: "text" }]);
+        await expect(reloadRestore).rejects.toMatchObject({
+            diagnostic: { code: "E_SUPERSEDED" },
+        });
+        resolveReload({ kind: "", note: "reloaded-value" });
+        await pendingReload;
+        expect(reloadEngine.field("note").get().value).toBe("reloaded-value");
+        reloadEngine.dispose();
+
+        // 5. Restoring a parent dynamic group that changes a nested group's
+        //    schemaSourceId defers all subscriber notifications until every
+        //    staged group is installed (no partial-restore notification).
+        const nestedReg = createCoreRegistry()
+            .schemaSource("outer-src", ({ discriminator }) => [
+                { kind: "field", id: "innerKind", fieldType: "text" },
+                {
+                    kind: "dynamic-group",
+                    id: "inner",
+                    dataScope: true,
+                    discriminator: "../innerKind",
+                    schemaSourceId:
+                        discriminator === "v2" ? "inner-v2" : "inner-v1",
+                },
+            ])
+            .schemaSource("inner-v1", () => [
+                { kind: "field", id: "oldField", fieldType: "text" },
+                { kind: "field", id: "sharedField", fieldType: "text" },
+            ])
+            .schemaSource("inner-v2", () => [
+                { kind: "field", id: "newField", fieldType: "text" },
+                { kind: "field", id: "sharedField", fieldType: "text" },
+            ]);
+        const nestedEngine = createFormEngine({
+            schema: {
+                formId: "nested-dg-source-swap",
+                schemaVersion: "1.0",
+                structure: [
+                    { kind: "field", id: "outerKind", fieldType: "text" },
+                    {
+                        kind: "dynamic-group",
+                        id: "outer",
+                        dataScope: true,
+                        discriminator: "/outerKind",
+                        schemaSourceId: "outer-src",
+                    },
+                ],
+            },
+            registry: nestedReg,
+            values: {
+                outerKind: "v1",
+                outer: { innerKind: "sub", inner: { oldField: "live-v1" } },
+            },
+        });
+        await nestedEngine.ready;
+
+        const flushTicks = async (): Promise<void> => {
+            for (let i = 0; i < 8; i++) {
+                await Promise.resolve();
+            }
+        };
+
+        // Edit to v2 (which changes nested group's schemaSourceId to inner-v2) and snapshot.
+        nestedEngine.field("outerKind").set("v2");
+        await flushTicks();
+        nestedEngine.field("outer.innerKind").set("sub");
+        await flushTicks();
+        nestedEngine.field("outer.inner.newField").set("restored-v2");
+        nestedEngine.field("outer.inner.sharedField").set("shared-v2");
+        const v2Snap = nestedEngine.snapshot();
+
+        // Switch live state back to v1 so inner uses schemaSourceId "inner-v1".
+        nestedEngine.field("outerKind").set("v1");
+        await flushTicks();
+        nestedEngine.field("outer.innerKind").set("sub");
+        await flushTicks();
+        expect(
+            nestedEngine.dynamicGroup("outer.inner").state.get().status,
+        ).toBe("ready");
+
+        const observedDuringRestore: Array<{
+            readonly outerStatus: string;
+            readonly innerStatus: string;
+            readonly newFieldVal: unknown;
+            readonly sharedFieldVal: unknown;
+        }> = [];
+        const unsub = nestedEngine.subscribeForm(() => {
+            observedDuringRestore.push({
+                outerStatus: nestedEngine.dynamicGroup("outer").state.get()
+                    .status,
+                innerStatus: nestedEngine
+                    .dynamicGroup("outer.inner")
+                    .state.get().status,
+                newFieldVal: nestedEngine.field("outer.inner.newField").get()
+                    .value,
+                sharedFieldVal: nestedEngine
+                    .field("outer.inner.sharedField")
+                    .get().value,
+            });
+        });
+
+        await nestedEngine.restore(v2Snap, { onStale: "keep-draft" });
+        unsub();
+
+        expect(observedDuringRestore.length).toBeGreaterThan(0);
+        // Every notification must observe the complete restored state (never
+        // an intermediate notification where inner was removed to "idle", and
+        // shared field values must not be wiped by orphan policy).
+        for (const obs of observedDuringRestore) {
+            expect(obs.outerStatus).toBe("ready");
+            expect(obs.innerStatus).toBe("ready");
+            expect(obs.newFieldVal).toBe("restored-v2");
+            expect(obs.sharedFieldVal).toBe("shared-v2");
+        }
+        nestedEngine.dispose();
     });
 });

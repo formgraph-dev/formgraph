@@ -8765,6 +8765,8 @@ export class FormEngine<
             },
             isSubmitting: () => this._submitting,
             isDisposed: () => this._disposed,
+            getLoadGen: () => this._loadGen,
+            bumpLoadGen: () => ++this._loadGen,
             getEffectiveNodeForDataPath: (dp) =>
                 this._getEffectiveNodeForDataPath(dp),
             getFlags: (dp, node) => this._getFlags(dp, node),
@@ -8987,6 +8989,7 @@ export class FormEngine<
                 ): ReadonlyArray<readonly [DataPath, unknown]> =>
                     targets.map((dp) => [dp, this.store.getValue(dp)] as const);
 
+                let settled = false;
                 for (let pass = 0; pass < 3; pass++) {
                     const stepTargets =
                         this._allConcreteDataPaths().filter(isUnderStep);
@@ -9029,7 +9032,13 @@ export class FormEngine<
                                 afterTargets[i] !== dp ||
                                 !deepEqual(this.store.getValue(dp), val),
                         );
-                    if (!changed) break;
+                    if (!changed) {
+                        settled = true;
+                        break;
+                    }
+                }
+                if (!settled) {
+                    return { valid: false, reason: "pending", notices: [] };
                 }
 
                 if (this._fieldTypes.size > 0) {

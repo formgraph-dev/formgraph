@@ -370,17 +370,53 @@ describe("wizard plugin", () => {
         expect(nextRes.ok).toBe(false);
         expect(w.current.get()).toBe(1);
 
-        // Disposal while next() is awaiting async component validation cancels the advance.
+        // Three consecutive mid-flight value changes exhaust validation retries
+        // and refuse to advance with an unvalidated value.
         w.goTo(0);
+        let passCount = 0;
+        let notifyPassStarted: (() => void) | null = null;
+        const waitForNextPass = (): Promise<void> =>
+            new Promise((resolve) => {
+                notifyPassStarted = resolve;
+            });
+        const unregChurn = engine
+            .field("firstName")
+            .onValidate("churn-comp", () => {
+                passCount += 1;
+                const p = new Promise<[]>((resolve) => {
+                    resolveComp = resolve;
+                });
+                notifyPassStarted?.();
+                notifyPassStarted = null;
+                return p;
+            });
+        unregister();
+        let nextPassReady = waitForNextPass();
+        const churnNext = w.next();
+        for (let i = 1; i <= 3; i++) {
+            await nextPassReady;
+            engine.field("firstName").set(`Ada-${i}`);
+            if (i < 3) {
+                nextPassReady = waitForNextPass();
+            }
+            resolveComp([]);
+        }
+        const churnRes = await churnNext;
+        expect(passCount).toBe(3);
+        expect(churnRes.ok).toBe(false);
+        expect(churnRes.reason).toBe("pending");
+        expect(w.current.get()).toBe(0);
+
+        // Disposal while next() is awaiting async component validation cancels the advance.
+        const disposePassReady = waitForNextPass();
         const pendingBeforeDispose = w.next();
-        await Promise.resolve();
-        await Promise.resolve();
+        await disposePassReady;
         engine.dispose();
         resolveComp([]);
         const disposedRes = await pendingBeforeDispose;
         expect(disposedRes.ok).toBe(false);
         expect(w.current.get()).toBe(0);
 
-        unregister();
+        unregChurn();
     });
 });

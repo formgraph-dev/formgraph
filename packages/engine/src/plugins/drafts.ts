@@ -634,6 +634,7 @@ export const drafts = definePlugin<
             // Stage dynamic-group sub-schemas off-store using the draft's
             // retained discriminator values so live store state and live
             // schema remain untouched until the final atomic commit.
+            const myLoadGen = internals.bumpLoadGen();
             const stagedDg = await internals.stageDynamicGroups((dp) => {
                 if (isStaleDropped(dp)) {
                     return undefined;
@@ -650,10 +651,14 @@ export const drafts = definePlugin<
                     droppedPaths: [],
                 };
             }
-            if (myRestoreGen !== restoreGen || startLiveGen !== liveStateGen) {
+            if (
+                myRestoreGen !== restoreGen ||
+                startLiveGen !== liveStateGen ||
+                myLoadGen !== internals.getLoadGen()
+            ) {
                 throw new EngineDiagnosticError(
                     "E_SUPERSEDED",
-                    "Draft restore was superseded by a newer edit or restore.",
+                    "Draft restore was superseded by a newer edit, reload, or restore.",
                 );
             }
 

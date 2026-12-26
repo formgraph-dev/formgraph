@@ -78,6 +78,8 @@ export interface EngineInternals {
     scheduleMicrotask(fn: () => void): void;
     isSubmitting(): boolean;
     isDisposed(): boolean;
+    getLoadGen(): number;
+    bumpLoadGen(): number;
     getEffectiveNodeForDataPath(path: DataPath): CompiledNode | undefined;
     getFlags(path: DataPath, node: CompiledNode): BridgeNodeFlags;
     getAllConcreteDataPaths(): readonly DataPath[];

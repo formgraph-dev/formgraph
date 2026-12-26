@@ -347,7 +347,11 @@ export class DynamicGroupManager {
         }
     }
 
-    #ensureEntry(dp: DataPath, node: CompiledNode): GroupRuntimeEntry {
+    #ensureEntry(
+        dp: DataPath,
+        node: CompiledNode,
+        forRestore = false,
+    ): GroupRuntimeEntry {
         const rk = this.#host.toRowKeyPath(dp);
         const incoming = node.node as DynamicGroup;
         let entry = this.#groups.get(rk);
@@ -365,7 +369,7 @@ export class DynamicGroupManager {
                 entry.abort.abort();
                 entry.abort = null;
             }
-            if (entry.childSchemaPaths.length > 0) {
+            if (!forRestore && entry.childSchemaPaths.length > 0) {
                 const oldChildDps = entry.childSchemaPaths.map((sp) =>
                     this.#materializeChildDataPath(entry!.schemaPath, dp, sp),
                 );
@@ -386,6 +390,7 @@ export class DynamicGroupManager {
                 undefined,
                 dp,
                 rk,
+                forRestore,
             );
             entry = undefined;
         }
@@ -1597,7 +1602,13 @@ export class DynamicGroupManager {
                     } = item;
                     // Re-resolve after applyRestoreSnapshot so restored array
                     // row keys map to the current RowKeyPath entry.
-                    const entry = this.#ensureEntry(dp, dgNode);
+                    const prevEntry = this.#groups.get(
+                        this.#host.toRowKeyPath(dp),
+                    );
+                    const entry = this.#ensureEntry(dp, dgNode, true);
+                    if (prevEntry && prevEntry !== entry) {
+                        graftedAny = true;
+                    }
                     if (entry.abort) {
                         entry.abort.abort();
                         entry.abort = null;
