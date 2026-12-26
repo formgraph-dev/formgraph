@@ -1,5 +1,6 @@
 import {
     asDataPath,
+    type CompiledNode,
     type DataPath,
     type Json,
     type RowKey,
@@ -29,6 +30,7 @@ export interface Snapshot {
     readonly optionDeps: Readonly<Record<DataPath, Json>>;
     readonly stash: Readonly<Record<string, unknown>>;
     readonly touched: readonly DataPath[];
+    readonly overridden?: readonly DataPath[];
 }
 
 export interface RestoreOptions {
@@ -113,6 +115,7 @@ function collectLeafEntries(
     obj: unknown,
     prefix: string,
     out: Array<{ readonly path: DataPath; readonly value: Json }>,
+    getNode: (dp: DataPath) => CompiledNode | undefined,
 ): void {
     if (obj === null || typeof obj !== "object") {
         if (prefix !== "") {
@@ -126,6 +129,13 @@ function collectLeafEntries(
         }
         return;
     }
+    if (prefix !== "") {
+        const node = getNode(asDataPath(prefix));
+        if (node && node.kind === "field") {
+            out.push({ path: asDataPath(prefix), value: obj as Json });
+            return;
+        }
+    }
     const entries = Object.entries(obj as Record<string, unknown>);
     if (entries.length === 0 && prefix !== "") {
         return;
@@ -133,9 +143,58 @@ function collectLeafEntries(
     for (const [key, val] of entries) {
         const next = prefix === "" ? key : `${prefix}.${key}`;
         if (isPlainObject(val)) {
-            collectLeafEntries(val, next, out);
+            collectLeafEntries(val, next, out, getNode);
         } else {
             out.push({ path: asDataPath(next), value: val as Json });
+        }
+    }
+}
+
+function pruneUnknownArraySubfields(
+    arr: unknown[],
+    arrayPath: string,
+    getNode: (dp: DataPath) => CompiledNode | undefined,
+    onDrop: (dp: DataPath) => void,
+): void {
+    for (let i = 0; i < arr.length; i++) {
+        const item = arr[i];
+        const itemPath = `${arrayPath}[${i}]`;
+        const itemNode = getNode(asDataPath(itemPath));
+        if (itemNode && itemNode.kind === "field") {
+            continue;
+        }
+        if (isPlainObject(item)) {
+            const walkObj = (
+                obj: Record<string, unknown>,
+                prefix: string,
+            ): void => {
+                for (const key of Object.keys(obj)) {
+                    const childPath = asDataPath(`${prefix}.${key}`);
+                    const childNode = getNode(childPath);
+                    if (!childNode || !childNode.isDataNode) {
+                        delete obj[key];
+                        onDrop(childPath);
+                        continue;
+                    }
+                    if (childNode.kind === "field") {
+                        continue;
+                    }
+                    const childVal = obj[key];
+                    if (Array.isArray(childVal)) {
+                        pruneUnknownArraySubfields(
+                            childVal,
+                            childPath,
+                            getNode,
+                            onDrop,
+                        );
+                    } else if (isPlainObject(childVal)) {
+                        walkObj(childVal, childPath);
+                    }
+                }
+            };
+            walkObj(item, itemPath);
+        } else if (Array.isArray(item)) {
+            pruneUnknownArraySubfields(item, itemPath, getNode, onDrop);
         }
     }
 }
@@ -198,7 +257,9 @@ function deleteAtNested(root: Record<string, unknown>, path: DataPath): void {
     if (cur === null || typeof cur !== "object") return;
     const last = segs[segs.length - 1]!;
     if (Array.isArray(cur) && typeof last === "number") {
-        // Leave array structure intact; only delete object keys.
+        // Preserve row count & indices for array-item fields (e.g. rejected
+        // uploading asset items) by replacing with the empty representation.
+        cur[last] = null;
         return;
     }
     delete (cur as Record<string, unknown>)[String(last)];
@@ -218,6 +279,16 @@ function isStringArray(v: unknown): v is readonly string[] {
     return Array.isArray(v) && v.every((item) => typeof item === "string");
 }
 
+function isUniqueNonEmptyRowKeys(v: unknown): v is readonly string[] {
+    if (!isStringArray(v)) return false;
+    const seen = new Set<string>();
+    for (const k of v) {
+        if (k.length === 0 || seen.has(k)) return false;
+        seen.add(k);
+    }
+    return true;
+}
+
 function isValidSnapshotShape(v: unknown): v is Snapshot {
     if (!isPlainObject(v)) return false;
     if (
@@ -233,17 +304,24 @@ function isValidSnapshotShape(v: unknown): v is Snapshot {
         !isStringArray(v.unsent) ||
         !isPlainObject(v.optionDeps) ||
         !isPlainObject(v.stash) ||
-        !isStringArray(v.touched)
+        !isStringArray(v.touched) ||
+        (v.overridden !== undefined && !isStringArray(v.overridden))
     ) {
         return false;
     }
-    for (const rowKeys of Object.values(v.rows)) {
-        if (!isStringArray(rowKeys)) return false;
+    for (const [arrPath, rowKeys] of Object.entries(v.rows)) {
+        if (!isUniqueNonEmptyRowKeys(rowKeys)) return false;
+        const arrVal = getAtNested(v.current, asDataPath(arrPath));
+        if (arrVal !== undefined) {
+            if (!Array.isArray(arrVal) || arrVal.length !== rowKeys.length) {
+                return false;
+            }
+        }
     }
     for (const baseEntry of Object.values(v.baselineRows)) {
         if (
             !isPlainObject(baseEntry) ||
-            !isStringArray(baseEntry.keys) ||
+            !isUniqueNonEmptyRowKeys(baseEntry.keys) ||
             (baseEntry.unresolved !== undefined &&
                 typeof baseEntry.unresolved !== "boolean")
         ) {
@@ -297,6 +375,7 @@ export const drafts: PluginFactory<
                 const allPaths = internals.getAllConcreteDataPaths();
 
                 // Filter field values through fieldType.toSnapshot (09 §8.1).
+                const droppedByToSnapshot = new Set<DataPath>();
                 for (const dp of allPaths) {
                     const node = internals.getEffectiveNodeForDataPath(dp);
                     if (!node || node.kind !== "field" || !node.fieldType) {
@@ -309,6 +388,7 @@ export const drafts: PluginFactory<
                     const filtered = ft.toSnapshot(curVal);
                     if (filtered === undefined) {
                         deleteAtNested(current as Record<string, unknown>, dp);
+                        droppedByToSnapshot.add(dp);
                         internals.emitDiagnostic({
                             code: "W_SNAPSHOT_ASSET_DROPPED",
                             phase: "runtime",
@@ -346,6 +426,19 @@ export const drafts: PluginFactory<
                         }
                         if (internals.store.isDirty(dp)) {
                             unsent.push(dp);
+                            if (
+                                !droppedByToSnapshot.has(dp) &&
+                                getAtNested(current, dp) === undefined
+                            ) {
+                                const liveVal = internals.store.getValue(dp);
+                                if (liveVal !== undefined) {
+                                    setAtNested(
+                                        current as Record<string, unknown>,
+                                        dp,
+                                        cloneJson(liveVal as Json),
+                                    );
+                                }
+                            }
                         }
                         continue;
                     }
@@ -362,6 +455,19 @@ export const drafts: PluginFactory<
                     }
                     if (internals.store.isDirty(dp)) {
                         unsent.push(dp);
+                        if (
+                            !droppedByToSnapshot.has(dp) &&
+                            getAtNested(current, dp) === undefined
+                        ) {
+                            const liveVal = internals.store.getValue(dp);
+                            if (liveVal !== undefined) {
+                                setAtNested(
+                                    current as Record<string, unknown>,
+                                    dp,
+                                    cloneJson(liveVal as Json),
+                                );
+                            }
+                        }
                     }
                 }
 
@@ -395,6 +501,7 @@ export const drafts: PluginFactory<
                         unknown
                     >,
                     touched: Array.from(snap.meta.touched),
+                    overridden: Array.from(snap.meta.overridden),
                 };
             };
 
@@ -454,30 +561,109 @@ export const drafts: PluginFactory<
 
                 let stale = snapshot.contractHash !== internals.contractHash;
 
+                // If the schema has dynamic groups whose discriminator values
+                // are present in the draft, stage non-dynamic-group values first
+                // and await dynamic-group grafting so branch fields are known
+                // before schema-membership pruning runs.
+                const dynamicGroupPrefixes: string[] = [];
+                for (const n of internals.schema.nodes.values()) {
+                    if (n.kind === "dynamic-group") {
+                        dynamicGroupPrefixes.push(n.schemaPath);
+                    }
+                }
+                if (dynamicGroupPrefixes.length > 0) {
+                    const liveBeforeStage = internals.store.snapshot();
+                    const stagedCurrent = cloneJson(
+                        liveBeforeStage.values.current,
+                    ) as Record<string, unknown>;
+                    const isUnderDg = (dp: string): boolean =>
+                        dynamicGroupPrefixes.some(
+                            (p) =>
+                                dp === p ||
+                                dp.startsWith(`${p}.`) ||
+                                dp.startsWith(`${p}[`),
+                        );
+                    const preLeaves: Array<{
+                        readonly path: DataPath;
+                        readonly value: Json;
+                    }> = [];
+                    collectLeafEntries(nextCurrent, "", preLeaves, (dp) =>
+                        internals.getEffectiveNodeForDataPath(dp),
+                    );
+                    let stagedAny = false;
+                    for (const entry of preLeaves) {
+                        if (isUnderDg(entry.path)) continue;
+                        const node = internals.getEffectiveNodeForDataPath(
+                            entry.path,
+                        );
+                        if (node && node.isDataNode) {
+                            setAtNested(stagedCurrent, entry.path, entry.value);
+                            stagedAny = true;
+                        }
+                    }
+                    if (stagedAny) {
+                        const stagedOk = internals.store.applyRestoreSnapshot(
+                            {
+                                currentLayer: stagedCurrent,
+                                rows: liveBeforeStage.meta.rows,
+                                baselineRows: liveBeforeStage.meta.baselineRows,
+                                stash: liveBeforeStage.meta.stash,
+                                conflict: liveBeforeStage.meta.conflict,
+                                touched: Array.from(
+                                    liveBeforeStage.meta.touched,
+                                ),
+                            },
+                            "restore",
+                        );
+                        if (!stagedOk) {
+                            return {
+                                restored: false,
+                                stale,
+                                droppedPaths: [],
+                                conflicts: [],
+                            };
+                        }
+                        await internals.awaitDynamicGroups();
+                    }
+                }
+
+                const getNode = (dp: DataPath): CompiledNode | undefined =>
+                    internals.getEffectiveNodeForDataPath(dp);
+                const emitDrop = (dp: DataPath): void => {
+                    droppedPaths.push(dp);
+                    droppedDraftPaths.add(dp);
+                    internals.emitDiagnostic({
+                        code: "W_SNAPSHOT_PATH_DROPPED",
+                        phase: "runtime",
+                        location: {
+                            pointer: `/${dp}`,
+                            schemaPath: dp,
+                        },
+                        message: `Draft snapshot path '${dp}' does not exist in the current schema and was dropped.`,
+                    });
+                };
+
                 const leafEntries: Array<{
                     readonly path: DataPath;
                     readonly value: Json;
                 }> = [];
-                collectLeafEntries(nextCurrent, "", leafEntries);
+                collectLeafEntries(nextCurrent, "", leafEntries, getNode);
 
                 for (const entry of leafEntries) {
-                    const node = internals.getEffectiveNodeForDataPath(
-                        entry.path,
-                    );
+                    const node = getNode(entry.path);
                     if (!node || !node.isDataNode) {
                         deleteAtNested(nextCurrent, entry.path);
-                        droppedPaths.push(entry.path);
-                        droppedDraftPaths.add(entry.path);
-                        internals.emitDiagnostic({
-                            code: "W_SNAPSHOT_PATH_DROPPED",
-                            phase: "runtime",
-                            location: {
-                                pointer: `/${entry.path}`,
-                                schemaPath: entry.path,
-                            },
-                            message: `Draft snapshot path '${entry.path}' does not exist in the current schema and was dropped.`,
-                        });
+                        emitDrop(entry.path);
                         continue;
+                    }
+
+                    if (Array.isArray(entry.value)) {
+                        pruneUnknownArraySubfields(
+                            entry.value as unknown[],
+                            entry.path,
+                            getNode,
+                            emitDrop,
+                        );
                     }
 
                     const snapBase = getAtNested(snapshot.base, entry.path);
@@ -540,34 +726,78 @@ export const drafts: PluginFactory<
                 for (const [k, v] of Object.entries(snapshot.rows)) {
                     if (!isUnderRestoredArray(k)) continue;
                     const dp = k as DataPath;
-                    if (
-                        dp !== "" &&
-                        !internals.getEffectiveNodeForDataPath(dp)
-                    ) {
+                    if (dp !== "" && !getNode(dp)) {
                         continue;
                     }
                     nextRows[dp] = [...v];
                 }
 
-                // `restore()` does not mutate the live baseline layers, so always
-                // preserve the live `baselineRows` metadata.
+                // Restore `baselineRows` from `snapshot.baselineRows` for
+                // restored arrays while preserving live `baselineRows` for
+                // unmodified or dropped arrays.
                 const nextBaselineRows: Record<DataPath, BaselineRowKeys> = {};
                 for (const [k, v] of Object.entries(
                     liveSnap.meta.baselineRows,
                 )) {
-                    nextBaselineRows[k as DataPath] = {
+                    if (!isUnderRestoredArray(k)) {
+                        nextBaselineRows[k as DataPath] = {
+                            keys: [...v.keys],
+                            ...(v.unresolved ? { unresolved: true } : {}),
+                        };
+                    }
+                }
+                for (const [k, v] of Object.entries(snapshot.baselineRows)) {
+                    if (!isUnderRestoredArray(k)) continue;
+                    const dp = k as DataPath;
+                    if (dp !== "" && !getNode(dp)) continue;
+                    nextBaselineRows[dp] = {
                         keys: [...v.keys],
                         ...(v.unresolved ? { unresolved: true } : {}),
                     };
                 }
                 const nextTouched: DataPath[] = [];
                 for (const tp of snapshot.touched) {
-                    if (internals.getEffectiveNodeForDataPath(tp)) {
+                    if (getNode(tp)) {
                         nextTouched.push(tp);
                     }
                 }
+                const nextOverridden: DataPath[] | undefined =
+                    snapshot.overridden !== undefined
+                        ? snapshot.overridden.filter((op) =>
+                              Boolean(getNode(op)),
+                          )
+                        : undefined;
 
-                internals.store.applyRestoreSnapshot(
+                // Restore acknowledged baseline for unsent dirty paths whose
+                // recorded baseline matches the live baseline (preserving
+                // acknowledgement-only dirty status without masking stale
+                // live server updates).
+                let nextAcknowledged: Record<string, unknown> | undefined;
+                if (snapshot.unsent.length > 0) {
+                    const ack = cloneJson(liveSnap.meta.acknowledged) as Record<
+                        string,
+                        unknown
+                    >;
+                    let modifiedAck = false;
+                    for (const up of snapshot.unsent) {
+                        if (droppedDraftPaths.has(up) || !getNode(up)) continue;
+                        const snapBase = getAtNested(snapshot.base, up);
+                        const liveBase = internals.store.getBaselineValue(up);
+                        if (
+                            snapBase !== undefined &&
+                            deepEqual(snapBase, liveBase) &&
+                            getAtNested(ack, up) === undefined
+                        ) {
+                            setAtNested(ack, up, snapBase as Json);
+                            modifiedAck = true;
+                        }
+                    }
+                    if (modifiedAck) {
+                        nextAcknowledged = ack;
+                    }
+                }
+
+                const committed = internals.store.applyRestoreSnapshot(
                     {
                         currentLayer: nextCurrent,
                         rows: nextRows,
@@ -578,12 +808,26 @@ export const drafts: PluginFactory<
                         >,
                         conflict: nextConflicts,
                         touched: nextTouched,
+                        ...(nextOverridden !== undefined
+                            ? { overridden: nextOverridden }
+                            : {}),
+                        ...(nextAcknowledged !== undefined
+                            ? { acknowledged: nextAcknowledged }
+                            : {}),
                     },
                     "restore",
                 );
+                if (!committed) {
+                    return {
+                        restored: false,
+                        stale,
+                        droppedPaths,
+                        conflicts: conflictPaths,
+                    };
+                }
 
-                internals.reconcileAfterRestore();
                 internals.invalidateOptionsAfterRestore(snapshot.optionDeps);
+                internals.reconcileAfterRestore();
 
                 return {
                     restored: true,

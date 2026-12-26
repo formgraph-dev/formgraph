@@ -1,6 +1,7 @@
 import type { DataPath, Json, RowKey } from "@formgraph/schema";
 
 import { INTERNAL_ENGINE, type EngineInternals } from "../internal-bridge.js";
+import { parseDataPath } from "../layers.js";
 import { EngineDiagnosticError } from "../origins.js";
 import type { HistoryOriginPolicy, WriteOrigin } from "../origins.js";
 import { definePlugin, type PluginFactory } from "../plugins.js";
@@ -192,6 +193,8 @@ export const history: PluginFactory<
 
         const canUndoSignal = createBooleanReadable(() => undoStack.length > 0);
         const canRedoSignal = createBooleanReadable(() => redoStack.length > 0);
+        let lastRootRecorded = false;
+        let coalescingOpen = false;
 
         const notifyFlags = (): void => {
             canUndoSignal.notify();
@@ -199,6 +202,8 @@ export const history: PluginFactory<
         };
 
         const clearStacks = (): void => {
+            lastRootRecorded = false;
+            coalescingOpen = false;
             if (undoStack.length === 0 && redoStack.length === 0) return;
             undoStack.length = 0;
             redoStack.length = 0;
@@ -268,6 +273,8 @@ export const history: PluginFactory<
                         }
                     }
                     currentState = captureLayers(internals);
+                    lastRootRecorded = false;
+                    coalescingOpen = false;
                     if (overlaps) {
                         clearStacks();
                     }
@@ -280,12 +287,14 @@ export const history: PluginFactory<
 
                 if (policy === "skip") {
                     currentState = nextState;
+                    lastRootRecorded = false;
+                    coalescingOpen = false;
                     return;
                 }
 
                 if (policy === "merge") {
                     const top = undoStack[undoStack.length - 1];
-                    if (top) {
+                    if (lastRootRecorded && top) {
                         top.after = nextState;
                         for (const p of changedPaths) {
                             top.paths.add(p);
@@ -301,6 +310,7 @@ export const history: PluginFactory<
                 let sameSinglePath = false;
                 if (
                     coalesceMs > 0 &&
+                    coalescingOpen &&
                     top !== undefined &&
                     top.origin === origin &&
                     top.paths.size === 1 &&
@@ -331,20 +341,196 @@ export const history: PluginFactory<
                     }
                 }
                 redoStack.length = 0;
+                lastRootRecorded = true;
+                coalescingOpen = true;
                 currentState = nextState;
                 notifyFlags();
             },
         });
 
-        const mergeRowsWithLive = (
+        const readAtPath = (
+            root: Record<string, unknown>,
+            dp: DataPath,
+        ): { readonly exists: boolean; readonly value: unknown } => {
+            const segs = parseDataPath(dp);
+            let cur: unknown = root;
+            for (const seg of segs) {
+                if (
+                    cur === null ||
+                    cur === undefined ||
+                    typeof cur !== "object"
+                ) {
+                    return { exists: false, value: undefined };
+                }
+                if (typeof seg === "number") {
+                    if (!Array.isArray(cur) || seg < 0 || seg >= cur.length) {
+                        return { exists: false, value: undefined };
+                    }
+                    cur = cur[seg];
+                } else {
+                    if (
+                        Array.isArray(cur) ||
+                        !Object.prototype.hasOwnProperty.call(cur, seg)
+                    ) {
+                        return { exists: false, value: undefined };
+                    }
+                    cur = (cur as Record<string, unknown>)[seg];
+                }
+            }
+            return { exists: true, value: cur };
+        };
+
+        const writeAtPath = (
+            root: Record<string, unknown>,
+            dp: DataPath,
+            val: unknown,
+        ): void => {
+            const segs = parseDataPath(dp);
+            if (segs.length === 0) return;
+            let cur: unknown = root;
+            for (let i = 0; i < segs.length - 1; i++) {
+                const seg = segs[i]!;
+                const nextSeg = segs[i + 1]!;
+                if (typeof seg === "number") {
+                    if (!Array.isArray(cur)) return;
+                    if (
+                        cur[seg] === null ||
+                        cur[seg] === undefined ||
+                        typeof cur[seg] !== "object"
+                    ) {
+                        cur[seg] = typeof nextSeg === "number" ? [] : {};
+                    }
+                    cur = cur[seg];
+                } else {
+                    const rec = cur as Record<string, unknown>;
+                    if (
+                        rec[seg] === null ||
+                        rec[seg] === undefined ||
+                        typeof rec[seg] !== "object"
+                    ) {
+                        rec[seg] = typeof nextSeg === "number" ? [] : {};
+                    }
+                    cur = rec[seg];
+                }
+            }
+            const last = segs[segs.length - 1]!;
+            if (typeof last === "number") {
+                if (Array.isArray(cur)) cur[last] = cloneValue(val);
+            } else if (cur && typeof cur === "object") {
+                (cur as Record<string, unknown>)[last] = cloneValue(val);
+            }
+        };
+
+        const deleteAtPath = (
+            root: Record<string, unknown>,
+            dp: DataPath,
+            targetRoot: Record<string, unknown>,
+        ): void => {
+            const segs = parseDataPath(dp);
+            if (segs.length === 0) return;
+            const parents: {
+                container: Record<string, unknown>;
+                key: string;
+                prefix: DataPath;
+            }[] = [];
+            let cur: unknown = root;
+            for (let i = 0; i < segs.length - 1; i++) {
+                const seg = segs[i]!;
+                if (
+                    cur === null ||
+                    cur === undefined ||
+                    typeof cur !== "object"
+                ) {
+                    return;
+                }
+                if (typeof seg === "string" && !Array.isArray(cur)) {
+                    parents.push({
+                        container: cur as Record<string, unknown>,
+                        key: seg,
+                        prefix: segs.slice(0, i + 1).join(".") as DataPath,
+                    });
+                }
+                cur =
+                    typeof seg === "number"
+                        ? Array.isArray(cur)
+                            ? cur[seg]
+                            : undefined
+                        : (cur as Record<string, unknown>)[seg];
+            }
+            const last = segs[segs.length - 1]!;
+            if (typeof last === "number") {
+                if (Array.isArray(cur) && last >= 0 && last < cur.length) {
+                    cur.splice(last, 1);
+                }
+            } else if (cur && typeof cur === "object" && !Array.isArray(cur)) {
+                delete (cur as Record<string, unknown>)[last];
+            }
+            for (let i = parents.length - 1; i >= 0; i--) {
+                const { container, key, prefix } = parents[i]!;
+                const child = container[key];
+                if (
+                    child &&
+                    typeof child === "object" &&
+                    !Array.isArray(child) &&
+                    Object.keys(child).length === 0 &&
+                    !readAtPath(targetRoot, prefix).exists
+                ) {
+                    delete container[key];
+                } else {
+                    break;
+                }
+            }
+        };
+
+        const mergeTargetWithLive = (
             target: LayerSnapshot,
             entryPaths: ReadonlySet<DataPath>,
         ): LayerSnapshot => {
-            const liveRows = internals.store.snapshot().meta.rows;
-            const mergedRows: Record<DataPath, readonly RowKey[]> = {};
+            const live = captureLayers(internals);
+            if (entryPaths.size === 0 || entryPaths.has("" as DataPath)) {
+                return {
+                    currentLayer: cloneValue(target.currentLayer),
+                    rows: cloneValue(target.rows),
+                    stash: cloneValue(target.stash),
+                };
+            }
+            const effectivePaths = new Set<DataPath>();
+            for (const p of entryPaths) {
+                const segs = parseDataPath(p);
+                const firstNum = segs.findIndex((s) => typeof s === "number");
+                if (firstNum === 0) {
+                    return {
+                        currentLayer: cloneValue(target.currentLayer),
+                        rows: cloneValue(target.rows),
+                        stash: cloneValue(target.stash),
+                    };
+                }
+                if (firstNum > 0) {
+                    // Arrays in `currentLayer` shadow `loadedLayer`/`defaultLayer`
+                    // wholesale, so restore the enclosing array root rather than
+                    // splicing/deleting an element inside `live.currentLayer`.
+                    effectivePaths.add(
+                        segs.slice(0, firstNum).join(".") as DataPath,
+                    );
+                } else {
+                    effectivePaths.add(p);
+                }
+            }
             const overlapsEntry = (dp: string): boolean =>
-                pathsOverlap(entryPaths, new Set([dp as DataPath]));
-            for (const [k, v] of Object.entries(liveRows)) {
+                pathsOverlap(effectivePaths, new Set([dp as DataPath]));
+
+            const mergedCurrent = cloneValue(live.currentLayer);
+            for (const p of effectivePaths) {
+                const targetVal = readAtPath(target.currentLayer, p);
+                if (targetVal.exists) {
+                    writeAtPath(mergedCurrent, p, targetVal.value);
+                } else {
+                    deleteAtPath(mergedCurrent, p, target.currentLayer);
+                }
+            }
+
+            const mergedRows: Record<DataPath, readonly RowKey[]> = {};
+            for (const [k, v] of Object.entries(live.rows)) {
                 if (!overlapsEntry(k)) {
                     mergedRows[k as DataPath] = [...v];
                 }
@@ -354,9 +540,23 @@ export const history: PluginFactory<
                     mergedRows[k as DataPath] = [...v];
                 }
             }
+
+            const mergedStash: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(live.stash)) {
+                if (!overlapsEntry(k)) {
+                    mergedStash[k] = cloneValue(v);
+                }
+            }
+            for (const [k, v] of Object.entries(target.stash)) {
+                if (overlapsEntry(k)) {
+                    mergedStash[k] = cloneValue(v);
+                }
+            }
+
             return {
-                ...target,
+                currentLayer: mergedCurrent,
                 rows: mergedRows,
+                stash: mergedStash,
             };
         };
 
@@ -371,10 +571,19 @@ export const history: PluginFactory<
                 }
                 const entry = undoStack.pop();
                 if (!entry) return false;
+                const merged = mergeTargetWithLive(entry.before, entry.paths);
+                const committed = internals.store.applyHistorySnapshot(
+                    merged,
+                    "history",
+                );
+                if (!committed) {
+                    undoStack.push(entry);
+                    return false;
+                }
                 redoStack.push(entry);
-                const merged = mergeRowsWithLive(entry.before, entry.paths);
                 currentState = merged;
-                internals.store.applyHistorySnapshot(merged, "history");
+                lastRootRecorded = false;
+                coalescingOpen = false;
                 internals.reconcileAfterRestore();
                 notifyFlags();
                 return true;
@@ -389,10 +598,19 @@ export const history: PluginFactory<
                 }
                 const entry = redoStack.pop();
                 if (!entry) return false;
+                const merged = mergeTargetWithLive(entry.after, entry.paths);
+                const committed = internals.store.applyHistorySnapshot(
+                    merged,
+                    "history",
+                );
+                if (!committed) {
+                    redoStack.push(entry);
+                    return false;
+                }
                 undoStack.push(entry);
-                const merged = mergeRowsWithLive(entry.after, entry.paths);
                 currentState = merged;
-                internals.store.applyHistorySnapshot(merged, "history");
+                lastRootRecorded = false;
+                coalescingOpen = false;
                 internals.reconcileAfterRestore();
                 notifyFlags();
                 return true;

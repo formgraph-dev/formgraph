@@ -2717,8 +2717,12 @@ export class FormEngine<
 
     private async _runAsyncComponentValidators(
         signal: AbortSignalLike,
+        targetFilter?: (dp: DataPath) => boolean,
     ): Promise<void> {
-        const targets = this._allConcreteDataPaths();
+        const allTargets = this._allConcreteDataPaths();
+        const targets = targetFilter
+            ? allTargets.filter(targetFilter)
+            : allTargets;
         const tasks: Array<Promise<void>> = [];
         const touchedPaths: DataPath[] = [];
 
@@ -4794,8 +4798,15 @@ export class FormEngine<
         return { busy, failed };
     }
 
-    private _awaitPendingFields(signal: AbortSignalLike): Promise<void> {
-        if (this._scanPendingFields().busy.length === 0 || signal.aborted) {
+    private _awaitPendingFields(
+        signal: AbortSignalLike,
+        targetFilter?: (dp: DataPath) => boolean,
+    ): Promise<void> {
+        const hasBusy = (): boolean => {
+            const busy = this._scanPendingFields().busy;
+            return targetFilter ? busy.some(targetFilter) : busy.length > 0;
+        };
+        if (!hasBusy() || signal.aborted) {
             return Promise.resolve();
         }
         return new Promise<void>((resolve) => {
@@ -4808,11 +4819,7 @@ export class FormEngine<
                 resolve();
             };
             const check = (): void => {
-                if (
-                    this._disposed ||
-                    signal.aborted ||
-                    this._scanPendingFields().busy.length === 0
-                ) {
+                if (this._disposed || signal.aborted || !hasBusy()) {
                     cleanup();
                     resolve();
                 }
@@ -8817,11 +8824,19 @@ export class FormEngine<
                     }
                 }
             },
+            awaitDynamicGroups: async () => {
+                this._dynamicGroups.checkDiscriminators();
+                await this._dynamicGroups.awaitPending();
+            },
             reconcileAfterRestore: () => {
                 this._evaluateAllExpressionDefaultsAndComputeds();
                 this._flags.clear();
                 this._evaluateAllConditions();
                 this._dynamicGroups.checkDiscriminators();
+                this._fieldSnapshots.clear();
+                this._scopeSnapshots.clear();
+                this._arraySnapshots.clear();
+                this._formSnapshot = null;
                 this._options.notifyAll();
                 const concretePaths = this._allConcreteDataPaths();
                 this._notices.clearAll();
@@ -8843,10 +8858,17 @@ export class FormEngine<
                 this._notifyAll();
             },
             validateStepSubtree: async (stepPrefix, opts) => {
-                const isUnderStep = (dp: DataPath): boolean =>
-                    dp === stepPrefix ||
-                    dp.startsWith(`${stepPrefix}.`) ||
-                    dp.startsWith(`${stepPrefix}[`);
+                const isUnderStep =
+                    typeof stepPrefix === "function"
+                        ? stepPrefix
+                        : (dp: DataPath): boolean =>
+                              dp === stepPrefix ||
+                              dp.startsWith(`${stepPrefix}.`) ||
+                              dp.startsWith(`${stepPrefix}[`);
+                const isRowKeyUnderStep = (rk: RowKeyPath): boolean => {
+                    const dp = this._fromRowKeyPath(rk);
+                    return dp !== null && isUnderStep(dp);
+                };
 
                 await this._dynamicGroups.awaitPending();
                 const dgErrors = this._dynamicGroups
@@ -8868,8 +8890,11 @@ export class FormEngine<
                     this._allConcreteDataPaths().filter(isUnderStep);
                 for (const dp of stepTargets) {
                     this._runSyncForPath(dp, "validate");
-                    this._runSyncComponentValidators(dp);
                 }
+                await this._runAsyncComponentValidators(
+                    { aborted: false },
+                    isUnderStep,
+                );
                 for (const dp of stepTargets) {
                     this._invalidateNode(dp);
                 }
@@ -8879,14 +8904,20 @@ export class FormEngine<
                 }
                 this._notifyForm();
 
-                await this._options.awaitPendingValidity();
-                await this._asyncValidation.awaitPending();
+                await this._options.awaitPendingValidity(isRowKeyUnderStep);
+                await this._asyncValidation.awaitPending(
+                    undefined,
+                    isRowKeyUnderStep,
+                );
 
                 if (this._fieldTypes.size > 0) {
                     let scan = this._scanPendingFields();
                     const stepBusy = scan.busy.filter(isUnderStep);
                     if (stepBusy.length > 0) {
-                        await this._awaitPendingFields({ aborted: false });
+                        await this._awaitPendingFields(
+                            { aborted: false },
+                            isUnderStep,
+                        );
                         scan = this._scanPendingFields();
                     }
                     const stepFailed = scan.failed.filter(isUnderStep);
@@ -8975,7 +9006,7 @@ export class FormEngine<
                 const baseline = this.store.getBaselineValue(dp);
                 const dirty = this.store.isDirty(dp);
                 const touched = this.store.isTouched(dp);
-                const hasConflict = this.store.getConflict(dp) !== undefined;
+                const hasConflict = this.store.getConflict(dp) !== null;
                 const validating = this._asyncValidation.isValidating(rk);
                 const ft = node.fieldType
                     ? this._fieldTypes.get(node.fieldType)

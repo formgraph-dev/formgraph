@@ -2236,6 +2236,7 @@ export class FormStore {
     /**
      * Atomically restores `current`, `rows`, and `stash` for the `history`
      * plugin (docs/design/03-state-model.md §6.2).
+     * Returns `true` if committed, `false` if aborted by an `onBeforeCommit` hook.
      */
     applyHistorySnapshot(
         input: {
@@ -2244,7 +2245,7 @@ export class FormStore {
             readonly stash: Readonly<Record<string, unknown>>;
         },
         origin: WriteOrigin | "history",
-    ): void {
+    ): boolean {
         const writeOrigin = origin as WriteOrigin;
         assertNoUndefined(input.currentLayer, ROOT_DATA_PATH);
         this.transact(writeOrigin, () => {
@@ -2255,6 +2256,68 @@ export class FormStore {
             const candidates = new Set<DataPath>();
             collectLeafPaths(prevCurrent, ROOT_DATA_PATH, candidates);
             collectLeafPaths(input.currentLayer, ROOT_DATA_PATH, candidates);
+
+            const remapPath = (path: DataPath): DataPath | null => {
+                const segs = parseDataPath(path);
+                const outSegs: DataSegment[] = [];
+                const oldPrefix: DataSegment[] = [];
+                let changed = false;
+                for (let i = 0; i < segs.length; i++) {
+                    const seg = segs[i]!;
+                    if (typeof seg === "number") {
+                        const oldArrPath = formatDataPath(oldPrefix);
+                        const newArrPath = formatDataPath(outSegs);
+                        const oldKeys = prevRows[oldArrPath];
+                        const newKeys = input.rows[newArrPath];
+                        if (oldKeys) {
+                            if (!newKeys) return null;
+                            const rk = oldKeys[seg];
+                            if (rk === undefined) return null;
+                            const newIdx = newKeys.indexOf(rk);
+                            if (newIdx === -1) return null;
+                            if (newIdx !== seg) changed = true;
+                            outSegs.push(newIdx);
+                            oldPrefix.push(seg);
+                            continue;
+                        }
+                    }
+                    outSegs.push(seg);
+                    oldPrefix.push(seg);
+                }
+                return changed ? formatDataPath(outSegs) : path;
+            };
+
+            if (!deepEqual(prevRows, input.rows)) {
+                const nextTouched = new Set<DataPath>();
+                for (const tp of this.#state.touched) {
+                    const mapped = remapPath(tp);
+                    if (mapped !== null) nextTouched.add(mapped);
+                }
+                this.#state.touched = nextTouched;
+
+                const nextOverridden = new Set<DataPath>();
+                for (const op of this.#state.overridden) {
+                    const mapped = remapPath(op);
+                    if (mapped !== null) nextOverridden.add(mapped);
+                }
+                this.#state.overridden = nextOverridden;
+
+                const nextDefaultCells: Record<DataPath, unknown> = {};
+                for (const [k, v] of Object.entries(this.#state.defaultCells)) {
+                    const mapped = remapPath(k as DataPath);
+                    if (mapped !== null) nextDefaultCells[mapped] = v;
+                }
+                this.#state.defaultCells = nextDefaultCells;
+
+                const nextComputedBaseline: Record<DataPath, unknown> = {};
+                for (const [k, v] of Object.entries(
+                    this.#state.computedBaseline,
+                )) {
+                    const mapped = remapPath(k as DataPath);
+                    if (mapped !== null) nextComputedBaseline[mapped] = v;
+                }
+                this.#state.computedBaseline = nextComputedBaseline;
+            }
 
             this.#state.currentLayer = { ...input.currentLayer };
             this.#state.rows = { ...input.rows };
@@ -2297,11 +2360,13 @@ export class FormStore {
                 );
             }
         });
+        return !this.#lastTxAborted;
     }
 
     /**
      * Atomically installs a restored draft snapshot for the `drafts` plugin
      * (docs/design/09-loading-and-submission.md §8.2).
+     * Returns `true` if committed, `false` if aborted by an `onBeforeCommit` hook.
      */
     applyRestoreSnapshot(
         input: {
@@ -2311,10 +2376,11 @@ export class FormStore {
             readonly stash: Readonly<Record<string, unknown>>;
             readonly conflict: Readonly<Record<DataPath, Conflict>>;
             readonly touched: readonly DataPath[];
+            readonly overridden?: readonly DataPath[];
             readonly acknowledged?: Record<string, unknown>;
         },
         origin: WriteOrigin | "restore",
-    ): void {
+    ): boolean {
         const writeOrigin = origin as WriteOrigin;
         assertNoUndefined(input.currentLayer, ROOT_DATA_PATH);
         this.transact(writeOrigin, () => {
@@ -2351,6 +2417,9 @@ export class FormStore {
                 Conflict
             >;
             this.#state.touched = new Set(input.touched);
+            if (input.overridden !== undefined) {
+                this.#state.overridden = new Set(input.overridden);
+            }
             if (input.acknowledged !== undefined) {
                 this.#state.acknowledged = { ...input.acknowledged };
             }
@@ -2389,6 +2458,7 @@ export class FormStore {
                 );
             }
         });
+        return !this.#lastTxAborted;
     }
 
     setPluginSlice(

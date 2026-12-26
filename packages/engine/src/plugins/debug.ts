@@ -10,6 +10,10 @@ import {
 import { EngineDiagnosticError } from "../origins.js";
 import { definePlugin, type PluginFactory } from "../plugins.js";
 
+function dataPathToSchemaPath(dp: DataPath): SchemaPath {
+    return dp.replace(/\[\d+\]/g, "[]") as SchemaPath;
+}
+
 // ---------------------------------------------------------------------------
 // Types (docs/design/22-debugging-and-devtools.md §4)
 // ---------------------------------------------------------------------------
@@ -71,10 +75,10 @@ export interface DebugSnapshotDto {
     readonly protocolVersion: typeof DEBUG_PROTOCOL_VERSION;
     readonly form: FormDebugSnapshot;
     readonly fields: readonly DebugFieldDto[];
-    readonly cursor: number;
-    readonly nextCursor: number | null;
+    readonly cursor: string;
+    readonly nextCursor: string | null;
     readonly totalFields: number;
-    readonly context?: Record<string, Json>;
+    readonly context?: Record<string, Json> | "[REDACTED]" | "[TRUNCATED]";
 }
 
 export interface DebugGraphNodeDto {
@@ -118,7 +122,7 @@ export interface DebugSession {
     readonly protocolVersion: typeof DEBUG_PROTOCOL_VERSION;
     readonly connected: boolean;
     snapshot(opts?: {
-        readonly cursor?: number;
+        readonly cursor?: number | string;
         readonly limit?: number;
     }): DebugSnapshotDto;
     inspectField(path: DataPath): DebugFieldDto | null;
@@ -154,6 +158,19 @@ const DEFAULT_MAX_DEPTH = 6;
 const DEFAULT_MAX_VALUE_BYTES = 16 * 1024;
 const REDACTED_MARKER = "[REDACTED]";
 const TRUNCATED_MARKER = "[TRUNCATED]";
+const UNAVAILABLE_MARKER = "[UNAVAILABLE]";
+
+function cloneJsonDto<T>(value: T): T {
+    if (value === null || typeof value !== "object") return value;
+    if (Array.isArray(value)) {
+        return value.map((item) => cloneJsonDto(item)) as unknown as T;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        out[k] = cloneJsonDto(v);
+    }
+    return out as T;
+}
 
 function validatePositiveInt(
     name: string,
@@ -374,23 +391,34 @@ function sanitizeJson(
     maxDepth: number,
     maxValueBytes: number,
     depth = 0,
+    budget: { rem: number } = { rem: maxValueBytes },
 ): Json {
     if (isRedactedPointer(pointer, redactPrefixes)) {
+        budget.rem -= REDACTED_MARKER.length + 2;
         return REDACTED_MARKER;
+    }
+    if (budget.rem <= 0) {
+        return TRUNCATED_MARKER;
     }
     if (
         value === null ||
         typeof value === "boolean" ||
         typeof value === "number"
     ) {
-        return typeof value === "number" && !Number.isFinite(value)
-            ? null
-            : (value as Json);
+        const out =
+            typeof value === "number" && !Number.isFinite(value)
+                ? null
+                : (value as Json);
+        budget.rem -= String(out).length + 1;
+        return budget.rem < 0 ? TRUNCATED_MARKER : out;
     }
     if (typeof value === "string") {
-        if (estimateUtf8Bytes(value) > maxValueBytes) {
+        const bytes = estimateUtf8Bytes(value) + 2;
+        if (bytes > maxValueBytes || bytes > budget.rem) {
+            budget.rem = 0;
             return TRUNCATED_MARKER;
         }
+        budget.rem -= bytes;
         return value;
     }
     if (typeof value !== "object") {
@@ -399,30 +427,73 @@ function sanitizeJson(
     if (depth >= maxDepth) {
         return TRUNCATED_MARKER;
     }
+    budget.rem -= 2;
+    if (budget.rem < 0) {
+        return TRUNCATED_MARKER;
+    }
     let result: Json;
     if (Array.isArray(value)) {
-        result = value.map((item, idx) =>
-            sanitizeJson(
-                item,
-                `${pointer}/${idx}`,
-                redactPrefixes,
-                maxDepth,
-                maxValueBytes,
-                depth + 1,
-            ),
-        );
+        const arr: Json[] = [];
+        for (let idx = 0; idx < value.length; idx++) {
+            if (budget.rem <= 0) {
+                return TRUNCATED_MARKER;
+            }
+            const desc = Object.getOwnPropertyDescriptor(value, idx);
+            if (desc && !("value" in desc)) {
+                budget.rem -= UNAVAILABLE_MARKER.length + 3;
+                arr.push(UNAVAILABLE_MARKER);
+                continue;
+            }
+            arr.push(
+                sanitizeJson(
+                    desc ? desc.value : undefined,
+                    `${pointer}/${idx}`,
+                    redactPrefixes,
+                    maxDepth,
+                    maxValueBytes,
+                    depth + 1,
+                    budget,
+                ),
+            );
+            if (budget.rem <= 0) {
+                return TRUNCATED_MARKER;
+            }
+        }
+        result = arr;
     } else {
         const out: Record<string, Json> = {};
         for (const k of Object.keys(value as Record<string, unknown>)) {
+            if (budget.rem <= 0) {
+                return TRUNCATED_MARKER;
+            }
+            budget.rem -= estimateUtf8Bytes(k) + 4;
+            if (budget.rem <= 0) {
+                return TRUNCATED_MARKER;
+            }
             const childPtr = `${pointer}/${escapePointerSegment(k)}`;
+            if (isRedactedPointer(childPtr, redactPrefixes)) {
+                budget.rem -= REDACTED_MARKER.length + 2;
+                out[k] = REDACTED_MARKER;
+                continue;
+            }
+            const desc = Object.getOwnPropertyDescriptor(value, k);
+            if (desc && !("value" in desc)) {
+                budget.rem -= UNAVAILABLE_MARKER.length + 2;
+                out[k] = UNAVAILABLE_MARKER;
+                continue;
+            }
             out[k] = sanitizeJson(
-                (value as Record<string, unknown>)[k],
+                desc ? desc.value : undefined,
                 childPtr,
                 redactPrefixes,
                 maxDepth,
                 maxValueBytes,
                 depth + 1,
+                budget,
             );
+            if (budget.rem <= 0) {
+                return TRUNCATED_MARKER;
+            }
         }
         result = out;
     }
@@ -501,30 +572,82 @@ export const debug: PluginFactory<
         const redactValues = redact.values;
         const redactContext = redact.context;
 
-        // Shared per-engine bounded ring buffer.
-        const ring: Array<{
-            readonly dto: DebugEventDto;
-            readonly bytes: number;
-        }> = [];
+        type RingItem = { readonly dto: DebugEventDto; readonly bytes: number };
+        type ListenerEntry = {
+            readonly fn: (batch: readonly DebugEventDto[]) => void;
+        };
+
+        // Shared per-engine bounded ring buffer and pending delivery queue.
+        const ring: RingItem[] = [];
         let ringBytes = 0;
         let droppedCount = 0;
         let nextSeq = 1;
 
         const activeSessions = new Set<() => void>();
-        const allListeners = new Set<
-            (batch: readonly DebugEventDto[]) => void
-        >();
-        let pendingBatch: DebugEventDto[] = [];
+        const allListeners = new Set<ListenerEntry>();
+        let pendingBatch: RingItem[] = [];
         let flushScheduled = false;
+
+        // Precompute incoming `computed` and `default` edges to enforce
+        // redaction/context capture policies on derived fields (22 §6.1).
+        const computeSourcesByTarget = new Map<string, string[]>();
+        for (const e of internals.schema.edges) {
+            if (e.toFacet !== "computed" && e.toFacet !== "default") continue;
+            let list = computeSourcesByTarget.get(e.to);
+            if (!list) {
+                list = [];
+                computeSourcesByTarget.set(e.to, list);
+            }
+            list.push(e.from);
+        }
+        const overlapsRedacted = (
+            ptr: string,
+            prefixes: readonly string[],
+        ): boolean =>
+            isRedactedPointer(ptr, prefixes) ||
+            prefixes.some((p) => ptr === "" || p.startsWith(`${ptr}/`));
+
+        const isDerivedRedacted = (schemaPath: SchemaPath): boolean => {
+            const visited = new Set<string>();
+            const stack: string[] = [schemaPath];
+            while (stack.length > 0) {
+                const cur = stack.pop()!;
+                const sources = computeSourcesByTarget.get(cur);
+                if (!sources) continue;
+                for (const src of sources) {
+                    if (visited.has(src)) continue;
+                    visited.add(src);
+                    if (src === "$context" || src.startsWith("$context.")) {
+                        if (!captureContext) return true;
+                        const ctxPtr =
+                            src === "$context"
+                                ? ""
+                                : dataPathToPointer(
+                                      src.slice("$context.".length),
+                                  );
+                        if (overlapsRedacted(ctxPtr, redactContext)) {
+                            return true;
+                        }
+                    } else {
+                        const srcPtr = dataPathToPointer(src);
+                        if (overlapsRedacted(srcPtr, redactValues)) {
+                            return true;
+                        }
+                        stack.push(src);
+                    }
+                }
+            }
+            return false;
+        };
 
         const flushBatch = (): void => {
             flushScheduled = false;
             if (pendingBatch.length === 0) return;
             const batch = pendingBatch;
             pendingBatch = [];
-            for (const listener of Array.from(allListeners)) {
+            for (const entry of Array.from(allListeners)) {
                 try {
-                    listener(batch);
+                    entry.fn(batch.map((item) => cloneJsonDto(item.dto)));
                 } catch {
                     // Listener isolation: throwing listeners never break the engine or other sessions.
                 }
@@ -546,7 +669,21 @@ export const debug: PluginFactory<
             if (ev.staleCount !== undefined) base.staleCount = ev.staleCount;
             if (ev.noticeCount !== undefined) base.noticeCount = ev.noticeCount;
             if (ev.sourceId !== undefined) base.sourceId = ev.sourceId;
-            if (ev.reason !== undefined) base.reason = ev.reason;
+            if (
+                ev.reason !== undefined &&
+                (ev.type !== "load:error" || captureValues)
+            ) {
+                base.reason =
+                    ev.type === "load:error"
+                        ? sanitizeJson(
+                              ev.reason,
+                              "",
+                              redactValues,
+                              maxDepth,
+                              maxValueBytes,
+                          )
+                        : ev.reason;
+            }
             if (ev.phase !== undefined) base.phase = ev.phase;
             if (ev.reconciliationId !== undefined)
                 base.reconciliationId = ev.reconciliationId;
@@ -563,20 +700,25 @@ export const debug: PluginFactory<
                         origin: e.origin,
                     };
                     if (captureValues && e.slice.startsWith("values.")) {
-                        row.prev = sanitizeJson(
-                            e.prev,
-                            ptr,
-                            redactValues,
-                            maxDepth,
-                            maxValueBytes,
-                        );
-                        row.next = sanitizeJson(
-                            e.next,
-                            ptr,
-                            redactValues,
-                            maxDepth,
-                            maxValueBytes,
-                        );
+                        if (isDerivedRedacted(dataPathToSchemaPath(e.path))) {
+                            row.prev = REDACTED_MARKER;
+                            row.next = REDACTED_MARKER;
+                        } else {
+                            row.prev = sanitizeJson(
+                                e.prev,
+                                ptr,
+                                redactValues,
+                                maxDepth,
+                                maxValueBytes,
+                            );
+                            row.next = sanitizeJson(
+                                e.next,
+                                ptr,
+                                redactValues,
+                                maxDepth,
+                                maxValueBytes,
+                            );
+                        }
                     }
                     return row;
                 });
@@ -601,6 +743,17 @@ export const debug: PluginFactory<
 
         let detachProbe: (() => void) | null = null;
 
+        const totalRetainedBytes = (): number => {
+            let total = ringBytes;
+            const oldestRingSeq = ring.length > 0 ? ring[0]!.dto.seq : Infinity;
+            for (const item of pendingBatch) {
+                if (item.dto.seq < oldestRingSeq) {
+                    total += item.bytes;
+                }
+            }
+            return total;
+        };
+
         const onProbeEvent = (ev: CoreProbeEvent): void => {
             const dto: DebugEventDto = {
                 protocolVersion: DEBUG_PROTOCOL_VERSION,
@@ -613,23 +766,39 @@ export const debug: PluginFactory<
 
             if (bytes > maxBytes) {
                 droppedCount++;
-            } else {
-                ring.push({ dto, bytes });
-                ringBytes += bytes;
-                while (ring.length > maxEvents || ringBytes > maxBytes) {
-                    const evicted = ring.shift();
-                    if (!evicted) break;
-                    ringBytes -= evicted.bytes;
-                    droppedCount++;
-                }
+                return;
             }
 
+            const item: RingItem = { dto, bytes };
+            ring.push(item);
+            ringBytes += bytes;
             if (allListeners.size > 0) {
-                pendingBatch.push(dto);
+                pendingBatch.push(item);
                 if (!flushScheduled) {
                     flushScheduled = true;
                     internals.scheduleMicrotask(flushBatch);
                 }
+            }
+
+            while (ring.length > maxEvents || totalRetainedBytes() > maxBytes) {
+                if (
+                    ring.length > 0 &&
+                    (ring.length > maxEvents || ringBytes > maxBytes)
+                ) {
+                    const evicted = ring.shift()!;
+                    ringBytes -= evicted.bytes;
+                    droppedCount++;
+                    continue;
+                }
+                if (
+                    pendingBatch.length > 0 &&
+                    totalRetainedBytes() > maxBytes
+                ) {
+                    pendingBatch.shift();
+                    droppedCount++;
+                    continue;
+                }
+                break;
             }
         };
 
@@ -696,33 +865,40 @@ export const debug: PluginFactory<
                 noticeCount: snap.notices.length,
                 options: snap.options ? { ...snap.options } : null,
             };
+            const derivedRedacted = isDerivedRedacted(snap.schemaPath);
             if (captureValues) {
-                dto.value = sanitizeJson(
-                    snap.value,
-                    ptr,
-                    redactValues,
-                    maxDepth,
-                    maxValueBytes,
-                );
-                dto.baseline = sanitizeJson(
-                    snap.baseline,
-                    ptr,
-                    redactValues,
-                    maxDepth,
-                    maxValueBytes,
-                );
+                dto.value = derivedRedacted
+                    ? REDACTED_MARKER
+                    : sanitizeJson(
+                          snap.value,
+                          ptr,
+                          redactValues,
+                          maxDepth,
+                          maxValueBytes,
+                      );
+                dto.baseline = derivedRedacted
+                    ? REDACTED_MARKER
+                    : sanitizeJson(
+                          snap.baseline,
+                          ptr,
+                          redactValues,
+                          maxDepth,
+                          maxValueBytes,
+                      );
             }
             if (captureNotices) {
                 dto.notices = snap.notices.map((n) => ({
                     severity: n.severity,
                     source: n.source,
-                    message: sanitizeJson(
-                        n.message,
-                        ptr,
-                        redactValues,
-                        maxDepth,
-                        maxValueBytes,
-                    ),
+                    message: derivedRedacted
+                        ? REDACTED_MARKER
+                        : sanitizeJson(
+                              n.message,
+                              ptr,
+                              redactValues,
+                              maxDepth,
+                              maxValueBytes,
+                          ),
                     ...(n.rule !== undefined ? { rule: n.rule } : {}),
                     ...(n.code !== undefined ? { code: n.code } : {}),
                 }));
@@ -750,9 +926,7 @@ export const debug: PluginFactory<
                 }
 
                 let connected = true;
-                const sessionListeners = new Set<
-                    (batch: readonly DebugEventDto[]) => void
-                >();
+                const sessionListeners = new Set<ListenerEntry>();
 
                 const ensureConnected = (): void => {
                     if (!connected || internals.isDisposed()) {
@@ -765,8 +939,8 @@ export const debug: PluginFactory<
                 const disconnect = (): void => {
                     if (!connected) return;
                     connected = false;
-                    for (const fn of sessionListeners) {
-                        allListeners.delete(fn);
+                    for (const entry of sessionListeners) {
+                        allListeners.delete(entry);
                     }
                     sessionListeners.clear();
                     activeSessions.delete(disconnect);
@@ -782,11 +956,28 @@ export const debug: PluginFactory<
                     },
                     snapshot(pageOpts) {
                         ensureConnected();
+                        const form = internals.getFormDebugSnapshot();
+                        let offset = 0;
+                        if (typeof pageOpts?.cursor === "string") {
+                            const match = /^r(\d+):(\d+)$/.exec(
+                                pageOpts.cursor,
+                            );
+                            if (!match) {
+                                throw new Error(
+                                    `Invalid debug snapshot cursor '${pageOpts.cursor}'.`,
+                                );
+                            }
+                            const cursorRev = Number(match[1]);
+                            if (cursorRev !== form.revision) {
+                                throw new Error(
+                                    `Stale debug snapshot cursor: revision ${cursorRev} does not match current revision ${form.revision}.`,
+                                );
+                            }
+                            offset = Number(match[2]);
+                        } else if (typeof pageOpts?.cursor === "number") {
+                            offset = Math.max(0, Math.floor(pageOpts.cursor));
+                        }
                         const allPaths = internals.getAllConcreteDataPaths();
-                        const cursor = Math.max(
-                            0,
-                            Math.floor(pageOpts?.cursor ?? 0),
-                        );
                         const limit = Math.min(
                             maxPageNodes,
                             Math.max(
@@ -794,40 +985,49 @@ export const debug: PluginFactory<
                                 Math.floor(pageOpts?.limit ?? maxPageNodes),
                             ),
                         );
-                        const slice = allPaths.slice(cursor, cursor + limit);
+                        const slice = allPaths.slice(offset, offset + limit);
                         const fields: DebugFieldDto[] = [];
                         for (const dp of slice) {
                             const f = internals.getFieldDebugSnapshot(dp);
                             if (f) fields.push(toFieldDto(f));
                         }
+                        const nextOffset = offset + slice.length;
                         const nextCursor =
-                            cursor + slice.length < allPaths.length
-                                ? cursor + slice.length
+                            nextOffset < allPaths.length
+                                ? `r${form.revision}:${nextOffset}`
                                 : null;
                         const out: {
                             protocolVersion: typeof DEBUG_PROTOCOL_VERSION;
                             form: FormDebugSnapshot;
                             fields: readonly DebugFieldDto[];
-                            cursor: number;
-                            nextCursor: number | null;
+                            cursor: string;
+                            nextCursor: string | null;
                             totalFields: number;
-                            context?: Record<string, Json>;
+                            context?:
+                                | Record<string, Json>
+                                | "[REDACTED]"
+                                | "[TRUNCATED]";
                         } = {
                             protocolVersion: DEBUG_PROTOCOL_VERSION,
-                            form: internals.getFormDebugSnapshot(),
+                            form,
                             fields,
-                            cursor,
+                            cursor: `r${form.revision}:${offset}`,
                             nextCursor,
                             totalFields: allPaths.length,
                         };
                         if (captureContext) {
-                            out.context = sanitizeJson(
+                            const sanitizedCtx = sanitizeJson(
                                 internals.getContextSnapshot(),
                                 "",
                                 redactContext,
                                 maxDepth,
                                 maxValueBytes,
-                            ) as Record<string, Json>;
+                            );
+                            out.context =
+                                sanitizedCtx === REDACTED_MARKER ||
+                                sanitizedCtx === TRUNCATED_MARKER
+                                    ? sanitizedCtx
+                                    : (sanitizedCtx as Record<string, Json>);
                         }
                         return out;
                     },
@@ -900,7 +1100,7 @@ export const debug: PluginFactory<
                         const filtered: DebugEventDto[] = [];
                         for (const item of ring) {
                             if (item.dto.seq > sinceSeq) {
-                                filtered.push(item.dto);
+                                filtered.push(cloneJsonDto(item.dto));
                                 if (filtered.length >= limit) break;
                             }
                         }
@@ -913,11 +1113,12 @@ export const debug: PluginFactory<
                     },
                     subscribe(listener) {
                         ensureConnected();
-                        sessionListeners.add(listener);
-                        allListeners.add(listener);
+                        const entry: ListenerEntry = { fn: listener };
+                        sessionListeners.add(entry);
+                        allListeners.add(entry);
                         return () => {
-                            sessionListeners.delete(listener);
-                            allListeners.delete(listener);
+                            sessionListeners.delete(entry);
+                            allListeners.delete(entry);
                         };
                     },
                     disconnect,

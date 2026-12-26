@@ -73,7 +73,24 @@ import { history, type HistoryMembers } from "./plugins/history.js";
 import { wizard, type WizardMembers } from "./plugins/wizard.js";
 import type { AnyRegistry, EntriesFromInit } from "./registry.js";
 
-type DefaultBuiltInMembers = HistoryMembers & DraftsMembers & WizardMembers;
+type BuiltInMemberFor<Name extends string, Members, O> =
+    O extends Readonly<Record<string, unknown>>
+        ? Name extends keyof O
+            ? [O[Name]] extends [false]
+                ? unknown
+                : false extends O[Name]
+                  ? Partial<Members>
+                  : Members
+            : Members
+        : Members;
+
+type DefaultBuiltInMembers<O = undefined> = BuiltInMemberFor<
+    "history",
+    HistoryMembers,
+    O
+> &
+    BuiltInMemberFor<"drafts", DraftsMembers, O> &
+    BuiltInMemberFor<"wizard", WizardMembers, O>;
 
 const DEFAULT_PLUGINS = [
     ["assets", assetsPlugin],
@@ -289,16 +306,19 @@ export function createFormEngine<
             ? Record<never, never>
             : { readonly plugins: O & PluginOptionsOf<R> }),
 ): FormEngineWith<R, ValuesOf<C>, O, PayloadOf<C>, PatchPayloadOf<C>> &
-    DefaultBuiltInMembers;
-export function createFormEngine<C = unknown>(
-    options: CreateFormEngineOptions<EngineRegistry, C>,
+    DefaultBuiltInMembers<O>;
+export function createFormEngine<
+    C = unknown,
+    const O extends Readonly<Record<string, unknown>> | undefined = undefined,
+>(
+    options: CreateFormEngineOptions<EngineRegistry, C, O>,
 ): FormEngine<
     ValuesOf<C>,
     PathsOf<ValuesOf<C>>,
     PayloadOf<C>,
     PatchPayloadOf<C>
 > &
-    DefaultBuiltInMembers;
+    DefaultBuiltInMembers<O>;
 export function createFormEngine(
     options: CreateFormEngineOptions,
 ): FormEngine & DefaultBuiltInMembers {
@@ -334,11 +354,14 @@ export function createFormEngineFrom<
             : { readonly plugins: O & PluginOptionsOf<R> }),
 ): Promise<
     FormEngineWith<R, ValuesOf<C>, O, PayloadOf<C>, PatchPayloadOf<C>> &
-        DefaultBuiltInMembers
+        DefaultBuiltInMembers<O>
 >;
-export function createFormEngineFrom<C = unknown>(
+export function createFormEngineFrom<
+    C = unknown,
+    const O extends Readonly<Record<string, unknown>> | undefined = undefined,
+>(
     input: string | FormSchemaInput | CompiledSchema<C> | unknown,
-    options?: Omit<CreateFormEngineOptions<EngineRegistry, C>, "schema"> & {
+    options?: Omit<CreateFormEngineOptions<EngineRegistry, C, O>, "schema"> & {
         readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
         readonly textFormat?: TextFormat;
         readonly allow?: AllowList;
@@ -350,7 +373,7 @@ export function createFormEngineFrom<C = unknown>(
         PayloadOf<C>,
         PatchPayloadOf<C>
     > &
-        DefaultBuiltInMembers
+        DefaultBuiltInMembers<O>
 >;
 export function createFormEngineFrom(
     input: unknown,

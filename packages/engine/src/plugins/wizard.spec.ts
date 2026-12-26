@@ -297,4 +297,79 @@ describe("wizard plugin", () => {
         unsubCanNext();
         engine.dispose();
     });
+
+    it("supports dataScope:false steps, awaits async component validators, and cancels stale next() on goTo()", async () => {
+        const schema: FormSchema = {
+            formId: "wizard-datascope-async-test",
+            schemaVersion: "1.0.0",
+            structure: [
+                {
+                    kind: "group",
+                    id: "step1",
+                    dataScope: false,
+                    step: true,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "firstName",
+                            fieldType: "text",
+                            defaultValue: "",
+                            conditions: { required: true },
+                        },
+                    ],
+                },
+                {
+                    kind: "group",
+                    id: "step2",
+                    dataScope: false,
+                    step: true,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "lastName",
+                            fieldType: "text",
+                            defaultValue: "",
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const engine = createFormEngine({ schema });
+        await engine.ready;
+        const w = engine.wizard();
+
+        // Blocked by required field inside dataScope:false step1.
+        const blocked = await w.next();
+        expect(blocked.ok).toBe(false);
+        expect(w.current.get()).toBe(0);
+
+        // Reveal switches to step2 for a field owned by dataScope:false step2.
+        await engine.reveal("lastName");
+        expect(w.current.get()).toBe(1);
+        w.goTo(0);
+
+        // Register an async component validator on firstName and cancel next() mid-flight with goTo().
+        engine.field("firstName").set("Ada");
+        let resolveComp!: (res: []) => void;
+        const unregister = engine.field("firstName").onValidate(
+            "async-comp",
+            () =>
+                new Promise((resolve) => {
+                    resolveComp = resolve;
+                }),
+        );
+
+        const pendingNext = w.next();
+        await Promise.resolve();
+        await Promise.resolve();
+        w.goTo(1);
+        resolveComp([]);
+        const nextRes = await pendingNext;
+        expect(nextRes.ok).toBe(false);
+        expect(w.current.get()).toBe(1);
+
+        unregister();
+        engine.dispose();
+    });
 });

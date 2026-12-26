@@ -292,4 +292,58 @@ describe("history plugin", () => {
 
         engine.dispose();
     });
+
+    it("closes coalescing after undo, preserves unrelated applyExternal values, and remaps row metadata on undo", async () => {
+        const engine = createFormEngine({
+            schema: {
+                formId: "history-edge-cases",
+                schemaVersion: "1.0.0",
+                structure: [
+                    { kind: "field", id: "a", fieldType: "text" },
+                    { kind: "field", id: "b", fieldType: "text" },
+                    {
+                        kind: "array",
+                        id: "rows",
+                        item: { kind: "field", id: "val", fieldType: "text" },
+                    },
+                ],
+            },
+            values: { a: "0", b: "init", rows: ["r0", "r1"] },
+            plugins: { history: { coalesceMs: 5000 } },
+        });
+        await engine.ready;
+
+        // Undo closes coalescing window so next edit creates a distinct entry.
+        engine.field("a").set("1");
+        engine.history.undo();
+        engine.field("a").set("2");
+        expect(engine.history.canUndo.get()).toBe(true);
+        engine.history.undo();
+        expect(engine.field("a").get().value).toBe("0");
+
+        // Unrelated applyExternal field update survives undo of `a`.
+        engine.field("a").set("3");
+        engine.applyExternal([{ path: "b", value: "from-server" }]);
+        engine.history.undo();
+        expect(engine.field("a").get().value).toBe("0");
+        expect(engine.field("b").get().value).toBe("from-server");
+
+        // Editing an element of a loaded array and undoing restores the loaded array intact.
+        engine.field("rows[0]").set("edited-r0");
+        expect(engine.field("rows[0]").get().value).toBe("edited-r0");
+        engine.history.undo();
+        expect(engine.getValues()).toMatchObject({ rows: ["r0", "r1"] });
+
+        // Row reordering remaps `touched` metadata on undo.
+        engine.field("rows[0]").handlers.onBlur();
+        expect(engine.field("rows[0]").get().touched).toBe(true);
+        expect(engine.field("rows[1]").get().touched).toBe(false);
+        engine.array("rows").move(0, 1);
+        expect(engine.field("rows[1]").get().touched).toBe(true);
+        engine.history.undo();
+        expect(engine.field("rows[0]").get().touched).toBe(true);
+        expect(engine.field("rows[1]").get().touched).toBe(false);
+
+        engine.dispose();
+    });
 });

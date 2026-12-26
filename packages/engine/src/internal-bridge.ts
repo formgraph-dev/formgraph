@@ -84,9 +84,10 @@ export interface EngineInternals {
     invalidateOptionsAfterRestore(
         savedDeps: Readonly<Record<DataPath, Json>>,
     ): void;
+    awaitDynamicGroups(): Promise<void>;
     reconcileAfterRestore(): void;
     validateStepSubtree(
-        stepPrefix: DataPath,
+        stepPrefix: DataPath | ((dp: DataPath) => boolean),
         opts?: { readonly confirm?: boolean },
     ): Promise<{
         readonly valid: boolean;

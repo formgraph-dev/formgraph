@@ -1,9 +1,18 @@
-import { asDataPath, type DataPath, type Json } from "@formgraph/schema";
+import {
+    asDataPath,
+    type DataPath,
+    type Json,
+    type SchemaPath,
+} from "@formgraph/schema";
 
 import { INTERNAL_ENGINE, type EngineInternals } from "../internal-bridge.js";
 import type { Notice } from "../notices.js";
 import { definePlugin, type PluginFactory } from "../plugins.js";
 import { trackRead, type Readable } from "../readable.js";
+
+function dataPathToSchemaPath(dp: DataPath): SchemaPath {
+    return dp.replace(/\[\d+\]/g, "[]") as SchemaPath;
+}
 
 // ---------------------------------------------------------------------------
 // Types (docs/design/11-ui-and-components.md §5, 18-api-reference.md §5)
@@ -133,8 +142,11 @@ export const wizard: PluginFactory<
                 }
             )[INTERNAL_ENGINE];
 
-            // Discover all `group` nodes with `step: true` in document order.
+            // Discover all `group` nodes with `step: true` in document order
+            // and precompute their structural descendant schemaPaths (so steps
+            // with `dataScope: false` still own their child fields).
             const allSteps: StepDescriptor[] = [];
+            const stepDescendants = new Map<DataPath, Set<SchemaPath>>();
             for (const node of internals.schema.nodes.values()) {
                 if (node.kind !== "group") continue;
                 const raw = node.node as {
@@ -155,13 +167,53 @@ export const wizard: PluginFactory<
                     path: dp,
                     ...(label !== undefined ? { label } : {}),
                 });
+                const desc = new Set<SchemaPath>();
+                const stack: SchemaPath[] = [...node.children];
+                while (stack.length > 0) {
+                    const sp = stack.pop()!;
+                    if (desc.has(sp)) continue;
+                    desc.add(sp);
+                    const child = internals.schema.nodes.get(sp);
+                    if (child) {
+                        for (const c of child.children) {
+                            stack.push(c);
+                        }
+                    }
+                }
+                stepDescendants.set(dp, desc);
             }
+
+            const isPathInStep = (
+                step: StepDescriptor,
+                dp: DataPath,
+            ): boolean => {
+                if (
+                    dp === step.path ||
+                    dp.startsWith(`${step.path}.`) ||
+                    dp.startsWith(`${step.path}[`)
+                ) {
+                    return true;
+                }
+                const desc = stepDescendants.get(step.path);
+                if (!desc || desc.size === 0) return false;
+                const sp = dataPathToSchemaPath(dp);
+                if (desc.has(sp)) return true;
+                for (const d of desc) {
+                    if (sp.startsWith(`${d}.`) || sp.startsWith(`${d}[`)) {
+                        return true;
+                    }
+                }
+                return false;
+            };
 
             const visited = new Set<DataPath>();
             let currentPath: DataPath | null = null;
+            let navGen = 0;
 
             const isStepVisible = (step: StepDescriptor): boolean => {
-                const node = internals.getEffectiveNodeForDataPath(step.path);
+                const node =
+                    internals.getEffectiveNodeForDataPath(step.path) ??
+                    internals.schema.nodes.get(step.id as SchemaPath);
                 if (!node) return false;
                 return internals.getFlags(step.path, node).visible;
             };
@@ -172,7 +224,10 @@ export const wizard: PluginFactory<
             const syncCurrentToVisible = (): void => {
                 const visible = getVisibleSteps();
                 if (visible.length === 0) {
-                    currentPath = null;
+                    if (currentPath !== null) {
+                        currentPath = null;
+                        navGen += 1;
+                    }
                     return;
                 }
                 if (
@@ -197,9 +252,11 @@ export const wizard: PluginFactory<
                             .find(isStepVisible) ??
                         visible[0]!;
                     currentPath = chosen.path;
+                    navGen += 1;
                     visited.add(currentPath);
                 } else {
                     currentPath = visible[0]!.path;
+                    navGen += 1;
                     visited.add(currentPath);
                 }
             };
@@ -254,14 +311,10 @@ export const wizard: PluginFactory<
             // Wire `onReveal` so `controller.focus()` switches to the step containing `path`.
             ctx.onReveal((targetPath) => {
                 const visible = getVisibleSteps();
-                const owner = visible.find(
-                    (s) =>
-                        targetPath === s.path ||
-                        targetPath.startsWith(`${s.path}.`) ||
-                        targetPath.startsWith(`${s.path}[`),
-                );
+                const owner = visible.find((s) => isPathInStep(s, targetPath));
                 if (owner && owner.path !== currentPath) {
                     currentPath = owner.path;
+                    navGen += 1;
                     visited.add(owner.path);
                     notifyAll();
                 }
@@ -284,10 +337,19 @@ export const wizard: PluginFactory<
                         };
                     }
                     const activeStep = visible[idx]!;
+                    const myGen = ++navGen;
                     const validation = await internals.validateStepSubtree(
-                        activeStep.path,
+                        (dp) => isPathInStep(activeStep, dp),
                         opts,
                     );
+                    if (navGen !== myGen || currentPath !== activeStep.path) {
+                        return {
+                            ok: false,
+                            reason: "invalid",
+                            step: getCurrentIndex(),
+                            notices: validation.notices,
+                        };
+                    }
                     if (!validation.valid) {
                         return {
                             ok: false,
@@ -314,6 +376,7 @@ export const wizard: PluginFactory<
                         };
                     }
                     currentPath = nextStep.path;
+                    navGen += 1;
                     visited.add(nextStep.path);
                     notifyAll();
                     return {
@@ -329,6 +392,7 @@ export const wizard: PluginFactory<
                     if (idx <= 0) return false;
                     const prevStep = visible[idx - 1]!;
                     currentPath = prevStep.path;
+                    navGen += 1;
                     visited.add(prevStep.path);
                     notifyAll();
                     return true;
@@ -353,6 +417,7 @@ export const wizard: PluginFactory<
                     }
                     if (!target) return false;
                     currentPath = target.path;
+                    navGen += 1;
                     visited.add(target.path);
                     notifyAll();
                     return true;

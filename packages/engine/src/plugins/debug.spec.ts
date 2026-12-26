@@ -1,4 +1,5 @@
-import { asDataPath, type FormSchema } from "@formgraph/schema";
+import { createJsonLogicEvaluator } from "@formgraph/expr-jsonlogic";
+import { asDataPath, type FormSchema, type Json } from "@formgraph/schema";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -326,6 +327,128 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
 
         const s2 = engine.debug.connect();
         expect(s2.events().events.length).toBe(0);
+        s2.disconnect();
+        engine.dispose();
+    });
+
+    it("rejects stale snapshot cursors, avoids invoking getters, reports hasConflict accurately, and isolates shared listeners", async () => {
+        const reg = createCoreRegistry()
+            .plugin(debug)
+            .evaluator("json-logic", createJsonLogicEvaluator());
+        let getterInvoked = false;
+        const objWithGetter: Record<string, unknown> = {};
+        Object.defineProperty(objWithGetter, "secretGetter", {
+            enumerable: true,
+            get() {
+                getterInvoked = true;
+                return "leaked";
+            },
+        });
+
+        const engine = createFormEngine({
+            schema: {
+                formId: "debug-hardening-test",
+                schemaVersion: "1.0.0",
+                structure: [
+                    { kind: "field", id: "ssn", fieldType: "text" },
+                    {
+                        kind: "field",
+                        id: "derived",
+                        fieldType: "text",
+                        computed: {
+                            expr: {
+                                lang: "json-logic",
+                                expr: { var: "/ssn" },
+                            },
+                        },
+                    },
+                    {
+                        kind: "field",
+                        id: "defaultDerived",
+                        fieldType: "text",
+                        defaultValue: {
+                            lang: "json-logic",
+                            expr: { var: "/ssn" },
+                        },
+                    },
+                    {
+                        kind: "field",
+                        id: "ctxDerived",
+                        fieldType: "text",
+                        computed: {
+                            expr: {
+                                lang: "json-logic",
+                                expr: { var: "$context" },
+                            },
+                        },
+                    },
+                ],
+            },
+            registry: reg,
+            values: { ssn: "123-45-6789" },
+            context: {
+                nested: objWithGetter,
+                token: "ctx-secret",
+            } as Record<string, Json>,
+            plugins: {
+                debug: {
+                    capture: { values: true, context: true },
+                    redact: { values: ["/ssn"], context: ["/token"] },
+                },
+            },
+        });
+        await engine.ready;
+
+        const s1 = engine.debug.connect();
+        const s2 = engine.debug.connect();
+
+        // hasConflict is false when no conflict exists, and derived fields inherit redaction.
+        getterInvoked = false;
+        const page1 = s1.snapshot({ limit: 1 });
+        expect(page1.fields[0]?.hasConflict).toBe(false);
+        expect(page1.nextCursor).toBeTruthy();
+        expect(getterInvoked).toBe(false);
+        expect(
+            (page1.context as { nested?: Record<string, unknown> })?.nested
+                ?.secretGetter,
+        ).toBe("[UNAVAILABLE]");
+        expect(s1.inspectField(asDataPath("derived"))?.value).toBe(
+            "[REDACTED]",
+        );
+        expect(s1.inspectField(asDataPath("defaultDerived"))?.value).toBe(
+            "[REDACTED]",
+        );
+        expect(s1.inspectField(asDataPath("ctxDerived"))?.value).toBe(
+            "[REDACTED]",
+        );
+
+        // Mutating the form invalidates the snapshot cursor from the older revision.
+        const staleCursor = page1.nextCursor!;
+        engine.field("ssn").set("999-99-9999");
+        expect(() => s1.snapshot({ cursor: staleCursor })).toThrow(/stale/i);
+
+        // Per-session listener ownership: disconnecting s1 does not remove s2's identical callback.
+        let calls = 0;
+        const sharedListener = () => {
+            calls++;
+        };
+        s1.subscribe(sharedListener);
+        s2.subscribe(sharedListener);
+        s1.disconnect();
+
+        engine.field("ssn").set("000-00-0000");
+        await Promise.resolve();
+        expect(calls).toBeGreaterThan(0);
+
+        // Event DTOs are detached from the internal ring buffer.
+        const evPage1 = s2.events();
+        const firstType = evPage1.events[0]?.type;
+        if (evPage1.events[0]) {
+            (evPage1.events[0] as { type: string }).type = "mutated";
+        }
+        const evPage2 = s2.events();
+        expect(evPage2.events[0]?.type).toBe(firstType);
+
         s2.disconnect();
         engine.dispose();
     });

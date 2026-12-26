@@ -321,10 +321,8 @@ export class AsyncValidationManager {
     }
 
     #flushWaiters(): void {
-        if (this.hasPending()) return;
-        for (const resolve of Array.from(this.#waiters)) {
-            this.#waiters.delete(resolve);
-            resolve();
+        for (const check of Array.from(this.#waiters)) {
+            check();
         }
     }
 
@@ -868,8 +866,9 @@ export class AsyncValidationManager {
         return this.hasPending();
     }
 
-    hasPending(): boolean {
-        for (const map of this.#fields.values()) {
+    hasPending(filter?: (rk: RowKeyPath) => boolean): boolean {
+        for (const [rk, map] of this.#fields) {
+            if (filter && !filter(rk)) continue;
             for (const st of map.values()) {
                 if (st.pending) return true;
             }
@@ -877,8 +876,11 @@ export class AsyncValidationManager {
         return false;
     }
 
-    awaitPending(signal?: AbortSignalLike): Promise<void> {
-        if (!this.hasPending()) {
+    awaitPending(
+        signal?: AbortSignalLike,
+        filter?: (rk: RowKeyPath) => boolean,
+    ): Promise<void> {
+        if (!this.hasPending(filter)) {
             return Promise.resolve();
         }
         if (signal?.aborted) {
@@ -886,6 +888,9 @@ export class AsyncValidationManager {
         }
         return new Promise<void>((resolve) => {
             const done = (): void => {
+                if (!signal?.aborted && this.hasPending(filter)) {
+                    return;
+                }
                 this.#waiters.delete(done);
                 if (signal?.removeEventListener) {
                     signal.removeEventListener("abort", done);

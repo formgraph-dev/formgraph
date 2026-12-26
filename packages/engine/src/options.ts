@@ -629,19 +629,25 @@ export class OptionsManager {
         return { valid: isEnabledMatch(value), skip: false };
     }
 
-    hasPendingValidity(): boolean {
-        for (const entry of this.#entries.values()) {
+    hasPendingValidity(filter?: (rk: RowKeyPath) => boolean): boolean {
+        for (const [rk, entry] of this.#entries) {
+            if (filter && !filter(rk)) continue;
             if (entry.pendingValidity) return true;
         }
         return false;
     }
 
-    awaitPendingValidity(): Promise<void> {
-        if (!this.hasPendingValidity()) {
+    awaitPendingValidity(filter?: (rk: RowKeyPath) => boolean): Promise<void> {
+        if (!this.hasPendingValidity(filter)) {
             return Promise.resolve();
         }
         return new Promise<void>((resolve) => {
-            this.#pendingWaiters.add(resolve);
+            const check = (): void => {
+                if (this.hasPendingValidity(filter)) return;
+                this.#pendingWaiters.delete(check);
+                resolve();
+            };
+            this.#pendingWaiters.add(check);
         });
     }
 
@@ -1217,10 +1223,8 @@ export class OptionsManager {
     }
 
     #flushPendingWaiters(): void {
-        if (this.hasPendingValidity()) return;
-        for (const resolve of Array.from(this.#pendingWaiters)) {
-            this.#pendingWaiters.delete(resolve);
-            resolve();
+        for (const check of Array.from(this.#pendingWaiters)) {
+            check();
         }
     }
 

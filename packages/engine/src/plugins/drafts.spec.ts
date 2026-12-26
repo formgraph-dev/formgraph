@@ -324,4 +324,95 @@ describe("drafts plugin", () => {
         engine.dispose();
         engine2.dispose();
     });
+
+    it("treats object-valued asset fields atomically, validates row topology, and prunes unknown array subfields", async () => {
+        const schema: FormSchema = {
+            formId: "drafts-object-array-test",
+            schemaVersion: "1.0.0",
+            structure: [
+                {
+                    kind: "field",
+                    id: "doc",
+                    fieldType: "asset",
+                    storeId: "s3",
+                },
+                {
+                    kind: "array",
+                    id: "people",
+                    item: {
+                        kind: "group",
+                        id: "person",
+                        dataScope: true,
+                        children: [
+                            { kind: "field", id: "name", fieldType: "text" },
+                        ],
+                    },
+                },
+            ],
+        };
+        const reg = createCoreRegistry().assetStore("s3", {
+            upload: async () => ({ ref: "s3://uploaded" }),
+        });
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: {
+                doc: { id: "d1", status: "ready", ref: "s3://doc" },
+                people: [{ name: "Ada" }],
+            },
+        });
+        await engine.ready;
+
+        engine
+            .field("doc")
+            .set({ id: "d2", status: "ready", ref: "s3://doc2" });
+        const snap = engine.snapshot();
+
+        // Atomic asset restore does not drop sub-keys like doc.id / doc.status.
+        const engine2 = createFormEngine({ schema, registry: reg });
+        await engine2.ready;
+        const res = await engine2.restore(snap, { onStale: "keep-draft" });
+        expect(res.droppedPaths).toEqual([]);
+        expect(engine2.field("doc").get().value).toEqual({
+            id: "d2",
+            status: "ready",
+            ref: "s3://doc2",
+        });
+
+        // Malformed row topology (mismatched row key count) throws E_SNAPSHOT_INVALID.
+        const badSnap = {
+            ...snap,
+            current: { ...snap.current, people: [{ name: "Ada" }] },
+            rows: { ...snap.rows, people: ["r1", "r2"] },
+        };
+        let errCode: string | undefined;
+        try {
+            await engine2.restore(badSnap);
+        } catch (err) {
+            errCode = (err as { diagnostic?: { code?: string } })?.diagnostic
+                ?.code;
+        }
+        expect(errCode).toBe("E_SNAPSHOT_INVALID");
+
+        // Unknown subfield inside an object array row is pruned with W_SNAPSHOT_PATH_DROPPED.
+        const withExtra = {
+            ...snap,
+            current: {
+                ...snap.current,
+                people: [{ name: "Ada", legacyCol: 123 }],
+            },
+            rows: { ...snap.rows, people: ["r1"] },
+        };
+        const pruned = await engine2.restore(withExtra, {
+            onStale: "keep-draft",
+        });
+        expect(pruned.droppedPaths).toContain("people[0].legacyCol");
+        expect(
+            (engine2.field("people[0]").get().value as Record<string, unknown>)
+                ?.legacyCol,
+        ).toBeUndefined();
+
+        engine.dispose();
+        engine2.dispose();
+    });
 });
