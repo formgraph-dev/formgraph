@@ -85,7 +85,11 @@ export interface Evaluator {
 }
 
 export interface RegexEngine {
-    compile(pattern: string): RegExp | { test(input: string): boolean };
+    readonly linear?: boolean;
+    compile(
+        pattern: string,
+        flags?: "u",
+    ): RegExp | { test(input: string): boolean };
 }
 
 export interface CompileRegistry {
@@ -1017,14 +1021,25 @@ export function compileContract(
         }
         try {
             if (registry?.regex) {
-                registry.regex.compile(pattern);
+                registry.regex.compile(pattern, "u");
             } else {
                 new RegExp(pattern, "u");
             }
         } catch (err) {
+            const rawCode =
+                err && typeof err === "object"
+                    ? ((err as { diagnostic?: { code?: unknown } }).diagnostic
+                          ?.code ?? (err as { code?: unknown }).code)
+                    : undefined;
+            const diagCode =
+                rawCode === "E_UNSAFE_PATTERN" ||
+                rawCode === "E_LIMIT_EXCEEDED" ||
+                rawCode === "E_INVALID_PATTERN"
+                    ? rawCode
+                    : "E_INVALID_PATTERN";
             diagnostics.push(
                 createDiagnostic(
-                    "E_INVALID_PATTERN",
+                    diagCode,
                     "compile",
                     `Invalid regex pattern '${pattern}': ${err instanceof Error ? err.message : "unknown error"}`,
                     {
@@ -1930,6 +1945,13 @@ export function compileContract(
                     fromFacet: "disabled",
                     to: schemaPath,
                     toFacet: "disabled",
+                    kind: "structural",
+                });
+                edges.push({
+                    from: compiledNode.parent,
+                    fromFacet: "read-only",
+                    to: schemaPath,
+                    toFacet: "read-only",
                     kind: "structural",
                 });
             }

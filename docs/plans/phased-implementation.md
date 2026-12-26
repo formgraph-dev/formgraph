@@ -118,7 +118,7 @@ Every phase PR must follow these repository rules:
         - Update `docs/patterns/core-runtime.md` replacing "proposed" with real paths.
     - **Check:** Unit + property tests (precedence, array ops) + disabled-probe overhead benchmark + Hatsu checks.
 
-- [ ] **Phase 5 — DAG, scheduler, conditions, hidden policy & sync validation (M1c)**
+- [x] **Phase 5 — DAG, scheduler, conditions, hidden policy & sync validation (M1c)**
     - **Est. size:** ~35–45 files | **Depends on:** Phases 3, 4
     - **Deliverables:**
         - In `packages/engine`: dependency graph & cycle detection, batched scheduler (`04 §6`), conditions (`visible`, `disabled`, `readonly`, `required`), hidden/disabled policy (D8), sync validation + implied rules (`01 §3.3.1`), Standard Schema field validators (`06 §2.1`), severity/notices model, `setInputError` (D14), regex safety hook (`06 §2.2`), `content` node controller (D29), full `FieldState` with passthrough text resolver, and tick/graph/validation inspection probes (`22 §8`).

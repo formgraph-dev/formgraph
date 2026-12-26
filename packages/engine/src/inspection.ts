@@ -1,4 +1,9 @@
-import type { DataPath } from "@formgraph/contract";
+import type {
+    DataPath,
+    Diagnostic,
+    Facet,
+    SchemaPath,
+} from "@formgraph/contract";
 
 import type { WriteOrigin } from "./origins.js";
 
@@ -32,7 +37,12 @@ export type CoreProbeEventType =
     | "rollback"
     | "abort"
     | "reset"
-    | "load";
+    | "load"
+    | "tick:start"
+    | "tick:end"
+    | "facet:eval"
+    | "validation:run"
+    | "diagnostic";
 
 export interface CoreProbeEvent {
     readonly type: CoreProbeEventType;
@@ -41,6 +51,14 @@ export interface CoreProbeEvent {
     readonly origin: WriteOrigin;
     readonly entryCount: number;
     readonly entries?: readonly CommitEntry[];
+    readonly tickId?: number;
+    readonly schemaPath?: SchemaPath;
+    readonly dataPath?: DataPath;
+    readonly facet?: Facet;
+    readonly steps?: number;
+    readonly staleCount?: number;
+    readonly noticeCount?: number;
+    readonly diagnostic?: Diagnostic;
 }
 
 export type ProbeSink = (event: CoreProbeEvent) => void;
@@ -56,28 +74,28 @@ export interface InspectionHost {
 }
 
 export class CoreInspectionHost implements InspectionHost {
-    readonly #sinks = new Set<ProbeSink>();
-    #active = false;
+    private readonly _sinks = new Set<ProbeSink>();
+    private _active = false;
 
     get active(): boolean {
-        return this.#active;
+        return this._active;
     }
 
     hasActiveProbes(): boolean {
-        return this.#active;
+        return this._active;
     }
 
     attachProbe(sink: ProbeSink): () => void {
-        this.#sinks.add(sink);
-        this.#active = true;
+        this._sinks.add(sink);
+        this._active = true;
         let attached = true;
         return () => {
             if (!attached) {
                 return;
             }
             attached = false;
-            this.#sinks.delete(sink);
-            this.#active = this.#sinks.size > 0;
+            this._sinks.delete(sink);
+            this._active = this._sinks.size > 0;
         };
     }
 
@@ -87,11 +105,11 @@ export class CoreInspectionHost implements InspectionHost {
      * so the disabled path performs zero allocations.
      */
     emit(event: CoreProbeEvent): void {
-        if (!this.#active) {
+        if (!this._active) {
             return;
         }
-        for (const sink of Array.from(this.#sinks)) {
-            if (!this.#sinks.has(sink)) {
+        for (const sink of Array.from(this._sinks)) {
+            if (!this._sinks.has(sink)) {
                 continue;
             }
             try {
