@@ -20,6 +20,7 @@ export type SliceName =
     | "meta.rows"
     | "meta.baselineRows"
     | "meta.stash"
+    | "meta.conflict"
     | "derived"
     | "async"
     | "plugins";
@@ -42,7 +43,23 @@ export type CoreProbeEventType =
     | "tick:end"
     | "facet:eval"
     | "validation:run"
-    | "diagnostic";
+    | "diagnostic"
+    | "async:start"
+    | "async:complete"
+    | "async:cancel"
+    | "load:start"
+    | "load:complete"
+    | "load:error"
+    | "submit:start"
+    | "submit:complete"
+    | "submit:fail"
+    | "reconcile:start"
+    | "reconcile:complete"
+    | "conflict:detect"
+    | "conflict:resolve"
+    | "dynamic-group:load"
+    | "dynamic-group:graft"
+    | "dynamic-group:error";
 
 export interface CoreProbeEvent {
     readonly type: CoreProbeEventType;
@@ -59,6 +76,11 @@ export interface CoreProbeEvent {
     readonly staleCount?: number;
     readonly noticeCount?: number;
     readonly diagnostic?: Diagnostic;
+    readonly sourceId?: string;
+    readonly reason?: string;
+    readonly phase?: string;
+    readonly reconciliationId?: string;
+    readonly conflictCount?: number;
 }
 
 export type ProbeSink = (event: CoreProbeEvent) => void;

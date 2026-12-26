@@ -137,7 +137,7 @@ Every phase PR must follow these repository rules:
         - In `packages/engine`: static & map option sources, provider options with pagination/cancellation/generation checks (D9, D17), origin-aware cascade invalidation (D12), async cascade validity checks, reverse fill, `in-options`, `whenEmpty`, auto-select, and multi-select parents with `E_AMBIGUOUS_OPTION` & `groupBy` (`13`).
     - **Check:** Cascading, cancellation, race-condition, reverse-fill, and `groupBy` integration tests.
 
-- [ ] **Phase 8 — Async validation, loading, submission, conflicts & server-safe mode (M2b)**
+- [x] **Phase 8 — Async validation, loading, submission, conflicts & server-safe mode (M2b)**
     - **Est. size:** ~35–45 files | **Depends on:** Phase 7
     - **Deliverables:**
         - In `packages/engine`: async validation with cancellation/generation checks, `load`/`reload` policies, serialization & submission pipeline, inbound/outbound transformers, external error mapping, plugin submit hooks & `ctx.notices.set`, `applyExternal`/`resolveConflict` (`09 §7`), `EngineState` & server-safe mode, dynamic sub-forms (`08 §5`), and inspection probes for async/load/submit/reconciliation (`22 §8`).

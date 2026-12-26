@@ -45,6 +45,7 @@ import {
     type Readable,
     type WarningHandler,
 } from "./readable.js";
+import type { Conflict } from "./serialization.js";
 
 export interface CommitHooks {
     readonly onBeforeCommit?: (
@@ -73,6 +74,7 @@ export interface MetaSnapshot {
     readonly rows: Readonly<Record<DataPath, readonly RowKey[]>>;
     readonly baselineRows: Readonly<Record<DataPath, BaselineRowKeys>>;
     readonly stash: Readonly<Record<string, unknown>>;
+    readonly conflict: Readonly<Record<DataPath, Conflict>>;
 }
 
 export interface FormSnapshot {
@@ -106,6 +108,7 @@ interface StoreState {
     baselineRows: Record<DataPath, BaselineRowKeys>;
     loadedBaselineRows: Record<DataPath, BaselineRowKeys>;
     stash: Record<string, unknown>;
+    conflict: Record<DataPath, Conflict>;
     derived: Record<string, unknown>;
     asyncState: Record<string, unknown>;
     plugins: Record<string, unknown>;
@@ -171,6 +174,7 @@ function cloneState(state: StoreState): StoreState {
         baselineRows: { ...state.baselineRows },
         loadedBaselineRows: { ...state.loadedBaselineRows },
         stash: copyDict(state.stash),
+        conflict: copyDict(state.conflict) as Record<DataPath, Conflict>,
         derived: { ...state.derived },
         asyncState: { ...state.asyncState },
         plugins: { ...state.plugins },
@@ -237,6 +241,7 @@ export class FormStore {
             baselineRows: {} as Record<DataPath, BaselineRowKeys>,
             loadedBaselineRows: {} as Record<DataPath, BaselineRowKeys>,
             stash: createNullDict(),
+            conflict: createNullDict<Conflict>() as Record<DataPath, Conflict>,
             derived: {},
             asyncState: {},
             plugins: {},
@@ -293,6 +298,7 @@ export class FormStore {
                 rows: this.#state.rows,
                 baselineRows: this.#state.baselineRows,
                 stash: this.#state.stash,
+                conflict: this.#state.conflict,
             }),
             derived: this.#state.derived,
             async: this.#state.asyncState,
@@ -562,9 +568,10 @@ export class FormStore {
             this.#valueVersion += 1;
         }
         const revisionChanged =
-            !deepEqual(this.#state.currentLayer, tx.backup.currentLayer) ||
-            !deepEqual(this.#state.rows, tx.backup.rows) ||
-            !deepEqual(this.#state.stash, tx.backup.stash);
+            origin !== "resume" &&
+            (!deepEqual(this.#state.currentLayer, tx.backup.currentLayer) ||
+                !deepEqual(this.#state.rows, tx.backup.rows) ||
+                !deepEqual(this.#state.stash, tx.backup.stash));
         if (revisionChanged) {
             this.#revision += 1;
         }
@@ -885,6 +892,7 @@ export class FormStore {
                 );
             }
             this.#clearOverriddenUnder(path, "reset");
+            this.#clearConflictsUnder(path, "reset");
         });
     }
 
@@ -944,6 +952,12 @@ export class FormStore {
                     "load",
                     false,
                 );
+            }
+            if (
+                !options?.preserveCurrent &&
+                Object.keys(this.#state.conflict).length > 0
+            ) {
+                this.clearAllConflicts("load");
             }
 
             // Re-initialize baseline row keys from the baseline (loaded/default) layers,
@@ -1127,6 +1141,191 @@ export class FormStore {
     }
 
     /**
+     * Acknowledge captured values and optional array row-key topology snapshots.
+     * Unlike `acknowledge(paths)`, this records the exact submitted values and row
+     * identities rather than reading live state, and allows updating an enclosing
+     * array's baseline row keys without acknowledging excluded cells inside it.
+     */
+    acknowledgeSnapshot(
+        entries: ReadonlyArray<{
+            readonly path: DataPath;
+            readonly value: unknown;
+        }>,
+        topologyArrays?: ReadonlyArray<{
+            readonly path: DataPath;
+            readonly keys: readonly RowKey[];
+        }>,
+    ): void {
+        this.transact("host", () => {
+            if (topologyArrays && topologyArrays.length > 0) {
+                const nextBaselineRows: Record<DataPath, BaselineRowKeys> = {
+                    ...this.#state.baselineRows,
+                };
+                // Process outer arrays before nested arrays so nested baselineRows
+                // entries are re-keyed to the reordered outer indices before being read.
+                const sortedTopology = [...topologyArrays].sort(
+                    (a, b) => a.path.length - b.path.length,
+                );
+                for (const { path, keys } of sortedTopology) {
+                    const prevKeys = nextBaselineRows[path]?.keys;
+                    const arrSegs = parseDataPath(path);
+                    if (arrSegs.length === 0) {
+                        nextBaselineRows[path] = { keys: [...keys] };
+                        continue;
+                    }
+                    const prev = getAtPath(this.#state.acknowledged, arrSegs);
+                    let sourceArr: unknown[];
+                    if (Array.isArray(prev)) {
+                        sourceArr = prev;
+                    } else {
+                        const baseArr = resolveLayers(
+                            [
+                                this.#state.acknowledged,
+                                this.#state.computedBaseline,
+                                this.#state.loadedLayer,
+                                this.#state.defaultLayer,
+                            ],
+                            arrSegs,
+                        ).value;
+                        sourceArr = Array.isArray(baseArr) ? baseArr : [];
+                    }
+                    let arr: unknown[];
+                    if (prevKeys && prevKeys.length > 0) {
+                        const prevIndexByKey = new Map<RowKey, number>();
+                        for (let i = 0; i < prevKeys.length; i++) {
+                            prevIndexByKey.set(prevKeys[i]!, i);
+                        }
+                        // Remap nested baselineRows entries under this array to match
+                        // the new row order before nested topology entries are processed.
+                        const prefix = `${path}[`;
+                        const nestedSnapshot: Array<[string, BaselineRowKeys]> =
+                            [];
+                        for (const k of Object.keys(nextBaselineRows)) {
+                            if (k.startsWith(prefix)) {
+                                nestedSnapshot.push([
+                                    k,
+                                    nextBaselineRows[k as DataPath]!,
+                                ]);
+                                delete nextBaselineRows[k as DataPath];
+                            }
+                        }
+                        if (nestedSnapshot.length > 0) {
+                            for (
+                                let newIdx = 0;
+                                newIdx < keys.length;
+                                newIdx++
+                            ) {
+                                const oldIdx = prevIndexByKey.get(
+                                    keys[newIdx]!,
+                                );
+                                if (oldIdx === undefined) continue;
+                                const oldPrefix = `${path}[${String(oldIdx)}]`;
+                                const newPrefix = `${path}[${String(newIdx)}]`;
+                                for (const [k, entry] of nestedSnapshot) {
+                                    if (
+                                        k === oldPrefix ||
+                                        k.startsWith(`${oldPrefix}.`) ||
+                                        k.startsWith(`${oldPrefix}[`)
+                                    ) {
+                                        const remapped =
+                                            `${newPrefix}${k.slice(oldPrefix.length)}` as DataPath;
+                                        nextBaselineRows[remapped] = entry;
+                                    }
+                                }
+                            }
+                        }
+                        arr = keys.map((k) => {
+                            const oldIdx = prevIndexByKey.get(k);
+                            if (
+                                oldIdx !== undefined &&
+                                oldIdx < sourceArr.length
+                            ) {
+                                return sourceArr[oldIdx];
+                            }
+                            return {};
+                        });
+                    } else {
+                        arr = sourceArr.slice(0, keys.length);
+                        while (arr.length < keys.length) {
+                            arr.push({});
+                        }
+                    }
+                    nextBaselineRows[path] = { keys: [...keys] };
+                    this.#state.acknowledged = setAtPath(
+                        this.#state.acknowledged,
+                        arrSegs,
+                        arr,
+                    ) as Record<string, unknown>;
+                    this.#recordEntry(
+                        "meta.acknowledged",
+                        path,
+                        prev,
+                        arr,
+                        "host",
+                        true,
+                    );
+                }
+                this.#state.baselineRows = nextBaselineRows;
+            }
+            for (const { path, value } of entries) {
+                const segments = parseDataPath(path);
+                if (segments.length === 0) continue;
+                for (let i = 0; i < segments.length; i++) {
+                    const seg = segments[i];
+                    if (typeof seg !== "number") continue;
+                    const arraySegs = segments.slice(0, i);
+                    const existing = getAtPath(
+                        this.#state.acknowledged,
+                        arraySegs,
+                    );
+                    let arr: unknown[];
+                    if (Array.isArray(existing)) {
+                        arr = [...existing];
+                    } else {
+                        const baseArr = resolveLayers(
+                            [
+                                this.#state.acknowledged,
+                                this.#state.computedBaseline,
+                                this.#state.loadedLayer,
+                                this.#state.defaultLayer,
+                            ],
+                            arraySegs,
+                        ).value;
+                        arr = Array.isArray(baseArr) ? [...baseArr] : [];
+                    }
+                    while (arr.length < seg) {
+                        const paddedPath = formatDataPath([
+                            ...arraySegs,
+                            arr.length,
+                        ]);
+                        arr.push(null);
+                        this.#activeTx?.dirtyCandidatePaths.add(paddedPath);
+                    }
+                    this.#state.acknowledged = setAtPath(
+                        this.#state.acknowledged,
+                        arraySegs,
+                        arr,
+                    ) as Record<string, unknown>;
+                }
+                const prev = getAtPath(this.#state.acknowledged, segments);
+                this.#state.acknowledged = setAtPath(
+                    this.#state.acknowledged,
+                    segments,
+                    value,
+                ) as Record<string, unknown>;
+                this.#recordEntry(
+                    "meta.acknowledged",
+                    path,
+                    prev,
+                    value,
+                    "host",
+                    true,
+                );
+            }
+        });
+    }
+
+    /**
      * Resets the whole form or a subtree back to baseline (03 §8).
      * Never resets `revision` or `RowKeyAllocator`.
      */
@@ -1210,6 +1409,9 @@ export class FormStore {
                     "reset",
                     false,
                 );
+            }
+            if (Object.keys(this.#state.conflict).length > 0) {
+                this.clearAllConflicts("reset");
             }
             if (this.#state.focused !== null) {
                 const prev = this.#state.focused;
@@ -1332,6 +1534,359 @@ export class FormStore {
                 undefined,
                 origin,
                 false,
+            );
+        });
+    }
+
+    getConflict(path: DataPath): Conflict | null {
+        return Object.hasOwn(this.#state.conflict, path)
+            ? this.#state.conflict[path]!
+            : null;
+    }
+
+    getAllConflicts(): Readonly<Record<DataPath, Conflict>> {
+        return this.#state.conflict;
+    }
+
+    getConflictCount(): number {
+        return Object.keys(this.#state.conflict).length;
+    }
+
+    setConflict(
+        path: DataPath,
+        conflict: Conflict,
+        origin: WriteOrigin = "external",
+    ): void {
+        this.origins.resolve(origin);
+        this.transact(origin, () => {
+            const prev = Object.hasOwn(this.#state.conflict, path)
+                ? this.#state.conflict[path]
+                : undefined;
+            const next = copyDict(this.#state.conflict) as Record<
+                DataPath,
+                Conflict
+            >;
+            next[path] = conflict;
+            this.#state.conflict = next;
+            this.#recordEntry(
+                "meta.conflict",
+                path,
+                prev,
+                conflict,
+                origin,
+                false,
+            );
+        });
+    }
+
+    clearConflict(path: DataPath, origin: WriteOrigin = "host"): void {
+        this.origins.resolve(origin);
+        this.transact(origin, () => {
+            if (!Object.hasOwn(this.#state.conflict, path)) {
+                return;
+            }
+            const prev = this.#state.conflict[path];
+            const next = createNullDict<Conflict>() as Record<
+                DataPath,
+                Conflict
+            >;
+            for (const k of Object.keys(this.#state.conflict) as DataPath[]) {
+                if (k !== path) {
+                    next[k] = this.#state.conflict[k]!;
+                }
+            }
+            this.#state.conflict = next;
+            this.#recordEntry(
+                "meta.conflict",
+                path,
+                prev,
+                undefined,
+                origin,
+                false,
+            );
+        });
+    }
+
+    clearAllConflicts(origin: WriteOrigin = "host"): void {
+        this.origins.resolve(origin);
+        this.transact(origin, () => {
+            if (Object.keys(this.#state.conflict).length === 0) {
+                return;
+            }
+            const prev = this.#state.conflict;
+            this.#state.conflict = createNullDict<Conflict>() as Record<
+                DataPath,
+                Conflict
+            >;
+            this.#recordEntry(
+                "meta.conflict",
+                ROOT_DATA_PATH,
+                prev,
+                this.#state.conflict,
+                origin,
+                false,
+            );
+        });
+    }
+
+    #clearConflictsUnder(path: DataPath, origin: WriteOrigin): void {
+        const keys = Object.keys(this.#state.conflict) as DataPath[];
+        if (keys.length === 0) return;
+        let removedAny = false;
+        const next = createNullDict<Conflict>() as Record<DataPath, Conflict>;
+        for (const k of keys) {
+            if (isAncestorOrSelf(path, k)) {
+                removedAny = true;
+                this.#recordEntry(
+                    "meta.conflict",
+                    k,
+                    this.#state.conflict[k],
+                    undefined,
+                    origin,
+                    false,
+                );
+            } else {
+                next[k] = this.#state.conflict[k]!;
+            }
+        }
+        if (removedAny) {
+            this.#state.conflict = next;
+        }
+    }
+
+    getLoadedBaselineRows(): Readonly<Record<DataPath, BaselineRowKeys>> {
+        return { ...this.#state.loadedBaselineRows };
+    }
+
+    /**
+     * Removes `path` from all value layers (`default`, `loaded`, `current`,
+     * `acknowledged`) and clears associated metadata (used by dynamic-group
+     * `orphanPolicy: "discard" | "stash"`).
+     */
+    deleteFromAllLayers(path: DataPath, origin: WriteOrigin = "host"): void {
+        this.origins.resolve(origin);
+        const segments = parseDataPath(path);
+        if (segments.length === 0) return;
+        this.transact(origin, () => {
+            const prev = this.getValue(path);
+            const defRes = deleteAtPath(this.#state.defaultLayer, segments);
+            if (defRes.deleted) {
+                this.#state.defaultLayer = defRes.root as Record<
+                    string,
+                    unknown
+                >;
+            }
+            const loadedRes = deleteAtPath(this.#state.loadedLayer, segments);
+            if (loadedRes.deleted) {
+                this.#state.loadedLayer = loadedRes.root as Record<
+                    string,
+                    unknown
+                >;
+            }
+            const curRes = deleteAtPath(this.#state.currentLayer, segments);
+            if (curRes.deleted) {
+                this.#state.currentLayer = curRes.root as Record<
+                    string,
+                    unknown
+                >;
+            }
+            const ackRes = deleteAtPath(this.#state.acknowledged, segments);
+            if (ackRes.deleted) {
+                this.#state.acknowledged = ackRes.root as Record<
+                    string,
+                    unknown
+                >;
+            }
+            this.#clearConflictsUnder(path, origin);
+            this.#clearOverriddenUnder(path, origin);
+
+            // Prune touched paths under `path`.
+            let nextTouched: Set<DataPath> | null = null;
+            for (const tp of this.#state.touched) {
+                if (isAncestorOrSelf(path, tp)) {
+                    if (nextTouched === null) {
+                        nextTouched = new Set(this.#state.touched);
+                    }
+                    nextTouched.delete(tp);
+                    this.#recordEntry(
+                        "meta.touched",
+                        tp,
+                        true,
+                        false,
+                        origin,
+                        false,
+                    );
+                }
+            }
+            if (nextTouched !== null) {
+                this.#state.touched = nextTouched;
+            }
+
+            // Prune active and baseline row maps under `path`.
+            const pruneRowMap = <T>(
+                map: Record<DataPath, T>,
+            ): {
+                readonly next: Record<DataPath, T>;
+                readonly changed: boolean;
+            } => {
+                let changed = false;
+                const next = {} as Record<DataPath, T>;
+                for (const k of Object.keys(map) as DataPath[]) {
+                    if (isAncestorOrSelf(path, k)) {
+                        changed = true;
+                    } else {
+                        next[k] = map[k]!;
+                    }
+                }
+                return { next, changed };
+            };
+            const prunedRows = pruneRowMap(this.#state.rows);
+            if (prunedRows.changed) {
+                const prevRows = this.#state.rows;
+                this.#state.rows = prunedRows.next;
+                this.#recordEntry(
+                    "meta.rows",
+                    path,
+                    prevRows,
+                    prunedRows.next,
+                    origin,
+                    false,
+                );
+            }
+            const prunedBase = pruneRowMap(this.#state.baselineRows);
+            if (prunedBase.changed) {
+                const prevBase = this.#state.baselineRows;
+                this.#state.baselineRows = prunedBase.next;
+                this.#recordEntry(
+                    "meta.baselineRows",
+                    path,
+                    prevBase,
+                    prunedBase.next,
+                    origin,
+                    false,
+                );
+            }
+            const prunedLoadedBase = pruneRowMap(
+                this.#state.loadedBaselineRows,
+            );
+            if (prunedLoadedBase.changed) {
+                this.#state.loadedBaselineRows = prunedLoadedBase.next;
+            }
+
+            this.#recordEntry(
+                "values.current",
+                path,
+                prev,
+                undefined,
+                origin,
+                true,
+            );
+        });
+    }
+
+    /**
+     * Atomically installs a serialized `EngineState` snapshot inside an
+     * `origin: "resume"` transaction (docs/design/09-loading-and-submission.md §7).
+     */
+    installResumeState(input: {
+        readonly defaultLayer: Record<string, unknown>;
+        readonly loadedLayer: Record<string, unknown>;
+        readonly currentLayer: Record<string, unknown>;
+        readonly acknowledged?: Record<string, unknown>;
+        readonly touched?: readonly DataPath[];
+        readonly overridden?: readonly DataPath[];
+        readonly stash?: Readonly<Record<string, unknown>>;
+        readonly conflict?: Readonly<Record<DataPath, Conflict>>;
+        readonly rows?: Readonly<Record<DataPath, readonly RowKey[]>>;
+        readonly baselineRows?: Readonly<Record<DataPath, BaselineRowKeys>>;
+        readonly loadedBaselineRows?: Readonly<
+            Record<DataPath, BaselineRowKeys>
+        >;
+        readonly revision?: number;
+    }): void {
+        assertNoUndefined(input.defaultLayer, ROOT_DATA_PATH);
+        assertNoUndefined(input.loadedLayer, ROOT_DATA_PATH);
+        assertNoUndefined(input.currentLayer, ROOT_DATA_PATH);
+
+        this.transact("resume", () => {
+            this.#state.defaultLayer = { ...input.defaultLayer };
+            this.#state.loadedLayer = { ...input.loadedLayer };
+            this.#state.currentLayer = { ...input.currentLayer };
+            this.#state.acknowledged = input.acknowledged
+                ? { ...input.acknowledged }
+                : {};
+            this.#state.touched = new Set(input.touched ?? []);
+            this.#state.overridden = new Set(input.overridden ?? []);
+            this.#state.stash = input.stash
+                ? copyDict(input.stash)
+                : createNullDict();
+            this.#state.conflict = input.conflict
+                ? (copyDict(input.conflict) as Record<DataPath, Conflict>)
+                : (createNullDict<Conflict>() as Record<DataPath, Conflict>);
+            this.#state.focused = null;
+
+            if (input.rows) {
+                this.#state.rows = { ...input.rows };
+                for (const keys of Object.values(input.rows)) {
+                    this.#rowKeys.observeKeys(keys);
+                }
+            }
+            if (input.baselineRows) {
+                this.#state.baselineRows = { ...input.baselineRows };
+                for (const entry of Object.values(input.baselineRows)) {
+                    this.#rowKeys.observeKeys(entry.keys);
+                }
+            }
+            const loadedBaseInput =
+                input.loadedBaselineRows ?? input.baselineRows;
+            if (loadedBaseInput) {
+                this.#state.loadedBaselineRows = { ...loadedBaseInput };
+                for (const entry of Object.values(loadedBaseInput)) {
+                    this.#rowKeys.observeKeys(entry.keys);
+                }
+            }
+            if (!input.rows) {
+                const resolved = this.getValue(ROOT_DATA_PATH);
+                this.#initRowsForSubtree(resolved, ROOT_DATA_PATH, true);
+            }
+
+            if (
+                typeof input.revision === "number" &&
+                Number.isInteger(input.revision) &&
+                input.revision >= 0
+            ) {
+                this.#revision = input.revision;
+            }
+
+            // Mark all leaf paths across layers as dirty candidates so dirty set is exact.
+            const candidates = new Set<DataPath>();
+            collectLeafPaths(
+                this.#state.defaultLayer,
+                ROOT_DATA_PATH,
+                candidates,
+            );
+            collectLeafPaths(
+                this.#state.loadedLayer,
+                ROOT_DATA_PATH,
+                candidates,
+            );
+            collectLeafPaths(
+                this.#state.currentLayer,
+                ROOT_DATA_PATH,
+                candidates,
+            );
+            if (this.#activeTx) {
+                for (const p of candidates) {
+                    this.#activeTx.dirtyCandidatePaths.add(p);
+                }
+            }
+            this.#recordEntry(
+                "values.current",
+                ROOT_DATA_PATH,
+                undefined,
+                this.#state.currentLayer,
+                "resume",
+                true,
             );
         });
     }
@@ -1906,8 +2461,9 @@ export class FormStore {
             );
         }
 
-        // Reconcile touched paths under `path` so touched state follows row identity.
-        if (this.#state.touched.size > 0) {
+        // Reconcile touched and conflict paths under `path` so metadata follows row identity.
+        const conflictKeys = Object.keys(this.#state.conflict) as DataPath[];
+        if (this.#state.touched.size > 0 || conflictKeys.length > 0) {
             const newIndexByOld = new Map<number, number>();
             for (let i = 0; i < nextKeys.length; i++) {
                 const oldIdx = oldIndexByKey.get(nextKeys[i]!);
@@ -1916,43 +2472,96 @@ export class FormStore {
                 }
             }
             const prefix = `${path}[`;
-            let touchedChanged = false;
-            const nextTouched = new Set<DataPath>();
-            for (const tp of this.#state.touched) {
-                if (!tp.startsWith(prefix)) {
-                    nextTouched.add(tp);
-                    continue;
+
+            if (this.#state.touched.size > 0) {
+                let touchedChanged = false;
+                const nextTouched = new Set<DataPath>();
+                for (const tp of this.#state.touched) {
+                    if (!tp.startsWith(prefix)) {
+                        nextTouched.add(tp);
+                        continue;
+                    }
+                    const closeIdx = tp.indexOf("]", prefix.length);
+                    if (closeIdx === -1) {
+                        nextTouched.add(tp);
+                        continue;
+                    }
+                    const oldIdx = Number(tp.slice(prefix.length, closeIdx));
+                    const newIdx = newIndexByOld.get(oldIdx);
+                    if (newIdx === undefined) {
+                        touchedChanged = true;
+                        continue;
+                    }
+                    const remapped = asDataPath(
+                        `${prefix}${String(newIdx)}${tp.slice(closeIdx)}`,
+                    );
+                    if (remapped !== tp) {
+                        touchedChanged = true;
+                    }
+                    nextTouched.add(remapped);
                 }
-                const closeIdx = tp.indexOf("]", prefix.length);
-                if (closeIdx === -1) {
-                    nextTouched.add(tp);
-                    continue;
+                if (touchedChanged) {
+                    const prevTouched = this.#state.touched;
+                    this.#state.touched = nextTouched;
+                    this.#recordEntry(
+                        "meta.touched",
+                        path,
+                        prevTouched,
+                        nextTouched,
+                        origin,
+                        false,
+                    );
                 }
-                const oldIdx = Number(tp.slice(prefix.length, closeIdx));
-                const newIdx = newIndexByOld.get(oldIdx);
-                if (newIdx === undefined) {
-                    touchedChanged = true;
-                    continue;
-                }
-                const remapped = asDataPath(
-                    `${prefix}${String(newIdx)}${tp.slice(closeIdx)}`,
-                );
-                if (remapped !== tp) {
-                    touchedChanged = true;
-                }
-                nextTouched.add(remapped);
             }
-            if (touchedChanged) {
-                const prevTouched = this.#state.touched;
-                this.#state.touched = nextTouched;
-                this.#recordEntry(
-                    "meta.touched",
-                    path,
-                    prevTouched,
-                    nextTouched,
-                    origin,
-                    false,
-                );
+
+            if (conflictKeys.length > 0) {
+                let conflictChanged = false;
+                const nextConflict = createNullDict<Conflict>() as Record<
+                    DataPath,
+                    Conflict
+                >;
+                for (const cp of conflictKeys) {
+                    const entry = this.#state.conflict[cp]!;
+                    if (!cp.startsWith(prefix)) {
+                        nextConflict[cp] = entry;
+                        continue;
+                    }
+                    const closeIdx = cp.indexOf("]", prefix.length);
+                    if (closeIdx === -1) {
+                        nextConflict[cp] = entry;
+                        continue;
+                    }
+                    const oldIdx = Number(cp.slice(prefix.length, closeIdx));
+                    const newIdx = newIndexByOld.get(oldIdx);
+                    if (newIdx === undefined) {
+                        conflictChanged = true;
+                        continue;
+                    }
+                    const remapped = asDataPath(
+                        `${prefix}${String(newIdx)}${cp.slice(closeIdx)}`,
+                    );
+                    if (remapped !== cp) {
+                        conflictChanged = true;
+                        nextConflict[remapped] = {
+                            ...entry,
+                            path: remapped,
+                        };
+                    } else {
+                        nextConflict[cp] = entry;
+                    }
+                }
+                if (conflictChanged) {
+                    const prevConflict = this.#state.conflict;
+                    this.#state.conflict = nextConflict;
+                    this.#recordEntry(
+                        "meta.conflict",
+                        path,
+                        prevConflict,
+                        nextConflict,
+                        origin,
+                        false,
+                    );
+                }
             }
         }
     }
@@ -2098,6 +2707,7 @@ export class FormStore {
             true,
         );
         this.#clearOverriddenUnder(fullPath, "reset");
+        this.#clearConflictsUnder(fullPath, "reset");
     }
 
     #revertRoot(): void {
@@ -2112,6 +2722,9 @@ export class FormStore {
                 "reset",
                 true,
             );
+        }
+        if (Object.keys(this.#state.conflict).length > 0) {
+            this.clearAllConflicts("reset");
         }
         // Restore rows from loadedBaselineRows while preserving acknowledged baselineRows.
         const prevRows = { ...this.#state.rows };
@@ -3010,6 +3623,7 @@ export class FormStore {
 
         const prevRows = this.#state.rows;
         const nextRows: Record<DataPath, readonly RowKey[]> = { ...prevRows };
+        const replacedArrayPaths: DataPath[] = [];
         let rowsChanged = false;
 
         // Prune any previously tracked array rows under `path` that are no longer arrays.
@@ -3019,6 +3633,7 @@ export class FormStore {
                 !resolvedArrays.has(existingKey)
             ) {
                 delete nextRows[existingKey];
+                replacedArrayPaths.push(existingKey);
                 rowsChanged = true;
             }
         }
@@ -3073,6 +3688,7 @@ export class FormStore {
             }
             const freshKeys = this.#rowKeys.allocate(len);
             nextRows[arrPath] = freshKeys;
+            replacedArrayPaths.push(arrPath);
             rowsChanged = true;
             if (affectsBaseline && baselineArrays.has(arrPath)) {
                 if (
@@ -3140,6 +3756,43 @@ export class FormStore {
                 origin,
                 false,
             );
+        }
+
+        // Prune row-descendant conflicts under replaced/removed arrays so stale
+        // row conflicts cannot linger and block submission after whole-array writes.
+        if (replacedArrayPaths.length > 0) {
+            const conflictKeys = Object.keys(
+                this.#state.conflict,
+            ) as DataPath[];
+            if (conflictKeys.length > 0) {
+                let conflictChanged = false;
+                const nextConflict = createNullDict<Conflict>() as Record<
+                    DataPath,
+                    Conflict
+                >;
+                for (const cp of conflictKeys) {
+                    const isStaleRowConflict = replacedArrayPaths.some(
+                        (arrPath) => cp.startsWith(`${arrPath}[`),
+                    );
+                    if (isStaleRowConflict) {
+                        conflictChanged = true;
+                        continue;
+                    }
+                    nextConflict[cp] = this.#state.conflict[cp]!;
+                }
+                if (conflictChanged) {
+                    const prevConflict = this.#state.conflict;
+                    this.#state.conflict = nextConflict;
+                    this.#recordEntry(
+                        "meta.conflict",
+                        path,
+                        prevConflict,
+                        nextConflict,
+                        origin,
+                        false,
+                    );
+                }
+            }
         }
     }
 

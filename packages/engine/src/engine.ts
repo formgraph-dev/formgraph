@@ -27,6 +27,7 @@ import {
     type FormSchemaInput,
     type Json,
     type Limits,
+    type LoadConfig,
     type PatchOf,
     type PatchPayloadOf,
     type PathRef,
@@ -36,6 +37,7 @@ import {
     type RowKey,
     type RowKeyPath,
     type SchemaPath,
+    type SubmissionConfig,
     type Text,
     type ValidationConfig,
     type ValidationTrigger,
@@ -43,6 +45,20 @@ import {
     type ValuesOf,
 } from "@formgraph/schema";
 
+import type { BaselineRowKeys } from "./arrays.js";
+import {
+    AsyncValidationManager,
+    DEFAULT_VALIDATION_CACHE_SIZE,
+    type ValidationSource,
+    type ValidationSourceRegistration,
+} from "./async-validation.js";
+import {
+    DynamicGroupManager,
+    hashJson,
+    type DynamicGroupController,
+    type ExportedSubSchema,
+    type SchemaSource,
+} from "./dynamic-groups.js";
 import {
     dataPathToSchemaPath,
     expandSchemaPath,
@@ -51,11 +67,13 @@ import {
     type DirtyTarget,
 } from "./graph.js";
 import { CoreInspectionHost, type CoreProbeEvent } from "./inspection.js";
+import { deepEqual, parseDataPath } from "./layers.js";
 import { buildCompileRegistry } from "./load.js";
 import {
     attachNoticeConfirmationMeta,
     NoticeStore,
     SeverityRegistry,
+    type AbortSignalLike,
     type ComponentNotice,
     type ComponentValidate,
     type GatePolicy,
@@ -105,7 +123,31 @@ import {
 } from "./plugins.js";
 import type { Readable } from "./readable.js";
 import { createDefaultRegexEngine, type CompiledRegex } from "./regex.js";
-import { isRegistry, type AnyRegistry } from "./registry.js";
+import {
+    isRegistry,
+    type AnyRegistry,
+    type OutboundTransformerFn,
+} from "./registry.js";
+import {
+    applyReverseSerializeAs,
+    dataPathToWireSegments,
+    emptyValueForType,
+    fillMissingEmptyValues,
+    mapWirePathToDataPath,
+    serializeAssetValue,
+    setNestedValue,
+    type ApplyExternalOptions,
+    type Conflict,
+    type EntitySource,
+    type ExternalChange,
+    type ExternalErrors,
+    type InboundTransformer,
+    type ReloadOptions,
+    type ReloadPolicy,
+    type SerializeOptions,
+    type SubmitTarget,
+    type SubmitTargetResult,
+} from "./serialization.js";
 import { FormStore, type CommitHooks, type FormStoreOptions } from "./store.js";
 import {
     resolveText,
@@ -134,6 +176,116 @@ export interface EngineRegistry {
         string,
         SelectedResolver | SelectedResolverRegistration
     >;
+    readonly sources?: ReadonlyMap<
+        string,
+        ValidationSource | ValidationSourceRegistration
+    >;
+    readonly schemaSources?: ReadonlyMap<string, SchemaSource>;
+    readonly entitySources?: ReadonlyMap<string, EntitySource>;
+    readonly submitTargets?: ReadonlyMap<string, SubmitTarget>;
+    readonly inboundTransformers?: ReadonlyMap<string, InboundTransformer>;
+    readonly outboundTransformers?: ReadonlyMap<
+        string,
+        OutboundTransformerFn<any, any>
+    >;
+}
+
+export type FormPhase =
+    | "loading"
+    | "ready"
+    | "error"
+    | "submitting"
+    | "submitted";
+
+type EngineTimerHandle = unknown;
+
+interface EngineAbortControllerLike {
+    readonly signal: AbortSignalLike;
+    abort(): void;
+}
+
+const engineRuntimeGlobals = globalThis as {
+    AbortController?: new () => EngineAbortControllerLike;
+    setTimeout?: (cb: () => void, delay: number) => EngineTimerHandle;
+    clearTimeout?: (id: EngineTimerHandle) => void;
+};
+
+export interface SubmitOptions {
+    readonly mode?: "full" | "patch";
+    readonly confirmed?: readonly string[];
+    readonly signal?: AbortSignalLike;
+}
+
+export type SubmitResult<Payload = Json> =
+    | {
+          readonly status: "ok";
+          readonly payload: Payload;
+          readonly response?: SubmitTargetResult;
+      }
+    | {
+          readonly status: "invalid";
+          readonly notices: ReadonlyArray<Notice & { readonly path: DataPath }>;
+      }
+    | {
+          readonly status: "confirm";
+          readonly gates: readonly string[];
+          readonly notices: ReadonlyArray<Notice & { readonly path: DataPath }>;
+      }
+    | {
+          readonly status: "error";
+          readonly error: unknown;
+          readonly reconciliationId?: string;
+          readonly notices?: ReadonlyArray<
+              Notice & { readonly path: DataPath }
+          >;
+      }
+    | {
+          readonly status: "aborted";
+          readonly reason: "cancelled" | "timeout" | "disposed";
+          readonly reconciliationId?: string;
+      }
+    | {
+          readonly status: "skipped";
+          readonly reason: "clean" | "already-submitting" | "validating";
+      };
+
+export interface ReconcileSubmitOptions {
+    readonly signal?: AbortSignalLike;
+}
+
+export interface SubmitReconciliation {
+    readonly status: "confirmed" | "rejected" | "pending";
+    readonly entity?: Json;
+    readonly errors?: ExternalErrors;
+}
+
+export interface ExportStateOptions {
+    readonly subSchemas?: "inline" | "ref";
+}
+
+export interface EngineState {
+    readonly formatVersion: 1;
+    readonly schemaId: string;
+    readonly schemaVersion: string;
+    readonly schemaHash: string;
+    readonly revision: number;
+    readonly layers: {
+        readonly default: Record<string, Json>;
+        readonly loaded: Record<string, Json>;
+        readonly current: Record<string, Json>;
+        readonly acknowledged?: Record<string, Json>;
+    };
+    readonly meta: {
+        readonly touched: readonly DataPath[];
+        readonly overridden: readonly DataPath[];
+        readonly stash: Record<string, Json>;
+        readonly conflict: Record<DataPath, Conflict>;
+        readonly rows: Record<DataPath, readonly RowKey[]>;
+        readonly baselineRows: Record<DataPath, BaselineRowKeys>;
+        readonly loadedBaselineRows?: Record<DataPath, BaselineRowKeys>;
+    };
+    readonly subSchemas?: Record<string, ExportedSubSchema>;
+    readonly plugins?: Record<string, Json>;
 }
 
 export interface CreateFormEngineOptions<
@@ -144,11 +296,15 @@ export interface CreateFormEngineOptions<
     readonly schema: FormSchema | FormSchemaInput | CompiledSchema<C>;
     readonly values?: Readonly<Record<string, Json>>;
     readonly context?: Readonly<Record<string, Json>>;
+    readonly params?: Readonly<Record<string, Json>>;
     readonly registry?: R;
     readonly plugins?: O;
     readonly limits?: Limits;
     readonly strict?: boolean;
+    readonly server?: boolean;
+    readonly resume?: EngineState;
     readonly gates?: Readonly<Record<string, GatePolicy>>;
+    readonly onSubmitFailed?: (result: SubmitResult) => void;
     readonly storeOptions?: Omit<FormStoreOptions, "limits" | "inspection">;
 }
 
@@ -173,6 +329,7 @@ export interface FieldState<V = Json> {
     readonly description: string;
     readonly placeholder: string;
     readonly options?: readonly ResolvedOption[];
+    readonly conflict: Conflict | null;
 }
 
 export interface ContentState {
@@ -220,12 +377,15 @@ export interface ArrayState {
 }
 
 export interface FormState {
+    readonly phase: FormPhase;
     readonly dirty: boolean;
     readonly valid: boolean;
     readonly validating: boolean;
     readonly submitting: boolean;
     readonly submitted: boolean;
     readonly submitCount: number;
+    readonly conflictCount: number;
+    readonly lastSubmitError: unknown;
     readonly counts: NoticeCounts;
     readonly severity: Severity | null;
     readonly gates: Readonly<Record<string, GateState>>;
@@ -245,6 +405,7 @@ export interface FieldController<V = Json> {
     report(reporter: string, notices: readonly ComponentNotice[] | null): void;
     onValidate(reporter: string, fn: ComponentValidate): EngineUnsubscribe;
     setBusy(reporter: string, busy: boolean): void;
+    resolveConflict(choice: "local" | "external"): void;
     readonly handlers: {
         readonly onChange: (value: V) => void;
         readonly onBlur: () => void;
@@ -420,16 +581,84 @@ export class FormEngine<
     Payload = Json,
     PatchPayload = PatchOf<Payload>,
 > {
-    readonly schema: CompiledSchema;
-    readonly graph: RuntimeGraph;
+    schema: CompiledSchema;
+    graph: RuntimeGraph;
     readonly store: FormStore;
     readonly limits: Required<Limits>;
     readonly diagnostics: readonly Diagnostic[];
+    readonly ready: Promise<void>;
     readonly plugins: Record<string, Record<string, unknown>> = {};
 
     /** Phantom type markers for `Payload` / `PatchPayload` inference. */
     declare readonly __payloadType?: Payload;
     declare readonly __patchPayloadType?: PatchPayload;
+
+    private readonly _baseSchema: CompiledSchema;
+    private readonly _schemaHash: string;
+    private readonly _diagnosticsMut: Diagnostic[];
+    private readonly _compileRegistry: ReturnType<typeof buildCompileRegistry>;
+    private readonly _serverMode: boolean;
+    private readonly _params: Record<string, Json>;
+    private readonly _onSubmitFailed:
+        | ((result: SubmitResult) => void)
+        | undefined;
+    private _phase: FormPhase = "ready";
+    private _lastSubmitError: unknown = null;
+    private _submitLocked = false;
+    private _submitAbort: EngineAbortControllerLike | null = null;
+    private _submitAbortReason: "cancelled" | "timeout" | "disposed" | null =
+        null;
+    private _loadGen = 0;
+    private _loadAbort: EngineAbortControllerLike | null = null;
+    private readonly _queuedExternalOps: Array<() => void> = [];
+    private readonly _pendingReconciliations = new Map<
+        string,
+        {
+            readonly serializedPaths: readonly DataPath[];
+            readonly ackPaths: readonly DataPath[];
+            readonly snapshotValues: ReadonlyArray<{
+                readonly path: DataPath;
+                readonly value: unknown;
+            }>;
+            readonly topologyArrays: ReadonlyArray<{
+                readonly path: DataPath;
+                readonly keys: readonly RowKey[];
+            }>;
+            readonly mode: "full" | "patch";
+        }
+    >();
+    private _reconcileSeq = 0;
+    private readonly _pluginInstances = new Map<
+        string,
+        PluginInstance<Record<string, unknown>>
+    >();
+    private readonly _attachedSubSchemas = new Map<
+        RowKeyPath,
+        {
+            readonly groupSchemaPath: SchemaPath;
+            readonly rowScopePrefix: string | null;
+            readonly nodes: ReadonlyMap<SchemaPath, CompiledNode>;
+            readonly edges: readonly CompiledSchema["edges"][number][];
+            readonly childSchemaPaths: readonly SchemaPath[];
+        }
+    >();
+    private readonly _validationSources = new Map<
+        string,
+        ValidationSourceRegistration
+    >();
+    private readonly _schemaSources = new Map<string, SchemaSource>();
+    private readonly _entitySources = new Map<string, EntitySource>();
+    private readonly _submitTargets = new Map<string, SubmitTarget>();
+    private readonly _inboundTransformers = new Map<
+        string,
+        InboundTransformer
+    >();
+    private readonly _outboundTransformers = new Map<
+        string,
+        OutboundTransformerFn<any, any>
+    >();
+    private readonly _asyncValidation: AsyncValidationManager;
+    private readonly _dynamicGroups: DynamicGroupManager;
 
     private readonly _validators: ValidatorRegistry;
     private readonly _severities: SeverityRegistry;
@@ -604,6 +833,24 @@ export class FormEngine<
             for (const [id, regEntry] of typedReg.selectedResolvers.entries()) {
                 this._selectedResolvers.set(id, regEntry);
             }
+            for (const [id, regEntry] of typedReg.sources.entries()) {
+                this._validationSources.set(id, regEntry);
+            }
+            for (const [id, fn] of typedReg.schemaSources.entries()) {
+                this._schemaSources.set(id, fn);
+            }
+            for (const [id, fn] of typedReg.entitySources.entries()) {
+                this._entitySources.set(id, fn);
+            }
+            for (const [id, fn] of typedReg.submitTargets.entries()) {
+                this._submitTargets.set(id, fn);
+            }
+            for (const [id, fn] of typedReg.inboundTransformers.entries()) {
+                this._inboundTransformers.set(id, fn);
+            }
+            for (const [id, fn] of typedReg.outboundTransformers.entries()) {
+                this._outboundTransformers.set(id, fn);
+            }
         } else {
             this._validators = plainReg?.validators
                 ? plainReg.validators.clone()
@@ -650,7 +897,57 @@ export class FormEngine<
                     );
                 }
             }
+            if (plainReg?.sources) {
+                for (const [id, entry] of plainReg.sources) {
+                    this._validationSources.set(
+                        id,
+                        typeof entry === "function"
+                            ? {
+                                  fn: entry,
+                                  cacheSize: DEFAULT_VALIDATION_CACHE_SIZE,
+                              }
+                            : entry,
+                    );
+                }
+            }
+            if (plainReg?.schemaSources) {
+                for (const [id, fn] of plainReg.schemaSources) {
+                    this._schemaSources.set(id, fn);
+                }
+            }
+            if (plainReg?.entitySources) {
+                for (const [id, fn] of plainReg.entitySources) {
+                    this._entitySources.set(id, fn);
+                }
+            }
+            if (plainReg?.submitTargets) {
+                for (const [id, fn] of plainReg.submitTargets) {
+                    this._submitTargets.set(id, fn);
+                }
+            }
+            if (plainReg?.inboundTransformers) {
+                for (const [id, fn] of plainReg.inboundTransformers) {
+                    this._inboundTransformers.set(id, fn);
+                }
+            }
+            if (plainReg?.outboundTransformers) {
+                for (const [id, fn] of plainReg.outboundTransformers) {
+                    this._outboundTransformers.set(id, fn);
+                }
+            }
         }
+
+        this._serverMode = options.server === true;
+        this._params = { ...(options.params ?? {}) };
+        this._onSubmitFailed = options.onSubmitFailed;
+        const compileRegistry = buildCompileRegistry(
+            reg,
+            resolvedLimits,
+            typedReg
+                ? new Set(typedReg.validators.keys())
+                : this._validators.names(),
+        );
+        this._compileRegistry = compileRegistry;
 
         const diags: Diagnostic[] = [];
         if (isCompiledSchema(options.schema)) {
@@ -701,13 +998,6 @@ export class FormEngine<
             }
             this.schema = options.schema;
         } else {
-            const compileRegistry = buildCompileRegistry(
-                reg,
-                resolvedLimits,
-                typedReg
-                    ? new Set(typedReg.validators.keys())
-                    : this._validators.names(),
-            );
             const compiled = compileSchema(options.schema as FormSchema, {
                 registry: compileRegistry,
                 limits: resolvedLimits,
@@ -741,9 +1031,19 @@ export class FormEngine<
             }
         }
 
+        this._baseSchema = this.schema;
+        this._schemaHash = hashJson(this.schema.schema);
+        this._diagnosticsMut = diags;
         this.diagnostics = diags;
         this.graph = new RuntimeGraph(this.schema);
-        this._notices = new NoticeStore(this._severities, options.gates);
+        const mergedGates = {
+            ...(this.schema.schema.submission?.gates ?? {}),
+            ...(options.gates ?? {}),
+        };
+        this._notices = new NoticeStore(
+            this._severities,
+            Object.keys(mergedGates).length > 0 ? mergedGates : undefined,
+        );
         this._context = { ...(options.context ?? {}) };
 
         const vc = this.schema.schema.validation;
@@ -765,13 +1065,130 @@ export class FormEngine<
         const defaultValues: Record<string, Json> = {};
         this._applyStaticDefaults(defaultValues);
         const loadedValues: Record<string, Json> | undefined = options.values
-            ? { ...options.values }
+            ? (this._prepareInboundEntity(
+                  options.values as Json,
+                  this.schema.schema.load,
+              ) as Record<string, Json>)
             : undefined;
 
         this.store = new FormStore({
             ...(options.storeOptions ?? {}),
             defaultValues,
             ...(loadedValues !== undefined ? { loadedValues } : {}),
+        });
+
+        this._asyncValidation = new AsyncValidationManager({
+            isDisposed: () => this._disposed,
+            isServerMode: () => this._serverMode,
+            getFormId: () => this._baseSchema.formId,
+            getContext: () => this._context,
+            getLocale: () => this._locale,
+            getTextResolver: () => this._textResolver,
+            getValue: (dp) => this.store.getValue(dp) as Json,
+            readPathRef: (dp, node, ref) => this._readByPathRef(dp, node, ref),
+            toRowKeyPath: (dp) => this._toRowKeyPath(dp),
+            fromRowKeyPath: (rk) => this._fromRowKeyPath(rk),
+            buildEvalScope: (dp, node) => this._buildEvalScope(dp, node),
+            evaluateExpr: (expr, scope) => this._evalExpr(expr, scope),
+            hasSyncError: (rk) =>
+                this._notices
+                    .getSummary(rk)
+                    .errors.some((n) => n.source === "sync"),
+            isFieldEligible: (dp, node) => this._isNodeEligible(dp, node),
+            getValidationSource: (id) => this._validationSources.get(id),
+            setAsyncNotices: (rk, notices) => {
+                this._notices.setSource(rk, "async", notices);
+            },
+            onValidatingChanged: (dp) => {
+                this._invalidateField(dp);
+                this._notifyField(dp);
+                this._notifyForm();
+            },
+            onDiagnostic: (diag) => {
+                this._diagnosticsMut.push(diag);
+                this._emitProbe({ type: "diagnostic", diagnostic: diag });
+            },
+            onProbe: (type, dp, sourceId, noticeCount) => {
+                this._emitProbe({
+                    type,
+                    dataPath: dp,
+                    sourceId,
+                    ...(noticeCount !== undefined ? { noticeCount } : {}),
+                });
+            },
+            normalizeSeverity: (sev) =>
+                sev && this._severities.has(sev) ? (sev as Severity) : "error",
+        });
+
+        this._dynamicGroups = new DynamicGroupManager({
+            isDisposed: () => this._disposed,
+            getBaseSchema: () => this._baseSchema,
+            getCompiledSchema: () => this.schema,
+            getCompileRegistry: () => this._compileRegistry,
+            getLimits: () => this.limits,
+            getContext: () => this._context,
+            getLocale: () => this._locale,
+            getValue: (dp) => this.store.getValue(dp) as Json,
+            readDiscriminator: (dp, node) => {
+                const raw = node.node as { readonly discriminator?: PathRef };
+                if (!raw.discriminator) return null;
+                return this._readByPathRef(dp, node, raw.discriminator);
+            },
+            toRowKeyPath: (dp) => this._toRowKeyPath(dp),
+            fromRowKeyPath: (rk) => this._fromRowKeyPath(rk),
+            getSchemaSource: (id) => this._schemaSources.get(id),
+            graftSubSchema: (
+                groupSp,
+                subNodes,
+                subEdges,
+                rootChildPaths,
+                defaultChildSps,
+                groupDp,
+                groupRk,
+            ) => {
+                this._graftSubSchema(
+                    groupSp,
+                    subNodes,
+                    subEdges,
+                    rootChildPaths,
+                    defaultChildSps,
+                    groupDp,
+                    groupRk,
+                );
+            },
+            expandSchemaPath: (sp) => this._expandSchemaPath(sp),
+            getEffectiveNodeForDataPath: (dp) =>
+                this._getEffectiveNodeForDataPath(dp),
+            applyOrphanPolicy: (
+                groupDp,
+                policy,
+                oldKey,
+                newKey,
+                oldChildDps,
+            ) => {
+                this._applyDynamicGroupOrphanPolicy(
+                    groupDp,
+                    policy,
+                    oldKey,
+                    newKey,
+                    oldChildDps,
+                );
+            },
+            seedSubSchemaDefaults: (groupDp, childSps) => {
+                this._seedDynamicGroupDefaults(groupDp, childSps);
+            },
+            onDiagnostic: (diag) => {
+                this._diagnosticsMut.push(diag);
+                this._emitProbe({ type: "diagnostic", diagnostic: diag });
+            },
+            onProbe: (type, dp, sourceId, diagnostic) => {
+                this._emitProbe({
+                    type,
+                    dataPath: dp,
+                    sourceId,
+                    ...(diagnostic !== undefined ? { diagnostic } : {}),
+                });
+            },
         });
 
         this._options = new OptionsManager({
@@ -835,6 +1252,46 @@ export class FormEngine<
             typedReg,
             options.plugins as Readonly<Record<string, unknown>> | undefined,
         );
+
+        // Resume persisted state or perform initial entity load (09 §2, §7).
+        if (options.resume !== undefined) {
+            this._applyResumeState(options.resume);
+            this._dynamicGroups.init();
+            if (this._dynamicGroups.hasPending()) {
+                this._phase = "loading";
+                this.ready = this._dynamicGroups.awaitPending().then(() => {
+                    if (this._disposed) return;
+                    this._phase = "ready";
+                    this._invalidateAll();
+                    this._notifyAll();
+                });
+            } else {
+                this._phase = "ready";
+                this.ready = Promise.resolve();
+            }
+        } else {
+            this._dynamicGroups.init();
+            const loadCfg = this.schema.schema.load;
+            if (
+                loadCfg &&
+                loadCfg.entitySourceId &&
+                options.values === undefined
+            ) {
+                this._phase = "loading";
+                this.ready = this._performInitialLoad(loadCfg);
+            } else if (this._dynamicGroups.hasPending()) {
+                this._phase = "loading";
+                this.ready = this._dynamicGroups.awaitPending().then(() => {
+                    if (this._disposed) return;
+                    this._phase = "ready";
+                    this._invalidateAll();
+                    this._notifyAll();
+                });
+            } else {
+                this._phase = "ready";
+                this.ready = Promise.resolve();
+            }
+        }
     }
 
     private _initPlugins(
@@ -1144,6 +1601,9 @@ export class FormEngine<
                     ctx,
                     pluginOpt,
                 ) as PluginInstance<Record<string, unknown>> | void;
+                if (instance) {
+                    this._pluginInstances.set(name, instance);
+                }
                 const methods = instance?.methods ?? {};
                 this.plugins[name] = methods;
 
@@ -1329,6 +1789,7 @@ export class FormEngine<
         if (changed.length === 0) {
             return;
         }
+        this._asyncValidation.clearCache();
         for (const k of changed) {
             this._pendingContextKeys.add(k);
         }
@@ -1362,6 +1823,7 @@ export class FormEngine<
         opts?: { readonly origin?: WriteOrigin },
     ): void {
         if (this._disposed) return;
+        this._assertNotSubmitLocked();
         const dp = asDataPath(path);
         const origin: WriteOrigin = opts?.origin ?? "user";
         const prev = this.store.getValue(dp);
@@ -1430,6 +1892,7 @@ export class FormEngine<
 
     batch(fn: () => void): void {
         if (this._disposed) return;
+        this._assertNotSubmitLocked();
         const savedUserCleared =
             this._batchDepth === 0 ? new Set(this._userCleared) : null;
         this._batchDepth++;
@@ -1489,6 +1952,7 @@ export class FormEngine<
 
     reset(nextValues?: Readonly<Record<string, Json>>): void {
         if (this._disposed) return;
+        this._assertNotSubmitLocked();
         if (nextValues !== undefined) {
             this.store.load({ ...nextValues });
             this.store.setFocused(null);
@@ -1516,7 +1980,10 @@ export class FormEngine<
         this._deferredTargets = [];
         this._validatedTrigger.clear();
         this._submitted = false;
+        this._lastSubmitError = null;
+        this._phase = "ready";
         this._userCleared.clear();
+        this._asyncValidation.resetAll();
         this._options.resetAll();
         this._initializeAllOptions();
         this._flags.clear();
@@ -1528,6 +1995,7 @@ export class FormEngine<
 
     revert(path?: DataPath | string): void {
         if (this._disposed) return;
+        this._assertNotSubmitLocked();
         if (path !== undefined) {
             const dp = asDataPath(path);
             this.store.revert(dp);
@@ -1554,6 +2022,7 @@ export class FormEngine<
 
     appendRow(path: DataPath | string, row?: Json): void {
         if (this._disposed) return;
+        this._assertNotSubmitLocked();
         const dp = asDataPath(path);
         const handle = this.store.array(dp);
         handle.insert(handle.rows().length, row ?? {});
@@ -1562,6 +2031,7 @@ export class FormEngine<
 
     insertRow(path: DataPath | string, index: number, row?: Json): void {
         if (this._disposed) return;
+        this._assertNotSubmitLocked();
         const dp = asDataPath(path);
         this.store.array(dp).insert(index, row ?? {});
         this._afterArrayChange(dp);
@@ -1569,6 +2039,7 @@ export class FormEngine<
 
     removeRow(path: DataPath | string, index: number): void {
         if (this._disposed) return;
+        this._assertNotSubmitLocked();
         const dp = asDataPath(path);
         this.store.array(dp).remove(index);
         this._afterArrayChange(dp);
@@ -1576,6 +2047,7 @@ export class FormEngine<
 
     moveRow(path: DataPath | string, from: number, to: number): void {
         if (this._disposed) return;
+        this._assertNotSubmitLocked();
         const dp = asDataPath(path);
         this.store.array(dp).move(from, to);
         this._afterArrayChange(dp);
@@ -1583,6 +2055,7 @@ export class FormEngine<
 
     swapRows(path: DataPath | string, a: number, b: number): void {
         if (this._disposed) return;
+        this._assertNotSubmitLocked();
         const dp = asDataPath(path);
         if (a === b) return;
         const arr = this.store.getValue(dp);
@@ -1810,6 +2283,154 @@ export class FormEngine<
         }
     }
 
+    private _validateSyncForSubmit(): void {
+        const targets = this._allConcreteDataPaths();
+        for (const dp of targets) {
+            this._runSyncForPath(dp, "validate");
+        }
+        for (const dp of targets) {
+            this._invalidateNode(dp);
+        }
+        this._formSnapshot = null;
+        for (const dp of targets) {
+            this._notifyNode(dp);
+        }
+        this._notifyForm();
+    }
+
+    private async _runAsyncComponentValidators(
+        signal: AbortSignalLike,
+    ): Promise<void> {
+        const targets = this._allConcreteDataPaths();
+        const tasks: Array<Promise<void>> = [];
+        const touchedPaths: DataPath[] = [];
+
+        for (const dp of targets) {
+            const rk = this._toRowKeyPath(dp);
+            const compMap = this._componentValidators.get(rk);
+            if (!compMap || compMap.size === 0) continue;
+
+            const sp = dataPathToSchemaPath(dp);
+            const node = this.graph.getNode(sp);
+            if (node) {
+                const flags = this._getFlags(dp, node);
+                const skipHidden =
+                    !flags.visible && !node.policies.validateHidden;
+                const skipDisabled =
+                    flags.disabled && !node.policies.validateDisabled;
+                if (skipHidden || skipDisabled) {
+                    for (const reporter of compMap.keys()) {
+                        this._notices.setComponent(rk, reporter, []);
+                    }
+                    touchedPaths.push(dp);
+                    continue;
+                }
+            }
+            const scope = node ? this._buildEvalScope(dp, node) : undefined;
+            for (const [reporter, fn] of compMap) {
+                touchedPaths.push(dp);
+                tasks.push(
+                    (async () => {
+                        try {
+                            const list = await fn({
+                                trigger: "submit",
+                                signal,
+                            });
+                            if (signal.aborted || this._disposed) return;
+                            if (!list || list.length === 0) {
+                                this._notices.setComponent(rk, reporter, []);
+                                return;
+                            }
+                            const mapped: Notice[] = list.map((item) => {
+                                const resolved = resolveTextDetailed(
+                                    item.message,
+                                    {
+                                        ...(scope ? { scope } : {}),
+                                        ...(this._textResolver
+                                            ? { resolver: this._textResolver }
+                                            : {}),
+                                        evalExpr: (e, s) =>
+                                            this._evalExpr(e, s),
+                                    },
+                                );
+                                const notice: Notice = {
+                                    source: "component",
+                                    rule: reporter,
+                                    message: resolved.text,
+                                    severity: item.severity ?? "error",
+                                    ...(item.code !== undefined
+                                        ? { code: item.code }
+                                        : {}),
+                                    ...(item.subPath !== undefined
+                                        ? { subPath: item.subPath }
+                                        : {}),
+                                };
+                                attachNoticeConfirmationMeta(notice, {
+                                    ...(resolved.template !== undefined
+                                        ? { template: resolved.template }
+                                        : {}),
+                                    ...(resolved.params !== undefined
+                                        ? { params: resolved.params }
+                                        : {}),
+                                });
+                                return notice;
+                            });
+                            this._notices.setComponent(rk, reporter, mapped);
+                            if (!this._disposed) {
+                                this._invalidateNode(dp);
+                                this._formSnapshot = null;
+                                this._notifyNode(dp);
+                                this._notifyForm();
+                            }
+                        } catch (err) {
+                            if (signal.aborted || this._disposed) return;
+                            const msg =
+                                err instanceof Error
+                                    ? err.message
+                                    : "Validation failed";
+                            this._emitProbe({
+                                type: "diagnostic",
+                                diagnostic: createDiagnostic(
+                                    "W_FUNCTION_THREW",
+                                    "runtime",
+                                    `Component validator '${reporter}' at '${dp}' threw: ${msg}`,
+                                ),
+                            });
+                            this._notices.setComponent(rk, reporter, [
+                                {
+                                    source: "component",
+                                    rule: reporter,
+                                    message: "Validation failed",
+                                    severity: "error",
+                                },
+                            ]);
+                            if (!this._disposed) {
+                                this._invalidateNode(dp);
+                                this._formSnapshot = null;
+                                this._notifyNode(dp);
+                                this._notifyForm();
+                            }
+                        }
+                    })(),
+                );
+            }
+        }
+
+        if (tasks.length > 0) {
+            await Promise.all(tasks);
+        }
+        if (touchedPaths.length > 0 && !this._disposed) {
+            for (const dp of touchedPaths) {
+                this._invalidateNode(dp);
+            }
+            this._formSnapshot = null;
+            for (const dp of touchedPaths) {
+                this._notifyNode(dp);
+            }
+            this._notifyForm();
+        }
+    }
+
     firstInvalid(): DataPath | null {
         for (const dp of this._allConcreteDataPaths()) {
             const rk = this._toRowKeyPath(dp);
@@ -1847,12 +2468,15 @@ export class FormEngine<
             busyCount += set.size;
         }
         this._formSnapshot = {
+            phase: this._phase,
             dirty: this.store.isDirty(),
             valid: metrics.counts.error === 0,
-            validating: busyCount > 0,
+            validating: busyCount > 0 || this._asyncValidation.hasPending(),
             submitting: this._submitting,
             submitted: this._submitted,
             submitCount: this._submitCount,
+            conflictCount: this.store.getConflictCount(),
+            lastSubmitError: this._lastSubmitError,
             counts: metrics.counts,
             severity: metrics.severity,
             gates: metrics.gates,
@@ -2033,6 +2657,9 @@ export class FormEngine<
                 this._invalidateNode(dp);
                 this._notifyNode(dp);
                 this._notifyForm();
+            },
+            resolveConflict: (choice) => {
+                this.resolveConflict(resolveDp(), choice);
             },
             handlers: {
                 onChange: (value) =>
@@ -2443,6 +3070,7 @@ export class FormEngine<
             }
         }
         this._options.pruneRemovedRows();
+        this._asyncValidation.pruneRemovedRows();
 
         // Re-evaluate flags and seed descendant schema paths (for external aggregates).
         const getRowCount = (arrPath: DataPath): number =>
@@ -2678,7 +3306,7 @@ export class FormEngine<
                     break;
                 }
 
-                const node = this.graph.getNode(target.schemaPath);
+                const node = this._getEffectiveNodeForDataPath(target.dataPath);
                 if (!node) continue;
 
                 if (node.kind === "content") {
@@ -2839,6 +3467,15 @@ export class FormEngine<
                 if (this._shouldValidateOnChange(dp)) {
                     this._runSyncForPath(dp, "change", tickId);
                     touchedFields.add(dp);
+                } else {
+                    const sp = dataPathToSchemaPath(dp);
+                    const node = this.graph.getNode(sp);
+                    if (node && node.kind === "field") {
+                        this._asyncValidation.invalidateFieldForValueChange(
+                            dp,
+                            node,
+                        );
+                    }
                 }
             }
 
@@ -2912,7 +3549,11 @@ export class FormEngine<
             (this._pendingSeeds.size > 0 || this._pendingValidatePaths.size > 0)
         ) {
             this._runTick();
+            return;
         }
+
+        // Check dynamic-group discriminators once the synchronous tick has settled.
+        this._dynamicGroups.checkDiscriminators();
     }
 
     private _shouldValidateOnChange(dp: DataPath): boolean {
@@ -2941,9 +3582,9 @@ export class FormEngine<
         passTrigger: ValidationTrigger | "validate",
         tickId?: number,
     ): void {
-        const sp = dataPathToSchemaPath(dp);
-        const node = this.graph.getNode(sp);
+        const node = this._getEffectiveNodeForDataPath(dp);
         if (!node || !node.isDataNode) return;
+        const sp = node.schemaPath;
 
         const rk = this._toRowKeyPath(dp);
         const flags = this._getFlags(dp, node);
@@ -2954,6 +3595,9 @@ export class FormEngine<
 
         if (skipHidden || skipDisabled) {
             this._notices.setSource(rk, source, []);
+            if (node.kind === "field") {
+                this._asyncValidation.abortForField(rk, dp);
+            }
             if (isContainer) {
                 this._replaceGroupChildNotices(rk, new Map());
             }
@@ -3000,6 +3644,21 @@ export class FormEngine<
         });
 
         this._notices.setSource(rk, source, res.notices);
+        if (node.kind === "field") {
+            const hasSyncErr = res.notices.some(
+                (n) => this._severities.base(n.severity) === "error",
+            );
+            if (hasSyncErr) {
+                this._asyncValidation.abortForField(rk, dp);
+            } else {
+                this._asyncValidation.triggerField(
+                    dp,
+                    node,
+                    passTrigger,
+                    passTrigger === "submit" ? { immediate: true } : undefined,
+                );
+            }
+        }
         if (isContainer) {
             const nextChildMap = new Map<RowKeyPath, Notice[]>();
             for (const child of res.childNotices) {
@@ -3225,8 +3884,13 @@ export class FormEngine<
                 this._evaluateNodeFlags(node, asDataPath(sp));
                 continue;
             }
+            const isBase = this._baseSchema.nodes.has(sp);
             for (const dp of expandSchemaPath(sp, [], getRowCount)) {
-                this._evaluateNodeFlags(node, dp);
+                const eff = isBase
+                    ? node
+                    : this._getEffectiveNodeForDataPath(dp);
+                if (!eff) continue;
+                this._evaluateNodeFlags(eff, dp);
             }
         }
     }
@@ -3493,6 +4157,36 @@ export class FormEngine<
         return true;
     }
 
+    private _getEffectiveNodeForDataPath(
+        dp: DataPath,
+    ): CompiledNode | undefined {
+        const sp = dataPathToSchemaPath(dp);
+        const baseNode = this._baseSchema.nodes.get(sp);
+        if (baseNode) return baseNode;
+        if (this._attachedSubSchemas.size === 0) return undefined;
+        const rk = this._toRowKeyPath(dp);
+        let best: CompiledNode | undefined;
+        let bestLen = -1;
+        for (const [attachKey, attached] of this._attachedSubSchemas) {
+            const candidate = attached.nodes.get(sp);
+            if (!candidate) continue;
+            const prefix = attached.rowScopePrefix;
+            if (
+                prefix !== null &&
+                rk !== prefix &&
+                !rk.startsWith(`${prefix}.`) &&
+                !rk.startsWith(`${prefix}[`)
+            ) {
+                continue;
+            }
+            if (attachKey.length > bestLen) {
+                bestLen = attachKey.length;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
     private _allConcreteDataPaths(): DataPath[] {
         const getRowCount = (arrPath: DataPath): number =>
             this.store.getRows(arrPath).length;
@@ -3500,7 +4194,11 @@ export class FormEngine<
         for (const sp of this.graph.nodeOrder) {
             const node = this.graph.getNode(sp);
             if (!node || !node.isDataNode) continue;
+            const isBase = this._baseSchema.nodes.has(sp);
             for (const dp of expandSchemaPath(sp, [], getRowCount)) {
+                if (!isBase && !this._getEffectiveNodeForDataPath(dp)) {
+                    continue;
+                }
                 out.push(dp);
             }
         }
@@ -3528,7 +4226,7 @@ export class FormEngine<
         if (cached) return cached;
 
         const sp = dataPathToSchemaPath(dp);
-        const node = this.graph.getNode(sp);
+        const node = this._getEffectiveNodeForDataPath(dp);
         const flags: NodeFlags = node
             ? this._getFlags(dp, node)
             : {
@@ -3539,7 +4237,9 @@ export class FormEngine<
               };
         const rk = this._toRowKeyPath(dp);
         const summary = this._notices.getSummary(rk);
-        const busy = (this._busyReporters.get(rk)?.size ?? 0) > 0;
+        const busy =
+            (this._busyReporters.get(rk)?.size ?? 0) > 0 ||
+            this._asyncValidation.isValidating(rk);
         const fNode =
             node?.kind === "field"
                 ? (node.node as Field & { readonly options?: unknown })
@@ -3578,6 +4278,7 @@ export class FormEngine<
             ...(resolvedOptions !== undefined
                 ? { options: resolvedOptions }
                 : {}),
+            conflict: this.store.getConflict(dp),
         };
         this._fieldSnapshots.set(dp, state);
         return state;
@@ -3784,6 +4485,2257 @@ export class FormEngine<
         return undefined;
     }
 
+    // ─── Phase 8: Async validation, load, submit, conflicts, dynamic groups, resume ───
+
+    private _assertNotSubmitLocked(): void {
+        if (this._submitLocked) {
+            throw new EngineDiagnosticError(
+                "E_SUBMIT_BUSY",
+                "Cannot mutate form state while submission is in flight.",
+            );
+        }
+    }
+
+    private _isNodeEligible(dp: DataPath, node: CompiledNode): boolean {
+        const flags = this._getFlags(dp, node);
+        if (!flags.visible && !node.policies.validateHidden) return false;
+        if (flags.disabled && !node.policies.validateDisabled) return false;
+        return true;
+    }
+
+    private _createAbortController(): EngineAbortControllerLike {
+        if (typeof engineRuntimeGlobals.AbortController === "function") {
+            return new engineRuntimeGlobals.AbortController();
+        }
+        let aborted = false;
+        const listeners = new Set<() => void>();
+        const signal: AbortSignalLike = {
+            get aborted() {
+                return aborted;
+            },
+            addEventListener(_type: "abort", fn: () => void) {
+                listeners.add(fn);
+            },
+            removeEventListener(_type: "abort", fn: () => void) {
+                listeners.delete(fn);
+            },
+        };
+        return {
+            signal,
+            abort() {
+                if (aborted) return;
+                aborted = true;
+                for (const fn of Array.from(listeners)) fn();
+            },
+        };
+    }
+
+    awaitAsyncValidation(signal?: AbortSignalLike): Promise<void> {
+        return this._asyncValidation.awaitPending(signal);
+    }
+
+    dynamicGroup(path: DataPath | string): DynamicGroupController {
+        return this._dynamicGroups.getController(asDataPath(path));
+    }
+
+    // ─── Inbound Entity Loading & Reloading (09 §2) ───────────────────
+
+    private _prepareInboundEntity(
+        raw: Json,
+        loadCfg: LoadConfig | undefined,
+    ): Json {
+        const reversed = applyReverseSerializeAs(raw, this.schema);
+        let transformed = reversed;
+        if (loadCfg?.transformerId) {
+            const fn = this._inboundTransformers.get(loadCfg.transformerId);
+            if (!fn) {
+                const diag = createDiagnostic(
+                    "E_UNKNOWN_REGISTRY_ID",
+                    "runtime",
+                    `Unknown inbound transformer '${loadCfg.transformerId}'.`,
+                );
+                this._diagnosticsMut.push(diag);
+                this._emitProbe({ type: "diagnostic", diagnostic: diag });
+            } else {
+                transformed = fn(raw, reversed, {
+                    context: this._context,
+                    locale: this._locale,
+                });
+            }
+        }
+        const missingMode = loadCfg?.missing ?? "default";
+        if (missingMode === "empty") {
+            transformed = fillMissingEmptyValues(
+                transformed,
+                this.schema,
+                (ft) => emptyValueForType(ft),
+            );
+        }
+        return transformed;
+    }
+
+    private _resolveLoadEntityId(loadCfg: LoadConfig): Json {
+        if (loadCfg.paramKey !== undefined) {
+            return this._params[loadCfg.paramKey] ?? null;
+        }
+        return this._params["id"] ?? null;
+    }
+
+    private async _performInitialLoad(loadCfg: LoadConfig): Promise<void> {
+        const sourceId = loadCfg.entitySourceId;
+        const source = this._entitySources.get(sourceId);
+        if (!source) {
+            const diag = createDiagnostic(
+                "E_UNKNOWN_REGISTRY_ID",
+                "runtime",
+                `Unknown entity source '${sourceId}'.`,
+            );
+            this._diagnosticsMut.push(diag);
+            this._phase = "error";
+            this._emitProbe({
+                type: "load:error",
+                sourceId,
+                diagnostic: diag,
+            });
+            this._invalidateAll();
+            this._notifyAll();
+            throw new EngineDiagnosticError(diag.code, diag.message);
+        }
+
+        const gen = ++this._loadGen;
+        const controller = this._createAbortController();
+        this._loadAbort = controller;
+        this._emitProbe({ type: "load:start", sourceId });
+
+        try {
+            const id = this._resolveLoadEntityId(loadCfg);
+            const raw = await source(
+                { id },
+                {
+                    signal: controller.signal,
+                    context: this._context,
+                    locale: this._locale,
+                    formId: this._baseSchema.formId,
+                },
+            );
+            if (
+                this._disposed ||
+                controller.signal.aborted ||
+                gen !== this._loadGen
+            ) {
+                throw new EngineDiagnosticError(
+                    "E_SUPERSEDED",
+                    "Initial load was superseded.",
+                );
+            }
+            this._loadAbort = null;
+            const prepared = this._prepareInboundEntity(raw, loadCfg);
+            const schemaBefore = this.schema;
+            this._applyLoadedEntity(prepared, "replace");
+            await this._dynamicGroups.awaitPending(controller.signal);
+            if (
+                this._disposed ||
+                controller.signal.aborted ||
+                gen !== this._loadGen
+            ) {
+                throw new EngineDiagnosticError(
+                    "E_SUPERSEDED",
+                    "Initial load was superseded.",
+                );
+            }
+            if (this.schema !== schemaBefore) {
+                const preparedAfter = this._prepareInboundEntity(raw, loadCfg);
+                this._reapplyLoadedAfterDynamicSchema(preparedAfter, "replace");
+            }
+            this._phase = "ready";
+            this._emitProbe({ type: "load:complete", sourceId });
+            this._invalidateAll();
+            this._notifyAll();
+        } catch (err) {
+            if (this._loadAbort === controller) {
+                this._loadAbort = null;
+            }
+            if (
+                err instanceof EngineDiagnosticError &&
+                err.diagnostic.code === "E_SUPERSEDED"
+            ) {
+                throw err;
+            }
+            this._phase = "error";
+            this._emitProbe({
+                type: "load:error",
+                sourceId,
+                reason: err instanceof Error ? err.message : String(err),
+            });
+            this._invalidateAll();
+            this._notifyAll();
+            throw err;
+        }
+    }
+
+    async reload(opts?: ReloadOptions): Promise<void> {
+        if (this._disposed) return;
+        this._assertNotSubmitLocked();
+
+        const loadCfg = this.schema.schema.load;
+        const policy: ReloadPolicy =
+            opts?.policy ?? loadCfg?.reloadPolicy ?? "replace-unchanged";
+
+        const gen = ++this._loadGen;
+        if (this._loadAbort) {
+            this._loadAbort.abort();
+            this._loadAbort = null;
+        }
+
+        let raw: Json;
+        if (opts?.entity !== undefined) {
+            raw = opts.entity;
+        } else {
+            const sourceId = loadCfg?.entitySourceId;
+            if (!sourceId) {
+                throw new EngineDiagnosticError(
+                    "E_UNKNOWN_REGISTRY_ID",
+                    "Cannot reload without an entity argument or schema.load.entitySourceId.",
+                );
+            }
+            const source = this._entitySources.get(sourceId);
+            if (!source) {
+                throw new EngineDiagnosticError(
+                    "E_UNKNOWN_REGISTRY_ID",
+                    `Unknown entity source '${sourceId}'.`,
+                );
+            }
+            const controller = this._createAbortController();
+            this._loadAbort = controller;
+            const onExternalAbort = (): void => controller.abort();
+            opts?.signal?.addEventListener?.("abort", onExternalAbort);
+            this._emitProbe({ type: "load:start", sourceId });
+            try {
+                raw = await source(
+                    { id: this._resolveLoadEntityId(loadCfg) },
+                    {
+                        signal: controller.signal,
+                        context: this._context,
+                        locale: this._locale,
+                        formId: this._baseSchema.formId,
+                    },
+                );
+            } finally {
+                opts?.signal?.removeEventListener?.("abort", onExternalAbort);
+                if (this._loadAbort === controller) {
+                    this._loadAbort = null;
+                }
+            }
+            if (
+                this._disposed ||
+                controller.signal.aborted ||
+                gen !== this._loadGen
+            ) {
+                throw new EngineDiagnosticError(
+                    "E_SUPERSEDED",
+                    "Reload was superseded or aborted.",
+                );
+            }
+        }
+
+        const prepared = this._prepareInboundEntity(raw, loadCfg);
+        const schemaBefore = this.schema;
+        this._applyLoadedEntity(prepared, policy);
+        await this._dynamicGroups.awaitPending(opts?.signal);
+        if (this._disposed || gen !== this._loadGen || opts?.signal?.aborted) {
+            throw new EngineDiagnosticError(
+                "E_SUPERSEDED",
+                "Reload was superseded or aborted.",
+            );
+        }
+        if (this.schema !== schemaBefore) {
+            const preparedAfter = this._prepareInboundEntity(raw, loadCfg);
+            this._reapplyLoadedAfterDynamicSchema(preparedAfter, policy);
+        }
+        this._asyncValidation.clearCache();
+        this._phase = "ready";
+        this._emitProbe({
+            type: "load:complete",
+            ...(loadCfg?.entitySourceId
+                ? { sourceId: loadCfg.entitySourceId }
+                : {}),
+        });
+        this._invalidateAll();
+        this._options.notifyAll();
+        this._notifyAll();
+    }
+
+    private _reapplyLoadedAfterDynamicSchema(
+        preparedAfter: Json,
+        policy: ReloadPolicy,
+    ): void {
+        if (policy !== "replace") {
+            this._applyLoadedEntity(preparedAfter, policy);
+            return;
+        }
+        // Preserve any user edits accepted while awaiting dynamic schemas so the
+        // second apply for newly attached nodes never silently drops them.
+        const snap = this.store.snapshot();
+        const midLoadEdits: Array<{
+            readonly path: DataPath;
+            readonly value: Json;
+        }> = [];
+        for (const dp of snap.meta.dirty) {
+            const val = this.store.getValue(dp);
+            if (val !== undefined) {
+                midLoadEdits.push({
+                    path: dp,
+                    value: cloneJson(val as Json),
+                });
+            }
+        }
+        this._applyLoadedEntity(preparedAfter, "replace");
+        if (midLoadEdits.length > 0) {
+            this.store.transact("user", () => {
+                for (const { path, value } of midLoadEdits) {
+                    this.store.setValue(path, value, "user");
+                }
+            });
+            for (const { path } of midLoadEdits) {
+                this._afterDataWrite(path, "user");
+            }
+        }
+    }
+
+    private _applyLoadedEntity(prepared: Json, policy: ReloadPolicy): void {
+        const record =
+            prepared !== null &&
+            typeof prepared === "object" &&
+            !Array.isArray(prepared)
+                ? (prepared as Record<string, Json>)
+                : {};
+
+        if (policy === "replace") {
+            this.store.load(record, { preserveCurrent: false });
+            this._userCleared.clear();
+            this._externalFormNotices = [];
+            this._notices.clearAll();
+            this._validatedTrigger.clear();
+            this._options.resetAll();
+            this._initializeAllOptions();
+            this._flags.clear();
+            this._evaluateAllConditions();
+            this._dynamicGroups.checkDiscriminators();
+            return;
+        }
+
+        // Capture prior baseline & dirty edits before replacing `loaded` layer.
+        const snap = this.store.snapshot();
+        const dirtyLeaves = Array.from(snap.meta.dirty);
+        const prevBaselines = new Map<DataPath, Json>();
+        const localValues = new Map<DataPath, Json>();
+        for (const dp of dirtyLeaves) {
+            prevBaselines.set(dp, this.store.getBaselineValue(dp) as Json);
+            localValues.set(dp, this.store.getValue(dp) as Json);
+        }
+
+        // Under `replace-unchanged`, any leaf present in `current` whose value
+        // still matches the prior baseline is not a local edit and must be
+        // reverted so it does not shadow the newly loaded baseline.
+        const unchangedCurrentPaths: DataPath[] = [];
+        if (policy === "replace-unchanged") {
+            const collectLeaves = (obj: unknown, prefix: string): void => {
+                if (
+                    obj === null ||
+                    obj === undefined ||
+                    typeof obj !== "object" ||
+                    Array.isArray(obj)
+                ) {
+                    if (prefix !== "") {
+                        const dp = asDataPath(prefix);
+                        if (!snap.meta.dirty.has(dp)) {
+                            unchangedCurrentPaths.push(dp);
+                        }
+                    }
+                    return;
+                }
+                for (const key of Object.keys(obj)) {
+                    const next = prefix === "" ? key : `${prefix}.${key}`;
+                    collectLeaves((obj as Record<string, unknown>)[key], next);
+                }
+            };
+            collectLeaves(snap.values.current, "");
+        }
+
+        this.store.load(record, { preserveCurrent: true });
+
+        for (const dp of unchangedCurrentPaths) {
+            this.store.revert(dp);
+        }
+
+        // Detect conflicts on dirty fields where the newly loaded value differs
+        // from both the previous baseline and the local edit.
+        for (const dp of dirtyLeaves) {
+            const base = prevBaselines.get(dp) ?? null;
+            const local = localValues.get(dp) ?? null;
+            const external = this.store.getBaselineValue(dp) as Json;
+            if (!deepEqual(external, base) && !deepEqual(external, local)) {
+                const conflict: Conflict = {
+                    path: dp,
+                    base,
+                    local,
+                    external,
+                };
+                this.store.setConflict(dp, conflict, "load");
+                this._emitProbe({
+                    type: "conflict:detect",
+                    dataPath: dp,
+                    conflictCount: this.store.getConflictCount(),
+                });
+            } else if (deepEqual(external, local)) {
+                this.store.clearConflict(dp, "load");
+            }
+        }
+
+        this._flags.clear();
+        this._evaluateAllConditions();
+        this._dynamicGroups.checkDiscriminators();
+    }
+
+    // ─── Serialization (09 §3) ────────────────────────────────────────
+
+    serialize(opts?: SerializeOptions): Payload {
+        if (opts?.validate) {
+            const res = this.validate();
+            if (!res.valid) {
+                throw new EngineDiagnosticError(
+                    "E_INVALID",
+                    "Form failed validation during serialize({ validate: true }).",
+                );
+            }
+        }
+        return this._serializeWithMeta(opts).payload as Payload;
+    }
+
+    private _serializeWithMeta(opts?: SerializeOptions): {
+        readonly payload: Json;
+        readonly serializedPaths: readonly DataPath[];
+        readonly ackPaths: readonly DataPath[];
+        readonly topologyArrays: ReadonlyArray<{
+            readonly path: DataPath;
+            readonly keys: readonly RowKey[];
+        }>;
+    } {
+        const mode =
+            opts?.mode ?? this.schema.schema.submission?.mode ?? "full";
+        const root: Record<string, Json> = {};
+        const serializedPaths: DataPath[] = [];
+        const ackPaths: DataPath[] = [];
+        const topologyArrays: Array<{
+            readonly path: DataPath;
+            readonly keys: readonly RowKey[];
+        }> = [];
+
+        const shouldIncludeField = (
+            dp: DataPath,
+            node: CompiledNode,
+        ): boolean => {
+            const flags = this._getFlags(dp, node);
+            if (!flags.visible) {
+                const policy = node.policies.whenHidden;
+                if (policy === "exclude") return false;
+            }
+            if (flags.disabled) {
+                const policy = node.policies.whenDisabled;
+                if (policy === "exclude") return false;
+            }
+            return true;
+        };
+
+        const readSerializedValue = (
+            dp: DataPath,
+            node: CompiledNode,
+        ): Json => {
+            const rawVal = this.store.getValue(dp) as Json;
+            return serializeAssetValue(node.fieldType, rawVal);
+        };
+
+        const allPaths = this._allConcreteDataPaths();
+        const includedArrays = new Set<DataPath>();
+        const primitiveArrays = new Set<DataPath>();
+        const excludedArrays = new Set<DataPath>();
+
+        // In patch mode, arrays are atomic: if an array is dirty, include the full array.
+        for (const dp of allPaths) {
+            const node = this._getEffectiveNodeForDataPath(dp);
+            if (!node || !node.isDataNode) continue;
+
+            if (node.kind === "array") {
+                // Respect ancestor-array exclusion or primitive-array handling before
+                // processing nested arrays inside that ancestor.
+                let skipNestedArray = false;
+                for (const arrPath of excludedArrays) {
+                    if (dp.startsWith(`${arrPath}[`)) {
+                        skipNestedArray = true;
+                        break;
+                    }
+                }
+                if (!skipNestedArray) {
+                    for (const arrPath of primitiveArrays) {
+                        if (dp.startsWith(`${arrPath}[`)) {
+                            skipNestedArray = true;
+                            break;
+                        }
+                    }
+                }
+                if (skipNestedArray) {
+                    excludedArrays.add(dp);
+                    continue;
+                }
+
+                let insideIncludedOuterArray = false;
+                for (const arrPath of includedArrays) {
+                    if (dp.startsWith(`${arrPath}[`)) {
+                        insideIncludedOuterArray = true;
+                        break;
+                    }
+                }
+
+                if (!shouldIncludeField(dp, node)) {
+                    excludedArrays.add(dp);
+                    continue;
+                }
+                if (
+                    mode === "patch" &&
+                    !insideIncludedOuterArray &&
+                    !this.store.isDirty(dp)
+                ) {
+                    excludedArrays.add(dp);
+                    continue;
+                }
+                const val = this.store.getValue(dp) as Json;
+                const wireSegs = dataPathToWireSegments(dp, this.schema, (p) =>
+                    this._getEffectiveNodeForDataPath(p),
+                );
+                const hasObjectRowFields = allPaths.some((other) => {
+                    if (!other.startsWith(`${dp}[`)) return false;
+                    const otherNode = this._getEffectiveNodeForDataPath(other);
+                    return (
+                        otherNode?.kind === "field" ||
+                        otherNode?.kind === "array"
+                    );
+                });
+                if (
+                    !Array.isArray(val) ||
+                    val.length === 0 ||
+                    !hasObjectRowFields
+                ) {
+                    setNestedValue(root, wireSegs, val);
+                    primitiveArrays.add(dp);
+                    ackPaths.push(dp);
+                } else {
+                    // Seed empty row objects so descendant field serialization
+                    // applies `whenHidden`, `whenDisabled`, `serializeAs`, and
+                    // asset stripping per cell while preserving array length.
+                    setNestedValue(
+                        root,
+                        wireSegs,
+                        val.map(() => ({})),
+                    );
+                }
+                serializedPaths.push(dp);
+                topologyArrays.push({
+                    path: dp,
+                    keys: [...this.store.getRows(dp)],
+                });
+                includedArrays.add(dp);
+                continue;
+            }
+
+            if (node.kind !== "field") continue;
+
+            // Check whether this field belongs to an excluded or primitive array.
+            let skipField = false;
+            let insideIncludedObjectArray = false;
+            for (const arrPath of excludedArrays) {
+                if (dp.startsWith(`${arrPath}[`)) {
+                    skipField = true;
+                    break;
+                }
+            }
+            if (skipField) continue;
+            for (const arrPath of primitiveArrays) {
+                if (dp.startsWith(`${arrPath}[`)) {
+                    skipField = true;
+                    break;
+                }
+            }
+            if (skipField) continue;
+            for (const arrPath of includedArrays) {
+                if (dp.startsWith(`${arrPath}[`)) {
+                    insideIncludedObjectArray = true;
+                    break;
+                }
+            }
+
+            if (!shouldIncludeField(dp, node)) continue;
+            if (
+                mode === "patch" &&
+                !insideIncludedObjectArray &&
+                !this.store.isDirty(dp)
+            ) {
+                continue;
+            }
+
+            const value = readSerializedValue(dp, node);
+            const wireSegs = dataPathToWireSegments(dp, this.schema, (p) =>
+                this._getEffectiveNodeForDataPath(p),
+            );
+            setNestedValue(root, wireSegs, value);
+            serializedPaths.push(dp);
+            ackPaths.push(dp);
+        }
+
+        let payload: Json = root;
+        const transformId = this.schema.schema.submission?.transformerId;
+        if (transformId) {
+            const fn = this._outboundTransformers.get(transformId);
+            if (fn) {
+                const confirmed = opts?.confirmed ?? [];
+                payload = fn({ payload, mode, confirmed }) as Json;
+            }
+        }
+
+        return { payload, serializedPaths, ackPaths, topologyArrays };
+    }
+
+    private _applyResponseEntity(
+        prepared: Json,
+        coveredPaths: readonly DataPath[],
+    ): void {
+        const isCovered = (dp: DataPath): boolean => {
+            for (const cp of coveredPaths) {
+                if (
+                    dp === cp ||
+                    dp.startsWith(`${cp}.`) ||
+                    dp.startsWith(`${cp}[`)
+                ) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        const hasCoveredDescendant = (dp: DataPath): boolean => {
+            if (isCovered(dp)) return true;
+            for (const cp of coveredPaths) {
+                if (cp.startsWith(`${dp}[`) || cp.startsWith(`${dp}.`)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        // Preserve local edits to uncovered/excluded paths so a server response
+        // entity cannot silently discard unsent edits.
+        const snap = this.store.snapshot();
+        const uncoveredArrayEdits: Array<{
+            readonly path: DataPath;
+            readonly value: Json;
+        }> = [];
+        interface ArrayBoundaryHop {
+            readonly localArrayPath: DataPath;
+            readonly relSuffix: string;
+            readonly localRow: Json | undefined;
+            readonly localArray: Json | undefined;
+            readonly baseArray: Json | undefined;
+            readonly coveredKeys: readonly string[];
+        }
+        const formatSegments = (segs: readonly (string | number)[]): string => {
+            let out = "";
+            for (const seg of segs) {
+                if (typeof seg === "number") {
+                    out += `[${String(seg)}]`;
+                } else {
+                    out += out.length === 0 ? seg : `.${seg}`;
+                }
+            }
+            return out;
+        };
+        const formatSuffix = (segs: readonly (string | number)[]): string => {
+            let out = "";
+            for (const seg of segs) {
+                out += typeof seg === "number" ? `[${String(seg)}]` : `.${seg}`;
+            }
+            return out;
+        };
+        const uncoveredLeafEdits: Array<{
+            readonly path: DataPath;
+            readonly value: Json;
+            readonly hops: readonly ArrayBoundaryHop[];
+            readonly tailSuffix: string;
+        }> = [];
+        const coveredByUncoveredArray = new Set<DataPath>();
+
+        const captureEditWithHops = (
+            dp: DataPath,
+            val: Json,
+        ): {
+            readonly path: DataPath;
+            readonly value: Json;
+            readonly hops: readonly ArrayBoundaryHop[];
+            readonly tailSuffix: string;
+        } => {
+            const segments = parseDataPath(dp);
+            const numericIndices: number[] = [];
+            for (let i = 0; i < segments.length; i++) {
+                if (typeof segments[i] === "number") {
+                    numericIndices.push(i);
+                }
+            }
+            if (numericIndices.length === 0) {
+                return {
+                    path: dp,
+                    value: cloneJson(val),
+                    hops: [],
+                    tailSuffix: "",
+                };
+            }
+            const hops: ArrayBoundaryHop[] = [];
+            let prevBoundaryEnd = 0;
+            for (let h = 0; h < numericIndices.length; h++) {
+                const numIdx = numericIndices[h]!;
+                const rowIndex = segments[numIdx] as number;
+                const localArrayPath = asDataPath(
+                    formatSegments(segments.slice(0, numIdx)),
+                );
+                const relSegs = segments.slice(prevBoundaryEnd, numIdx);
+                const relSuffix =
+                    h === 0 ? formatSegments(relSegs) : formatSuffix(relSegs);
+                const localArr = this.store.getValue(localArrayPath);
+                const baseArr = this.store.getBaselineValue(localArrayPath);
+                const localRow =
+                    Array.isArray(localArr) &&
+                    Number.isInteger(rowIndex) &&
+                    rowIndex >= 0 &&
+                    rowIndex < localArr.length
+                        ? cloneJson(localArr[rowIndex] as Json)
+                        : undefined;
+                const nextKey =
+                    h + 1 < numericIndices.length &&
+                    typeof segments[numIdx + 1] === "string"
+                        ? (segments[numIdx + 1] as string)
+                        : undefined;
+                const coveredKeys: string[] = [];
+                if (
+                    localRow &&
+                    typeof localRow === "object" &&
+                    !Array.isArray(localRow)
+                ) {
+                    for (const k of Object.keys(localRow)) {
+                        if (k === nextKey) continue;
+                        const cellDp = asDataPath(
+                            `${localArrayPath}[${String(rowIndex)}].${k}`,
+                        );
+                        if (hasCoveredDescendant(cellDp)) {
+                            coveredKeys.push(k);
+                        }
+                    }
+                }
+                hops.push({
+                    localArrayPath,
+                    relSuffix,
+                    localRow,
+                    localArray: Array.isArray(localArr)
+                        ? cloneJson(localArr as Json)
+                        : undefined,
+                    baseArray: Array.isArray(baseArr)
+                        ? cloneJson(baseArr as Json)
+                        : undefined,
+                    coveredKeys,
+                });
+                prevBoundaryEnd = numIdx + 1;
+            }
+            const tailSuffix = formatSuffix(segments.slice(prevBoundaryEnd));
+            return {
+                path: dp,
+                value: cloneJson(val),
+                hops,
+                tailSuffix,
+            };
+        };
+
+        // Capture dirty uncovered arrays whole (handling removed rows cleanly)
+        // before scanning remaining dirty leaves. Skip arrays that are covered
+        // or have any covered descendant so server-canonicalized row values are
+        // not overwritten; uncovered cells inside such arrays are preserved by
+        // the dirty-leaf loop below. Nested uncovered arrays under a covered
+        // parent array are resolved by parent row identity via `uncoveredLeafEdits`.
+        for (const dp of this._allConcreteDataPaths()) {
+            const node = this._getEffectiveNodeForDataPath(dp);
+            if (!node || node.kind !== "array") continue;
+            if (hasCoveredDescendant(dp) || !this.store.isDirty(dp)) continue;
+            // Skip nested arrays whose ancestor array is already captured.
+            let hasCapturedAncestor = false;
+            for (const anc of coveredByUncoveredArray) {
+                if (dp.startsWith(`${anc}[`)) {
+                    hasCapturedAncestor = true;
+                    break;
+                }
+            }
+            if (hasCapturedAncestor) continue;
+            const val = this.store.getValue(dp);
+            if (val !== undefined) {
+                if (dp.includes("[")) {
+                    uncoveredLeafEdits.push(
+                        captureEditWithHops(dp, val as Json),
+                    );
+                } else {
+                    uncoveredArrayEdits.push({
+                        path: dp,
+                        value: cloneJson(val as Json),
+                    });
+                }
+                coveredByUncoveredArray.add(dp);
+            }
+        }
+
+        for (const dp of snap.meta.dirty) {
+            if (hasCoveredDescendant(dp)) continue;
+            let underCapturedArray = false;
+            for (const anc of coveredByUncoveredArray) {
+                if (dp === anc || dp.startsWith(`${anc}[`)) {
+                    underCapturedArray = true;
+                    break;
+                }
+            }
+            if (underCapturedArray) continue;
+            const val = this.store.getValue(dp);
+            if (val === undefined) continue;
+            uncoveredLeafEdits.push(captureEditWithHops(dp, val as Json));
+        }
+
+        this._applyLoadedEntity(prepared, "replace");
+
+        const conflictedArrays = new Set<DataPath>();
+        const isConflictedOrUnderConflicted = (arrPath: DataPath): boolean => {
+            if (conflictedArrays.has(arrPath)) return true;
+            for (const c of conflictedArrays) {
+                if (arrPath.startsWith(`${c}[`)) return true;
+            }
+            return false;
+        };
+        const toReplay: Array<{
+            readonly path: DataPath;
+            readonly value: Json;
+        }> = [...uncoveredArrayEdits];
+
+        const recordArrayConflict = (
+            arrPath: DataPath,
+            baseVal: Json | undefined,
+            localVal: Json,
+            externalVal: Json,
+        ): void => {
+            const conflict: Conflict = {
+                path: arrPath,
+                base: baseVal ?? null,
+                local: localVal,
+                external: externalVal,
+            };
+            this.store.setConflict(arrPath, conflict, "load");
+            this._emitProbe({
+                type: "conflict:detect",
+                dataPath: arrPath,
+                conflictCount: this.store.getConflictCount(),
+            });
+        };
+
+        const matchRowInArray = (
+            serverArr: readonly unknown[],
+            localRow: Json | undefined,
+            coveredKeys: readonly string[],
+            localArr?: readonly unknown[],
+        ): number => {
+            const localObj =
+                typeof localRow === "object" &&
+                localRow !== null &&
+                !Array.isArray(localRow)
+                    ? (localRow as Record<string, Json>)
+                    : null;
+            if (localObj === null) return -1;
+            const localId = localObj.id;
+            if (typeof localId === "string" || typeof localId === "number") {
+                if (localArr) {
+                    let localIdMatches = 0;
+                    for (const row of localArr) {
+                        if (
+                            row &&
+                            typeof row === "object" &&
+                            !Array.isArray(row) &&
+                            (row as Record<string, Json>).id === localId
+                        ) {
+                            localIdMatches++;
+                        }
+                    }
+                    if (localIdMatches !== 1) return -1;
+                }
+                const idMatches: number[] = [];
+                for (let i = 0; i < serverArr.length; i++) {
+                    const row = serverArr[i];
+                    if (
+                        row &&
+                        typeof row === "object" &&
+                        !Array.isArray(row) &&
+                        (row as Record<string, Json>).id === localId
+                    ) {
+                        idMatches.push(i);
+                    }
+                }
+                // When the local row has an explicit `id`, do not fall back to
+                // covered-field matching if that `id` is missing or ambiguous;
+                // return -1 so the array is retained as a conflict instead.
+                return idMatches.length === 1 ? idMatches[0]! : -1;
+            }
+            if (coveredKeys.length > 0) {
+                if (localArr) {
+                    let localKeyMatches = 0;
+                    for (const row of localArr) {
+                        if (
+                            !row ||
+                            typeof row !== "object" ||
+                            Array.isArray(row)
+                        ) {
+                            continue;
+                        }
+                        const rec = row as Record<string, Json>;
+                        if (
+                            coveredKeys.every((k) =>
+                                deepEqual(rec[k], localObj[k]),
+                            )
+                        ) {
+                            localKeyMatches++;
+                        }
+                    }
+                    if (localKeyMatches !== 1) return -1;
+                }
+                const keyMatches: number[] = [];
+                for (let i = 0; i < serverArr.length; i++) {
+                    const row = serverArr[i];
+                    if (!row || typeof row !== "object" || Array.isArray(row)) {
+                        continue;
+                    }
+                    const rec = row as Record<string, Json>;
+                    if (
+                        coveredKeys.every((k) => deepEqual(rec[k], localObj[k]))
+                    ) {
+                        keyMatches.push(i);
+                    }
+                }
+                if (keyMatches.length === 1) {
+                    return keyMatches[0]!;
+                }
+            }
+            return -1;
+        };
+
+        for (const edit of uncoveredLeafEdits) {
+            if (edit.hops.length === 0) {
+                toReplay.push({ path: edit.path, value: edit.value });
+                continue;
+            }
+            let resolvedPrefix = "";
+            let resolvedAll = true;
+            for (let h = 0; h < edit.hops.length; h++) {
+                const hop = edit.hops[h]!;
+                const arrPath = asDataPath(
+                    h === 0
+                        ? hop.localArrayPath
+                        : `${resolvedPrefix}${hop.relSuffix}`,
+                );
+                if (isConflictedOrUnderConflicted(arrPath)) {
+                    resolvedAll = false;
+                    break;
+                }
+                const serverArr = this.store.getValue(arrPath);
+                if (!Array.isArray(serverArr) || hop.localRow === undefined) {
+                    if (hop.localArray !== undefined) {
+                        conflictedArrays.add(arrPath);
+                        recordArrayConflict(
+                            arrPath,
+                            hop.baseArray,
+                            hop.localArray,
+                            (serverArr as Json) ?? null,
+                        );
+                        toReplay.push({
+                            path: arrPath,
+                            value: hop.localArray,
+                        });
+                    }
+                    resolvedAll = false;
+                    break;
+                }
+                const matchedIdx = matchRowInArray(
+                    serverArr,
+                    hop.localRow,
+                    hop.coveredKeys,
+                    Array.isArray(hop.localArray) ? hop.localArray : undefined,
+                );
+                if (matchedIdx !== -1) {
+                    resolvedPrefix = `${arrPath}[${String(matchedIdx)}]`;
+                } else {
+                    if (hop.localArray !== undefined) {
+                        conflictedArrays.add(arrPath);
+                        recordArrayConflict(
+                            arrPath,
+                            hop.baseArray,
+                            hop.localArray,
+                            cloneJson(serverArr as Json),
+                        );
+                        toReplay.push({
+                            path: arrPath,
+                            value: hop.localArray,
+                        });
+                    }
+                    resolvedAll = false;
+                    break;
+                }
+            }
+            if (resolvedAll) {
+                toReplay.push({
+                    path: asDataPath(`${resolvedPrefix}${edit.tailSuffix}`),
+                    value: edit.value,
+                });
+            }
+        }
+
+        if (toReplay.length > 0) {
+            this.store.transact("user", () => {
+                for (const { path, value } of toReplay) {
+                    this.store.setValue(path, value, "user");
+                }
+            });
+            this._evaluateAllConditions();
+            this._dynamicGroups.checkDiscriminators();
+        }
+    }
+
+    // ─── Submission, Cancellation & Reconciliation (09 §4) ────────────
+
+    cancelSubmit(): void {
+        if (this._submitAbort) {
+            this._submitAbortReason = "cancelled";
+            this._submitAbort.abort();
+        }
+    }
+
+    async submit(opts?: SubmitOptions): Promise<SubmitResult<Payload>> {
+        if (this._serverMode) {
+            throw new EngineDiagnosticError(
+                "E_SERVER_UNSUPPORTED",
+                "submit() is not supported when server: true.",
+            );
+        }
+        if (this._disposed) {
+            return { status: "aborted", reason: "disposed" };
+        }
+        if (this._submitting) {
+            return { status: "skipped", reason: "already-submitting" };
+        }
+
+        const subCfg: SubmissionConfig | undefined =
+            this.schema.schema.submission;
+        const mode = opts?.mode ?? subCfg?.mode ?? "full";
+        const confirmed = opts?.confirmed ?? [];
+
+        const abortCtrl = this._createAbortController();
+        this._submitAbort = abortCtrl;
+        this._submitAbortReason = null;
+        let timeoutHandle: EngineTimerHandle | null = null;
+        const priorPhase = this._phase;
+        let readySettled = priorPhase !== "loading";
+        let readyFailed = false;
+
+        const onExternalAbort = (): void => {
+            if (this._submitAbortReason === null) {
+                this._submitAbortReason = "cancelled";
+            }
+            abortCtrl.abort();
+        };
+        if (opts?.signal) {
+            if (opts.signal.aborted) {
+                onExternalAbort();
+            } else {
+                opts.signal.addEventListener?.("abort", onExternalAbort);
+            }
+        }
+        const effectiveTimeoutMs =
+            subCfg?.timeoutMs !== undefined &&
+            Number.isFinite(subCfg.timeoutMs) &&
+            subCfg.timeoutMs > 0
+                ? subCfg.timeoutMs
+                : 30_000;
+        if (
+            !this._serverMode &&
+            typeof engineRuntimeGlobals.setTimeout === "function"
+        ) {
+            timeoutHandle = engineRuntimeGlobals.setTimeout(() => {
+                this._submitAbortReason = "timeout";
+                abortCtrl.abort();
+            }, effectiveTimeoutMs);
+        }
+
+        const ABORT_SENTINEL = Symbol("submit-abort");
+        const raceAbort = <T>(
+            promise: Promise<T>,
+        ): Promise<T | typeof ABORT_SENTINEL> => {
+            if (abortCtrl.signal.aborted) {
+                promise.then(
+                    () => {},
+                    () => {},
+                );
+                return Promise.resolve(ABORT_SENTINEL);
+            }
+            return new Promise<T | typeof ABORT_SENTINEL>((resolve, reject) => {
+                let settled = false;
+                const onAbort = (): void => {
+                    if (settled) return;
+                    settled = true;
+                    resolve(ABORT_SENTINEL);
+                };
+                abortCtrl.signal.addEventListener?.("abort", onAbort);
+                promise.then(
+                    (val) => {
+                        abortCtrl.signal.removeEventListener?.(
+                            "abort",
+                            onAbort,
+                        );
+                        if (settled) return;
+                        settled = true;
+                        resolve(val);
+                    },
+                    (err) => {
+                        abortCtrl.signal.removeEventListener?.(
+                            "abort",
+                            onAbort,
+                        );
+                        if (settled) return;
+                        settled = true;
+                        reject(err);
+                    },
+                );
+            });
+        };
+
+        this._submitting = true;
+        this._submitLocked = true;
+        this._phase = "submitting";
+        this._lastSubmitError = null;
+        this._formSnapshot = null;
+        this._notifyForm();
+        this._emitProbe({
+            type: "submit:start",
+            ...(subCfg?.targetId ? { sourceId: subCfg.targetId } : {}),
+        });
+
+        let finalized = false;
+        const finalize = (): void => {
+            if (finalized) return;
+            finalized = true;
+            if (
+                timeoutHandle !== null &&
+                typeof engineRuntimeGlobals.clearTimeout === "function"
+            ) {
+                engineRuntimeGlobals.clearTimeout(timeoutHandle);
+                timeoutHandle = null;
+            }
+            if (opts?.signal) {
+                opts.signal.removeEventListener?.("abort", onExternalAbort);
+            }
+            this._submitAbort = null;
+            this._submitAbortReason = null;
+            this._submitting = false;
+            this._submitLocked = false;
+            this._drainQueuedExternalOps();
+            this._formSnapshot = null;
+            this._notifyForm();
+        };
+
+        const dispatchHookIsolated = (
+            hook: (
+                p: SubmitHookPayload,
+            ) => SubmitHookResult | void | Promise<SubmitHookResult | void>,
+            payloadArg: SubmitHookPayload,
+        ): void => {
+            try {
+                const res = hook(payloadArg);
+                if (
+                    res !== null &&
+                    res !== undefined &&
+                    typeof (res as PromiseLike<unknown>).then === "function"
+                ) {
+                    (res as PromiseLike<unknown>).then(undefined, (err) => {
+                        this._emitProbe({
+                            type: "diagnostic",
+                            diagnostic: createDiagnostic(
+                                "W_FUNCTION_THREW",
+                                "runtime",
+                                `Submit terminal hook rejected: ${err instanceof Error ? err.message : String(err)}`,
+                            ),
+                        });
+                    });
+                }
+            } catch (err) {
+                this._emitProbe({
+                    type: "diagnostic",
+                    diagnostic: createDiagnostic(
+                        "W_FUNCTION_THREW",
+                        "runtime",
+                        `Submit terminal hook threw: ${err instanceof Error ? err.message : String(err)}`,
+                    ),
+                });
+            }
+        };
+
+        const failWith = (
+            result: SubmitResult<Payload>,
+            failureHookPayload?: SubmitHookPayload,
+        ): SubmitResult<Payload> => {
+            if (result.status === "error") {
+                this._lastSubmitError = result.error;
+            }
+            this._phase = !readySettled
+                ? "loading"
+                : readyFailed || priorPhase === "error"
+                  ? "error"
+                  : "ready";
+            this._emitProbe({
+                type: "submit:fail",
+                reason: result.status,
+                ...(subCfg?.targetId ? { sourceId: subCfg.targetId } : {}),
+            });
+            // Finalize and release the submit lock BEFORE firing terminal observers
+            // so throwing/hanging hooks cannot corrupt result or leave form locked.
+            finalize();
+            if (failureHookPayload) {
+                for (const hook of this._submitHooks.failure) {
+                    dispatchHookIsolated(hook, failureHookPayload);
+                }
+            }
+            if (this._onSubmitFailed) {
+                try {
+                    this._onSubmitFailed(result as SubmitResult);
+                } catch (err) {
+                    this._emitProbe({
+                        type: "diagnostic",
+                        diagnostic: createDiagnostic(
+                            "W_FUNCTION_THREW",
+                            "runtime",
+                            `onSubmitFailed threw: ${err instanceof Error ? err.message : String(err)}`,
+                        ),
+                    });
+                }
+            }
+            return result;
+        };
+
+        try {
+            // 0. Wait for initial engine readiness (entity load & initial dynamic schemas).
+            try {
+                const readyRes = await raceAbort(this.ready);
+                if (readyRes === ABORT_SENTINEL || abortCtrl.signal.aborted) {
+                    return failWith({
+                        status: "aborted",
+                        reason: this._submitAbortReason ?? "cancelled",
+                    });
+                }
+                readySettled = true;
+            } catch (err) {
+                readySettled = true;
+                readyFailed = true;
+                return failWith({ status: "error", error: err });
+            }
+
+            // 1. Wait for pending dynamic-group loads and check schema errors.
+            const dgWait = await raceAbort(
+                this._dynamicGroups.awaitPending(abortCtrl.signal),
+            );
+            if (dgWait === ABORT_SENTINEL || abortCtrl.signal.aborted) {
+                return failWith({
+                    status: "aborted",
+                    reason: this._submitAbortReason ?? "cancelled",
+                });
+            }
+            const dgErrors = this._dynamicGroups.getBlockingErrors();
+            if (dgErrors.length > 0) {
+                const notices: Array<Notice & { readonly path: DataPath }> =
+                    dgErrors.map((e) => ({
+                        path: e.path,
+                        severity: "error",
+                        source: "group",
+                        rule: "schema",
+                        message: e.diagnostic.message,
+                        code: e.diagnostic.code,
+                    }));
+                return failWith({ status: "invalid", notices });
+            }
+
+            // 2. Run sync validation, trigger eligible async rules, and run component validators.
+            let asyncEpoch = this._asyncValidation.getCacheEpoch();
+            this._validateSyncForSubmit();
+            const compWait = await raceAbort(
+                this._runAsyncComponentValidators(abortCtrl.signal),
+            );
+            if (compWait === ABORT_SENTINEL || abortCtrl.signal.aborted) {
+                return failWith({
+                    status: "aborted",
+                    reason: this._submitAbortReason ?? "cancelled",
+                });
+            }
+
+            // 3. Await pending option validity and handle async validation per `awaitAsync`.
+            const optWait = await raceAbort(
+                this._options.awaitPendingValidity(),
+            );
+            if (optWait === ABORT_SENTINEL || abortCtrl.signal.aborted) {
+                return failWith({
+                    status: "aborted",
+                    reason: this._submitAbortReason ?? "cancelled",
+                });
+            }
+            if (subCfg?.awaitAsync === false) {
+                if (this._asyncValidation.hasPending()) {
+                    return failWith({
+                        status: "skipped",
+                        reason: "validating",
+                    });
+                }
+            } else {
+                // If `setContext()` / `clearCache()` invalidated in-flight async
+                // rules while we were awaiting them, re-run submit validation so
+                // submission never proceeds without a completed validation pass.
+                let asyncValidationSettled = false;
+                for (let attempt = 0; attempt < 5; attempt++) {
+                    const asyncWait = await raceAbort(
+                        this._asyncValidation.awaitPending(abortCtrl.signal),
+                    );
+                    if (
+                        asyncWait === ABORT_SENTINEL ||
+                        abortCtrl.signal.aborted
+                    ) {
+                        return failWith({
+                            status: "aborted",
+                            reason: this._submitAbortReason ?? "cancelled",
+                        });
+                    }
+                    const nextEpoch = this._asyncValidation.getCacheEpoch();
+                    if (nextEpoch === asyncEpoch) {
+                        asyncValidationSettled = true;
+                        break;
+                    }
+                    asyncEpoch = nextEpoch;
+                    if (attempt < 4) {
+                        this._validateSyncForSubmit();
+                    }
+                }
+                if (!asyncValidationSettled) {
+                    return failWith({
+                        status: "aborted",
+                        reason: "cancelled",
+                    });
+                }
+            }
+
+            // 4. Re-check notices, unresolved conflicts, and confirmation gates.
+            const metrics = this._notices.computeFormMetrics((rk) =>
+                this._isRowKeyEligible(rk),
+            );
+            const allNotices = this.summary();
+            if (metrics.counts.error > 0) {
+                return failWith({ status: "invalid", notices: allNotices });
+            }
+
+            if (
+                (subCfg?.conflicts ?? "block") === "block" &&
+                this.store.getConflictCount() > 0
+            ) {
+                const conflictEntries = Object.values(
+                    this.store.snapshot().meta.conflict,
+                );
+                const conflictNotices: Array<
+                    Notice & { readonly path: DataPath }
+                > = conflictEntries.map((c) => ({
+                    path: c.path,
+                    severity: "error",
+                    source: "external",
+                    rule: "conflict",
+                    message: "Unresolved external conflict.",
+                    code: "E_CONFLICT",
+                }));
+                return failWith({
+                    status: "invalid",
+                    notices: [...allNotices, ...conflictNotices],
+                });
+            }
+
+            const unconfirmedGates: string[] = [];
+            for (const [gate, state] of Object.entries(metrics.gates)) {
+                if (state.count === 0) continue;
+                if (state.policy === "block") {
+                    return failWith({ status: "invalid", notices: allNotices });
+                }
+                if (
+                    state.policy === "confirm" &&
+                    !state.confirmed &&
+                    !confirmed.includes(gate)
+                ) {
+                    unconfirmedGates.push(gate);
+                }
+            }
+            if (unconfirmedGates.length > 0) {
+                return failWith({
+                    status: "confirm",
+                    gates: unconfirmedGates,
+                    notices: allNotices,
+                });
+            }
+
+            // 5. Serialize payload (applying outbound transformer if configured).
+            const {
+                payload: rawPayload,
+                serializedPaths,
+                ackPaths,
+                topologyArrays,
+            } = this._serializeWithMeta({ mode, confirmed });
+            let payload: Json = rawPayload;
+            const transformId = subCfg?.transformerId;
+            if (transformId) {
+                const fn = this._outboundTransformers.get(transformId);
+                if (fn) {
+                    // Already called synchronously inside _serializeWithMeta; support async return too.
+                    const awaited = await raceAbort(Promise.resolve(payload));
+                    if (
+                        awaited === ABORT_SENTINEL ||
+                        abortCtrl.signal.aborted
+                    ) {
+                        return failWith({
+                            status: "aborted",
+                            reason: this._submitAbortReason ?? "cancelled",
+                        });
+                    }
+                    payload = awaited;
+                }
+            }
+
+            if (mode === "patch" && serializedPaths.length === 0) {
+                this._phase = this._submitted ? "submitted" : "ready";
+                finalize();
+                return { status: "skipped", reason: "clean" };
+            }
+
+            // Capture submitted values for snapshot acknowledgement and reconciliation.
+            const snapshotValues = ackPaths.map((p) => ({
+                path: p,
+                value: cloneJson(this.store.getValue(p) as Json),
+            }));
+
+            // 6. Run plugin `before` submit hooks.
+            const hookPayload: SubmitHookPayload = {
+                payload,
+                mode,
+            };
+            for (const hook of this._submitHooks.before) {
+                const hookRes = await raceAbort(
+                    Promise.resolve(hook(hookPayload)),
+                );
+                if (hookRes === ABORT_SENTINEL || abortCtrl.signal.aborted) {
+                    return failWith({
+                        status: "aborted",
+                        reason: this._submitAbortReason ?? "cancelled",
+                    });
+                }
+                if (
+                    hookRes &&
+                    typeof hookRes === "object" &&
+                    "stop" in hookRes &&
+                    hookRes.stop === true
+                ) {
+                    return failWith(
+                        {
+                            status: "error",
+                            error: hookRes.reason,
+                        },
+                        hookPayload,
+                    );
+                }
+            }
+
+            // 7. Invoke configured submit target (or complete locally if none configured).
+            let response: SubmitTargetResult | undefined;
+            let reconciliationId: string | undefined;
+            const reconcileTargetId = (
+                subCfg as { readonly reconcileTargetId?: string } | undefined
+            )?.reconcileTargetId;
+            if (subCfg?.targetId) {
+                const target = this._submitTargets.get(subCfg.targetId);
+                if (!target) {
+                    const err = new EngineDiagnosticError(
+                        "E_SUBMIT_TARGET",
+                        `Unknown submit target '${subCfg.targetId}'.`,
+                    );
+                    return failWith(
+                        { status: "error", error: err },
+                        hookPayload,
+                    );
+                }
+
+                if (reconcileTargetId) {
+                    reconciliationId = `rec_${String(++this._reconcileSeq)}`;
+                    this._pendingReconciliations.set(reconciliationId, {
+                        serializedPaths,
+                        ackPaths,
+                        snapshotValues,
+                        topologyArrays,
+                        mode,
+                    });
+                }
+
+                try {
+                    const targetRes = await raceAbort(
+                        Promise.resolve(
+                            target(
+                                { payload, mode, confirmed, serializedPaths },
+                                {
+                                    signal: abortCtrl.signal,
+                                    context: this._context,
+                                    locale: this._locale,
+                                    formId: this._baseSchema.formId,
+                                },
+                            ),
+                        ),
+                    );
+                    if (
+                        targetRes === ABORT_SENTINEL ||
+                        abortCtrl.signal.aborted
+                    ) {
+                        return failWith({
+                            status: "aborted",
+                            reason: this._submitAbortReason ?? "cancelled",
+                            ...(reconciliationId !== undefined
+                                ? { reconciliationId }
+                                : {}),
+                        });
+                    }
+                    response = targetRes ?? undefined;
+                } catch (err) {
+                    if (abortCtrl.signal.aborted) {
+                        return failWith({
+                            status: "aborted",
+                            reason: this._submitAbortReason ?? "cancelled",
+                            ...(reconciliationId !== undefined
+                                ? { reconciliationId }
+                                : {}),
+                        });
+                    }
+                    return failWith(
+                        {
+                            status: "error",
+                            error: err,
+                            ...(reconciliationId !== undefined
+                                ? { reconciliationId }
+                                : {}),
+                        },
+                        hookPayload,
+                    );
+                }
+
+                if (reconciliationId !== undefined) {
+                    this._pendingReconciliations.delete(reconciliationId);
+                }
+
+                // Target returned structured validation errors.
+                if (response?.errors && response.errors.length > 0) {
+                    this.mapExternalErrors(response.errors);
+                    return failWith(
+                        {
+                            status: "error",
+                            error: response.errors,
+                            notices: this.summary(),
+                        },
+                        hookPayload,
+                    );
+                }
+            }
+
+            // 8. Commit post-submit baseline updates.
+            if (response?.entity !== undefined) {
+                try {
+                    const prepared = this._prepareInboundEntity(
+                        response.entity,
+                        this.schema.schema.load,
+                    );
+                    const covered = response.acknowledgedPaths ?? ackPaths;
+                    this._applyResponseEntity(prepared, covered);
+                } catch (err) {
+                    // The submit target already accepted the save; emit a diagnostic
+                    // and fall back to acknowledging the submitted snapshot rather than
+                    // reporting an accepted save as a failed submission.
+                    this._emitProbe({
+                        type: "diagnostic",
+                        diagnostic: createDiagnostic(
+                            "W_FUNCTION_THREW",
+                            "runtime",
+                            `Post-submit response entity reconciliation failed: ${
+                                err instanceof Error ? err.message : String(err)
+                            }`,
+                        ),
+                    });
+                    if (response.acknowledgedPaths !== undefined) {
+                        if (response.acknowledgedPaths.length > 0) {
+                            this.store.acknowledge(response.acknowledgedPaths);
+                        }
+                    } else if (
+                        snapshotValues.length > 0 ||
+                        topologyArrays.length > 0
+                    ) {
+                        this.store.acknowledgeSnapshot(
+                            snapshotValues,
+                            topologyArrays,
+                        );
+                    }
+                }
+            } else if (response?.acknowledgedPaths !== undefined) {
+                if (response.acknowledgedPaths.length > 0) {
+                    this.store.acknowledge(response.acknowledgedPaths);
+                }
+            } else if (snapshotValues.length > 0 || topologyArrays.length > 0) {
+                this.store.acknowledgeSnapshot(snapshotValues, topologyArrays);
+            }
+
+            this._submitted = true;
+            this._submitCount += 1;
+            this._phase = "submitted";
+            this._emitProbe({
+                type: "submit:complete",
+                ...(subCfg?.targetId ? { sourceId: subCfg.targetId } : {}),
+            });
+            // Finalize and unlock BEFORE dispatching terminal success observers.
+            finalize();
+            for (const hook of this._submitHooks.success) {
+                dispatchHookIsolated(hook, hookPayload);
+            }
+            return {
+                status: "ok",
+                payload: payload as Payload,
+                ...(response !== undefined ? { response } : {}),
+            };
+        } catch (err) {
+            if (abortCtrl.signal.aborted) {
+                return failWith({
+                    status: "aborted",
+                    reason: this._submitAbortReason ?? "cancelled",
+                });
+            }
+            return failWith({ status: "error", error: err });
+        } finally {
+            finalize();
+        }
+    }
+
+    async reconcileSubmit(
+        reconciliationId: string,
+        opts?: ReconcileSubmitOptions,
+    ): Promise<SubmitReconciliation> {
+        const subCfg = this.schema.schema.submission as
+            | (SubmissionConfig & { readonly reconcileTargetId?: string })
+            | undefined;
+        const reconcileId = subCfg?.reconcileTargetId;
+        if (!reconcileId) {
+            throw new EngineDiagnosticError(
+                "E_RECONCILE_UNAVAILABLE",
+                "reconcileSubmit() requires schema.submission.reconcileTargetId.",
+            );
+        }
+        const pending = this._pendingReconciliations.get(reconciliationId);
+        if (!pending) {
+            throw new EngineDiagnosticError(
+                "E_RECONCILE_UNAVAILABLE",
+                `Unknown or already settled reconciliationId '${reconciliationId}'.`,
+            );
+        }
+        const source = this._entitySources.get(reconcileId);
+        if (!source) {
+            throw new EngineDiagnosticError(
+                "E_RECONCILE_UNAVAILABLE",
+                `Unknown reconcile source '${reconcileId}'.`,
+            );
+        }
+
+        this._emitProbe({
+            type: "reconcile:start",
+            reconciliationId,
+            sourceId: reconcileId,
+        });
+        const ctrl = this._createAbortController();
+        const onAbort = (): void => ctrl.abort();
+        opts?.signal?.addEventListener?.("abort", onAbort);
+        try {
+            const raw = (await source(
+                { id: reconciliationId },
+                {
+                    signal: ctrl.signal,
+                    context: this._context,
+                    locale: this._locale,
+                    formId: this._baseSchema.formId,
+                },
+            )) as unknown as SubmitReconciliation;
+            if (raw.status === "confirmed") {
+                this._pendingReconciliations.delete(reconciliationId);
+                if (raw.entity !== undefined) {
+                    const prepared = this._prepareInboundEntity(
+                        raw.entity,
+                        this.schema.schema.load,
+                    );
+                    this._applyResponseEntity(prepared, pending.ackPaths);
+                } else if (
+                    pending.snapshotValues.length > 0 ||
+                    pending.topologyArrays.length > 0
+                ) {
+                    this.store.acknowledgeSnapshot(
+                        pending.snapshotValues,
+                        pending.topologyArrays,
+                    );
+                }
+                this._submitted = true;
+                this._submitCount += 1;
+                this._phase = "submitted";
+                this._invalidateAll();
+                this._notifyAll();
+            } else if (raw.status === "rejected") {
+                this._pendingReconciliations.delete(reconciliationId);
+                if (raw.errors && raw.errors.length > 0) {
+                    this.mapExternalErrors(raw.errors);
+                }
+            }
+            this._emitProbe({
+                type: "reconcile:complete",
+                reconciliationId,
+                sourceId: reconcileId,
+                reason: raw.status,
+            });
+            return raw;
+        } finally {
+            opts?.signal?.removeEventListener?.("abort", onAbort);
+        }
+    }
+
+    // ─── External Errors & Conflicts (09 §4.5, §5) ────────────────────
+
+    mapExternalErrors(errors: ExternalErrors): void {
+        if (this._disposed) return;
+        const mapped: Array<{
+            readonly path?: DataPath;
+            readonly message: string;
+            readonly severity?: Severity;
+            readonly code?: string;
+            readonly subPath?: string;
+        }> = [];
+
+        for (const item of errors) {
+            const text = resolveText(item.message, {
+                ...(this._textResolver ? { resolver: this._textResolver } : {}),
+            });
+            const resolved = mapWirePathToDataPath(item.path, this.schema);
+            if (!resolved) {
+                mapped.push({
+                    message: text,
+                    ...(item.severity !== undefined
+                        ? { severity: item.severity }
+                        : {}),
+                    ...(item.code !== undefined ? { code: item.code } : {}),
+                });
+            } else {
+                mapped.push({
+                    path: resolved.dataPath,
+                    message: text,
+                    ...(item.severity !== undefined
+                        ? { severity: item.severity }
+                        : {}),
+                    ...(item.code !== undefined ? { code: item.code } : {}),
+                    ...(resolved.subPath !== undefined
+                        ? { subPath: resolved.subPath }
+                        : {}),
+                });
+            }
+        }
+
+        this.setExternalErrors(mapped);
+    }
+
+    applyExternal(
+        changes: readonly ExternalChange[],
+        opts?: ApplyExternalOptions,
+    ): void {
+        if (this._disposed || changes.length === 0) return;
+        if (this._submitLocked) {
+            this._queuedExternalOps.push(() =>
+                this.applyExternal(changes, opts),
+            );
+            return;
+        }
+
+        const pathMode = opts?.paths ?? "wire";
+        const touched = new Set<DataPath>();
+        const effectiveValueChanged = new Set<DataPath>();
+
+        this.store.transact("external", () => {
+            for (const ch of changes) {
+                let dp: DataPath | null = null;
+                if (pathMode === "data") {
+                    dp = asDataPath(ch.path);
+                } else {
+                    const resolved = mapWirePathToDataPath(
+                        ch.path,
+                        this.schema,
+                    );
+                    dp = resolved ? resolved.dataPath : asDataPath(ch.path);
+                }
+                if (!dp) continue;
+
+                const externalVal: Json =
+                    ch.op === "remove" ? null : (ch.value ?? null);
+                const isDirty = this.store.isDirty(dp);
+                const baseVal = this.store.getBaselineValue(dp) as Json;
+                const localVal = this.store.getValue(dp) as Json;
+
+                if (!isDirty) {
+                    this.store.setValue(dp, externalVal, "external");
+                    this.store.revert(dp);
+                    this.store.clearConflict(dp, "external");
+                    touched.add(dp);
+                    if (!deepEqual(externalVal, localVal)) {
+                        effectiveValueChanged.add(dp);
+                    }
+                } else if (deepEqual(externalVal, localVal)) {
+                    this.store.setValue(dp, externalVal, "external");
+                    this.store.revert(dp);
+                    this.store.clearConflict(dp, "external");
+                    touched.add(dp);
+                } else if (deepEqual(externalVal, baseVal)) {
+                    // External value matches existing baseline: no remote change,
+                    // so keep the local edit without recording a conflict.
+                    this.store.clearConflict(dp, "external");
+                    touched.add(dp);
+                } else {
+                    // Dirty field with divergent external value: update loaded layer
+                    // while preserving local edit in current layer, and record conflict.
+                    this.store.setValue(dp, externalVal, "external");
+                    const conflict: Conflict = {
+                        path: dp,
+                        base: baseVal,
+                        local: localVal,
+                        external: externalVal,
+                    };
+                    this.store.setConflict(dp, conflict, "external");
+                    this._emitProbe({
+                        type: "conflict:detect",
+                        dataPath: dp,
+                        conflictCount: this.store.getConflictCount(),
+                    });
+                    touched.add(dp);
+                }
+            }
+        });
+
+        for (const dp of effectiveValueChanged) {
+            const sp = dataPathToSchemaPath(dp);
+            // Seed dependency processing with `invalidate = false` so external
+            // updates re-evaluate dependent conditions, options, validation, and
+            // dynamic discriminators without triggering user-edit invalidation effects.
+            this._addSeed(dp, sp, "value", false);
+            this._pendingChangedPaths.add(dp);
+            if (this._shouldValidateOnChange(dp)) {
+                this._pendingValidatePaths.add(dp);
+            } else {
+                const node = this.graph.getNode(sp);
+                if (node) {
+                    this._asyncValidation.invalidateFieldForValueChange(
+                        dp,
+                        node,
+                    );
+                }
+            }
+        }
+        if (effectiveValueChanged.size > 0) {
+            this._flushIfNotBatched();
+        }
+
+        for (const dp of touched) {
+            this._invalidateNode(dp);
+        }
+        this._formSnapshot = null;
+        for (const dp of touched) {
+            this._notifyNode(dp);
+        }
+        this._notifyForm();
+    }
+
+    resolveConflict(
+        path: DataPath | string,
+        choice: "local" | "external",
+    ): void {
+        if (this._disposed) return;
+        this._assertNotSubmitLocked();
+        const dp = asDataPath(path);
+        const conflict = this.store.getConflict(dp);
+        if (!conflict) return;
+
+        if (choice === "external") {
+            this.store.revert(dp);
+            this.store.clearConflict(dp, "host");
+            this._afterDataWrite(dp, "host");
+        } else {
+            this.store.clearConflict(dp, "host");
+            this._invalidateNode(dp);
+            this._notifyNode(dp);
+            this._notifyForm();
+        }
+        this._emitProbe({
+            type: "conflict:resolve",
+            dataPath: dp,
+            reason: choice,
+            conflictCount: this.store.getConflictCount(),
+        });
+    }
+
+    private _drainQueuedExternalOps(): void {
+        if (this._queuedExternalOps.length === 0) return;
+        const ops = this._queuedExternalOps.splice(0);
+        for (const fn of ops) {
+            fn();
+        }
+    }
+
+    // ─── Dynamic Sub-form Grafting (08 §5) ────────────────────────────
+
+    private _expandSchemaPath(sp: SchemaPath): DataPath[] {
+        const idx = sp.indexOf("[*]");
+        if (idx === -1) return [asDataPath(sp)];
+        const arrSp = sp.slice(0, idx);
+        const rest = sp.slice(idx + 3);
+        const out: DataPath[] = [];
+        const expand = (prefix: string, suffix: string): void => {
+            const nextIdx = suffix.indexOf("[*]");
+            const arrDp = asDataPath(prefix);
+            const len = this.store.getRows(arrDp).length;
+            for (let i = 0; i < len; i++) {
+                if (nextIdx === -1) {
+                    out.push(asDataPath(`${prefix}[${i}]${suffix}`));
+                } else {
+                    expand(
+                        `${prefix}[${i}]${suffix.slice(0, nextIdx)}`,
+                        suffix.slice(nextIdx + 3),
+                    );
+                }
+            }
+        };
+        expand(arrSp, rest);
+        return out;
+    }
+
+    private _graftSubSchema(
+        groupSchemaPath: SchemaPath,
+        subNodes: ReadonlyMap<SchemaPath, CompiledNode>,
+        subEdges: readonly CompiledSchema["edges"][number][],
+        childSchemaPaths: readonly SchemaPath[],
+        defaultChildSchemaPaths?: readonly SchemaPath[],
+        groupDataPath?: DataPath,
+        groupRowKeyPath?: RowKeyPath,
+    ): void {
+        const seedDp = groupDataPath ?? asDataPath(groupSchemaPath);
+        const attachKey = groupRowKeyPath ?? this._toRowKeyPath(seedDp);
+        const lastBracketClose = attachKey.lastIndexOf("]");
+        const rowScopePrefix =
+            lastBracketClose !== -1
+                ? attachKey.slice(0, lastBracketClose + 1)
+                : null;
+        if (subNodes.size === 0) {
+            this._attachedSubSchemas.delete(attachKey);
+        } else {
+            this._attachedSubSchemas.set(attachKey, {
+                groupSchemaPath,
+                rowScopePrefix,
+                nodes: subNodes,
+                edges: subEdges,
+                childSchemaPaths,
+            });
+        }
+
+        // Rebuild composite CompiledSchema + RuntimeGraph from immutable base + attached sub-schemas.
+        const mergedNodes = new Map<SchemaPath, CompiledNode>(
+            this._baseSchema.nodes,
+        );
+        const mergedDataPaths = new Set<SchemaPath>(this._baseSchema.dataPaths);
+        const mergedEdges = [...this._baseSchema.edges];
+
+        // Accumulate children per groupSchemaPath so heterogeneous array rows
+        // sharing a wildcard dynamic-group schemaPath merge without overwriting.
+        const mergedGroupChildren = new Map<SchemaPath, Set<SchemaPath>>();
+        for (const attached of this._attachedSubSchemas.values()) {
+            let childSet = mergedGroupChildren.get(attached.groupSchemaPath);
+            if (!childSet) {
+                childSet = new Set<SchemaPath>();
+                mergedGroupChildren.set(attached.groupSchemaPath, childSet);
+            }
+            for (const csp of attached.childSchemaPaths) {
+                childSet.add(csp);
+            }
+            for (const [sp, n] of attached.nodes) {
+                mergedNodes.set(sp, n);
+                if (n.isDataNode) {
+                    mergedDataPaths.add(sp);
+                }
+            }
+            for (const e of attached.edges) {
+                mergedEdges.push(e);
+            }
+        }
+        for (const [gSp, childSet] of mergedGroupChildren) {
+            const gNode = mergedNodes.get(gSp);
+            if (gNode) {
+                mergedNodes.set(gSp, {
+                    ...gNode,
+                    children: Array.from(childSet),
+                });
+            }
+        }
+
+        this.schema = {
+            ...this._baseSchema,
+            nodes: mergedNodes,
+            dataPaths: mergedDataPaths,
+            edges: mergedEdges,
+        };
+        this.graph = new RuntimeGraph(this.schema);
+
+        // Seed defaults BEFORE condition evaluation and subscriber notifications
+        // so sibling conditions and observers see the initialized defaults.
+        if (defaultChildSchemaPaths && defaultChildSchemaPaths.length > 0) {
+            this.store.transact("default", () => {
+                this._seedDynamicGroupDefaults(seedDp, defaultChildSchemaPaths);
+            });
+        }
+
+        this._flags.clear();
+        this._evaluateAllConditions();
+        this._invalidateAll();
+        this._notifyAll();
+    }
+
+    private _applyDynamicGroupOrphanPolicy(
+        groupDp: DataPath,
+        policy: "discard" | "stash",
+        oldKey: string | null,
+        newKey: string | null,
+        oldChildDps: readonly DataPath[],
+    ): void {
+        if (oldKey !== null && oldChildDps.length > 0) {
+            if (policy === "stash") {
+                const saved: Record<string, Json> = {};
+                for (const cdp of oldChildDps) {
+                    const val = this.store.getValue(cdp);
+                    if (val !== undefined) {
+                        saved[cdp] = val as Json;
+                    }
+                }
+                const stashKey = `dg:${groupDp}:${oldKey}`;
+                this.store.setStash(stashKey, saved, "host");
+            }
+            for (const cdp of oldChildDps) {
+                this.store.deleteFromAllLayers(cdp, "host");
+                const rk = this._toRowKeyPath(cdp);
+                this._notices.deleteNode(rk);
+                this._asyncValidation.abortForField(rk, cdp);
+                this._validatedTrigger.delete(rk);
+            }
+        }
+
+        if (policy === "stash" && newKey !== null) {
+            const stashKey = `dg:${groupDp}:${newKey}`;
+            const stash = this.store.snapshot().meta.stash;
+            if (Object.hasOwn(stash, stashKey)) {
+                const restored = stash[stashKey] as Record<string, Json>;
+                if (restored && typeof restored === "object") {
+                    for (const [cdp, val] of Object.entries(restored)) {
+                        this.store.setValue(asDataPath(cdp), val, "host");
+                    }
+                }
+                this.store.deleteStash(stashKey, "host");
+            }
+        }
+    }
+
+    private _seedDynamicGroupDefaults(
+        groupDp: DataPath,
+        childSchemaPaths: readonly SchemaPath[],
+    ): void {
+        const groupSp = dataPathToSchemaPath(groupDp);
+        for (const sp of childSchemaPaths) {
+            const node = this.schema.nodes.get(sp);
+            if (!node || !node.isDataNode) continue;
+            const dv = (node.node as { readonly defaultValue?: unknown })
+                .defaultValue;
+            if (dv !== undefined && !isExpressionValue(dv)) {
+                const dp =
+                    groupSp !== (groupDp as string) && sp.startsWith(groupSp)
+                        ? asDataPath(`${groupDp}${sp.slice(groupSp.length)}`)
+                        : asDataPath(sp);
+                if (this.store.getValue(dp) === undefined) {
+                    const firstBracket = dp.indexOf("[");
+                    if (firstBracket !== -1) {
+                        const arrPath = asDataPath(dp.slice(0, firstBracket));
+                        if (
+                            this.store.getLayerValue("current", arrPath) !==
+                            undefined
+                        ) {
+                            this.store.setValue(dp, dv as Json, "host");
+                        } else if (
+                            this.store.getLayerValue("loaded", arrPath) !==
+                            undefined
+                        ) {
+                            this.store.setValue(dp, dv as Json, "load");
+                        } else {
+                            this.store.setValue(dp, dv as Json, "default");
+                        }
+                    } else {
+                        this.store.setValue(dp, dv as Json, "default");
+                    }
+                }
+            }
+        }
+    }
+
+    // ─── Export & Resume State (09 §7) ────────────────────────────────
+
+    exportState(opts?: ExportStateOptions): EngineState {
+        const snap = this.store.snapshot();
+        const subMode = opts?.subSchemas ?? "inline";
+        const subSchemas = this._dynamicGroups.exportSubSchemas(subMode);
+
+        const pluginStates: Record<string, Json> = {};
+        for (const [name, instance] of this._pluginInstances) {
+            if (instance.exportState) {
+                const exported = instance.exportState();
+                if (exported !== undefined) {
+                    pluginStates[name] = exported;
+                }
+            }
+        }
+
+        return {
+            formatVersion: 1,
+            schemaId: this._baseSchema.formId,
+            schemaVersion: this._baseSchema.schemaVersion,
+            schemaHash: this._schemaHash,
+            revision: snap.revision,
+            layers: {
+                default: snap.values.default as Record<string, Json>,
+                loaded: snap.values.loaded as Record<string, Json>,
+                current: snap.values.current as Record<string, Json>,
+                ...(Object.keys(snap.meta.acknowledged).length > 0
+                    ? {
+                          acknowledged: snap.meta.acknowledged as Record<
+                              string,
+                              Json
+                          >,
+                      }
+                    : {}),
+            },
+            meta: {
+                touched: Array.from(snap.meta.touched),
+                overridden: Array.from(snap.meta.overridden),
+                stash: snap.meta.stash as Record<string, Json>,
+                conflict: snap.meta.conflict as Record<DataPath, Conflict>,
+                rows: snap.meta.rows as Record<DataPath, readonly RowKey[]>,
+                baselineRows: snap.meta.baselineRows as Record<
+                    DataPath,
+                    BaselineRowKeys
+                >,
+                loadedBaselineRows:
+                    this.store.getLoadedBaselineRows() as Record<
+                        DataPath,
+                        BaselineRowKeys
+                    >,
+            },
+            ...(Object.keys(subSchemas).length > 0 ? { subSchemas } : {}),
+            ...(Object.keys(pluginStates).length > 0
+                ? { plugins: pluginStates }
+                : {}),
+        };
+    }
+
+    private _applyResumeState(state: EngineState): void {
+        if (
+            state.formatVersion !== 1 ||
+            state.schemaId !== this._baseSchema.formId ||
+            state.schemaVersion !== this._baseSchema.schemaVersion
+        ) {
+            throw new EngineDiagnosticError(
+                "E_RESUME_MISMATCH",
+                `Resume state mismatch: expected ${this._baseSchema.formId}@${this._baseSchema.schemaVersion} (v1), got ${state.schemaId}@${state.schemaVersion} (v${String(state.formatVersion)}).`,
+            );
+        }
+
+        if (state.schemaHash !== this._schemaHash) {
+            const diag = createDiagnostic(
+                "W_RESUME_SCHEMA_CHANGED",
+                "runtime",
+                `Resumed state schemaHash (${state.schemaHash}) differs from current schema (${this._schemaHash}).`,
+            );
+            this._diagnosticsMut.push(diag);
+            this._emitProbe({ type: "diagnostic", diagnostic: diag });
+        }
+
+        this.store.installResumeState({
+            defaultLayer: state.layers.default,
+            loadedLayer: state.layers.loaded,
+            currentLayer: state.layers.current,
+            ...(state.layers.acknowledged
+                ? { acknowledged: state.layers.acknowledged }
+                : {}),
+            touched: state.meta.touched,
+            overridden: state.meta.overridden,
+            stash: state.meta.stash,
+            conflict: state.meta.conflict,
+            rows: state.meta.rows,
+            baselineRows: state.meta.baselineRows,
+            ...(state.meta.loadedBaselineRows
+                ? { loadedBaselineRows: state.meta.loadedBaselineRows }
+                : {}),
+            revision: state.revision,
+        });
+
+        if (state.subSchemas) {
+            this._dynamicGroups.resumeSubSchemas(state.subSchemas);
+        }
+
+        if (state.plugins) {
+            for (const [name, pState] of Object.entries(state.plugins)) {
+                const instance = this._pluginInstances.get(name);
+                if (!instance) {
+                    const diag = createDiagnostic(
+                        "W_RESUME_PLUGIN_UNKNOWN",
+                        "runtime",
+                        `Resume state contains data for unknown plugin '${name}'.`,
+                    );
+                    this._diagnosticsMut.push(diag);
+                    this._emitProbe({ type: "diagnostic", diagnostic: diag });
+                    continue;
+                }
+                instance.resumeState?.(pState);
+            }
+        }
+
+        this._asyncValidation.markAllUnvalidated();
+        this._flags.clear();
+        this._evaluateAllConditions();
+        this._invalidateAll();
+    }
+
     /**
      * Tears down plugins, controller extensions, plugin-owned notices, and
      * all subscriptions. Idempotent.
@@ -3791,7 +6743,18 @@ export class FormEngine<
     dispose(): void {
         if (this._disposed) return;
         this._disposed = true;
+        if (this._loadAbort) {
+            this._loadAbort.abort();
+            this._loadAbort = null;
+        }
+        if (this._submitAbort) {
+            this._submitAbortReason = "disposed";
+            this._submitAbort.abort();
+            this._submitAbort = null;
+        }
         this._options.dispose();
+        this._asyncValidation.dispose();
+        this._dynamicGroups.dispose();
         const errors: unknown[] = [];
         for (const fn of this._disposeHooks.splice(0)) {
             try {

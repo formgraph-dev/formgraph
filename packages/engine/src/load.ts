@@ -132,6 +132,24 @@ export function buildCompileRegistry(
         ...(reg?.selectedResolvers
             ? { selectedResolvers: new Set(reg.selectedResolvers.keys()) }
             : {}),
+        ...(reg?.sources
+            ? { validationSources: new Set(reg.sources.keys()) }
+            : {}),
+        ...(reg?.schemaSources
+            ? { schemaSources: new Set(reg.schemaSources.keys()) }
+            : {}),
+        ...(reg?.entitySources
+            ? { entitySources: new Set(reg.entitySources.keys()) }
+            : {}),
+        ...(reg?.submitTargets
+            ? { submitTargets: new Set(reg.submitTargets.keys()) }
+            : {}),
+        ...(reg?.inboundTransformers
+            ? { inboundTransformers: new Set(reg.inboundTransformers.keys()) }
+            : {}),
+        ...(reg?.outboundTransformers
+            ? { outboundTransformers: new Set(reg.outboundTransformers.keys()) }
+            : {}),
     };
 }
 

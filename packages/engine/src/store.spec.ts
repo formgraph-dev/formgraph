@@ -1011,4 +1011,61 @@ describe("FormStore", () => {
             arrForObjDelStore.getBaselineRows(asDataPath("user")),
         ).toBeUndefined();
     });
+
+    it("clears row-descendant conflicts on whole-array replacement while preserving unrelated conflicts", () => {
+        const store = new FormStore({
+            loadedValues: {
+                title: "t0",
+                items: [{ name: "a" }, { name: "b" }],
+            },
+        });
+        store.setConflict(
+            asDataPath("items[0].name"),
+            {
+                path: asDataPath("items[0].name"),
+                base: "a",
+                local: "a-local",
+                external: "a-ext",
+            },
+            "load",
+        );
+        store.setConflict(
+            asDataPath("items[1].name"),
+            {
+                path: asDataPath("items[1].name"),
+                base: "b",
+                local: "b-local",
+                external: "b-ext",
+            },
+            "load",
+        );
+        store.setConflict(
+            asDataPath("title"),
+            {
+                path: asDataPath("title"),
+                base: "t0",
+                local: "t1",
+                external: "t2",
+            },
+            "load",
+        );
+        store.setConflict(
+            asDataPath("items"),
+            {
+                path: asDataPath("items"),
+                base: [{ name: "a" }, { name: "b" }],
+                local: [],
+                external: [{ name: "a-ext" }],
+            },
+            "load",
+        );
+        expect(store.getConflictCount()).toBe(4);
+
+        store.setValue(asDataPath("items"), [], "user");
+        expect(store.getConflict(asDataPath("items[0].name"))).toBeNull();
+        expect(store.getConflict(asDataPath("items[1].name"))).toBeNull();
+        expect(store.getConflict(asDataPath("items"))).not.toBeNull();
+        expect(store.getConflict(asDataPath("title"))).not.toBeNull();
+        expect(store.getConflictCount()).toBe(2);
+    });
 });

@@ -22,6 +22,21 @@ export {
     RowKeyAllocator,
 } from "./arrays.js";
 export {
+    DEFAULT_VALIDATION_CACHE_SIZE,
+    type ValidationSource,
+    type ValidationSourceOptions,
+    type ValidationSourceRegistration,
+} from "./async-validation.js";
+export {
+    type DynamicGroupController,
+    type DynamicGroupState,
+    type DynamicGroupStatus,
+    type ExportedSubSchema,
+    type ExportedSubSchemaInline,
+    type ExportedSubSchemaRef,
+    type SchemaSource,
+} from "./dynamic-groups.js";
+export {
     type ArrayController,
     type ArrayRowInfo,
     type ArrayState,
@@ -30,14 +45,36 @@ export {
     createFormEngine,
     type CreateFormEngineOptions,
     type EngineRegistry,
+    type EngineState,
+    type ExportStateOptions,
     type FieldController,
     type FieldState,
     FormEngine,
+    type FormPhase,
     type FormState,
+    type ReconcileSubmitOptions,
     type ScopeController,
     type ScopeState,
+    type SubmitOptions,
+    type SubmitReconciliation,
+    type SubmitResult,
     type ValidateResult,
 } from "./engine.js";
+export {
+    type ApplyExternalOptions,
+    type Conflict,
+    type EntitySource,
+    type ExternalChange,
+    type ExternalErrorItem,
+    type ExternalErrors,
+    type InboundTransformer,
+    type ReloadOptions,
+    type ReloadPolicy,
+    type SerializeOptions,
+    type SubmitTarget,
+    type SubmitTargetInput,
+    type SubmitTargetResult,
+} from "./serialization.js";
 export {
     type CycleReport,
     dataPathToSchemaPath,

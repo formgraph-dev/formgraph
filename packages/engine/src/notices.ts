@@ -12,6 +12,8 @@ import { EngineDiagnosticError } from "./origins.js";
 
 export interface AbortSignalLike {
     readonly aborted: boolean;
+    addEventListener?(type: "abort", listener: () => void): void;
+    removeEventListener?(type: "abort", listener: () => void): void;
 }
 
 export type CoreSeverity = "error" | "warning" | "info";

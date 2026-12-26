@@ -20,6 +20,11 @@ export class RowKeyAllocator {
     #counter = 0;
 
     next(): RowKey {
+        if (this.#counter >= Number.MAX_SAFE_INTEGER) {
+            throw new RangeError(
+                "RowKeyAllocator exhausted safe integer key range.",
+            );
+        }
         this.#counter += 1;
         return `#k${this.#counter}` as RowKey;
     }
@@ -30,6 +35,26 @@ export class RowKeyAllocator {
             keys.push(this.next());
         }
         return keys;
+    }
+
+    /**
+     * Advances the counter past any previously allocated `#kN` keys (e.g. when
+     * resuming persisted `EngineState`), preventing duplicate key allocation.
+     */
+    observeKeys(keys: Iterable<RowKey>): void {
+        for (const key of keys) {
+            const match = /^#k(\d+)$/.exec(key);
+            if (!match) continue;
+            const n = Number(match[1]);
+            if (!Number.isSafeInteger(n) || n > Number.MAX_SAFE_INTEGER) {
+                throw new RangeError(
+                    `Resumed RowKey '${key}' exceeds supported safe integer counter range.`,
+                );
+            }
+            if (n > this.#counter) {
+                this.#counter = n;
+            }
+        }
     }
 
     get currentCounter(): number {
