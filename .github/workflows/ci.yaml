@@ -91,6 +91,7 @@ jobs:
           cache-restore-key-prefixes: |
             build
             check
+          install-playwright: true
       - name: Run tests
         run: omni -i run -f=failed test
       - name: Prune stale caches
