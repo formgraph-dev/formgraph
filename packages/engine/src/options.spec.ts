@@ -1427,4 +1427,295 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
 
         engine.dispose();
     });
+
+    it("does not recursively reload on repeated validate() when queryTransformer returns null", () => {
+        let queryCalls = 0;
+        const reg = makeBaseRegistry()
+            .queryTransformer("alwaysNull", () => {
+                queryCalls++;
+                return null;
+            })
+            .provider("openProv", () => [{ value: "a", label: "A" }]);
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "item",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "openProv",
+                    trigger: "open",
+                    queryTransformerId: "alwaysNull",
+                    dependsOn: [],
+                },
+            },
+        ]);
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: { item: "a" },
+        });
+
+        // Repeated validate() must not recurse or stack-overflow
+        expect(engine.validate().valid).toBe(true);
+        expect(engine.validate().valid).toBe(true);
+        expect(queryCalls).toBe(1);
+
+        engine.dispose();
+    });
+
+    it("preserves pending cascade invalidation when environment change restarts selectedResolver", async () => {
+        let resolveFirst!: (items: readonly SelectOption[]) => void;
+        let resolveSecond!: (items: readonly SelectOption[]) => void;
+        let resolverCalls = 0;
+
+        const reg = makeBaseRegistry()
+            .provider(
+                "pagedCities",
+                () => ({
+                    options: [{ value: "p1", label: "Page 1" }],
+                    nextState: "page2",
+                }),
+                { varies: [] },
+            )
+            .selectedResolver(
+                "ctxResolver",
+                () => {
+                    resolverCalls++;
+                    return new Promise<readonly SelectOption[]>((r) => {
+                        if (resolverCalls === 1) resolveFirst = r;
+                        else resolveSecond = r;
+                    });
+                },
+                { varies: ["context"] },
+            );
+
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "country",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        { value: "US", label: "US" },
+                        { value: "CA", label: "CA" },
+                    ],
+                },
+            },
+            {
+                kind: "field",
+                id: "city",
+                fieldType: "choice",
+                resolveSelectedSourceId: "ctxResolver",
+                options: {
+                    source: "provider",
+                    providerId: "pagedCities",
+                    trigger: "query",
+                    dependsOn: ["/country"],
+                },
+                cascade: {
+                    dependsOn: ["/country"],
+                    onChange: "keep-if-valid",
+                },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: { country: "US", city: "nyc" },
+            context: { tenant: "t1" },
+        });
+
+        // Parent change starts a keep-if-valid check
+        engine.setValue("country", "CA", { origin: "user" });
+        expect(resolverCalls).toBe(1);
+
+        // Context change cancels the first resolver and restarts a second check
+        engine.setContext({ tenant: "t2" });
+        expect(resolverCalls).toBe(2);
+
+        // First resolver resolving is ignored; second resolver returning [] must clear city
+        resolveFirst([{ value: "nyc", label: "NYC" }]);
+        resolveSecond([]);
+        await engine.awaitPendingValidity();
+
+        expect(engine.getValue("city")).toBeNull();
+        engine.dispose();
+    });
+
+    it("resolves selected value when search() on an open provider omits it with nextState: null", async () => {
+        let resolverCalls = 0;
+        const reg = makeBaseRegistry()
+            .provider("openSearchProv", (req) => {
+                const q = (req as { query?: string }).query;
+                if (q === "zzz") {
+                    return {
+                        options: [{ value: "z", label: "Z" }],
+                        nextState: null,
+                    };
+                }
+                return {
+                    options: [
+                        { value: "a", label: "A" },
+                        { value: "z", label: "Z" },
+                    ],
+                    nextState: null,
+                };
+            })
+            .selectedResolver("selRes", ({ values }) => {
+                resolverCalls++;
+                return values.includes("a") ? [{ value: "a", label: "A" }] : [];
+            });
+
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "item",
+                fieldType: "choice",
+                resolveSelectedSourceId: "selRes",
+                options: {
+                    source: "provider",
+                    providerId: "openSearchProv",
+                    trigger: "open",
+                    queryDebounceMs: 0,
+                    dependsOn: [],
+                },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: { item: "a" },
+        });
+
+        engine.field("item").options!.get().search("zzz");
+        await engine.awaitPendingValidity();
+
+        expect(resolverCalls).toBe(1);
+        expect(engine.validate().valid).toBe(true);
+
+        engine.dispose();
+    });
+
+    it("does not overwrite newer selections during delayed reset or subscriber mutations in validity checks", async () => {
+        // Case 1: delayed `reset` resolver must not overwrite a newer selection
+        let resolveReset!: (items: readonly SelectOption[]) => void;
+        const reg1 = makeBaseRegistry()
+            .provider("qProv", () => ({ options: [], nextState: null }))
+            .selectedResolver(
+                "resetRes",
+                () =>
+                    new Promise<readonly SelectOption[]>((r) => {
+                        resolveReset = r;
+                    }),
+            );
+
+        const schema1 = makeSchema([
+            {
+                kind: "field",
+                id: "parent",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        { value: "p1", label: "P1" },
+                        { value: "p2", label: "P2" },
+                    ],
+                },
+            },
+            {
+                kind: "field",
+                id: "child",
+                fieldType: "choice",
+                defaultValue: "def",
+                resolveSelectedSourceId: "resetRes",
+                options: {
+                    source: "provider",
+                    providerId: "qProv",
+                    trigger: "query",
+                    dependsOn: ["/parent"],
+                },
+                cascade: { dependsOn: ["/parent"], onChange: "reset" },
+            },
+        ]);
+
+        const e1 = createFormEngine({
+            schema: schema1,
+            registry: reg1,
+            values: { parent: "p1", child: "old" },
+        });
+
+        e1.setValue("parent", "p2", { origin: "user" });
+        // User picks a newer value while reset resolver is in-flight
+        e1.setValue("child", "newer", { origin: "user" });
+        resolveReset([{ value: "def", label: "Default" }]);
+        await e1.awaitPendingValidity();
+        expect(e1.getValue("child")).toBe("newer");
+        e1.dispose();
+
+        // Case 2: subscriber changing selection during #notifyEntry must not be overwritten
+        let resolveKeep!: (items: readonly SelectOption[]) => void;
+        const reg2 = makeBaseRegistry()
+            .provider("qProv2", () => ({ options: [], nextState: null }))
+            .selectedResolver(
+                "keepRes",
+                () =>
+                    new Promise<readonly SelectOption[]>((r) => {
+                        resolveKeep = r;
+                    }),
+            );
+
+        const schema2 = makeSchema([
+            {
+                kind: "field",
+                id: "parent",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        { value: "p1", label: "P1" },
+                        { value: "p2", label: "P2" },
+                    ],
+                },
+            },
+            {
+                kind: "field",
+                id: "child",
+                fieldType: "choice",
+                resolveSelectedSourceId: "keepRes",
+                options: {
+                    source: "provider",
+                    providerId: "qProv2",
+                    trigger: "query",
+                    dependsOn: ["/parent"],
+                },
+                cascade: { dependsOn: ["/parent"], onChange: "keep-if-valid" },
+            },
+        ]);
+
+        const e2 = createFormEngine({
+            schema: schema2,
+            registry: reg2,
+            values: { parent: "p1", child: "old" },
+        });
+
+        let swapped = false;
+        const unsub = e2.field("child").options!.subscribe(() => {
+            if (!swapped && !e2.field("child").options!.get().pendingValidity) {
+                swapped = true;
+                e2.setValue("child", "from-subscriber", { origin: "user" });
+            }
+        });
+
+        e2.setValue("parent", "p2", { origin: "user" });
+        resolveKeep([]);
+        await e2.awaitPendingValidity();
+        unsub();
+
+        expect(e2.getValue("child")).toBe("from-subscriber");
+        e2.dispose();
+    });
 });

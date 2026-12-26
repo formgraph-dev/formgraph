@@ -347,6 +347,8 @@ interface OptionRuntimeEntry {
     activeSharedSubId: number | null;
     validityAbort: AbortControllerLike | null;
     validityGen: number;
+    validityShouldInvalidate: boolean;
+    nullQuerySkipped: boolean;
     pendingInvalidation: boolean;
     suppression: ReverseFillSuppression | null;
     initialized: boolean;
@@ -551,6 +553,9 @@ export class OptionsManager {
                     return { valid: true, skip: true };
                 }
                 if ((source.trigger ?? "open") === "open") {
+                    if (entry.nullQuerySkipped) {
+                        return { valid: true, skip: true };
+                    }
                     entry.pendingValidity = true;
                     this.#startProviderLoad(
                         dp,
@@ -626,6 +631,7 @@ export class OptionsManager {
             entry.selectedResolved.clear();
             entry.selectedVerifiedKey = null;
             entry.selectedFailedKey = null;
+            entry.nullQuerySkipped = false;
             entry.status = "idle";
             entry.error = undefined;
             entry.blockedBy = undefined;
@@ -673,6 +679,7 @@ export class OptionsManager {
 
         const entry = this.#ensureEntry(dp, node);
         entry.initialized = true;
+        entry.nullQuerySkipped = false;
         const whenEmpty = choiceField.cascade?.whenEmpty ?? "disable";
         const blocked =
             whenEmpty === "load"
@@ -797,8 +804,11 @@ export class OptionsManager {
             entry.selectedResolved.clear();
             entry.selectedVerifiedKey = null;
             entry.selectedFailedKey = null;
+            entry.nullQuerySkipped = false;
 
             if (!providerVaries) {
+                const preserveInvalidation =
+                    entry.pendingValidity && entry.validityShouldInvalidate;
                 this.#cancelValidityCheck(entry);
                 entry.pendingValidity = false;
                 if (entry.blockedBy && entry.blockedBy.length > 0) {
@@ -809,14 +819,14 @@ export class OptionsManager {
                 const hasOffPageValue =
                     !isOptionDepEmpty(currentVal) &&
                     this.#hasUnresolvedSelectedValue(entry, currentVal);
-                if (hasOffPageValue) {
+                if (hasOffPageValue || preserveInvalidation) {
                     this.#startProviderValidityCheck(
                         dp,
                         node,
                         choiceField,
                         source,
                         entry,
-                        false,
+                        preserveInvalidation,
                     );
                 } else {
                     this.#notifyEntry(entry, dp);
@@ -929,6 +939,8 @@ export class OptionsManager {
                 activeSharedSubId: null,
                 validityAbort: null,
                 validityGen: 0,
+                validityShouldInvalidate: false,
+                nullQuerySkipped: false,
                 pendingInvalidation: false,
                 suppression: null,
                 initialized: false,
@@ -1480,6 +1492,7 @@ export class OptionsManager {
             : (source.initialState ?? null);
 
         let request: Json | null;
+        entry.nullQuerySkipped = false;
         try {
             request = queryTransformer(
                 {
@@ -1503,6 +1516,7 @@ export class OptionsManager {
         }
 
         if (request === null) {
+            entry.nullQuerySkipped = true;
             this.#resetToIdle(entry, dp);
             this.#flushPendingWaiters();
             return;
@@ -1798,7 +1812,9 @@ export class OptionsManager {
         }
 
         const isCompleteFirstPage =
-            result.nextState === null && (source.trigger ?? "open") !== "query";
+            result.nextState === null &&
+            (source.trigger ?? "open") !== "query" &&
+            entry.query === undefined;
 
         if (shouldInvalidate && !suppressed) {
             const onChange = choiceField.cascade?.onChange ?? "keep-if-valid";
@@ -1930,6 +1946,7 @@ export class OptionsManager {
             return;
         }
 
+        const initialValueKey = JSON.stringify(currentValue);
         const checkedValueKey = JSON.stringify(targetValue);
 
         const valuesToCheck: Scalar[] = Array.isArray(targetValue)
@@ -1950,6 +1967,7 @@ export class OptionsManager {
         entry.validityAbort = controller;
         const validityGen = ++entry.validityGen;
         const loadGen = expectedGen ?? entry.generation;
+        entry.validityShouldInvalidate = shouldInvalidate;
         entry.pendingValidity = true;
         this.#notifyEntry(entry, dp);
 
@@ -1982,6 +2000,7 @@ export class OptionsManager {
                     return;
                 }
                 entry.validityAbort = null;
+                entry.validityShouldInvalidate = false;
                 entry.pendingValidity = false;
 
                 const liveDp = this.#host.fromRowKeyPath(entry.rk);
@@ -2004,19 +2023,19 @@ export class OptionsManager {
                     entry.selectedResolved.set(key, resolved);
                     validKeys.add(key);
                 }
-                const liveValueMatches =
+                const liveValueMatchesChecked =
                     JSON.stringify(this.#host.getValue(liveDp)) ===
                     checkedValueKey;
-                if (liveValueMatches) {
+                if (liveValueMatchesChecked) {
                     entry.selectedVerifiedKey = checkedValueKey;
                     entry.selectedFailedKey = null;
                 }
 
                 this.#notifyEntry(entry, liveDp);
-                if (
-                    shouldInvalidate &&
-                    (onChange === "reset" || liveValueMatches)
-                ) {
+                const stillMatchesInitial =
+                    JSON.stringify(this.#host.getValue(liveDp)) ===
+                    initialValueKey;
+                if (shouldInvalidate && stillMatchesInitial) {
                     this.#applyInvalidationWithValidSet(
                         liveDp,
                         node,
@@ -2035,6 +2054,7 @@ export class OptionsManager {
                     return;
                 }
                 entry.validityAbort = null;
+                entry.validityShouldInvalidate = false;
                 entry.pendingValidity = false;
                 entry.selectedFailedKey = checkedValueKey;
                 const liveDp = this.#host.fromRowKeyPath(entry.rk);
@@ -2095,6 +2115,7 @@ export class OptionsManager {
 
     #cancelValidityCheck(entry: OptionRuntimeEntry): void {
         entry.validityGen++;
+        entry.validityShouldInvalidate = false;
         if (entry.validityAbort !== null) {
             entry.validityAbort.abort();
             entry.validityAbort = null;
