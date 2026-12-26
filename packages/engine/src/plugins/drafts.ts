@@ -538,7 +538,25 @@ export const drafts = definePlugin<
             opts?: RestoreOptions,
         ): Promise<RestoreResult> => {
             const myRestoreGen = ++restoreGen;
+            const startLoadGen = internals.getLoadGen();
             await ctx.engine.ready;
+            if (internals.isDisposed()) {
+                return {
+                    restored: false,
+                    stale: false,
+                    conflicts: [],
+                    droppedPaths: [],
+                };
+            }
+            if (
+                myRestoreGen !== restoreGen ||
+                startLoadGen !== internals.getLoadGen()
+            ) {
+                throw new EngineDiagnosticError(
+                    "E_SUPERSEDED",
+                    "Draft restore was superseded by a newer operation before commit.",
+                );
+            }
             const startLiveGen = liveStateGen;
 
             if (internals.isSubmitting()) {

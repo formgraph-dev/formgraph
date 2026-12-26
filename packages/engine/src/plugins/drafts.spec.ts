@@ -999,6 +999,52 @@ describe("drafts plugin", () => {
         resolveReload({ kind: "", note: "reloaded-value" });
         await pendingReload;
         expect(reloadEngine.field("note").get().value).toBe("reloaded-value");
+
+        // 4b. Reload started synchronously immediately after restore() (before
+        //     `await ctx.engine.ready` resumes) also supersedes the older restore.
+        let resolveImmediateReload!: (entity: Record<string, string>) => void;
+        const immReg = createCoreRegistry().entitySource("deferred-imm", () => {
+            if (immCalls++ === 0) {
+                return { kind: "", note: "initial" };
+            }
+            return new Promise<Record<string, string>>((resolve) => {
+                resolveImmediateReload = resolve;
+            });
+        });
+        let immCalls = 0;
+        const immEngine = createFormEngine({
+            schema: {
+                formId: "imm-reload-supersedes-restore",
+                schemaVersion: "1.0",
+                load: { entitySourceId: "deferred-imm", paramKey: "id" },
+                structure: [
+                    { kind: "field", id: "kind", fieldType: "text" },
+                    { kind: "field", id: "note", fieldType: "text" },
+                ],
+            },
+            registry: immReg,
+            context: { id: "1" },
+        });
+        await immEngine.ready;
+        const immBaseSnap = immEngine.snapshot();
+        // Start restore and immediately start reload without yielding a microtask.
+        const immRestore = immEngine.restore(
+            {
+                ...immBaseSnap,
+                current: { ...immBaseSnap.current, note: "stale-draft" },
+            },
+            { onStale: "keep-draft" },
+        );
+        const immReload = immEngine.reload();
+        await expect(immRestore).rejects.toMatchObject({
+            diagnostic: { code: "E_SUPERSEDED" },
+        });
+        // Older restore must not have written before reload resolves.
+        expect(immEngine.field("note").get().value).toBe("initial");
+        resolveImmediateReload({ kind: "", note: "fresh-reload" });
+        await immReload;
+        expect(immEngine.field("note").get().value).toBe("fresh-reload");
+        immEngine.dispose();
         reloadEngine.dispose();
 
         // 5. Restoring a parent dynamic group that changes a nested group's
