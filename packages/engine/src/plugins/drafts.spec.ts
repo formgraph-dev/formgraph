@@ -669,6 +669,7 @@ describe("drafts plugin", () => {
 
         const observedCountryInSub: unknown[] = [];
         const observedRegionOptsInSub: (readonly unknown[])[] = [];
+        const observedCountryInOptsSub: unknown[] = [];
         // Prime field & options caches so a missing invalidation would serve stale "US"/"NY".
         expect(engine.field("country").get().value).toBe("US");
         expect(
@@ -683,6 +684,9 @@ describe("drafts plugin", () => {
         const unsubRegionOpts = engine
             .field("region")
             .options!.subscribe(() => {
+                observedCountryInOptsSub.push(
+                    engine.field("country").get().value,
+                );
                 observedRegionOptsInSub.push(
                     engine
                         .field("region")
@@ -696,6 +700,8 @@ describe("drafts plugin", () => {
 
         expect(observedCountryInSub.length).toBeGreaterThan(0);
         expect(observedCountryInSub.every((v) => v === "CA")).toBe(true);
+        expect(observedCountryInOptsSub.length).toBeGreaterThan(0);
+        expect(observedCountryInOptsSub.every((v) => v === "CA")).toBe(true);
         expect(observedRegionOptsInSub).toContainEqual(["ON"]);
         expect(providerCalls).toContain("CA");
         expect(

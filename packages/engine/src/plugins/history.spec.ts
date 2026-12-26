@@ -419,6 +419,7 @@ describe("history plugin", () => {
 
         const observed: unknown[] = [];
         const observedRegionOpts: (readonly unknown[])[] = [];
+        const observedCountryInOptsSub: unknown[] = [];
         // Prime field & options caches so a missing invalidation would serve stale "CA"/"ON".
         expect(engine.field("country").get().value).toBe("CA");
         expect(
@@ -433,6 +434,9 @@ describe("history plugin", () => {
         const unsubRegionOpts = engine
             .field("region")
             .options!.subscribe(() => {
+                observedCountryInOptsSub.push(
+                    engine.field("country").get().value,
+                );
                 observedRegionOpts.push(
                     engine
                         .field("region")
@@ -445,10 +449,13 @@ describe("history plugin", () => {
         expect(engine.history.undo()).toBe(true);
         observed.length = 0;
         observedRegionOpts.length = 0;
+        observedCountryInOptsSub.length = 0;
         expect(engine.history.undo()).toBe(true);
         await Promise.resolve();
         expect(observed.length).toBeGreaterThan(0);
         expect(observed.every((v) => v === "US")).toBe(true);
+        expect(observedCountryInOptsSub.length).toBeGreaterThan(0);
+        expect(observedCountryInOptsSub.every((v) => v === "US")).toBe(true);
         expect(observedRegionOpts).toContainEqual(["NY"]);
         expect(providerCalls).toContain("US");
         expect(
@@ -463,10 +470,13 @@ describe("history plugin", () => {
         providerCalls.length = 0;
         observed.length = 0;
         observedRegionOpts.length = 0;
+        observedCountryInOptsSub.length = 0;
         expect(engine.history.redo()).toBe(true);
         await Promise.resolve();
         expect(observed.length).toBeGreaterThan(0);
         expect(observed.every((v) => v === "CA")).toBe(true);
+        expect(observedCountryInOptsSub.length).toBeGreaterThan(0);
+        expect(observedCountryInOptsSub.every((v) => v === "CA")).toBe(true);
         expect(observedRegionOpts).toContainEqual(["ON"]);
         expect(providerCalls).toContain("CA");
         expect(
