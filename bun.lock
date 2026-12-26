@@ -48,6 +48,7 @@
         "@formgraph/contract": "workspace:^",
       },
       "devDependencies": {
+        "@formgraph/expr-jsonlogic": "workspace:^",
         "@formgraph/tsconfig": "workspace:^",
         "@formgraph/vite-config": "workspace:^",
         "@formgraph/vitest-config": "workspace:^",
