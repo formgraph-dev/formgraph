@@ -173,9 +173,9 @@ for (const budget of BUDGETS) {
 }
 
 // Report @formgraph/schema size for visibility (no hard budget in README.md).
-const contractDist = resolve(rootDir, "packages/schema/dist/index.mjs");
-if (existsSync(contractDist)) {
-    const raw = readFileSync(contractDist);
+const schemaDist = resolve(rootDir, "packages/schema/dist/index.mjs");
+if (existsSync(schemaDist)) {
+    const raw = readFileSync(schemaDist);
     const gz = gzipSync(raw, { level: 9 });
     console.log(
         `[INFO] @formgraph/schema: ${(gz.byteLength / KB).toFixed(2)} kB gz (${String(raw.byteLength)} B raw)`,

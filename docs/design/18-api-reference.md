@@ -8,12 +8,12 @@ Every public signature of `@formgraph/engine` in one place. Semantics live in th
 
 ```ts
 declare const schemaTypes: unique symbol;       // type-only, no runtime property
-type TypedContract<E extends RegistryEntries, C, L extends InferenceLimits = {}> = C & {
+type TypedSchema<E extends RegistryEntries, C, L extends InferenceLimits = {}> = C & {
   readonly [schemaTypes]: { entries: E; input: C; inference: L };
 };
 function defineSchema<const E extends RegistryEntries, const C, const L extends InferenceLimits = {}>(
   registry: Registry<E>, schema: C & SchemaFor<NoInfer<E>>, opts?: { inference?: L },
-): TypedContract<E, C, L>;                         // identity at runtime (21 §2); retains schemas + type-only caps
+): TypedSchema<E, C, L>;                         // identity at runtime (21 §2); retains schemas + type-only caps
 
 interface LoadOptions<R extends Registry = Registry> {
   registry: R; strict?: boolean; limits?: Limits; allow?: AllowList;
@@ -21,8 +21,8 @@ interface LoadOptions<R extends Registry = Registry> {
   textFormat?: TextFormat;                        // parse-only validation available before engine creation (10 §2.1)
 }
 function loadSchema<const E extends RegistryEntries, const C, const L extends InferenceLimits>(
-  input: TypedContract<E, C, L>, opts: LoadOptions<Registry<NoInfer<E>>>,
-): Promise<LoadResult<TypedContract<E, C, L>>>;
+  input: TypedSchema<E, C, L>, opts: LoadOptions<Registry<NoInfer<E>>>,
+): Promise<LoadResult<TypedSchema<E, C, L>>>;
 function loadSchema(input: unknown, opts: LoadOptions): Promise<LoadResult<unknown>>;   // runtime JSON/string; never infers literals from unchecked input
 
 interface CompiledSchema<C = unknown> {           // runtime shape: 01 §7.3
@@ -52,7 +52,7 @@ function createFormEngine<const R extends Registry, C = unknown, const O extends
 function createFormEngineFrom<const R extends Registry, const O extends PluginOptionsOf<R> | undefined = undefined>(
   input: string | Json,
   opts: Omit<FormEngineOptions<R, unknown, O>, 'contract'> & { inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>; textFormat?: TextFormat },
-): Promise<FormEngineWith<R, Json, O>>;   // runtime input widens; same registry/limits/allow/strict; ok:false → throws ContractLoadError { diagnostics }; warnings → onDiagnostic
+): Promise<FormEngineWith<R, Json, O>>;   // runtime input widens; same registry/limits/allow/strict; ok:false → throws SchemaLoadError { diagnostics }; warnings → onDiagnostic
 
 interface FormEngineOptions<R extends Registry = Registry, C = unknown, O extends PluginOptionsOf<R> | undefined = PluginOptionsOf<R> | undefined> {
   schema: CompiledSchema<C>;                    // from loadSchema (§1); stats/refs rechecked → E_LIMIT_EXCEEDED / E_NOT_ALLOWED, phase call (01 §7.4)

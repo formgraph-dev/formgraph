@@ -24,7 +24,7 @@
 ### M0: Foundations
 - `packages/schema`: input and normalized types, JSON Schema generation, Standard Schema contract validator, the migration mechanism (no steps yet, [01 §7.2](./01-schema-contract.md#72-migrations)), load pipeline steps 1–4 and 6 ([01 §7.1](./01-schema-contract.md#71-contract-load-pipeline)), and diagnostics ([17](./17-diagnostics.md)). No macros, no `toPayloadSchema`; load step 5 (expand) and its re-normalization land with macros in M3.
 - Path grammar ([04 §2](./04-paths-and-dependency-graph.md#2-path-grammar)), compile to CompiledSchema, `Limits` and `allow` ([01 §7.4](./01-schema-contract.md#74-limits), [05 §4](./05-expressions.md#4-security-model)).
-- Monorepo tooling (copied from `pureform-design/pureform` workspace tools and generators): Bun workspaces + catalog, Omni (`workspace.omni.yaml` + `omni/generators`), Rolldown + `unplugin-dts` (`packages/bundler` / `packages/release`), Vitest (`packages/vitest-config`), `oxlint` (with `oxlint-tsgolint`) + `oxfmt`, Hatsu git hooks, `git-cliff` (`cliff.toml`), and a CI bundle-size check against the budgets in the [README](./README.md). Core and contract build with `lib: ["ES2020"]` (no `dom`), a lint rule bans platform globals, and CI runs core tests under Node and Hermes (D24, [11 §6](./11-rendering-and-adapters.md#6-platforms)).
+- Monorepo tooling (copied from `pureform-design/pureform` workspace tools and generators): Bun workspaces + catalog, Omni (`workspace.omni.yaml` + `omni/generators`), Rolldown + `unplugin-dts` (`packages/bundler` / `packages/release`), Vitest (`packages/vitest-config`), `oxlint` (with `oxlint-tsgolint`) + `oxfmt`, Hatsu git hooks, `git-cliff` (`cliff.toml`), and a CI bundle-size check against the budgets in the [README](./README.md). Core and contract build with `lib: ["ESNext"]` (no `dom`), a lint rule bans platform globals, and CI verifies core portability (D24, [11 §6](./11-rendering-and-adapters.md#6-platforms)).
 - Inspection foundations (D30, [22](./22-debugging-and-devtools.md)): protocol identities and DTO schemas, non-materializing read rules, retention/privacy budgets and the internal observation boundary. CI benchmark for disabled probes. No client UI.
 
 ### M1: Vertical slice
@@ -55,7 +55,7 @@
 
 ### M3: Behavior and authoring
 - Computed values and effects with origins, in full.
-- Macro registry and `expandContract`: normalization, expansion, `ctx.expand` with the depth and output limits, and the `sources` side map ([15](./15-macros.md)). The `hierarchy` macro ships as the reference macro ([15 §7.1](./15-macros.md#71-hierarchy)). `@formgraph/macros` standard library, each macro tested against its cookbook long form ([16](./16-cookbook.md)).
+- Macro registry and `expandSchema`: normalization, expansion, `ctx.expand` with the depth and output limits, and the `sources` side map ([15](./15-macros.md)). The `hierarchy` macro ships as the reference macro ([15 §7.1](./15-macros.md#71-hierarchy)). `@formgraph/macros` standard library, each macro tested against its cookbook long form ([16](./16-cookbook.md)).
 - `toPayloadSchema` ([09 §6](./09-loading-and-submission.md#6-json-schema-export-of-the-submitted-data)).
 - `fromJsonSchema` importer ([01 §8](./01-schema-contract.md#8-json-schema-import)).
 - Inspection instrumentation for macro expansion/source maps and localization ([22 §8](./22-debugging-and-devtools.md#8-delivery-and-acceptance)).

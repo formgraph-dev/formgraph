@@ -58,6 +58,16 @@
                 "default": "./dist/icu.cjs"
             }
         },
+        "./plugins": {
+            "import": {
+                "types": "./dist/plugins/index.d.ts",
+                "default": "./dist/plugins/index.mjs"
+            },
+            "require": {
+                "types": "./dist/plugins/index.d.cts",
+                "default": "./dist/plugins/index.cjs"
+            }
+        },
         "./plugins/assets": {
             "import": {
                 "types": "./dist/plugins/assets.d.ts",
@@ -66,6 +76,46 @@
             "require": {
                 "types": "./dist/plugins/assets.d.cts",
                 "default": "./dist/plugins/assets.cjs"
+            }
+        },
+        "./plugins/history": {
+            "import": {
+                "types": "./dist/plugins/history.d.ts",
+                "default": "./dist/plugins/history.mjs"
+            },
+            "require": {
+                "types": "./dist/plugins/history.d.cts",
+                "default": "./dist/plugins/history.cjs"
+            }
+        },
+        "./plugins/drafts": {
+            "import": {
+                "types": "./dist/plugins/drafts.d.ts",
+                "default": "./dist/plugins/drafts.mjs"
+            },
+            "require": {
+                "types": "./dist/plugins/drafts.d.cts",
+                "default": "./dist/plugins/drafts.cjs"
+            }
+        },
+        "./plugins/wizard": {
+            "import": {
+                "types": "./dist/plugins/wizard.d.ts",
+                "default": "./dist/plugins/wizard.mjs"
+            },
+            "require": {
+                "types": "./dist/plugins/wizard.d.cts",
+                "default": "./dist/plugins/wizard.cjs"
+            }
+        },
+        "./plugins/debug": {
+            "import": {
+                "types": "./dist/plugins/debug.d.ts",
+                "default": "./dist/plugins/debug.mjs"
+            },
+            "require": {
+                "types": "./dist/plugins/debug.d.cts",
+                "default": "./dist/plugins/debug.cjs"
             }
         }
     },

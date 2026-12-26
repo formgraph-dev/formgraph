@@ -1,6 +1,6 @@
 import { createDiagnostic, hasErrors, type Diagnostic } from "./diagnostics.js";
 import { DEFAULT_LIMITS } from "./enums.js";
-import { expandContract } from "./macros.js";
+import { expandSchema } from "./macros.js";
 import {
     CURRENT_SCHEMA_VERSION,
     parseSchemaVersion,
@@ -18,7 +18,7 @@ import type {
 import { validateSchemaCore, validateSchemaInput } from "./validate.js";
 
 /**
- * Pure ES2020 UTF-8 byte length calculation (no TextEncoder/Buffer per D24).
+ * Pure ESNext UTF-8 byte length calculation (no TextEncoder/Buffer per D24).
  */
 export function utf8ByteLength(str: string): number {
     let bytes = 0;
@@ -604,7 +604,7 @@ export async function runSchemaPipeline(
     const normalized = normalizeSchema(validatedInput);
 
     // Step 5: expand macros (+ normalize macro outputs)
-    const expanded = expandContract(
+    const expanded = expandSchema(
         normalized.schema as unknown as FormSchemaInput,
         {
             ...(opts.registry?.macros ? { macros: opts.registry.macros } : {}),

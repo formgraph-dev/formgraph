@@ -69,7 +69,7 @@ const contract = defineSchema(registry, {
 });
 ```
 
-- `defineSchema(registry, contract)` uses `const` type parameters, so no `as const` is needed. It returns `TypedContract<E, C, L>`: the literal input plus phantom registry entries and inference limits. At runtime it returns `contract` unchanged; no metadata property is written. The brand makes the registry's value schemas part of the contract's type, so two registries with the same field-type id but different schemas infer different values. Full signatures are in [18 §1](./18-api-reference.md#1-loading-a-contract).
+- `defineSchema(registry, contract)` uses `const` type parameters, so no `as const` is needed. It returns `TypedSchema<E, C, L>`: the literal input plus phantom registry entries and inference limits. At runtime it returns `contract` unchanged; no metadata property is written. The brand makes the registry's value schemas part of the contract's type, so two registries with the same field-type id but different schemas infer different values. Full signatures are in [18 §1](./18-api-reference.md#1-loading-a-contract).
 - **Checked against the registry:** `fieldType`, validator `type`, `severity`, `submission.gates` keys, `macro`, `providerId`, `sourceId`, `schemaSourceId`, `entitySourceId`, `targetId`, transformer ids. A typo is a type error instead of a validate-core diagnostic.
 - Each field's flat config keys and `ui` are checked against its type's `config` and `ui`. A `fallback` is checked against its core target type ([01 §3.5](./01-schema-contract.md#35-contract-fallbacks-for-custom-types)). Validator `param` is checked against the validator.
 - `schemaVersion` must be the current major. Older contracts go through the runtime path and migrations ([01 §7.2](./01-schema-contract.md#72-migrations)).
@@ -79,7 +79,7 @@ const contract = defineSchema(registry, {
 
 ```ts
 const res = await loadSchema(contract, { registry });   // LoadResult<typeof contract>
-if (!res.ok) throw new ContractLoadError(res.diagnostics);
+if (!res.ok) throw new SchemaLoadError(res.diagnostics);
 const engine = createFormEngine({ schema: res.schema, registry });
 // FormEngineWith<typeof registry, Values, undefined, PayloadOf<typeof contract>, PatchPayloadOf<typeof contract>>
 
@@ -107,7 +107,7 @@ engine.getValues();                     // Values
 
 `PathsOf<Values>` gives `DataPath` literals: `'name'`, `'addresses'`, `` `addresses[${number}]` ``, `` `addresses[${number}].city` ``.
 
-`ValuesOf<C>` and `PayloadOf<C>` first extract the registry entries, literal input and caps from `TypedContract<E, Input, L>`, then walk the input using those entries. An unbranded/unknown input yields `Json`. `CompiledSchema<C>` retains that same phantom contract type through loading; it never reconstructs types from runtime registry ids. Inference limits remain attached to the brand through both stages.
+`ValuesOf<C>` and `PayloadOf<C>` first extract the registry entries, literal input and caps from `TypedSchema<E, Input, L>`, then walk the input using those entries. An unbranded/unknown input yields `Json`. `CompiledSchema<C>` retains that same phantom contract type through loading; it never reconstructs types from runtime registry ids. Inference limits remain attached to the brand through both stages.
 
 - **Typed overloads, untyped fallback.** `field`, `setValue`, `array`, `revert`, `touch` take `Paths` with the value type looked up from `Values`. A string that isn't a known path literal (relative `./` refs, `/` PathRefs, computed strings) falls back to `FieldController<Json>`.
 - **Payload.** Without an outbound transformer, `serialize()` and the submit target receive `PayloadOf<C>` (values after `serializeAs` renames and hidden/disabled policies), and `serialize({ mode: 'patch' })` returns `PatchOf<PayloadOf<C>>`. When `submission.transformerId` names a typed entry in `E['outboundTransformers']`, `PayloadOf<C>` resolves to that entry's `output` type `O`, and `PatchPayloadOf<C>` resolves to `O` (since the transformer owns the patch wire shape, e.g. JSON Patch ops or a custom envelope). For untyped/runtime transformer ids, both widen to `Json`. `SubmitTarget` and `OutboundTransformer` are generic over `O` ([08 §1.1](./08-async-data-and-registries.md#11-shared-function-shapes)).
@@ -117,7 +117,7 @@ engine.getValues();                     // Values
 
 ```ts
 const res = await loadSchema(jsonFromServer, { registry });   // LoadResult<unknown>
-if (!res.ok) throw new ContractLoadError(res.diagnostics);
+if (!res.ok) throw new SchemaLoadError(res.diagnostics);
 createFormEngine({ schema: res.schema, registry });          // FormEngine<Json, string>
 // Hosts may assert a value shape explicitly at their boundary; it is not inferred or validated by a type argument.
 ```
@@ -169,7 +169,7 @@ function describeMerged(field: KnownField) {   // registry/config-validated know
     const color: string | undefined = field.ui?.penColor;
   }
 }
-// Locally registered entries use FieldFor<E>, with E carried by Registry<E>/TypedContract.
+// Locally registered entries use FieldFor<E>, with E carried by Registry<E>/TypedSchema.
 ```
 
 The open `CustomField` branch remains necessary at input/schema-source boundaries. It does not weaken these separate strong views, and a name check on raw wire data is not a substitute for validation.

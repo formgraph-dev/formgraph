@@ -330,7 +330,7 @@ interface Snapshot {
   version: 1;
   formId: string;
   schemaVersion: string;
-  contractHash: string;                     // hash of the normalized contract
+  schemaHash: string;                     // hash of the normalized contract
   revision: number;                         // engine.revision when taken; only meaningful in the session that took it
   current: Json;                            // the sparse top layer
   rows: Record<DataPath, RowKey[]>;         // array row identity, so per-row indicators and errors line up
@@ -376,7 +376,7 @@ savedRevision = engine.revision.get();     // the restored state is what's store
 ### 8.2 Restore rules
 
 1. **Waits for `ready`**: loading and dynamic-group schema loads finish first. Rejects with `E_RESTORE_BUSY` while `phase` is `submitting`. A later `reload` or `restore` supersedes a pending one (§3).
-2. **Validates the snapshot.** Snapshots are untrusted input (they come back from storage): the shape is checked against the `Snapshot` schema first (`E_SNAPSHOT_INVALID`). Older snapshot `version`s are upgraded by built-in migrations, like contract migrations ([01 §7](./01-schema-contract.md#7-versioning-and-load-time-validation)). A different `formId`, or a `version` with no migration, rejects with `E_SNAPSHOT_MISMATCH`. A different `contractHash` isn't an error: each path is checked instead (rule 5).
+2. **Validates the snapshot.** Snapshots are untrusted input (they come back from storage): the shape is checked against the `Snapshot` schema first (`E_SNAPSHOT_INVALID`). Older snapshot `version`s are upgraded by built-in migrations, like contract migrations ([01 §7](./01-schema-contract.md#7-versioning-and-load-time-validation)). A different `formId`, or a `version` with no migration, rejects with `E_SNAPSHOT_MISMATCH`. A different `schemaHash` isn't an error: each path is checked instead (rule 5).
 3. **Plan discriminators before loading schemas.** Against an immutable baseline/contract generation, decide stale handling (rule 6) for each discriminator or its containing atomic array **without writing live state**. A dropped draft discriminator selects the baseline schema; kept/conflicted draft values select the draft schema. Stage required schema loads, normalization, compilation and graft/orphan plans off-store, recursively for nested groups. Do not detach the live schema, run orphan disposal or alter any live layer while awaiting. A failed/superseded stage discards the plan and leaves live state unchanged. A baseline or relevant live-value change during staging supersedes the restore with `E_SUPERSEDED`; the caller may retry against the new state.
 4. **Commit with origin `restore`** ([07 §2.1](./07-effects-and-computed.md#21-origin-policy)): after rules 5–6 resolve all remaining paths against the planned schemas, recheck the captured generation and commit planned grafts, layers, row maps, conflicts, stash and touched state **atomically**, with no effects (origin policy `history: 'clear'`). An applied draft array reuses validated current draft keys and reconciled baseline associations; a dropped array keeps baseline current keys and baseline associations. Never install draft keys on a different baseline array. Reconcile nested arrays recursively and discard meta for removed/unmatched rows; restore only touched entries whose keys survive. Observers never see draft discriminators with baseline children or a partially restored schema.
 5. **Paths that no longer exist** in the contract are dropped with `W_SNAPSHOT_PATH_DROPPED`. Values that exist but are now invalid (an option was removed, a rule changed) are kept and simply fail validation.
@@ -412,7 +412,7 @@ const engine = createFormEngine({ schema, registry, params, resume: state });
 interface EngineState {
   version: 1;
   formId: string;
-  contractHash: string;
+  schemaHash: string;
   locale: LocaleTag;
   revision: number;
   layers: { default: Json; loaded: Json; current: Json };
@@ -427,7 +427,7 @@ interface EngineState {
 }
 ```
 
-**Resume.** `resume` is untrusted input: its shape is validated first, then `formId` and `contractHash` must match the contract; otherwise `createFormEngine` throws `E_RESUME_MISMATCH` (catch it and start without `resume`). On success:
+**Resume.** `resume` is untrusted input: its shape is validated first, then `formId` and `schemaHash` must match the contract; otherwise `createFormEngine` throws `E_RESUME_MISMATCH` (catch it and start without `resume`). On success:
 - the entity load is skipped, and `layers`, `rows`, `baselineRows`, `meta` and `revision` are installed as one commit with origin `resume` ([07 §2.1](./07-effects-and-computed.md#21-origin-policy)): no inbound mapping, no effects, no conflict detection, `history: 'clear'`; baseline row maps are validated against the exported layers, dirty bits and counts are rebuilt, and `revision` is set to the exported value;
 - dynamic sub-schemas in `subSchemas` are compiled from their `nodes` instead of calling the `SchemaSource`. They take the same path as fetched ones (the detect size check and steps 3–7, the engine's `limits`, `allow` and `strict`, node counting; [08 §5](./08-async-data-and-registries.md#5-dynamic-sub-forms)), and the engine recomputes their hash. A sub-schema that fails a check or whose hash doesn't match is dropped and fetched again (`W_RESUME_SCHEMA_REJECTED`); the rest of the form still resumes; entries exported with `exportState({ subSchemas: 'ref' })` carry no `nodes` and are fetched again, and fetched nodes whose `hash` differs are used but logged with `W_RESUME_SCHEMA_CHANGED`;
 - option fetches whose cache entry is included are skipped; the rest run as usual;

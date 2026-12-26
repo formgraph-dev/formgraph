@@ -2,7 +2,7 @@
 
 Formgraph schema contract types, validation, migrations, JSON Schema generation, and diagnostics.
 
-Pure ES2020 and platform-agnostic (no DOM, Node, Bun, or Deno globals). Uses `zod` v4, `@standard-schema/spec`, and `bcp-47`.
+Pure ESNext and platform-agnostic (no DOM, Node, Bun, or Deno globals). Uses `zod` v4, `@standard-schema/spec`, and `bcp-47`.
 
 ## Modules (`src/`)
 
@@ -10,7 +10,7 @@ Pure ES2020 and platform-agnostic (no DOM, Node, Bun, or Deno globals). Uses `zo
 - `standard-schema.ts`: Dependency-free Standard Schema v1 interface and JSON Pointer formatter.
 - `diagnostics.ts`: Full diagnostic code catalog, strict-mode escalation, and constructors.
 - `types.ts`: Input (`FormSchemaInput`) and normalized (`FormSchema`) schema types.
-- `locales.ts`: Pure ES2020 BCP 47 tag validation/normalization and core `{name}` message syntax checks.
+- `locales.ts`: Pure ESNext BCP 47 tag validation/normalization and core `{name}` message syntax checks.
 - `migrate.ts`: Schema version parsing, `MigrationRegistry`, and major-version migration runner.
 - `json-schema.ts`: Draft 2020-12 JSON Schema generator derived from `enums.ts`.
 - `normalize.ts`: Input-to-normalized schema lowering with JSON Pointer provenance map.

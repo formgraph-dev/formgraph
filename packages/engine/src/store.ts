@@ -124,6 +124,7 @@ interface ActiveTransaction {
     readonly changedPaths: Set<DataPath>;
     readonly dirtyCandidatePaths: Set<DataPath>;
     readonly postCommitCallbacks: Array<() => void>;
+    readonly rollbackCallbacks: Array<() => void>;
     hasMutation: boolean;
 }
 
@@ -620,6 +621,7 @@ export class FormStore {
             changedPaths: new Set(),
             dirtyCandidatePaths: new Set(),
             postCommitCallbacks: [],
+            rollbackCallbacks: [],
             hasMutation: false,
         };
         this.#state.dirty.beginTransaction();
@@ -2231,6 +2233,328 @@ export class FormStore {
                 true,
             );
         });
+    }
+
+    /**
+     * Atomically restores `current`, `rows`, and `stash` for the `history`
+     * plugin (docs/design/03-state-model.md §6.2).
+     * Returns `true` if committed, `false` if aborted by an `onBeforeCommit` hook.
+     */
+    applyHistorySnapshot(
+        input: {
+            readonly currentLayer: Record<string, unknown>;
+            readonly rows: Readonly<Record<DataPath, readonly RowKey[]>>;
+            readonly stash: Readonly<Record<string, unknown>>;
+        },
+        origin: WriteOrigin | "history",
+        onCommitted?: () => void,
+        onSettled?: () => void,
+    ): boolean {
+        const writeOrigin = origin as WriteOrigin;
+        assertNoUndefined(input.currentLayer, ROOT_DATA_PATH);
+        this.transact(writeOrigin, () => {
+            if (this.#activeTx) {
+                if (onCommitted) {
+                    this.#activeTx.postCommitCallbacks.push(onCommitted);
+                }
+                if (onSettled) {
+                    this.#activeTx.postCommitCallbacks.push(onSettled);
+                    this.#activeTx.rollbackCallbacks.push(onSettled);
+                }
+            }
+            const prevCurrent = this.#state.currentLayer;
+            const prevRows = this.#state.rows;
+            const prevStash = this.#state.stash;
+
+            const candidates = new Set<DataPath>();
+            collectLeafPaths(prevCurrent, ROOT_DATA_PATH, candidates);
+            collectLeafPaths(input.currentLayer, ROOT_DATA_PATH, candidates);
+
+            const remapPath = (path: DataPath): DataPath | null => {
+                const segs = parseDataPath(path);
+                const outSegs: DataSegment[] = [];
+                const oldPrefix: DataSegment[] = [];
+                let changed = false;
+                for (let i = 0; i < segs.length; i++) {
+                    const seg = segs[i]!;
+                    if (typeof seg === "number") {
+                        const oldArrPath = formatDataPath(oldPrefix);
+                        const newArrPath = formatDataPath(outSegs);
+                        const oldKeys = prevRows[oldArrPath];
+                        const newKeys = input.rows[newArrPath];
+                        if (oldKeys) {
+                            if (!newKeys) return null;
+                            const rk = oldKeys[seg];
+                            if (rk === undefined) return null;
+                            const newIdx = newKeys.indexOf(rk);
+                            if (newIdx === -1) return null;
+                            if (newIdx !== seg) changed = true;
+                            outSegs.push(newIdx);
+                            oldPrefix.push(seg);
+                            continue;
+                        }
+                    }
+                    outSegs.push(seg);
+                    oldPrefix.push(seg);
+                }
+                return changed ? formatDataPath(outSegs) : path;
+            };
+
+            if (!deepEqual(prevRows, input.rows)) {
+                const nextTouched = new Set<DataPath>();
+                for (const tp of this.#state.touched) {
+                    const mapped = remapPath(tp);
+                    if (mapped !== null) nextTouched.add(mapped);
+                }
+                this.#state.touched = nextTouched;
+
+                const nextOverridden = new Set<DataPath>();
+                for (const op of this.#state.overridden) {
+                    const mapped = remapPath(op);
+                    if (mapped !== null) nextOverridden.add(mapped);
+                }
+                this.#state.overridden = nextOverridden;
+
+                const nextDefaultCells: Record<DataPath, unknown> = {};
+                for (const [k, v] of Object.entries(this.#state.defaultCells)) {
+                    const mapped = remapPath(k as DataPath);
+                    if (mapped !== null) nextDefaultCells[mapped] = v;
+                }
+                this.#state.defaultCells = nextDefaultCells;
+
+                const nextComputedBaseline: Record<DataPath, unknown> = {};
+                for (const [k, v] of Object.entries(
+                    this.#state.computedBaseline,
+                )) {
+                    const mapped = remapPath(k as DataPath);
+                    if (mapped !== null) nextComputedBaseline[mapped] = v;
+                }
+                this.#state.computedBaseline = nextComputedBaseline;
+            }
+
+            this.#state.currentLayer = { ...input.currentLayer };
+            this.#state.rows = { ...input.rows };
+            for (const keys of Object.values(input.rows)) {
+                this.#rowKeys.observeKeys(keys);
+            }
+            this.#state.stash = copyDict(input.stash);
+
+            if (this.#activeTx) {
+                for (const p of candidates) {
+                    this.#activeTx.dirtyCandidatePaths.add(p);
+                }
+            }
+            this.#recordEntry(
+                "values.current",
+                ROOT_DATA_PATH,
+                prevCurrent,
+                this.#state.currentLayer,
+                writeOrigin,
+                true,
+            );
+            if (!deepEqual(prevRows, this.#state.rows)) {
+                this.#recordEntry(
+                    "meta.rows",
+                    ROOT_DATA_PATH,
+                    prevRows,
+                    this.#state.rows,
+                    writeOrigin,
+                    true,
+                );
+            }
+            if (!deepEqual(prevStash, this.#state.stash)) {
+                this.#recordEntry(
+                    "meta.stash",
+                    ROOT_DATA_PATH,
+                    prevStash,
+                    this.#state.stash,
+                    writeOrigin,
+                    true,
+                );
+            }
+        });
+        return !this.#lastTxAborted;
+    }
+
+    /**
+     * Atomically installs a restored draft snapshot for the `drafts` plugin
+     * (docs/design/09-loading-and-submission.md §8.2).
+     * Returns `true` if committed, `false` if aborted by an `onBeforeCommit` hook.
+     */
+    applyRestoreSnapshot(
+        input: {
+            readonly currentLayer: Record<string, unknown>;
+            readonly rows: Readonly<Record<DataPath, readonly RowKey[]>>;
+            readonly baselineRows: Readonly<Record<DataPath, BaselineRowKeys>>;
+            readonly stash: Readonly<Record<string, unknown>>;
+            readonly conflict: Readonly<Record<DataPath, Conflict>>;
+            readonly touched: readonly DataPath[];
+            readonly overridden?: readonly DataPath[];
+            readonly acknowledged?: Record<string, unknown>;
+        },
+        origin: WriteOrigin | "restore",
+    ): boolean {
+        const writeOrigin = origin as WriteOrigin;
+        assertNoUndefined(input.currentLayer, ROOT_DATA_PATH);
+        this.transact(writeOrigin, () => {
+            const prevCurrent = this.#state.currentLayer;
+            const prevRows = this.#state.rows;
+            const prevStash = this.#state.stash;
+
+            const candidates = new Set<DataPath>();
+            collectLeafPaths(prevCurrent, ROOT_DATA_PATH, candidates);
+            collectLeafPaths(input.currentLayer, ROOT_DATA_PATH, candidates);
+            collectLeafPaths(
+                this.#state.loadedLayer,
+                ROOT_DATA_PATH,
+                candidates,
+            );
+            collectLeafPaths(
+                this.#state.defaultLayer,
+                ROOT_DATA_PATH,
+                candidates,
+            );
+
+            this.#state.currentLayer = { ...input.currentLayer };
+            this.#state.rows = { ...input.rows };
+            for (const keys of Object.values(input.rows)) {
+                this.#rowKeys.observeKeys(keys);
+            }
+            const prevBaselineRows = this.#state.baselineRows;
+            this.#state.baselineRows = { ...input.baselineRows };
+            const nextLoadedBaselineRows = {
+                ...this.#state.loadedBaselineRows,
+            };
+            for (const [arrPath, entry] of Object.entries(input.baselineRows)) {
+                this.#rowKeys.observeKeys(entry.keys);
+                const dp = arrPath as DataPath;
+                if (!deepEqual(prevBaselineRows[dp], entry)) {
+                    const prevEntry = prevBaselineRows[dp];
+                    const liveLoaded = this.#state.loadedBaselineRows[dp];
+                    if (
+                        liveLoaded !== undefined &&
+                        prevEntry !== undefined &&
+                        prevEntry.keys.length === entry.keys.length &&
+                        liveLoaded.keys.length === entry.keys.length
+                    ) {
+                        const entryKeySet = new Set(entry.keys);
+                        let sharedCount = 0;
+                        for (const k of liveLoaded.keys) {
+                            if (entryKeySet.has(k)) sharedCount += 1;
+                        }
+                        if (sharedCount === liveLoaded.keys.length) {
+                            // All loaded row identities already exist in the
+                            // restored baseline (e.g. reordered shared keys):
+                            // preserve their exact loaded order without swapping.
+                            nextLoadedBaselineRows[dp] = {
+                                keys: [...liveLoaded.keys],
+                                ...(liveLoaded.unresolved || entry.unresolved
+                                    ? { unresolved: true }
+                                    : {}),
+                            };
+                        } else if (sharedCount === 0) {
+                            // Disjoint key namespaces (e.g. fresh allocator):
+                            // translate via positional baseline alignment.
+                            const liveToRestored = new Map<RowKey, RowKey>();
+                            for (let i = 0; i < prevEntry.keys.length; i++) {
+                                liveToRestored.set(
+                                    prevEntry.keys[i]!,
+                                    entry.keys[i]!,
+                                );
+                            }
+                            const mappedKeys: RowKey[] = [];
+                            let allMapped = true;
+                            for (const k of liveLoaded.keys) {
+                                const mapped = liveToRestored.get(k);
+                                if (mapped === undefined) {
+                                    allMapped = false;
+                                    break;
+                                }
+                                mappedKeys.push(mapped);
+                            }
+                            if (allMapped) {
+                                nextLoadedBaselineRows[dp] = {
+                                    keys: mappedKeys,
+                                    ...(liveLoaded.unresolved ||
+                                    entry.unresolved
+                                        ? { unresolved: true }
+                                        : {}),
+                                };
+                            } else {
+                                nextLoadedBaselineRows[dp] = {
+                                    keys: [...entry.keys],
+                                    unresolved: true,
+                                };
+                            }
+                        } else {
+                            // Partial overlap: cannot safely map by position.
+                            nextLoadedBaselineRows[dp] = {
+                                keys: [...entry.keys],
+                                unresolved: true,
+                            };
+                        }
+                    } else if (liveLoaded === undefined) {
+                        nextLoadedBaselineRows[dp] = {
+                            keys: [...entry.keys],
+                            ...(entry.unresolved ? { unresolved: true } : {}),
+                        };
+                    } else {
+                        nextLoadedBaselineRows[dp] = {
+                            keys: [...entry.keys],
+                            unresolved: true,
+                        };
+                    }
+                }
+            }
+            this.#state.loadedBaselineRows = nextLoadedBaselineRows;
+            this.#state.stash = copyDict(input.stash);
+            this.#state.conflict = copyDict(input.conflict) as Record<
+                DataPath,
+                Conflict
+            >;
+            this.#state.touched = new Set(input.touched);
+            if (input.overridden !== undefined) {
+                this.#state.overridden = new Set(input.overridden);
+            }
+            if (input.acknowledged !== undefined) {
+                this.#state.acknowledged = { ...input.acknowledged };
+            }
+
+            if (this.#activeTx) {
+                for (const p of candidates) {
+                    this.#activeTx.dirtyCandidatePaths.add(p);
+                }
+            }
+            this.#recordEntry(
+                "values.current",
+                ROOT_DATA_PATH,
+                prevCurrent,
+                this.#state.currentLayer,
+                writeOrigin,
+                true,
+            );
+            if (!deepEqual(prevRows, this.#state.rows)) {
+                this.#recordEntry(
+                    "meta.rows",
+                    ROOT_DATA_PATH,
+                    prevRows,
+                    this.#state.rows,
+                    writeOrigin,
+                    true,
+                );
+            }
+            if (!deepEqual(prevStash, this.#state.stash)) {
+                this.#recordEntry(
+                    "meta.stash",
+                    ROOT_DATA_PATH,
+                    prevStash,
+                    this.#state.stash,
+                    writeOrigin,
+                    true,
+                );
+            }
+        });
+        return !this.#lastTxAborted;
     }
 
     setPluginSlice(
@@ -4469,6 +4793,13 @@ export class FormStore {
         this.#state = tx.backup;
         this.#activeTx = null;
         this.#cachedSnapshot = null;
+        for (const cb of tx.rollbackCallbacks) {
+            try {
+                cb();
+            } catch (err) {
+                logHookError(err);
+            }
+        }
         if (this.#inspection.active) {
             this.#inspection.emit({
                 type: probeType,
