@@ -60,7 +60,11 @@ function isCompiledSchemaInput(input: unknown): input is CompiledSchema {
 }
 
 function wrapPlainRegistryWithAssets(plain: EngineRegistry): AnyRegistry {
-    const wrapped = coreCreateRegistry();
+    // Install assetsPlugin on a base registry and layer plain entries on a
+    // child via `.extend()` so overlapping custom registrations (e.g. `asset`
+    // fieldType or `accept` validator) shadow plugin defaults without throwing
+    // E_REGISTRY_DUPLICATE.
+    const wrapped = coreCreateRegistry().plugin(assetsPlugin).extend();
     if (plain.evaluators) {
         for (const [id, ev] of plain.evaluators) wrapped.evaluator(id, ev);
     }
@@ -157,9 +161,6 @@ function wrapPlainRegistryWithAssets(plain: EngineRegistry): AnyRegistry {
     }
     if (plain.textResolver) {
         Object.assign(wrapped, { textResolver: plain.textResolver });
-    }
-    if (!wrapped.plugins.has("assets")) {
-        wrapped.plugin(assetsPlugin);
     }
     return wrapped;
 }

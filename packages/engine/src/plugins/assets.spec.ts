@@ -11,6 +11,7 @@ import {
     createFormEngine,
     createRegistry,
     loadSchema,
+    ValidatorRegistry,
     type AssetController,
     type AssetFile,
     type AssetStore,
@@ -494,6 +495,50 @@ describe("assets plugin", () => {
             | AssetController
             | undefined;
         expect(ctrl).toBeDefined();
+
+        // Overlapping custom `accept` validator and `asset` fieldType on a plain
+        // EngineRegistry must be preserved without throwing E_REGISTRY_DUPLICATE.
+        const customAccept = vi.fn<() => true>(() => true);
+        const validators = new ValidatorRegistry();
+        validators.register("accept", customAccept);
+        const overlappingPlain = {
+            validators,
+            assetStores: plainRegistry.assetStores,
+            fieldTypes: new Map([
+                [
+                    "asset",
+                    {
+                        value: {
+                            "~standard": {
+                                version: 1 as const,
+                                vendor: "custom",
+                                validate: (v: unknown) => ({ value: v }),
+                            },
+                        },
+                        empty: null,
+                        isEmpty: (v: unknown) => v == null,
+                    },
+                ],
+            ]),
+        };
+        const engine2 = createFormEngine({
+            schema: singleAssetSchema,
+            registry: overlappingPlain,
+            values: {
+                avatar: {
+                    id: "asset-1",
+                    status: "ready",
+                    ref: "s3://ok.png",
+                    file: {
+                        name: "doc.pdf",
+                        size: 10,
+                        type: "application/pdf",
+                    },
+                },
+            },
+        });
+        engine2.validate();
+        expect(customAccept).toHaveBeenCalled();
     });
 
     it("preserves ref-only saved assets, populates top-level file metadata, and avoids ID collisions after restore", async () => {
