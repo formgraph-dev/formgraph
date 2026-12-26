@@ -14,7 +14,7 @@ const FOLLOWER_NPM_GROUPS: ReadonlyArray<{
     group: string;
     dir: string;
 }> = [
-  { id: "npm-macros", group: "@formgraph/macros", dir: "packages/macros" },
+    { id: "npm-macros", group: "@formgraph/macros", dir: "packages/macros" },
     // @anchor:new-follower-npm-package
 ];
 
@@ -79,7 +79,7 @@ export default defineConfig(githubActions(), {
                         "packages/expr-jsonlogic/**",
                         "packages/expr-fn/**",
                         "packages/engine/**",
-              "packages/macros/**",
+                        "packages/macros/**",
                         // @anchor:new-core-trigger
                     ],
                 },
@@ -105,17 +105,19 @@ export default defineConfig(githubActions(), {
                 ],
                 changelog: { path: "CHANGELOG.md", rollup: true },
             },
-  "@formgraph/macros": {
-      role: "follower",
-      follows: "core",
-      tag: "{{groupBaseName}}-v{{version}}",
-      files: [{ path: "packages/macros/package.json", kind: "manifest" }],
-      changelog: {
-          path: "packages/macros/CHANGELOG.md",
-          scope: ["packages/macros/**"],
-          rollup: true,
-      },
-  },
+            "@formgraph/macros": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    { path: "packages/macros/package.json", kind: "manifest" },
+                ],
+                changelog: {
+                    path: "packages/macros/CHANGELOG.md",
+                    scope: ["packages/macros/**"],
+                    rollup: true,
+                },
+            },
             // @anchor:new-follower-package
             // @anchor:new-binding-package
             // @anchor:new-tooling-package
@@ -136,8 +138,8 @@ export default defineConfig(githubActions(), {
         adapter: "github-actions",
         node: "26",
         cli: {
-            version: "0.9.0",
-            integrity: "sha256-cATevVvevJntviKEh93rzSX3DYeulorF/G0ECsuQ27w=",
+            version: "0.9.1",
+            integrity: "sha256-mRw6a8hiQxf4O4ioMWZGAXfmO9ofUOz3430iKdTu8UA=",
         },
     },
     publish: {
