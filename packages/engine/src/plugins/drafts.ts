@@ -318,12 +318,23 @@ function isValidSnapshotShape(v: unknown): v is Snapshot {
             }
         }
     }
-    for (const baseEntry of Object.values(v.baselineRows)) {
+    for (const [arrPath, baseEntry] of Object.entries(v.baselineRows)) {
         if (
             !isPlainObject(baseEntry) ||
             !isUniqueNonEmptyRowKeys(baseEntry.keys) ||
             (baseEntry.unresolved !== undefined &&
                 typeof baseEntry.unresolved !== "boolean")
+        ) {
+            return false;
+        }
+        const baseVal = getAtNested(v.base, asDataPath(arrPath));
+        if (baseVal === undefined) {
+            if (baseEntry.keys.length > 0) {
+                return false;
+            }
+        } else if (
+            !Array.isArray(baseVal) ||
+            baseVal.length !== baseEntry.keys.length
         ) {
             return false;
         }
@@ -626,6 +637,64 @@ export const drafts: PluginFactory<
                     if (staged !== undefined) return staged ?? undefined;
                     return internals.getEffectiveNodeForDataPath(dp);
                 };
+
+                // Validate that every schema array present in `snapshot.current`
+                // has a matching `snapshot.rows` entry, and every schema array in
+                // `snapshot.base` has a matching `snapshot.baselineRows` entry.
+                const validateArrayTopology = (
+                    val: unknown,
+                    dp: string,
+                    isBaseline: boolean,
+                ): void => {
+                    if (dp !== "") {
+                        const node = getNode(dp as DataPath);
+                        if (node?.kind === "array") {
+                            if (val === null) return;
+                            if (!Array.isArray(val)) {
+                                throw new EngineDiagnosticError(
+                                    "E_SNAPSHOT_INVALID",
+                                    `Snapshot ${isBaseline ? "baseline" : "current"} value at array "${dp}" must be an array.`,
+                                );
+                            }
+                            if (isBaseline) {
+                                const br =
+                                    snapshot.baselineRows[dp as DataPath];
+                                if (!br || br.keys.length !== val.length) {
+                                    throw new EngineDiagnosticError(
+                                        "E_SNAPSHOT_INVALID",
+                                        `Snapshot is missing or has mismatched baselineRows for array "${dp}".`,
+                                    );
+                                }
+                            } else {
+                                const rk = snapshot.rows[dp as DataPath];
+                                if (!rk || rk.length !== val.length) {
+                                    throw new EngineDiagnosticError(
+                                        "E_SNAPSHOT_INVALID",
+                                        `Snapshot is missing or has mismatched rows for array "${dp}".`,
+                                    );
+                                }
+                            }
+                            for (let i = 0; i < val.length; i++) {
+                                validateArrayTopology(
+                                    val[i],
+                                    `${dp}[${i}]`,
+                                    isBaseline,
+                                );
+                            }
+                            return;
+                        }
+                    }
+                    if (!isPlainObject(val)) return;
+                    for (const [k, child] of Object.entries(val)) {
+                        validateArrayTopology(
+                            child,
+                            dp ? `${dp}.${k}` : k,
+                            isBaseline,
+                        );
+                    }
+                };
+                validateArrayTopology(snapshot.current, "", false);
+                validateArrayTopology(snapshot.base, "", true);
                 const emitDrop = (dp: DataPath): void => {
                     droppedPaths.push(dp);
                     droppedDraftPaths.add(dp);

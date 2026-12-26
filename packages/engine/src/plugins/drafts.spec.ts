@@ -564,7 +564,9 @@ describe("drafts plugin", () => {
         };
         const submitReg = createCoreRegistry().submitTarget(
             "ack",
-            async () => ({ ok: true as const }),
+            async () => ({
+                ok: true as const,
+            }),
         );
 
         // Engine 1: load [Ada, Grace], reorder to [Grace, Ada], acknowledge reorder, edit Grace, snapshot.
@@ -679,5 +681,116 @@ describe("drafts plugin", () => {
         expect(providerCalls).toContain("CA");
         unsub();
         engine.dispose();
+    });
+
+    it("rejects snapshots with missing rows entries or inconsistent baselineRows topology", async () => {
+        const schema: FormSchema = {
+            formId: "drafts-row-topology",
+            schemaVersion: "1.0",
+            structure: [
+                {
+                    kind: "array",
+                    id: "items",
+                    item: { kind: "field", id: "label", fieldType: "text" },
+                },
+            ],
+        };
+        const engine = createFormEngine({
+            schema,
+            values: { items: ["a"] },
+        });
+        await engine.ready;
+        engine.field("items[0]").set("b");
+        const snap = engine.snapshot();
+
+        // Missing `rows` entry for an array present in `current`.
+        const missingRows: Snapshot = {
+            ...snap,
+            rows: {},
+        };
+        await expect(
+            engine.restore(missingRows, { onStale: "keep-draft" }),
+        ).rejects.toMatchObject({ diagnostic: { code: "E_SNAPSHOT_INVALID" } });
+
+        // Mismatched `baselineRows` length vs `base` array length.
+        const badBaselineRows: Snapshot = {
+            ...snap,
+            baselineRows: {
+                [asDataPath("items")]: {
+                    keys: [
+                        snap.rows[asDataPath("items")]![0]!,
+                        "#k999" as never,
+                    ],
+                },
+            },
+        };
+        await expect(
+            engine.restore(badBaselineRows, { onStale: "keep-draft" }),
+        ).rejects.toMatchObject({ diagnostic: { code: "E_SNAPSHOT_INVALID" } });
+
+        // Missing `baselineRows` entry for an array present in `base`.
+        const missingBaselineRows: Snapshot = {
+            ...snap,
+            base: { items: ["a"] },
+            baselineRows: {},
+        };
+        await expect(
+            engine.restore(missingBaselineRows, { onStale: "keep-draft" }),
+        ).rejects.toMatchObject({ diagnostic: { code: "E_SNAPSHOT_INVALID" } });
+
+        engine.dispose();
+
+        // Array-of-arrays missing inner row keys is rejected, while null array value round-trips cleanly.
+        const matrixSchema: FormSchema = {
+            formId: "drafts-matrix-and-null",
+            schemaVersion: "1.0",
+            structure: [
+                {
+                    kind: "array",
+                    id: "matrix",
+                    item: {
+                        kind: "array",
+                        id: "row",
+                        item: { kind: "field", id: "cell", fieldType: "text" },
+                    },
+                },
+                {
+                    kind: "array",
+                    id: "nullableItems",
+                    item: { kind: "field", id: "item", fieldType: "text" },
+                },
+            ],
+        };
+        const matrixEngine = createFormEngine({
+            schema: matrixSchema,
+            values: { matrix: [["a", "b"]], nullableItems: null },
+        });
+        await matrixEngine.ready;
+        matrixEngine.field("matrix[0][0]").set("x");
+        const validSnap = matrixEngine.snapshot();
+        await expect(
+            matrixEngine.restore(validSnap, { onStale: "keep-draft" }),
+        ).resolves.toMatchObject({ restored: true });
+
+        const { [asDataPath("matrix[0]")]: _omitted, ...rowsWithoutInner } =
+            validSnap.rows;
+        await expect(
+            matrixEngine.restore(
+                { ...validSnap, rows: rowsWithoutInner },
+                { onStale: "keep-draft" },
+            ),
+        ).rejects.toMatchObject({ diagnostic: { code: "E_SNAPSHOT_INVALID" } });
+
+        const {
+            [asDataPath("matrix[0]")]: _omittedBase,
+            ...baseRowsWithoutInner
+        } = validSnap.baselineRows;
+        await expect(
+            matrixEngine.restore(
+                { ...validSnap, baselineRows: baseRowsWithoutInner },
+                { onStale: "keep-draft" },
+            ),
+        ).rejects.toMatchObject({ diagnostic: { code: "E_SNAPSHOT_INVALID" } });
+        matrixEngine.dispose();
     });
 });

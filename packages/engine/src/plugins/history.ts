@@ -1,7 +1,7 @@
 import type { DataPath, Json, RowKey } from "@formgraph/schema";
 
 import { INTERNAL_ENGINE, type EngineInternals } from "../internal-bridge.js";
-import { parseDataPath } from "../layers.js";
+import { formatDataPath, parseDataPath } from "../layers.js";
 import { EngineDiagnosticError } from "../origins.js";
 import type { HistoryOriginPolicy, WriteOrigin } from "../origins.js";
 import { definePlugin, type PluginFactory } from "../plugins.js";
@@ -447,7 +447,7 @@ export const history: PluginFactory<
                     parents.push({
                         container: cur as Record<string, unknown>,
                         key: seg,
-                        prefix: segs.slice(0, i + 1).join(".") as DataPath,
+                        prefix: formatDataPath(segs.slice(0, i + 1)),
                     });
                 }
                 cur =
@@ -482,6 +482,18 @@ export const history: PluginFactory<
             }
         };
 
+        const sameRowKeys = (
+            a: readonly RowKey[] | undefined,
+            b: readonly RowKey[] | undefined,
+        ): boolean => {
+            if (a === b) return true;
+            if (!a || !b || a.length !== b.length) return false;
+            for (let i = 0; i < a.length; i++) {
+                if (a[i] !== b[i]) return false;
+            }
+            return true;
+        };
+
         const mergeTargetWithLive = (
             target: LayerSnapshot,
             entryPaths: ReadonlySet<DataPath>,
@@ -494,7 +506,32 @@ export const history: PluginFactory<
                     stash: cloneValue(target.stash),
                 };
             }
+            const liveStoreSnap = internals.store.snapshot();
+            const isOrHasArray = (dp: DataPath): boolean => {
+                const prefixDot = `${dp}.`;
+                const prefixBr = `${dp}[`;
+                for (const k of Object.keys(live.rows)) {
+                    if (
+                        k === dp ||
+                        k.startsWith(prefixDot) ||
+                        k.startsWith(prefixBr)
+                    ) {
+                        return true;
+                    }
+                }
+                for (const k of Object.keys(target.rows)) {
+                    if (
+                        k === dp ||
+                        k.startsWith(prefixDot) ||
+                        k.startsWith(prefixBr)
+                    ) {
+                        return true;
+                    }
+                }
+                return false;
+            };
             const effectivePaths = new Set<DataPath>();
+            const cellPaths = new Map<DataPath, DataPath>();
             for (const p of entryPaths) {
                 const segs = parseDataPath(p);
                 const firstNum = segs.findIndex((s) => typeof s === "number");
@@ -506,12 +543,32 @@ export const history: PluginFactory<
                     };
                 }
                 if (firstNum > 0) {
-                    // Arrays in `currentLayer` shadow `loadedLayer`/`defaultLayer`
-                    // wholesale, so restore the enclosing array root rather than
-                    // splicing/deleting an element inside `live.currentLayer`.
-                    effectivePaths.add(
-                        segs.slice(0, firstNum).join(".") as DataPath,
-                    );
+                    const arrRoot = formatDataPath(segs.slice(0, firstNum));
+                    let canReplayCell = !isOrHasArray(p);
+                    if (canReplayCell) {
+                        for (let i = 1; i < segs.length; i++) {
+                            const anc = formatDataPath(segs.slice(0, i));
+                            if (entryPaths.has(anc)) {
+                                canReplayCell = false;
+                                break;
+                            }
+                            if (
+                                typeof segs[i] === "number" &&
+                                !sameRowKeys(live.rows[anc], target.rows[anc])
+                            ) {
+                                canReplayCell = false;
+                                break;
+                            }
+                        }
+                    }
+                    // Replay only the affected cell when all enclosing array
+                    // topologies are unchanged and `p` is not itself an array
+                    // or ancestor of an array, preserving unrelated cells.
+                    if (canReplayCell) {
+                        cellPaths.set(p, arrRoot);
+                    } else {
+                        effectivePaths.add(arrRoot);
+                    }
                 } else {
                     effectivePaths.add(p);
                 }
@@ -526,6 +583,47 @@ export const history: PluginFactory<
                     writeAtPath(mergedCurrent, p, targetVal.value);
                 } else {
                     deleteAtPath(mergedCurrent, p, target.currentLayer);
+                }
+            }
+            for (const [cellPath, arrRoot] of cellPaths) {
+                if (overlapsEntry(arrRoot)) continue;
+                const targetVal = readAtPath(target.currentLayer, cellPath);
+                const hasLiveArr = readAtPath(mergedCurrent, arrRoot).exists;
+                if (targetVal.exists) {
+                    if (!hasLiveArr) {
+                        const liveArr = internals.store.getValue(arrRoot);
+                        if (liveArr !== undefined) {
+                            writeAtPath(
+                                mergedCurrent,
+                                arrRoot,
+                                cloneValue(liveArr),
+                            );
+                        }
+                    }
+                    writeAtPath(mergedCurrent, cellPath, targetVal.value);
+                } else if (hasLiveArr) {
+                    const loadedVal = readAtPath(
+                        liveStoreSnap.values.loaded,
+                        cellPath,
+                    );
+                    const defVal = loadedVal.exists
+                        ? loadedVal
+                        : readAtPath(liveStoreSnap.values.default, cellPath);
+                    if (defVal.exists) {
+                        writeAtPath(mergedCurrent, cellPath, defVal.value);
+                    } else {
+                        const cellSegs = parseDataPath(cellPath);
+                        if (
+                            cellSegs.length > 0 &&
+                            typeof cellSegs[cellSegs.length - 1] === "string"
+                        ) {
+                            deleteAtPath(
+                                mergedCurrent,
+                                cellPath,
+                                target.currentLayer,
+                            );
+                        }
+                    }
                 }
             }
 

@@ -437,4 +437,99 @@ describe("history plugin", () => {
         unsub();
         engine.dispose();
     });
+
+    it("preserves unrelated array cells updated externally during undo and redo", async () => {
+        const arraySchema: FormSchema = {
+            formId: "history-array-cell-preserve",
+            schemaVersion: "1.0",
+            structure: [
+                {
+                    kind: "array",
+                    id: "rows",
+                    item: {
+                        kind: "group",
+                        id: "row",
+                        dataScope: true,
+                        children: [
+                            { kind: "field", id: "a", fieldType: "text" },
+                            { kind: "field", id: "b", fieldType: "text" },
+                        ],
+                    },
+                },
+            ],
+        };
+        const engine = createFormEngine({
+            schema: arraySchema,
+            values: { rows: [{ a: "a0", b: "old" }] },
+            plugins: { history: { coalesceMs: 0 } },
+        });
+        await engine.ready;
+        engine.history.clear();
+
+        // Recorded edit to rows[0].a
+        engine.field("rows[0].a").set("a1");
+
+        // External (unrecorded) update to rows[0].b
+        engine.applyExternal([{ path: "rows[0].b", value: "new" }]);
+        expect(engine.field("rows[0].b").get().value).toBe("new");
+
+        // Undo edit to `a` must preserve external update to `b`.
+        expect(engine.history.undo()).toBe(true);
+        expect(engine.field("rows[0].a").get().value).toBe("a0");
+        expect(engine.field("rows[0].b").get().value).toBe("new");
+
+        // Redo edit to `a` must still preserve `b`.
+        expect(engine.history.redo()).toBe(true);
+        expect(engine.field("rows[0].a").get().value).toBe("a1");
+        expect(engine.field("rows[0].b").get().value).toBe("new");
+
+        engine.dispose();
+
+        // Nested array structural mutation keeps `meta.rows` synchronized on undo.
+        const nestedSchema: FormSchema = {
+            formId: "history-nested-array-undo",
+            schemaVersion: "1.0",
+            structure: [
+                {
+                    kind: "array",
+                    id: "groups",
+                    item: {
+                        kind: "group",
+                        id: "group",
+                        dataScope: true,
+                        children: [
+                            {
+                                kind: "array",
+                                id: "items",
+                                item: {
+                                    kind: "field",
+                                    id: "label",
+                                    fieldType: "text",
+                                },
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+        const nestedEngine = createFormEngine({
+            schema: nestedSchema,
+            values: { groups: [{ items: ["a"] }] },
+            plugins: { history: { coalesceMs: 0 } },
+        });
+        await nestedEngine.ready;
+        nestedEngine.array("groups[0].items").append("b");
+        expect(nestedEngine.array("groups[0].items").get().rows).toHaveLength(
+            2,
+        );
+        expect(nestedEngine.history.undo()).toBe(true);
+        expect(nestedEngine.array("groups[0].items").get().rows).toHaveLength(
+            1,
+        );
+        const snapAfterUndo = nestedEngine.snapshot();
+        await expect(
+            nestedEngine.restore(snapAfterUndo, { onStale: "keep-draft" }),
+        ).resolves.toMatchObject({ restored: true });
+        nestedEngine.dispose();
+    });
 });
