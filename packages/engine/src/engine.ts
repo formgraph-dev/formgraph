@@ -505,6 +505,7 @@ export class FormEngine<
             readonly facet: Facet;
         }
     >();
+    private readonly _pendingSuppressedSeeds = new Set<string>();
     private readonly _pendingSuppressions: ReverseFillSuppression[] = [];
     private _inTick = false;
     private _reverseFillBatchSeq = 0;
@@ -2277,6 +2278,7 @@ export class FormEngine<
     private _discardPendingTick(): void {
         this._pendingSeeds.clear();
         this._pendingInvalidatingSeeds.clear();
+        this._pendingSuppressedSeeds.clear();
         this._pendingContextKeys.clear();
         this._pendingChangedPaths.clear();
         this._pendingValidatePaths.clear();
@@ -2285,7 +2287,11 @@ export class FormEngine<
         this._pendingSuppressions.length = 0;
     }
 
-    private _afterDataWrite(dp: DataPath, origin: WriteOrigin): void {
+    private _afterDataWrite(
+        dp: DataPath,
+        origin: WriteOrigin,
+        suppressedByReverseFill = false,
+    ): void {
         const sp = dataPathToSchemaPath(dp);
         const policy = this.store.origins.resolve(origin);
         if (policy.triggersEffects) {
@@ -2338,6 +2344,7 @@ export class FormEngine<
                             descSp,
                             "value",
                             policy.invalidate,
+                            suppressedByReverseFill,
                         );
                         this._pendingChangedPaths.add(descDp);
                         this._pendingValidatePaths.add(descDp);
@@ -2357,7 +2364,13 @@ export class FormEngine<
             }
         }
 
-        this._addSeed(dp, sp, "value", policy.invalidate);
+        this._addSeed(
+            dp,
+            sp,
+            "value",
+            policy.invalidate,
+            suppressedByReverseFill,
+        );
         this._pendingChangedPaths.add(dp);
         this._pendingValidatePaths.add(dp);
         this._flushIfNotBatched();
@@ -2468,17 +2481,27 @@ export class FormEngine<
         schemaPath: SchemaPath,
         facet: Facet,
         invalidate = false,
+        suppressedByReverseFill = false,
     ): void {
         const key = `${dataPath}::${schemaPath}::${facet}`;
         if (!this._pendingSeeds.has(key)) {
             this._pendingSeeds.set(key, { dataPath, schemaPath, facet });
         }
-        if (invalidate && !this._pendingInvalidatingSeeds.has(key)) {
-            this._pendingInvalidatingSeeds.set(key, {
-                dataPath,
-                schemaPath,
-                facet,
-            });
+        if (invalidate) {
+            const hadKey = this._pendingInvalidatingSeeds.has(key);
+            if (!hadKey) {
+                this._pendingInvalidatingSeeds.set(key, {
+                    dataPath,
+                    schemaPath,
+                    facet,
+                });
+                if (suppressedByReverseFill) {
+                    this._pendingSuppressedSeeds.add(key);
+                }
+            } else if (!suppressedByReverseFill) {
+                // An unsuppressed write to this dependency overrides reverse-fill suppression.
+                this._pendingSuppressedSeeds.delete(key);
+            }
         }
     }
 
@@ -2498,6 +2521,7 @@ export class FormEngine<
         ) {
             this._pendingSuppressions.length = 0;
             this._pendingInvalidatingSeeds.clear();
+            this._pendingSuppressedSeeds.clear();
             return;
         }
 
@@ -2508,9 +2532,13 @@ export class FormEngine<
         let tickCompleted = false;
         try {
             const seeds = Array.from(this._pendingSeeds.values());
-            const invalidatingSeeds = Array.from(
-                this._pendingInvalidatingSeeds.values(),
+            const invalidatingEntries = Array.from(
+                this._pendingInvalidatingSeeds.entries(),
             );
+            const invalidatingSeeds = invalidatingEntries.map(([, s]) => s);
+            const unsuppressedInvalidatingSeeds = invalidatingEntries
+                .filter(([k]) => !this._pendingSuppressedSeeds.has(k))
+                .map(([, s]) => s);
             const contextKeys = Array.from(this._pendingContextKeys);
             const changedPaths = new Set(this._pendingChangedPaths);
             const directValidate = new Set(this._pendingValidatePaths);
@@ -2521,6 +2549,7 @@ export class FormEngine<
 
             this._pendingSeeds.clear();
             this._pendingInvalidatingSeeds.clear();
+            this._pendingSuppressedSeeds.clear();
             this._pendingContextKeys.clear();
             this._pendingChangedPaths.clear();
             this._pendingValidatePaths.clear();
@@ -2546,6 +2575,17 @@ export class FormEngine<
                 )) {
                     if (t.facet === "options") {
                         invalidatingOptionTargets.add(t.dataPath);
+                    }
+                }
+            }
+            const unsuppressedOptionTargets = new Set<DataPath>();
+            if (unsuppressedInvalidatingSeeds.length > 0) {
+                for (const t of this.graph.collectReachable(
+                    unsuppressedInvalidatingSeeds,
+                    getRowCount,
+                )) {
+                    if (t.facet === "options") {
+                        unsuppressedOptionTargets.add(t.dataPath);
                     }
                 }
             }
@@ -2684,10 +2724,13 @@ export class FormEngine<
                 } else if (target.facet === "options") {
                     const prevFlags = this._getFlags(target.dataPath, node);
                     const targetRk = this._toRowKeyPath(target.dataPath);
-                    const matchingSuppression =
-                        suppressions.find((s) =>
-                            s.protectedPaths.has(targetRk),
-                        ) ?? null;
+                    const matchingSuppression = unsuppressedOptionTargets.has(
+                        target.dataPath,
+                    )
+                        ? null
+                        : (suppressions.find((s) =>
+                              s.protectedPaths.has(targetRk),
+                          ) ?? null);
                     this._batchDepth++;
                     try {
                         this._options.onDependencyChange(
@@ -3019,7 +3062,7 @@ export class FormEngine<
                 }
             }
             if (prev !== next) {
-                this._afterDataWrite(dp, origin);
+                this._afterDataWrite(dp, origin, true);
             }
 
             const baseScope = this._buildEvalScope(dp, node);
@@ -3096,7 +3139,7 @@ export class FormEngine<
                 protectedPaths.add(this._toRowKeyPath(targetDp));
                 if (targetPrev !== this.store.getValue(targetDp)) {
                     wroteAny = true;
-                    this._afterDataWrite(targetDp, "effect");
+                    this._afterDataWrite(targetDp, "effect", true);
                 }
             }
 

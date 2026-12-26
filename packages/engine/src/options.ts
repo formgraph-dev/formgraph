@@ -517,7 +517,7 @@ export class OptionsManager {
         const source = choiceField
             ? normalizeOptionsSource(choiceField.options)
             : undefined;
-        if (!choiceField || !source) {
+        if (!choiceField || !source || isOptionDepEmpty(value)) {
             return { valid: true, skip: true };
         }
         const entry = this.#ensureEntry(dp, node);
@@ -562,7 +562,12 @@ export class OptionsManager {
                     );
                     return { valid: true, skip: true };
                 }
-                return { valid: true, skip: true };
+                this.#emitDiagnostic(
+                    "W_CASCADE_UNVERIFIABLE",
+                    node,
+                    `Query-triggered provider '${source.providerId}' at '${dp}' cannot verify selected value without 'resolveSelectedSourceId'.`,
+                );
+                return { valid: false, skip: false };
             }
         }
 

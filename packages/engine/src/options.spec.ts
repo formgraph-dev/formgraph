@@ -1004,6 +1004,14 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         expect(engine.getValue("city")).toBe("tor");
         expect(engine.getValue("otherChild")).toBeNull();
 
+        // An independent parent write in the same outer batch overrides reverse-fill suppression.
+        engine.setValue("country", "US", { origin: "user" });
+        engine.batch(() => {
+            engine.setValue("city", "tor", { origin: "user" });
+            engine.setValue("country", null, { origin: "user" });
+        });
+        expect(engine.getValue("city")).toBeNull();
+
         engine.dispose();
     });
 
@@ -1364,6 +1372,58 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         engine.setContext({ tenant: "t2" });
         await engine.awaitPendingValidity();
         expect(selectedCalls).toBe(2);
+
+        engine.dispose();
+    });
+
+    it("rejects unverifiable idle query providers without resolveSelectedSourceId on validate()", () => {
+        const reg = makeBaseRegistry().provider("qOnly", () => [
+            { value: "a", label: "A" },
+        ]);
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "qField",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "qOnly",
+                    trigger: "query",
+                    dependsOn: [],
+                },
+            },
+            {
+                kind: "field",
+                id: "qTags",
+                fieldType: "multi-choice",
+                options: {
+                    source: "provider",
+                    providerId: "qOnly",
+                    trigger: "query",
+                    dependsOn: [],
+                },
+            },
+        ]);
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: { qField: "unverified", qTags: [] },
+        });
+
+        const res = engine.validate();
+        expect(res.valid).toBe(false);
+        expect(
+            engine
+                .field("qField")
+                .get()
+                .notices.some((n) => n.rule === "in-options"),
+        ).toBe(true);
+        expect(
+            engine
+                .field("qTags")
+                .get()
+                .notices.some((n) => n.rule === "in-options"),
+        ).toBe(false);
 
         engine.dispose();
     });
