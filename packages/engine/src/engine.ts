@@ -854,6 +854,7 @@ export class FormEngine<
                             originName: string,
                             policy: OriginPolicy,
                         ) => {
+                            if (this._disposed) return;
                             if (!privileged && !originName.startsWith("x-")) {
                                 throw new EngineDiagnosticError(
                                     "E_PLUGIN_CONFLICT",
@@ -890,6 +891,21 @@ export class FormEngine<
                             sliceName: `${string}-${string}`,
                             init: T,
                         ): Slice<T, `${string}-${string}`> => {
+                            if (this._disposed) {
+                                return {
+                                    name: sliceName,
+                                    init,
+                                    get: (): T => {
+                                        const plugins =
+                                            this.store.snapshot().plugins;
+                                        return (
+                                            Object.hasOwn(plugins, sliceName)
+                                                ? plugins[sliceName]
+                                                : init
+                                        ) as T;
+                                    },
+                                };
+                            }
                             if (
                                 !privileged &&
                                 !sliceName.startsWith(`${name}-`)
@@ -925,11 +941,13 @@ export class FormEngine<
                         },
                     },
                     use: (hooks: CommitHooks) => {
+                        if (this._disposed) return;
                         const off = this.store.addCommitHook(hooks);
                         this._disposeHooks.push(off);
                     },
                     submission: {
                         on: (event: SubmitHookEvent, fn: SubmitHook) => {
+                            if (this._disposed) return;
                             const list = this._submitHooks[event];
                             list.push(fn);
                             this._disposeHooks.push(() => {
@@ -940,6 +958,7 @@ export class FormEngine<
                     },
                     notices: {
                         set: (key: string, list: readonly NoticeInput[]) => {
+                            if (this._disposed) return;
                             const ownerKey = `${name}:${key}`;
                             if (list.length === 0) {
                                 this._pluginFormNotices.delete(ownerKey);
@@ -967,6 +986,7 @@ export class FormEngine<
                     },
                     controllers: {
                         extend: (create, opts) => {
+                            if (this._disposed) return;
                             this._controllerExtensions.push({
                                 pluginName: name,
                                 ...(opts?.fieldTypes
@@ -978,6 +998,7 @@ export class FormEngine<
                     },
                     text: {
                         setFormat: (f: TextFormat) => {
+                            if (this._disposed) return;
                             if (this._textFormat !== undefined) {
                                 throw new EngineDiagnosticError(
                                     "E_PLUGIN_CONFLICT",
@@ -988,6 +1009,7 @@ export class FormEngine<
                             this._textFormat = f;
                         },
                         messages: (m: Readonly<Record<string, Text>>) => {
+                            if (this._disposed) return;
                             for (const [k, v] of Object.entries(m)) {
                                 this._pluginMessages[k] = v;
                             }
@@ -996,6 +1018,7 @@ export class FormEngine<
                     onReveal: (
                         fn: (path: DataPath) => void | Promise<void>,
                     ) => {
+                        if (this._disposed) return;
                         this._revealHooks.push(fn);
                         this._disposeHooks.push(() => {
                             const idx = this._revealHooks.indexOf(fn);
@@ -1003,6 +1026,7 @@ export class FormEngine<
                         });
                     },
                     onDispose: (fn: () => void) => {
+                        if (this._disposed) return;
                         this._disposeHooks.push(fn);
                     },
                 };

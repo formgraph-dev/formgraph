@@ -681,4 +681,60 @@ describe("Plugin host API & FormEngineWith (Phase 6)", () => {
         extEngine.setValue("items[0].label", "mutated-after-dispose");
         expect(extEngine.getValue("items[0].label")).toBe("B");
     });
+
+    it("treats retained plugin callbacks and controller writes as no-ops after disposal", () => {
+        const retainedPlugin = definePlugin("x-retained", {
+            setup(ctx) {
+                ctx.origins.register("x-retained-op", {
+                    ...ORIGIN_POLICY.host,
+                });
+                const slice = ctx.meta.slice("x-retained-state", 0);
+                return {
+                    methods: {
+                        writeValue: (v: string) =>
+                            ctx.store.commit("x-retained-op", (tx) => {
+                                tx.set(asDataPath("title"), v);
+                                tx.slice(slice, 42);
+                            }),
+                        createLateSlice: () =>
+                            ctx.meta.slice("x-retained-late", 99),
+                        setFormNotice: (msg: string) =>
+                            ctx.notices.set("late", [{ message: msg }]),
+                        getSlice: () => slice.get(),
+                    },
+                };
+            },
+        });
+
+        const engine = createFormEngine({
+            schema: BASIC_SCHEMA,
+            registry: createRegistry().plugin(retainedPlugin),
+            values: { title: "initial" },
+        });
+        const ctrl = engine.field("title");
+
+        engine.dispose();
+
+        // Retained engine & controller writes are no-ops.
+        engine.setValue("title", "after-dispose-engine");
+        ctrl.set("after-dispose-ctrl");
+        ctrl.handlers.onChange("after-dispose-handler");
+        ctrl.setInputError("late-input-error");
+        ctrl.report("late-reporter", [{ message: "late-component-notice" }]);
+        ctrl.setBusy("late-busy", true);
+
+        // Retained plugin callbacks (store.commit, meta.slice, notices.set) are no-ops.
+        engine.plugins["x-retained"].writeValue("after-dispose-plugin");
+        engine.plugins["x-retained"].createLateSlice();
+        engine.plugins["x-retained"].setFormNotice("late-form-notice");
+
+        expect(engine.getValue("title")).toBe("initial");
+        expect(engine.plugins["x-retained"].getSlice()).toBe(0);
+        expect("x-retained-late" in engine.store.snapshot().plugins).toBe(
+            false,
+        );
+        expect(engine.getFormState().notices).toEqual([]);
+        expect(ctrl.get().notices).toEqual([]);
+        expect(ctrl.get().validating).toBe(false);
+    });
 });
