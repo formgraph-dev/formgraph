@@ -1,5 +1,8 @@
 import {
+    createFormEngine,
     observeReads,
+    type CreateFormEngineOptions,
+    type EngineRegistry,
     type FieldController,
     type FormEngine,
 } from "@formgraph/engine/core";
@@ -29,6 +32,14 @@ function mountReferenceAdapter(
     const rowInstanceStates = new Map<string, Record<string, unknown>>();
     const rowCleanups = new Map<string, Array<() => void>>();
 
+    const builtinFallback: AdapterRendererEntry = {
+        id: "builtin-fallback",
+        fallback: true,
+        render() {
+            // Built-in minimal fallback renderer when host omits a fallback.
+        },
+    };
+
     const pickRenderer = (
         path: string,
         fieldType: string,
@@ -44,10 +55,7 @@ function mountReferenceAdapter(
         if (byType) return byType;
         opts?.onWarning?.("W_NO_RENDERER", path);
         const fb = renderers.find((r) => r.fallback);
-        if (!fb) {
-            throw new Error(`No fallback renderer for '${path}'`);
-        }
-        return fb;
+        return fb ?? builtinFallback;
     };
 
     const mountField = (
@@ -194,33 +202,54 @@ function mountReferenceAdapter(
                     subs.add(handle.subscribe(run));
                 });
             };
-            // Fallback subscription on alpha if read handle wasn't emitted directly.
-            const fallbackUnsub = engine.field("alpha").subscribe(() => {
-                if (active && subs.size === 0) run();
-            });
             run();
             return () => {
                 active = false;
                 for (const u of subs) u();
                 subs.clear();
-                fallbackUnsub();
             };
         },
     };
+}
+
+function createReferenceAdapterEngine(
+    options: CreateFormEngineOptions<EngineRegistry>,
+): FormEngine {
+    let engineRef!: FormEngine;
+    const engine = createFormEngine({
+        ...options,
+        onSubmitFailed:
+            options.onSubmitFailed ??
+            ((res) => {
+                if (res.status === "invalid") {
+                    const first = res.notices.find(
+                        (n) => n.severity === "error",
+                    );
+                    if (first) {
+                        void engineRef.field(first.path).focus();
+                    }
+                }
+            }),
+    });
+    engineRef = engine;
+    return engine;
+}
+
+function renderReferenceServer(engine: FormEngine): string {
+    const a = engine.field("alpha");
+    const b = engine.field("beta");
+    const r0 = engine.field("items[0].name");
+    return `<form><input id="${a.ids.input}" value="${JSON.stringify(a.get().value)}" /><input id="${b.ids.input}" value="${JSON.stringify(b.get().value)}" /><input id="${r0.ids.input}" value="${JSON.stringify(r0.get().value)}" /></form>`;
 }
 
 describe("runAdapterConformance", () => {
     it("passes all 12 conformance checks on a conforming adapter", async () => {
         const report = await runAdapterConformance({
             name: "reference-adapter",
+            createEngine: createReferenceAdapterEngine,
             mount: (engine, renderers, opts) =>
                 mountReferenceAdapter(engine, renderers, opts),
-            renderServer: (engine) => {
-                const a = engine.field("alpha");
-                const b = engine.field("beta");
-                const r0 = engine.field("items[0].name");
-                return `<form><input id="${a.ids.input}" value="${JSON.stringify(a.get().value)}" /><input id="${b.ids.input}" value="${JSON.stringify(b.get().value)}" /><input id="${r0.ids.input}" value="${JSON.stringify(r0.get().value)}" /></form>`;
-            },
+            renderServer: (engine) => renderReferenceServer(engine),
         });
 
         expect(report.passed).toBe(true);
@@ -232,11 +261,13 @@ describe("runAdapterConformance", () => {
         const report = await runAdapterConformance({
             name: "broken-adapter",
             throwOnFailure: false,
+            createEngine: createReferenceAdapterEngine,
             mount: (engine, renderers, opts) =>
                 mountReferenceAdapter(engine, renderers, {
                     ...opts,
                     breakNoUnrelatedRerender: true,
                 }),
+            renderServer: (engine) => renderReferenceServer(engine),
         });
 
         expect(report.passed).toBe(false);

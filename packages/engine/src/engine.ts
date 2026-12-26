@@ -867,10 +867,15 @@ export class FormEngine<
     private _localeCancelWaiter: (() => void) | null = null;
 
     private readonly _platform: Platform;
+    private readonly _hasTimer: boolean;
     private readonly _focusDriver: FocusDriver | undefined;
     private readonly _idPrefix: string;
     private readonly _testIds: TestIdsOptions | false | undefined;
-    private readonly _elements = new Map<RowKeyPath, unknown[]>();
+    private readonly _elements = new Map<
+        RowKeyPath,
+        Array<{ readonly token: symbol; readonly element: unknown }>
+    >();
+    private _pendingElementPrune = false;
 
     // Cached lazy controllers & snapshots
     private readonly _fieldControllers = new Map<DataPath, FieldController>();
@@ -893,6 +898,10 @@ export class FormEngine<
         const resolvedLimits = resolveLimits(options.limits);
         this.limits = resolvedLimits;
         this._platform = resolvePlatform(options.platform);
+        this._hasTimer =
+            typeof options.platform?.setTimeout === "function" ||
+            typeof (globalThis as { setTimeout?: unknown }).setTimeout ===
+                "function";
         this._focusDriver = options.focusDriver;
         this._idPrefix = options.idPrefix ?? "fg";
         this._testIds = options.testIds;
@@ -2321,8 +2330,13 @@ export class FormEngine<
             this._batchDepth--;
             if (this._batchDepth === 0) {
                 if (committed) {
+                    if (this._pendingElementPrune) {
+                        this._pendingElementPrune = false;
+                        this._pruneRemovedElements();
+                    }
                     this._runTick();
                 } else {
+                    this._pendingElementPrune = false;
                     if (savedUserCleared !== null) {
                         this._userCleared.clear();
                         for (const rk of savedUserCleared) {
@@ -3385,6 +3399,14 @@ export class FormEngine<
         return ctrl;
     }
 
+    private _pruneRemovedElements(): void {
+        for (const rk of Array.from(this._elements.keys())) {
+            if (this._fromRowKeyPath(rk) === null) {
+                this._elements.delete(rk);
+            }
+        }
+    }
+
     private _registerElement(dp: DataPath, el: unknown): EngineUnsubscribe {
         if (this._disposed) return () => {};
         const rk = this._toRowKeyPath(dp);
@@ -3393,14 +3415,15 @@ export class FormEngine<
             stack = [];
             this._elements.set(rk, stack);
         }
-        stack.push(el);
+        const token = Symbol("element-registration");
+        stack.push({ token, element: el });
         let active = true;
         return () => {
             if (!active) return;
             active = false;
             const current = this._elements.get(rk);
             if (!current) return;
-            const idx = current.lastIndexOf(el);
+            const idx = current.findIndex((entry) => entry.token === token);
             if (idx !== -1) {
                 current.splice(idx, 1);
             }
@@ -3412,6 +3435,7 @@ export class FormEngine<
 
     private async _focusPath(dp: DataPath): Promise<boolean> {
         if (this._disposed) return false;
+        const rk = this._toRowKeyPath(dp);
         const invokeFocus = (el: unknown): boolean | Promise<boolean> => {
             if (this._focusDriver) {
                 return this._focusDriver.focus(el);
@@ -3427,10 +3451,10 @@ export class FormEngine<
             return false;
         };
         const lookupTop = (): unknown => {
-            const rk = this._toRowKeyPath(dp);
+            if (this._fromRowKeyPath(rk) === null) return undefined;
             const stack = this._elements.get(rk);
             return stack && stack.length > 0
-                ? stack[stack.length - 1]
+                ? stack[stack.length - 1]!.element
                 : undefined;
         };
 
@@ -3440,7 +3464,9 @@ export class FormEngine<
             if (ok) return true;
         }
         if (this._revealHooks.length > 0) {
-            await this.reveal(dp);
+            const livePath = this._fromRowKeyPath(rk);
+            if (livePath === null) return false;
+            await this.reveal(livePath);
             if (this._disposed) return false;
             const afterReveal = lookupTop();
             if (afterReveal !== undefined) {
@@ -3448,6 +3474,7 @@ export class FormEngine<
                 if (ok) return true;
             }
         }
+        if (this._fromRowKeyPath(rk) === null) return false;
         await new Promise<void>((resolve) => {
             this._platform.nextFrame(() => resolve());
         });
@@ -3659,10 +3686,10 @@ export class FormEngine<
                 this._busyReporters.delete(rk);
             }
         }
-        for (const rk of Array.from(this._elements.keys())) {
-            if (this._fromRowKeyPath(rk) === null) {
-                this._elements.delete(rk);
-            }
+        if (this._batchDepth > 0) {
+            this._pendingElementPrune = true;
+        } else {
+            this._pruneRemovedElements();
         }
         // Dispose controller extensions belonging to removed rows and evict
         // stale index-keyed field controllers under this array.
@@ -7083,7 +7110,7 @@ export class FormEngine<
             subCfg.timeoutMs > 0
                 ? subCfg.timeoutMs
                 : 30_000;
-        if (!this._serverMode) {
+        if (!this._serverMode && this._hasTimer) {
             timeoutHandle = this._platform.setTimeout(() => {
                 this._submitAbortReason = "timeout";
                 abortCtrl.abort();

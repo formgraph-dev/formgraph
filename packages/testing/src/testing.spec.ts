@@ -105,8 +105,32 @@ describe("TestClock", () => {
         }, 100);
 
         await clock.advance(200);
-        expect(log).toEqual(["timer@100", "frame@112"]);
+        expect(log).toEqual(["timer@100", "frame@116"]);
         expect(clock.now()).toBe(200);
+    });
+
+    it("preserves frame deadlines across short advance() calls and interleaves frames chronologically in runAll()", async () => {
+        const clock = createTestClock({ startTime: 0, frameMs: 16 });
+        let frameAt = -1;
+        clock.nextFrame(() => {
+            frameAt = clock.now();
+        });
+        await clock.advance(8);
+        expect(frameAt).toBe(-1);
+        await clock.advance(8);
+        expect(frameAt).toBe(16);
+
+        // In runAll(), a frame due at +16ms runs before a timer due at +100ms.
+        const order: string[] = [];
+        const timerId = clock.setTimeout(() => {
+            order.push("timer");
+        }, 100);
+        clock.nextFrame(() => {
+            order.push("frame");
+            clock.clearTimeout(timerId);
+        });
+        await clock.runAll();
+        expect(order).toEqual(["frame"]);
     });
 
     it("guards against infinite timer loops in runAll", async () => {
@@ -347,5 +371,81 @@ describe("createTestEngine & fixtures", () => {
         expect(t2.defaultSubmitTarget).not.toBeNull();
         expect(t2.submitted).toHaveLength(0);
         t2.dispose();
+    });
+
+    it("fakeSource.reset() settles held calls and fakeAssetStore.reset() detaches old uploads", async () => {
+        const src = fakeSource<number, number>().pending();
+        const held = src(1, {
+            signal: { aborted: false },
+            context: {},
+            formId: "f",
+            locale: "en",
+        });
+        src.reset();
+        await expect(held).rejects.toMatchObject({ name: "AbortError" });
+        expect(src.hasPending()).toBe(false);
+
+        const store = fakeAssetStore();
+        const first = store.upload(
+            { name: "a.txt", size: 1, type: "text/plain" },
+            { signal: { aborted: false }, onProgress: () => {} },
+        ) as { promise: Promise<unknown>; abort(): void };
+        store.reset();
+        await expect(first.promise).rejects.toMatchObject({
+            name: "AbortError",
+        });
+
+        const second = store.upload(
+            { name: "b.txt", size: 2, type: "text/plain" },
+            { signal: { aborted: false }, onProgress: () => {} },
+        ) as { promise: Promise<unknown>; abort(): void };
+        first.abort();
+        expect(store.hasPending()).toBe(true);
+        store.resolve("upload-1", { ref: "ref-b" });
+        await expect(second.promise).resolves.toEqual({ ref: "ref-b" });
+        expect(store.hasPending()).toBe(false);
+    });
+
+    it("snapshot() returns an independent deep copy and expectFeedback preserves RegExp.lastIndex", () => {
+        const harness = createTestEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "snap-regex",
+                structure: [
+                    {
+                        kind: "group",
+                        id: "customer",
+                        dataScope: true,
+                        children: [
+                            {
+                                kind: "field",
+                                id: "name",
+                                fieldType: "text",
+                                label: "Name",
+                                validations: [
+                                    {
+                                        type: "required",
+                                        message: "Name is required",
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            },
+            values: { customer: { name: "Alice" } },
+        });
+
+        const snap = harness.snapshot() as { customer: { name: string } };
+        snap.customer.name = "Mutated";
+        harness.expectValue("customer.name", "Alice");
+
+        harness.fill({ "customer.name": "" });
+        const globalRe = /required/g;
+        harness.expectFeedback("customer.name", [{ message: globalRe }]);
+        harness.expectFeedback("customer.name", [{ message: globalRe }]);
+        expect(globalRe.lastIndex).toBe(0);
+
+        harness.dispose();
     });
 });

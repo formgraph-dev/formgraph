@@ -31,6 +31,7 @@ export class TestClock implements Platform {
     #nextSeq = 1;
     readonly #timers = new Map<number, ScheduledTimer>();
     #frames: Array<() => void> = [];
+    #nextFrameAt: number | null = null;
 
     constructor(options?: TestClockOptions) {
         this.#now = options?.startTime ?? 0;
@@ -68,6 +69,9 @@ export class TestClock implements Platform {
     }
 
     nextFrame(fn: () => void): void {
+        if (this.#frames.length === 0) {
+            this.#nextFrameAt = this.#now + this.#frameMs;
+        }
         this.#frames.push(fn);
     }
 
@@ -96,10 +100,12 @@ export class TestClock implements Platform {
     /** Run all currently queued `nextFrame` callbacks and flush microtasks. */
     async flushNextFrame(): Promise<void> {
         if (this.#frames.length === 0) {
+            this.#nextFrameAt = null;
             await this.flushMicrotasks();
             return;
         }
         const batch = this.#frames.splice(0, this.#frames.length);
+        this.#nextFrameAt = null;
         for (const fn of batch) {
             fn();
             await this.flushMicrotasks();
@@ -107,30 +113,26 @@ export class TestClock implements Platform {
     }
 
     /**
-     * Advance virtual time by `ms` milliseconds, firing each due timer in
-     * chronological order and flushing microtasks after every timer.
+     * Advance virtual time by `ms` milliseconds, firing each due timer and frame
+     * in chronological order and flushing microtasks after every callback.
      */
     async advance(ms: number): Promise<void> {
         const delta = Number.isFinite(ms) && ms > 0 ? ms : 0;
         const target = this.#now + delta;
-        let nextFrameAt = this.#now + this.#frameMs;
 
         await this.flushMicrotasks();
 
         while (true) {
-            if (this.#frames.length > 0 && nextFrameAt < this.#now) {
-                const steps =
-                    Math.floor((this.#now - nextFrameAt) / this.#frameMs) + 1;
-                nextFrameAt += steps * this.#frameMs;
-            }
             const nextTimer = this.#peekNextTimer();
             const timerDue =
                 nextTimer !== null && nextTimer.dueAt <= target
                     ? nextTimer.dueAt
                     : null;
             const frameDue =
-                this.#frames.length > 0 && nextFrameAt <= target
-                    ? nextFrameAt
+                this.#frames.length > 0 &&
+                this.#nextFrameAt !== null &&
+                this.#nextFrameAt <= target
+                    ? this.#nextFrameAt
                     : null;
 
             if (timerDue === null && frameDue === null) {
@@ -148,8 +150,7 @@ export class TestClock implements Platform {
                 timer.fn();
                 await this.flushMicrotasks();
             } else {
-                this.#now = frameDue!;
-                nextFrameAt = this.#now + this.#frameMs;
+                this.#now = Math.max(this.#now, frameDue!);
                 await this.flushNextFrame();
             }
         }
@@ -159,7 +160,7 @@ export class TestClock implements Platform {
     }
 
     /**
-     * Run all pending timers and frames until none remain.
+     * Run all pending timers and frames in chronological order until none remain.
      * Throws if `maxIterations` is exceeded (guards against infinite timer loops).
      */
     async runAll(maxIterations = 10_000): Promise<void> {
@@ -172,7 +173,14 @@ export class TestClock implements Platform {
                 );
             }
             const nextTimer = this.#peekNextTimer();
-            if (nextTimer !== null) {
+            const frameDue =
+                this.#frames.length > 0
+                    ? (this.#nextFrameAt ?? this.#now + this.#frameMs)
+                    : null;
+            if (
+                nextTimer !== null &&
+                (frameDue === null || nextTimer.dueAt <= frameDue)
+            ) {
                 this.#timers.delete(nextTimer.id);
                 if (nextTimer.cancelled) continue;
                 if (nextTimer.dueAt > this.#now) {
@@ -180,8 +188,10 @@ export class TestClock implements Platform {
                 }
                 nextTimer.fn();
                 await this.flushMicrotasks();
-            } else if (this.#frames.length > 0) {
-                this.#now += this.#frameMs;
+            } else if (frameDue !== null) {
+                if (frameDue > this.#now) {
+                    this.#now = frameDue;
+                }
                 await this.flushNextFrame();
             }
         }
@@ -195,6 +205,7 @@ export class TestClock implements Platform {
         }
         this.#timers.clear();
         this.#frames.length = 0;
+        this.#nextFrameAt = null;
     }
 
     #peekNextTimer(): ScheduledTimer | null {

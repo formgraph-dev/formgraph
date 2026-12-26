@@ -88,6 +88,7 @@ export function fakeSource<I, O>(
 ): FakeSource<I, O> {
     const calls: FakeCallRecord<I>[] = [];
     const pendingQueue: PendingFakeCall<I, O>[] = [];
+    const activeCancelFns = new Set<() => void>();
     let activeCount = 0;
     let delayMs = 0;
     let configuredPlatform: Platform | undefined;
@@ -123,6 +124,7 @@ export function fakeSource<I, O>(
             let timerPlatform: Platform | undefined;
 
             const cleanup = (): void => {
+                activeCancelFns.delete(onResetCancel);
                 ctx.signal.removeEventListener?.("abort", onAbort);
                 if (timerHandle !== null) {
                     if (timerPlatform) {
@@ -165,6 +167,16 @@ export function fakeSource<I, O>(
                 finishReject(createAbortError());
             };
 
+            const onResetCancel = (): void => {
+                record.aborted = true;
+                const idx = pendingQueue.findIndex((p) => p.record === record);
+                if (idx !== -1) {
+                    pendingQueue.splice(idx, 1);
+                }
+                finishReject(createAbortError("fakeSource reset"));
+            };
+
+            activeCancelFns.add(onResetCancel);
             ctx.signal.addEventListener?.("abort", onAbort);
 
             const execute = (): void => {
@@ -303,6 +315,9 @@ export function fakeSource<I, O>(
     fn.hasPending = (): boolean => activeCount > 0 || pendingQueue.length > 0;
 
     fn.reset = (): void => {
+        for (const cancel of Array.from(activeCancelFns)) {
+            cancel();
+        }
         calls.length = 0;
         pendingQueue.length = 0;
         activeCount = 0;
@@ -465,6 +480,7 @@ interface InternalAssetUpload {
     readonly onProgress: (ratio: number) => void;
     readonly resolve: (result: AssetUploadResult) => void;
     readonly reject: (err: unknown) => void;
+    readonly abort: () => void;
 }
 
 /**
@@ -515,13 +531,28 @@ export function fakeAssetStore(): FakeAssetStore {
 
             let settled = false;
             let rejectFn!: (err: unknown) => void;
+            let entryRef:
+                | {
+                      readonly record: FakeAssetUploadRecord;
+                      readonly onProgress: (p: number) => void;
+                      readonly resolve: (res: AssetUploadResult) => void;
+                      readonly reject: (err: unknown) => void;
+                      readonly abort: () => void;
+                  }
+                | undefined;
+
+            const detachIfCurrent = (): void => {
+                if (entryRef !== undefined && active.get(id) === entryRef) {
+                    active.delete(id);
+                }
+            };
 
             const onAbort = (): void => {
                 if (settled) return;
                 settled = true;
                 record.aborted = true;
                 record.status = "aborted";
-                active.delete(id);
+                detachIfCurrent();
                 opts.signal.removeEventListener?.("abort", onAbort);
                 rejectFn(createAbortError("Upload aborted"));
             };
@@ -534,16 +565,17 @@ export function fakeAssetStore(): FakeAssetStore {
                         return;
                     }
                     opts.signal.addEventListener?.("abort", onAbort);
-                    active.set(id, {
+                    entryRef = {
                         record,
                         onProgress: opts.onProgress,
+                        abort: onAbort,
                         resolve: (res) => {
                             if (settled) return;
                             settled = true;
                             record.status = "resolved";
                             record.result = res;
                             record.progress = 1;
-                            active.delete(id);
+                            detachIfCurrent();
                             opts.signal.removeEventListener?.("abort", onAbort);
                             resolve(res);
                         },
@@ -552,11 +584,12 @@ export function fakeAssetStore(): FakeAssetStore {
                             settled = true;
                             record.status = "failed";
                             record.error = err;
-                            active.delete(id);
+                            detachIfCurrent();
                             opts.signal.removeEventListener?.("abort", onAbort);
                             reject(err);
                         },
-                    });
+                    };
+                    active.set(id, entryRef);
                 },
             );
 
@@ -583,6 +616,9 @@ export function fakeAssetStore(): FakeAssetStore {
             return active.size > 0;
         },
         reset(): void {
+            for (const entry of Array.from(active.values())) {
+                entry.abort();
+            }
             active.clear();
             uploads.length = 0;
             removed.length = 0;

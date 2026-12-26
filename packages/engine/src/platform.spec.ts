@@ -174,4 +174,74 @@ describe("Platform, FieldIds, testIds, and FocusDriver", () => {
 
         engine.dispose();
     });
+
+    it("removes only its own element registration token and preserves registrations on rolled-back batch", async () => {
+        const focused: unknown[] = [];
+        const engine = createFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "elem-token",
+                structure: [
+                    {
+                        kind: "field",
+                        id: "title",
+                        fieldType: "text",
+                        label: "Title",
+                    },
+                    {
+                        kind: "array",
+                        id: "items",
+                        item: {
+                            kind: "group",
+                            id: "row",
+                            dataScope: true,
+                            children: [
+                                {
+                                    kind: "field",
+                                    id: "name",
+                                    fieldType: "text",
+                                    label: "Name",
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            focusDriver: {
+                focus(target) {
+                    focused.push(target);
+                    return true;
+                },
+            },
+        });
+
+        const elA = { id: "A" };
+        const elB = { id: "B" };
+        const unregA1 = engine.field("title").registerElement(elA);
+        const unregB = engine.field("title").registerElement(elB);
+        const unregA2 = engine.field("title").registerElement(elA);
+
+        // Cleaning up the first A must keep the latest A at top of stack.
+        unregA1();
+        expect(await engine.field("title").focus()).toBe(true);
+        expect(focused[focused.length - 1]).toBe(elA);
+        unregA2();
+        unregB();
+
+        // Rolled-back batch that removes a row must preserve its element registration.
+        engine.array("items").append({ name: "Row 0" });
+        const rowEl = { id: "row-0" };
+        const unregRow = engine.field("items[0].name").registerElement(rowEl);
+        expect(() => {
+            engine.batch(() => {
+                engine.array("items").remove(0);
+                throw new Error("rollback");
+            });
+        }).toThrow("rollback");
+        expect(await engine.field("items[0].name").focus()).toBe(true);
+        expect(focused[focused.length - 1]).toBe(rowEl);
+
+        unregRow();
+        engine.dispose();
+    });
 });

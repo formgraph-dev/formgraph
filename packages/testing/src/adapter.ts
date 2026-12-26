@@ -1,6 +1,7 @@
 import {
     createFormEngine,
-    observeReads,
+    type CreateFormEngineOptions,
+    type EngineRegistry,
     type EngineState,
     type FieldController,
     type FieldIds,
@@ -8,9 +9,9 @@ import {
     type FocusDriver,
     type FormEngine,
 } from "@formgraph/engine/core";
-import type { FormSchema } from "@formgraph/schema";
+import { asDataPath, type FormSchema } from "@formgraph/schema";
 
-import { createTestClock } from "./clock.js";
+import { createTestClock, type TestClock } from "./clock.js";
 
 // ─── Adapter Conformance Contracts (docs/design/11-rendering-and-adapters.md §10) ─
 
@@ -68,6 +69,11 @@ export interface MountedAdapter {
 export interface AdapterConformanceOptions {
     /** Adapter name shown in failure messages (e.g. `"react"`, `"vue"`, `"svelte"`). */
     readonly name: string;
+    /**
+     * Optional engine factory representing the adapter's default setup (e.g., installing
+     * the adapter's default `onSubmitFailed` handler). Defaults to `createFormEngine`.
+     */
+    createEngine?(options: CreateFormEngineOptions<EngineRegistry>): FormEngine;
     /** Mount the engine with the supplied test renderers. */
     mount(
         engine: FormEngine,
@@ -77,8 +83,7 @@ export interface AdapterConformanceOptions {
         },
     ): MountedAdapter;
     /**
-     * Optional SSR renderer for the server-render / client-resume parity check.
-     * When omitted, the suite still verifies `FieldIds` parity across `exportState()` + `resume`.
+     * SSR renderer for the server-render / client-resume parity check.
      */
     renderServer?(
         engine: FormEngine,
@@ -161,6 +166,45 @@ async function flushAdapter(mounted: MountedAdapter): Promise<void> {
         await mounted.flush();
     }
     await Promise.resolve();
+}
+
+async function withMounted(
+    engine: FormEngine,
+    mountFn: () => MountedAdapter,
+    body: (mounted: MountedAdapter) => Promise<void>,
+): Promise<void> {
+    let mounted: MountedAdapter | undefined;
+    try {
+        mounted = mountFn();
+        await body(mounted);
+    } finally {
+        try {
+            mounted?.unmount();
+        } finally {
+            engine.dispose();
+        }
+    }
+}
+
+async function awaitFocusWithClock(
+    focusPromise: Promise<boolean>,
+    clock: TestClock,
+): Promise<boolean> {
+    let settled = false;
+    let result = false;
+    const tracked = focusPromise.then((ok) => {
+        settled = true;
+        result = ok;
+        return ok;
+    });
+    await clock.flushMicrotasks();
+    if (!settled) {
+        await clock.flushNextFrame();
+    }
+    if (!settled) {
+        await clock.advance(32);
+    }
+    return settled ? result : tracked;
 }
 
 /**
@@ -280,21 +324,25 @@ export async function runAdapterConformance(
                 return ctrl;
             }) as typeof engine.field;
 
-            const mounted = options.mount(
+            await withMounted(
                 engine,
-                makeRenderers(new Map(), new Map(), new Map()),
+                () =>
+                    options.mount(
+                        engine,
+                        makeRenderers(new Map(), new Map(), new Map()),
+                    ),
+                async (mounted) => {
+                    await flushAdapter(mounted);
+                    assertCheck(
+                        (activeSubs.get("alpha") ?? 0) === 1,
+                        `Expected 1 subscription for 'alpha', got ${String(activeSubs.get("alpha") ?? 0)}.`,
+                    );
+                    assertCheck(
+                        (activeSubs.get("beta") ?? 0) === 1,
+                        `Expected 1 subscription for 'beta', got ${String(activeSubs.get("beta") ?? 0)}.`,
+                    );
+                },
             );
-            await flushAdapter(mounted);
-            assertCheck(
-                (activeSubs.get("alpha") ?? 0) === 1,
-                `Expected 1 subscription for 'alpha', got ${String(activeSubs.get("alpha") ?? 0)}.`,
-            );
-            assertCheck(
-                (activeSubs.get("beta") ?? 0) === 1,
-                `Expected 1 subscription for 'beta', got ${String(activeSubs.get("beta") ?? 0)}.`,
-            );
-            mounted.unmount();
-            engine.dispose();
         },
     );
 
@@ -309,21 +357,25 @@ export async function runAdapterConformance(
                 platform: clock,
             });
             const counts = new Map<string, number>();
-            const mounted = options.mount(
+            await withMounted(
                 engine,
-                makeRenderers(counts, new Map(), new Map()),
+                () =>
+                    options.mount(
+                        engine,
+                        makeRenderers(counts, new Map(), new Map()),
+                    ),
+                async (mounted) => {
+                    await flushAdapter(mounted);
+                    const alphaBefore = counts.get("alpha") ?? 0;
+                    engine.field("beta").set("hello");
+                    await flushAdapter(mounted);
+                    const alphaAfter = counts.get("alpha") ?? 0;
+                    assertCheck(
+                        alphaAfter === alphaBefore,
+                        `Field 'alpha' re-rendered (${String(alphaBefore)} -> ${String(alphaAfter)}) when unrelated 'beta' changed.`,
+                    );
+                },
             );
-            await flushAdapter(mounted);
-            const alphaBefore = counts.get("alpha") ?? 0;
-            engine.field("beta").set("hello");
-            await flushAdapter(mounted);
-            const alphaAfter = counts.get("alpha") ?? 0;
-            assertCheck(
-                alphaAfter === alphaBefore,
-                `Field 'alpha' re-rendered (${String(alphaBefore)} -> ${String(alphaAfter)}) when unrelated 'beta' changed.`,
-            );
-            mounted.unmount();
-            engine.dispose();
         },
     );
 
@@ -337,40 +389,48 @@ export async function runAdapterConformance(
                 schema: makeConformanceSchema(),
                 platform: clock,
             });
-            const mounted = options.mount(
+            await withMounted(
                 engine,
-                makeRenderers(new Map(), new Map(), new Map()),
+                () =>
+                    options.mount(
+                        engine,
+                        makeRenderers(new Map(), new Map(), new Map()),
+                    ),
+                async (mounted) => {
+                    await flushAdapter(mounted);
+                    assertCheck(
+                        typeof mounted.mountSelector === "function",
+                        "Adapter must implement MountedAdapter.mountSelector to verify selector isolation.",
+                    );
+                    let renders = 0;
+                    const stop = mounted.mountSelector!(
+                        () => engine.field("alpha").get().value,
+                        () => {
+                            renders += 1;
+                        },
+                    );
+                    try {
+                        await flushAdapter(mounted);
+                        const initial = renders;
+                        // Touch alpha without changing its value — selector must not re-render.
+                        engine.touch("alpha");
+                        await flushAdapter(mounted);
+                        assertCheck(
+                            renders === initial,
+                            `Selector re-rendered on unselected change (touch): ${String(initial)} -> ${String(renders)}.`,
+                        );
+                        // Now change alpha's value — selector must re-render.
+                        engine.field("alpha").set("updated");
+                        await flushAdapter(mounted);
+                        assertCheck(
+                            renders > initial,
+                            "Selector did not re-render when selected value changed.",
+                        );
+                    } finally {
+                        stop();
+                    }
+                },
             );
-            await flushAdapter(mounted);
-
-            if (mounted.mountSelector) {
-                let renders = 0;
-                const stop = mounted.mountSelector(
-                    () => engine.field("alpha").get().value,
-                    () => {
-                        renders += 1;
-                    },
-                );
-                await flushAdapter(mounted);
-                const initial = renders;
-                // Touch alpha without changing its value — selector must not re-render.
-                engine.touch("alpha");
-                await flushAdapter(mounted);
-                assertCheck(
-                    renders === initial,
-                    `Selector re-rendered on unselected change (touch): ${String(initial)} -> ${String(renders)}.`,
-                );
-                // Now change alpha's value — selector must re-render.
-                engine.field("alpha").set("updated");
-                await flushAdapter(mounted);
-                assertCheck(
-                    renders > initial,
-                    "Selector did not re-render when selected value changed.",
-                );
-                stop();
-            }
-            mounted.unmount();
-            engine.dispose();
         },
     );
 
@@ -420,30 +480,42 @@ export async function runAdapterConformance(
                 return ctrl;
             }) as typeof engine.field;
 
-            const mounted = options.mount(
-                engine,
-                makeRenderers(new Map(), new Map(), new Map()),
-            );
-            await flushAdapter(mounted);
-            assertCheck(
-                (activeSubs.get("items[0].name") ?? 0) === 1,
-                "Expected active subscription for 'items[0].name'.",
-            );
-            engine.array("items").remove(0);
-            await flushAdapter(mounted);
-            assertCheck(
-                (activeSubs.get("items[0].name") ?? 0) === 0,
-                "Subscription for removed row 'items[0].name' was not cleaned up.",
-            );
-            mounted.unmount();
-            await flushAdapter(mounted);
-            for (const [p, count] of activeSubs.entries()) {
-                assertCheck(
-                    count === 0,
-                    `Subscription leak after unmount on '${p}': ${String(count)} remaining.`,
+            let mounted: MountedAdapter | undefined;
+            let unmounted = false;
+            try {
+                mounted = options.mount(
+                    engine,
+                    makeRenderers(new Map(), new Map(), new Map()),
                 );
+                await flushAdapter(mounted);
+                assertCheck(
+                    (activeSubs.get("items[0].name") ?? 0) === 1,
+                    "Expected active subscription for 'items[0].name'.",
+                );
+                engine.array("items").remove(0);
+                await flushAdapter(mounted);
+                assertCheck(
+                    (activeSubs.get("items[0].name") ?? 0) === 0,
+                    "Subscription for removed row 'items[0].name' was not cleaned up.",
+                );
+                mounted.unmount();
+                unmounted = true;
+                await flushAdapter(mounted);
+                for (const [p, count] of activeSubs.entries()) {
+                    assertCheck(
+                        count === 0,
+                        `Subscription leak after unmount on '${p}': ${String(count)} remaining.`,
+                    );
+                }
+            } finally {
+                try {
+                    if (mounted && !unmounted) {
+                        mounted.unmount();
+                    }
+                } finally {
+                    engine.dispose();
+                }
             }
-            engine.dispose();
         },
     );
 
@@ -461,29 +533,33 @@ export async function runAdapterConformance(
             engine.array("items").append({ name: "Row B" });
 
             const instanceStates = new Map<string, Record<string, unknown>>();
-            const mounted = options.mount(
+            await withMounted(
                 engine,
-                makeRenderers(new Map(), new Map(), instanceStates),
-            );
-            await flushAdapter(mounted);
+                () =>
+                    options.mount(
+                        engine,
+                        makeRenderers(new Map(), new Map(), instanceStates),
+                    ),
+                async (mounted) => {
+                    await flushAdapter(mounted);
 
-            const row0State = instanceStates.get("items[0].name");
-            assertCheck(
-                row0State !== undefined,
-                "Expected mounted renderer instance state for 'items[0].name'.",
-            );
-            row0State!["localToken"] = "kept-from-row-A";
+                    const row0State = instanceStates.get("items[0].name");
+                    assertCheck(
+                        row0State !== undefined,
+                        "Expected mounted renderer instance state for 'items[0].name'.",
+                    );
+                    row0State!["localToken"] = "kept-from-row-A";
 
-            engine.array("items").move(0, 1);
-            await flushAdapter(mounted);
+                    engine.array("items").move(0, 1);
+                    await flushAdapter(mounted);
 
-            const movedState = instanceStates.get("items[1].name");
-            assertCheck(
-                movedState?.["localToken"] === "kept-from-row-A",
-                "Row reorder did not preserve component instance state keyed by RowKey.",
+                    const movedState = instanceStates.get("items[1].name");
+                    assertCheck(
+                        movedState?.["localToken"] === "kept-from-row-A",
+                        "Row reorder did not preserve component instance state keyed by RowKey.",
+                    );
+                },
             );
-            mounted.unmount();
-            engine.dispose();
         },
     );
 
@@ -492,6 +568,10 @@ export async function runAdapterConformance(
         "ssr-resume-parity",
         "Server render equals first client render after resume",
         async () => {
+            assertCheck(
+                typeof options.renderServer === "function",
+                "Adapter must implement renderServer to verify SSR/client markup parity.",
+            );
             const schema = makeConformanceSchema();
             const serverEngine = createFormEngine({
                 schema,
@@ -499,16 +579,21 @@ export async function runAdapterConformance(
                 idPrefix: "ssr",
                 values: { alpha: "A", beta: "B", items: [{ name: "X" }] },
             });
-            const serverAlphaIds = serverEngine.field("alpha").ids;
-            const serverRowIds = serverEngine.field("items[0].name").ids;
-            const serverMarkup = options.renderServer
-                ? options.renderServer(
-                      serverEngine,
-                      makeRenderers(new Map(), new Map(), new Map()),
-                  )
-                : null;
-            const exported: EngineState = serverEngine.exportState();
-            serverEngine.dispose();
+            let serverAlphaIds: FieldIds;
+            let serverRowIds: FieldIds;
+            let serverMarkup: string;
+            let exported: EngineState;
+            try {
+                serverAlphaIds = serverEngine.field("alpha").ids;
+                serverRowIds = serverEngine.field("items[0].name").ids;
+                serverMarkup = options.renderServer!(
+                    serverEngine,
+                    makeRenderers(new Map(), new Map(), new Map()),
+                );
+                exported = serverEngine.exportState();
+            } finally {
+                serverEngine.dispose();
+            }
 
             const clientEngine = createFormEngine({
                 schema,
@@ -516,30 +601,37 @@ export async function runAdapterConformance(
                 resume: exported,
                 platform: createTestClock(),
             });
-            const clientAlphaIds = clientEngine.field("alpha").ids;
-            const clientRowIds = clientEngine.field("items[0].name").ids;
-
-            assertCheck(
-                serverAlphaIds.input === clientAlphaIds.input &&
-                    serverAlphaIds.label === clientAlphaIds.label &&
-                    serverRowIds.input === clientRowIds.input,
-                "FieldIds diverged between server render and resumed client engine.",
-            );
-
-            const mounted = options.mount(
+            await withMounted(
                 clientEngine,
-                makeRenderers(new Map(), new Map(), new Map()),
+                () =>
+                    options.mount(
+                        clientEngine,
+                        makeRenderers(new Map(), new Map(), new Map()),
+                    ),
+                async (mounted) => {
+                    const clientAlphaIds = clientEngine.field("alpha").ids;
+                    const clientRowIds =
+                        clientEngine.field("items[0].name").ids;
+
+                    assertCheck(
+                        serverAlphaIds.input === clientAlphaIds.input &&
+                            serverAlphaIds.label === clientAlphaIds.label &&
+                            serverRowIds.input === clientRowIds.input,
+                        "FieldIds diverged between server render and resumed client engine.",
+                    );
+
+                    await flushAdapter(mounted);
+                    assertCheck(
+                        typeof mounted.getMarkup === "function",
+                        "Adapter must implement MountedAdapter.getMarkup to verify SSR/client markup parity.",
+                    );
+                    const clientMarkup = mounted.getMarkup!();
+                    assertCheck(
+                        serverMarkup === clientMarkup,
+                        `SSR/client markup mismatch.\nServer: ${serverMarkup}\nClient: ${clientMarkup}`,
+                    );
+                },
             );
-            await flushAdapter(mounted);
-            if (serverMarkup !== null && mounted.getMarkup) {
-                const clientMarkup = mounted.getMarkup();
-                assertCheck(
-                    serverMarkup === clientMarkup,
-                    `SSR/client markup mismatch.\nServer: ${serverMarkup}\nClient: ${clientMarkup}`,
-                );
-            }
-            mounted.unmount();
-            clientEngine.dispose();
         },
     );
 
@@ -556,42 +648,54 @@ export async function runAdapterConformance(
                 },
             };
             const clock = createTestClock();
-            let engineRef!: FormEngine;
-            const engine = createFormEngine({
+            const engineOpts: CreateFormEngineOptions<EngineRegistry> = {
                 schema: makeConformanceSchema(),
                 platform: clock,
                 focusDriver,
-                onSubmitFailed: (res) => {
-                    if (res.status === "invalid") {
-                        const first = res.notices.find(
-                            (n) => n.severity === "error",
+            };
+            const engine = options.createEngine
+                ? options.createEngine(engineOpts)
+                : createFormEngine(engineOpts);
+
+            await withMounted(
+                engine,
+                () =>
+                    options.mount(
+                        engine,
+                        makeRenderers(new Map(), new Map(), new Map()),
+                    ),
+                async (mounted) => {
+                    await flushAdapter(mounted);
+
+                    const res = await engine.submit();
+                    await clock.flushMicrotasks();
+                    await clock.flushNextFrame();
+                    assertCheck(
+                        res.status !== "ok",
+                        "Expected submit() to fail on missing required field.",
+                    );
+                    assertCheck(
+                        focused.length >= 1,
+                        "Expected adapter's default onSubmitFailed to focus the first invalid field element.",
+                    );
+                    const alphaEl = mounted.getElement?.("alpha");
+                    const lastFocused = focused[focused.length - 1];
+                    if (alphaEl !== undefined && alphaEl !== null) {
+                        assertCheck(
+                            lastFocused === alphaEl,
+                            "Expected focus to target the first invalid field ('alpha').",
                         );
-                        if (first) {
-                            void engineRef.field(first.path).focus();
-                        }
+                    } else {
+                        assertCheck(
+                            typeof lastFocused === "object" &&
+                                lastFocused !== null &&
+                                (lastFocused as { path?: unknown }).path ===
+                                    "alpha",
+                            "Expected focus to target the first invalid field ('alpha').",
+                        );
                     }
                 },
-            });
-            engineRef = engine;
-
-            const mounted = options.mount(
-                engine,
-                makeRenderers(new Map(), new Map(), new Map()),
             );
-            await flushAdapter(mounted);
-
-            const res = await engine.submit();
-            await clock.flushMicrotasks();
-            assertCheck(
-                res.status !== "ok",
-                "Expected submit() to fail on missing required field.",
-            );
-            assertCheck(
-                focused.length >= 1,
-                "Expected first invalid field element to receive focus on submit failure.",
-            );
-            mounted.unmount();
-            engine.dispose();
         },
     );
 
@@ -615,51 +719,74 @@ export async function runAdapterConformance(
             });
             engine.array("items").append({ name: "One" });
 
-            const mounted = options.mount(
-                engine,
-                makeRenderers(new Map(), new Map(), new Map()),
-            );
-            await flushAdapter(mounted);
+            let mounted: MountedAdapter | undefined;
+            let unmounted = false;
+            try {
+                mounted = options.mount(
+                    engine,
+                    makeRenderers(new Map(), new Map(), new Map()),
+                );
+                await flushAdapter(mounted);
 
-            const overlayEl = { id: "overlay" };
-            const unregOverlay = engine
-                .field("alpha")
-                .registerElement(overlayEl);
-            const okOverlay = await engine.field("alpha").focus();
-            assertCheck(
-                okOverlay && focused[focused.length - 1] === overlayEl,
-                "Expected top-of-stack registered element to receive focus.",
-            );
-            unregOverlay();
+                const overlayEl = { id: "overlay" };
+                const unregOverlay = engine
+                    .field("alpha")
+                    .registerElement(overlayEl);
+                try {
+                    const okOverlay = await awaitFocusWithClock(
+                        engine.field("alpha").focus(),
+                        clock,
+                    );
+                    assertCheck(
+                        okOverlay && focused[focused.length - 1] === overlayEl,
+                        "Expected top-of-stack registered element to receive focus.",
+                    );
+                } finally {
+                    unregOverlay();
+                }
 
-            // After unregistering overlay, original mounted element should receive focus.
-            const okBase = await engine.field("alpha").focus();
-            assertCheck(
-                okBase && focused[focused.length - 1] !== overlayEl,
-                "Expected underlying mounted element to receive focus after stack pop.",
-            );
+                // After unregistering overlay, original mounted element should receive focus.
+                const okBase = await awaitFocusWithClock(
+                    engine.field("alpha").focus(),
+                    clock,
+                );
+                assertCheck(
+                    okBase && focused[focused.length - 1] !== overlayEl,
+                    "Expected underlying mounted element to receive focus after stack pop.",
+                );
 
-            // Row removal should clear registered elements for that row.
-            engine.array("items").remove(0);
-            await flushAdapter(mounted);
-            const focusRemovedPromise = engine.field("items[0].name").focus();
-            await clock.flushNextFrame();
-            const focusRemoved = await focusRemovedPromise;
-            assertCheck(
-                !focusRemoved,
-                "Expected removed row's registered element to be unregistered.",
-            );
+                // Row removal should clear registered elements for that row.
+                engine.array("items").remove(0);
+                await flushAdapter(mounted);
+                const focusRemoved = await awaitFocusWithClock(
+                    engine.field("items[0].name").focus(),
+                    clock,
+                );
+                assertCheck(
+                    !focusRemoved,
+                    "Expected removed row's registered element to be unregistered.",
+                );
 
-            mounted.unmount();
-            await flushAdapter(mounted);
-            const focusUnmountedPromise = engine.field("alpha").focus();
-            await clock.flushNextFrame();
-            const focusUnmounted = await focusUnmountedPromise;
-            assertCheck(
-                !focusUnmounted,
-                "Expected unmounted field's element to be unregistered.",
-            );
-            engine.dispose();
+                mounted.unmount();
+                unmounted = true;
+                await flushAdapter(mounted);
+                const focusUnmounted = await awaitFocusWithClock(
+                    engine.field("alpha").focus(),
+                    clock,
+                );
+                assertCheck(
+                    !focusUnmounted,
+                    "Expected unmounted field's element to be unregistered.",
+                );
+            } finally {
+                try {
+                    if (mounted && !unmounted) {
+                        mounted.unmount();
+                    }
+                } finally {
+                    engine.dispose();
+                }
+            }
         },
     );
 
@@ -674,21 +801,25 @@ export async function runAdapterConformance(
                 platform: clock,
             });
             const usedByPath = new Map<string, string>();
-            const mounted = options.mount(
+            await withMounted(
                 engine,
-                makeRenderers(new Map(), usedByPath, new Map()),
+                () =>
+                    options.mount(
+                        engine,
+                        makeRenderers(new Map(), usedByPath, new Map()),
+                    ),
+                async (mounted) => {
+                    await flushAdapter(mounted);
+                    assertCheck(
+                        usedByPath.get("alpha") === "widget-alpha",
+                        `Expected 'alpha' to select 'widget-alpha', got '${String(usedByPath.get("alpha"))}'.`,
+                    );
+                    assertCheck(
+                        usedByPath.get("beta") === "type-text",
+                        `Expected 'beta' to select 'type-text', got '${String(usedByPath.get("beta"))}'.`,
+                    );
+                },
             );
-            await flushAdapter(mounted);
-            assertCheck(
-                usedByPath.get("alpha") === "widget-alpha",
-                `Expected 'alpha' to select 'widget-alpha', got '${String(usedByPath.get("alpha"))}'.`,
-            );
-            assertCheck(
-                usedByPath.get("beta") === "type-text",
-                `Expected 'beta' to select 'type-text', got '${String(usedByPath.get("beta"))}'.`,
-            );
-            mounted.unmount();
-            engine.dispose();
         },
     );
 
@@ -697,14 +828,14 @@ export async function runAdapterConformance(
         "fallback-and-warning",
         "Built-in fallback and W_NO_RENDERER warning",
         async () => {
-            const clock = createTestClock();
-            const engine = createFormEngine({
+            // (a) With supplied fallback renderer
+            const clock1 = createTestClock();
+            const engine1 = createFormEngine({
                 schema: makeConformanceSchema(),
-                platform: clock,
+                platform: clock1,
             });
-            const warnings: Array<{ code: string; path: string }> = [];
+            const warnings1: Array<{ code: string; path: string }> = [];
             const usedByPath = new Map<string, string>();
-            // Omit type-string renderer so unknownWidget / beta must fall back.
             const fallbackOnly: AdapterRendererEntry[] = [
                 {
                     id: "fallback",
@@ -714,20 +845,54 @@ export async function runAdapterConformance(
                     },
                 },
             ];
-            const mounted = options.mount(engine, fallbackOnly, {
-                onWarning: (code, path) => warnings.push({ code, path }),
+            await withMounted(
+                engine1,
+                () =>
+                    options.mount(engine1, fallbackOnly, {
+                        onWarning: (code, path) =>
+                            warnings1.push({ code, path }),
+                    }),
+                async (mounted) => {
+                    await flushAdapter(mounted);
+                    assertCheck(
+                        usedByPath.get("unknownWidget") === "fallback",
+                        "Expected missing renderer to fall back to supplied fallback renderer.",
+                    );
+                    assertCheck(
+                        warnings1.some((w) => w.code === "W_NO_RENDERER"),
+                        "Expected W_NO_RENDERER warning when falling back for unmatched field/widget.",
+                    );
+                },
+            );
+
+            // (b) Without any supplied fallback renderer (built-in fallback must render and emit W_NO_RENDERER)
+            const clock2 = createTestClock();
+            const engine2 = createFormEngine({
+                schema: makeConformanceSchema(),
+                platform: clock2,
             });
-            await flushAdapter(mounted);
-            assertCheck(
-                usedByPath.get("unknownWidget") === "fallback",
-                "Expected missing renderer to fall back to fallback renderer.",
+            const warnings2: Array<{ code: string; path: string }> = [];
+            await withMounted(
+                engine2,
+                () =>
+                    options.mount(engine2, [], {
+                        onWarning: (code, path) =>
+                            warnings2.push({ code, path }),
+                    }),
+                async (mounted) => {
+                    await flushAdapter(mounted);
+                    if (mounted.getElement) {
+                        assertCheck(
+                            mounted.getElement("unknownWidget") !== null,
+                            "Expected adapter built-in fallback to render 'unknownWidget' when no fallback renderer is supplied.",
+                        );
+                    }
+                    assertCheck(
+                        warnings2.some((w) => w.code === "W_NO_RENDERER"),
+                        "Expected W_NO_RENDERER warning when using built-in fallback.",
+                    );
+                },
             );
-            assertCheck(
-                warnings.some((w) => w.code === "W_NO_RENDERER"),
-                "Expected W_NO_RENDERER warning when falling back for unmatched field/widget.",
-            );
-            mounted.unmount();
-            engine.dispose();
         },
     );
 
@@ -745,42 +910,45 @@ export async function runAdapterConformance(
             engine.array("items").append({ name: "First" });
             engine.array("items").append({ name: "Second" });
 
-            const mounted = options.mount(
+            await withMounted(
                 engine,
-                makeRenderers(new Map(), new Map(), new Map()),
+                () =>
+                    options.mount(
+                        engine,
+                        makeRenderers(new Map(), new Map(), new Map()),
+                    ),
+                async (mounted) => {
+                    await flushAdapter(mounted);
+
+                    if (mounted.getElement) {
+                        const alphaEl = mounted.getElement("alpha");
+                        assertCheck(
+                            alphaEl?.testId === "form:alpha",
+                            `Expected testId 'form:alpha', got '${String(alphaEl?.testId)}'.`,
+                        );
+                        const row1Before = mounted.getElement("items[1].name");
+                        assertCheck(
+                            row1Before?.testId === "form:items.1.name",
+                            `Expected testId 'form:items.1.name', got '${String(row1Before?.testId)}'.`,
+                        );
+
+                        engine.array("items").move(1, 0);
+                        await flushAdapter(mounted);
+
+                        const row0After = mounted.getElement("items[0].name");
+                        assertCheck(
+                            row0After?.testId === "form:items.0.name",
+                            `Expected moved row testId 'form:items.0.name', got '${String(row0After?.testId)}'.`,
+                        );
+                    } else {
+                        assertCheck(
+                            engine.field("items[0].name").get().testId ===
+                                "form:items.0.name",
+                            "Expected engine testId 'form:items.0.name'.",
+                        );
+                    }
+                },
             );
-            await flushAdapter(mounted);
-
-            if (mounted.getElement) {
-                const alphaEl = mounted.getElement("alpha");
-                assertCheck(
-                    alphaEl?.testId === "form:alpha",
-                    `Expected testId 'form:alpha', got '${String(alphaEl?.testId)}'.`,
-                );
-                const row1Before = mounted.getElement("items[1].name");
-                assertCheck(
-                    row1Before?.testId === "form:items.1.name",
-                    `Expected testId 'form:items.1.name', got '${String(row1Before?.testId)}'.`,
-                );
-
-                engine.array("items").move(1, 0);
-                await flushAdapter(mounted);
-
-                const row0After = mounted.getElement("items[0].name");
-                assertCheck(
-                    row0After?.testId === "form:items.0.name",
-                    `Expected moved row testId 'form:items.0.name', got '${String(row0After?.testId)}'.`,
-                );
-            } else {
-                assertCheck(
-                    engine.field("items[0].name").get().testId ===
-                        "form:items.0.name",
-                    "Expected engine testId 'form:items.0.name'.",
-                );
-            }
-
-            mounted.unmount();
-            engine.dispose();
         },
     );
 
@@ -794,54 +962,49 @@ export async function runAdapterConformance(
                 schema: makeConformanceSchema(),
                 platform: clock,
             });
-            const mounted = options.mount(
+            await withMounted(
                 engine,
-                makeRenderers(new Map(), new Map(), new Map()),
+                () =>
+                    options.mount(
+                        engine,
+                        makeRenderers(new Map(), new Map(), new Map()),
+                    ),
+                async (mounted) => {
+                    await flushAdapter(mounted);
+                    assertCheck(
+                        typeof mounted.mountEffect === "function",
+                        "Adapter must implement MountedAdapter.mountEffect to verify reactive read tracking.",
+                    );
+                    const alphaValue = engine.store.valueReadable(
+                        asDataPath("alpha"),
+                    );
+                    let runs = 0;
+                    const stop = mounted.mountEffect!(() => {
+                        runs += 1;
+                        void alphaValue.get();
+                    });
+                    try {
+                        await flushAdapter(mounted);
+                        const afterInitial = runs;
+                        engine.field("alpha").set("v1");
+                        await flushAdapter(mounted);
+                        assertCheck(
+                            runs > afterInitial,
+                            "Reactive effect did not re-run when tracked Readable changed.",
+                        );
+                        const afterChange = runs;
+                        stop();
+                        engine.field("alpha").set("v2");
+                        await flushAdapter(mounted);
+                        assertCheck(
+                            runs === afterChange,
+                            "Reactive effect continued firing after cleanup.",
+                        );
+                    } finally {
+                        stop();
+                    }
+                },
             );
-            await flushAdapter(mounted);
-
-            if (mounted.mountEffect) {
-                let runs = 0;
-                const stop = mounted.mountEffect(() => {
-                    runs += 1;
-                    const _v = engine.field("alpha").get().value;
-                    if (_v === undefined) return;
-                });
-                await flushAdapter(mounted);
-                const afterInitial = runs;
-                engine.field("alpha").set("v1");
-                await flushAdapter(mounted);
-                assertCheck(
-                    runs > afterInitial,
-                    "Reactive effect did not re-run when tracked field changed.",
-                );
-                const afterChange = runs;
-                stop();
-                engine.field("alpha").set("v2");
-                await flushAdapter(mounted);
-                assertCheck(
-                    runs === afterChange,
-                    "Reactive effect continued firing after cleanup.",
-                );
-            } else {
-                // Verify core read observer contract directly when adapter has no custom effect system.
-                const observed: unknown[] = [];
-                observeReads(
-                    () => {
-                        void engine.field("alpha").get();
-                    },
-                    (handle) => {
-                        observed.push(handle);
-                    },
-                );
-                assertCheck(
-                    Array.isArray(observed),
-                    "Read observer must run cleanly.",
-                );
-            }
-
-            mounted.unmount();
-            engine.dispose();
         },
     );
 

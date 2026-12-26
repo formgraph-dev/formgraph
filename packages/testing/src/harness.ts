@@ -98,7 +98,7 @@ function isCompiled(
         input !== null &&
         "schema" in input &&
         "nodes" in input &&
-        "nodeOrder" in input
+        "topoOrder" in input
     );
 }
 
@@ -179,7 +179,11 @@ function matchesFeedback(
     }
     if (expected.message !== undefined) {
         if (expected.message instanceof RegExp) {
-            if (!expected.message.test(actual.message)) return false;
+            const prevLastIndex = expected.message.lastIndex;
+            expected.message.lastIndex = 0;
+            const matched = expected.message.test(actual.message);
+            expected.message.lastIndex = prevLastIndex;
+            if (!matched) return false;
         } else if (actual.message !== expected.message) {
             return false;
         }
@@ -411,16 +415,37 @@ function normalizeTestRegistry(
     };
 }
 
+interface PendingAssetStoreLike {
+    hasPending(): boolean;
+}
+
+function isPendingAssetStore(
+    candidate: unknown,
+): candidate is PendingAssetStoreLike {
+    return (
+        typeof candidate === "object" &&
+        candidate !== null &&
+        typeof (candidate as { hasPending?: unknown }).hasPending === "function"
+    );
+}
+
 function collectRegistryFakes(
     reg: AnyRegistryLike | EngineRegistry | undefined,
     clock: TestClock,
-): unknown[] {
+): { fakes: unknown[]; assetStores: PendingAssetStoreLike[] } {
     const fakes: unknown[] = [];
-    if (!reg) return fakes;
+    const assetStores: PendingAssetStoreLike[] = [];
+    if (!reg) return { fakes, assetStores };
 
     const inspect = (fn: unknown): void => {
         if (attachClockToFake(fn, clock)) {
             fakes.push(fn);
+        }
+    };
+
+    const inspectAssetStore = (store: unknown): void => {
+        if (isPendingAssetStore(store)) {
+            assetStores.push(store);
         }
     };
 
@@ -434,6 +459,16 @@ function collectRegistryFakes(
             inspect(typeof entry === "function" ? entry : entry.fn);
         for (const [, fn] of reg.localeSources.entries()) inspect(fn);
         for (const [, fn] of reg.submitTargets.entries()) inspect(fn);
+        const regAssetStores = (
+            reg as unknown as {
+                assetStores?: ReadonlyMap<string, unknown>;
+            }
+        ).assetStores;
+        if (regAssetStores) {
+            for (const [, store] of regAssetStores.entries()) {
+                inspectAssetStore(store);
+            }
+        }
     } else {
         const plain = reg;
         if (plain.providers) {
@@ -463,9 +498,40 @@ function collectRegistryFakes(
         if (plain.submitTargets) {
             for (const fn of plain.submitTargets.values()) inspect(fn);
         }
+        const plainAssetStores = (
+            plain as unknown as {
+                assetStores?: ReadonlyMap<string, unknown>;
+            }
+        ).assetStores;
+        if (plainAssetStores) {
+            for (const store of plainAssetStores.values()) {
+                inspectAssetStore(store);
+            }
+        }
     }
 
-    return fakes;
+    return { fakes, assetStores };
+}
+
+function cloneSnapshotValue<T>(value: T): T {
+    if (value === null || typeof value !== "object") {
+        return value;
+    }
+    if (Array.isArray(value)) {
+        return value.map((item) => cloneSnapshotValue(item)) as unknown as T;
+    }
+    if (typeof structuredClone === "function") {
+        try {
+            return structuredClone(value);
+        } catch {
+            // Fall back to recursive plain-object copy below.
+        }
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        out[k] = cloneSnapshotValue(v);
+    }
+    return out as T;
 }
 
 function getSchemaSubmissionTargetId(
@@ -505,7 +571,8 @@ export function createTestEngine<
         recordingSubmitTarget,
     } = normalizeTestRegistry(options.registry, targetId);
 
-    const trackedFakes = collectRegistryFakes(effectiveRegistry, clock);
+    const { fakes: trackedFakes, assetStores: trackedAssetStores } =
+        collectRegistryFakes(effectiveRegistry, clock);
 
     const {
         clock: _clock,
@@ -591,17 +658,26 @@ export function createTestEngine<
                 const anyFakeHeld = trackedFakes.some((f) =>
                     isFakeSourceHeldPending(f),
                 );
+                const anyAssetPending = trackedAssetStores.some((s) =>
+                    s.hasPending(),
+                );
                 if (
                     clock.pendingCount() === 0 &&
                     !formState.validating &&
                     formState.phase !== "loading" &&
-                    !anyFakePending
+                    !anyFakePending &&
+                    !anyAssetPending
                 ) {
                     return;
                 }
                 if (clock.pendingCount() === 0 && anyFakeHeld) {
                     throw new Error(
                         "settle() cannot complete: one or more fakeSource calls are held in pending() mode. Resolve or reject them before calling settle().",
+                    );
+                }
+                if (clock.pendingCount() === 0 && anyAssetPending) {
+                    throw new Error(
+                        "settle() cannot complete: one or more fakeAssetStore uploads are still pending. Resolve, fail, or abort them before calling settle().",
                     );
                 }
             }
@@ -640,7 +716,7 @@ export function createTestEngine<
             return harness;
         },
         snapshot() {
-            return engine.getValues() as VOut;
+            return cloneSnapshotValue(engine.getValues()) as VOut;
         },
         exportState(exportOpts?: ExportStateOptions): EngineState {
             return engine.exportState(exportOpts);
