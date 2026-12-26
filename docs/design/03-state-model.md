@@ -191,7 +191,7 @@ values(p) = isComputed(p) && !overridable(p) ? computed(p)     // replaces all l
           : default[p]
 ```
 
-`has` uses `Object.prototype.hasOwnProperty.call(object, key)` at each segment along the path (ES2020-compatible). Because of this:
+`has` uses `Object.prototype.hasOwnProperty.call(object, key)` (or `Object.hasOwn(object, key)` in ESNext) at each segment along the path. Because of this:
 - The user clears a loaded value: `current.email = ''` (or `null`). The cleared value wins.
 - An explicit `null` in `loaded` hides the default. An **absent** key falls through to `default`, unless the load config says `missing: 'empty'` ([09 §2.1](./09-loading-and-submission.md#21-missing-vs-null)).
 - **`undefined` is never stored** in `current` (it can't survive a JSON snapshot, [09 §8](./09-loading-and-submission.md#8-snapshots-drafts)). Clearing stores the field type's empty value (`null`, `''`, `false`, `[]`), the same as the `clear` action ([07 §2.1](./07-effects-and-computed.md#21-origin-policy)). `setValue(p, undefined)` is `E_UNDEFINED_VALUE`. To *revert* to the lower layer, call `engine.revert(path)`: delete the key outside arrays; reconstruct only the target inside arrays (§3.2).

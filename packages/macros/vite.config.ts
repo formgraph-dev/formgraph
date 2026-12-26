@@ -7,7 +7,7 @@ export default createConfig({
 
     overrides: {
         build: {
-            target: "es2020",
+            target: "esnext",
             lib: {
                 entry: {
                     index: "src/index.ts",

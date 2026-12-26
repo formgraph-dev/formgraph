@@ -7,9 +7,9 @@
 ## Assessment
 
 - **Kind:** **New project** (no product packages exist yet under `packages/`; only workspace tooling exists). Transitions to **Large work** once `@formgraph/schema` and `@formgraph/engine` are in place.
-- **Risk tier:** **High** — defines public contracts, JSON Schema, security boundaries (expression step budgets, regex safety, `allow`/limits, privacy/redaction), ES2020 platform portability, and multi-package release groups.
+- **Risk tier:** **High** — defines public contracts, JSON Schema, security boundaries (expression step budgets, regex safety, `allow`/limits, privacy/redaction), ESNext platform portability, and multi-package release groups.
 - **Four questions:**
-    1. _Scope of change:_ 10+ new workspace packages (`contract`, `expr-jsonlogic`, `core`, `macros`, `testing`, `react`, `vue`, `solid`, `svelte`, `devtools`), `apps/docs`, CI size/ES2020 checks, and Hatsu release config.
+    1. _Scope of change:_ 10+ new workspace packages (`contract`, `expr-jsonlogic`, `core`, `macros`, `testing`, `react`, `vue`, `solid`, `svelte`, `devtools`), `apps/docs`, CI size/portability checks, and Hatsu release config.
     2. _Unknowns:_ Keystroke latency at 1,000 fields / 100 rows (< 1 ms p95), TypeScript type-inference performance (`Registry<E>` / `defineSchema`), and Rolldown bundle sizes against the budgets in `docs/design/README.md`.
     3. _Reversibility:_ Pre-1.0 PRs are individually revertible (`git revert`), though public contract shapes and `FormStore`/`Readable` boundaries become costly to change once adapters depend on them.
     4. _Collaborators & time:_ Multi-week effort across sequential core phases and parallelizable integration phases.
@@ -38,14 +38,14 @@ Implement `formgraph` end-to-end from `docs/design/` — starting with the platf
 - **In scope:**
     - Core packages: `@formgraph/schema`, `@formgraph/expr-jsonlogic`, `@formgraph/engine` (`packages/engine` with `.`, `./core`, `./interop`, `./icu`, `./plugins/*`).
     - Ecosystem & integrations: `@formgraph/macros`, `@formgraph/testing`, `@formgraph/react`, `@formgraph/vue`, `@formgraph/solid`, `@formgraph/svelte`, `@formgraph/devtools`, and `apps/docs` (user documentation + live contract playground).
-    - CI checks (bundle-size budgets, ES2020/Hermes verification) and contributor doc updates (`CONTRIBUTING.md`, `docs/tooling.md`, `docs/patterns/`).
+    - CI checks (bundle-size budgets, ESNext portability verification) and contributor doc updates (`CONTRIBUTING.md`, `docs/tooling.md`, `docs/patterns/`).
 - **Out of scope:** Visual form builder/CMS UI, server-side validation execution, styled component kits, and offline sync/conflict resolution (per `docs/design/README.md` Non-goals).
 
 ---
 
 ## Assumptions & Open Questions
 
-- **Observed:** Monorepo tooling (`bun`, `omni`, `oxfmt`, `oxlint`, `@formgraph/tsconfig/es2020.json`, `@formgraph/vite-config`, `@formgraph/vitest-config`, `hatsu.config.ts`, `omni/generators/ts-package`) is already configured and working. All design decisions D1–D30 and Q1–Q11 are resolved in `docs/design/`.
+- **Observed:** Monorepo tooling (`bun`, `omni`, `oxfmt`, `oxlint`, `@formgraph/tsconfig/esnext.json`, `@formgraph/vite-config`, `@formgraph/vitest-config`, `hatsu.config.ts`, `omni/generators/ts-package`) is already configured and working. All design decisions D1–D30 and Q1–Q11 are resolved in `docs/design/`.
 - **Assumed:** Scaffolding a single new package with `omni generate ts-package` plus Hatsu sync touches ~15–20 files, leaving plenty of headroom under the 100-file PR cap for implementation and tests.
 - **Open question (non-blocking):** Q12 (incremental aggregates) remains deferred unless the Phase 5 benchmark (1,000 fields / 100 rows) misses the < 1 ms p95 target.
 
@@ -64,7 +64,7 @@ Implement `formgraph` end-to-end from `docs/design/` — starting with the platf
 - **Schema, validation & utility libraries:**
     - **Zod v4 (`zod`):** Schema-first single source of truth for contract definitions, enums (`z.enum`), TypeScript types (`z.infer<typeof ...>`, extended via `interface ... extends` where augmentation/extensibility is needed), runtime validation (module-level static schemas; Zod v4 automatically falls back when `new Function` is blocked by CSP and respects caller-configured `z.config({ jitless: true })`), and draft 2020-12 JSON Schema generation (`z.toJSONSchema`).
     - **Standard Schema (`@standard-schema/spec`):** Public schema interop boundary (`StandardSchemaV1`) for contract validators and plugin field-type `config`/`ui` schemas so consumers may plug in Zod, Valibot, ArkType, or any Standard Schema v1 library.
-    - **Low-risk focused utilities:** Prefer well-maintained, architecture-neutral utility packages when they fit our ES2020/CSP constraints (e.g., `bcp-47` for RFC 5646 locale tag validation & normalization without `Intl`, `json-logic-engine` extended via `LogicEngine` for `@formgraph/expr-jsonlogic`).
+    - **Low-risk focused utilities:** Prefer well-maintained, architecture-neutral utility packages when they fit our ESNext/CSP constraints (e.g., `bcp-47` for RFC 5646 locale tag validation & normalization without `Intl`, `json-logic-engine` extended via `LogicEngine` for `@formgraph/expr-jsonlogic`).
 - **Rejected options:**
     - _One PR per roadmap milestone (M0–M5):_ M1, M2, and M4 would each exceed 100 files and mix unrelated concerns.
     - _Layer-only splits (all types, then all runtime, then all tests):_ Delivers nothing verifiable until the final PR.
@@ -91,8 +91,8 @@ Every phase PR must follow these repository rules:
 - [x] **Phase 1 — `@formgraph/schema` scaffold, types, diagnostics & validation (M0a)**
     - **Est. size:** ~35–45 files | **Depends on:** none
     - **Deliverables:**
-        - Scaffold `packages/schema` (`lib`, `core` release group, `@formgraph/tsconfig/es2020.json`) + Hatsu sync.
-        - Add ES2020 no-DOM/no-Node-global lint rule in `@formgraph/oxlint-config` (D24).
+        - Scaffold `packages/schema` (`lib`, `core` release group, `@formgraph/tsconfig/esnext.json`) + Hatsu sync.
+        - Add ESNext no-DOM/no-Node-global lint rule in `@formgraph/oxlint-config` (D24).
         - Implement schema-first Zod v4 enum & contract schemas (D21 `z.enum` + static module-level schemas), inferred TypeScript types (`z.infer` + `interface ... extends`), `Diagnostic` shape & code catalog (`17`), Standard Schema v1 (`@standard-schema/spec`) contract validator, `z.toJSONSchema` JSON Schema generator, `bcp-47` locale validation/normalization, migration runner (`01 §7.2`, empty steps), and load pipeline steps 1–4 & 6 (`01 §7.1`).
     - **Check:** Unit/integration tests for valid & invalid contracts, diagnostic codes, and JSON Schema output + workspace & Hatsu checks.
 
@@ -100,20 +100,20 @@ Every phase PR must follow these repository rules:
     - **Est. size:** ~25–35 files | **Depends on:** Phase 1
     - **Deliverables:**
         - In `packages/schema`: explicit path grammar (`/`, `./`, `../`, `$…`, D11), compiler to `CompiledSchema` (`01 §7.3`, `04`), `Limits` & `allow` enforcement (`01 §7.4`, `05 §4`), inspection protocol identities & DTO schemas (`22`).
-        - Add CI bundle-size check script (against budgets in `docs/design/README.md`) and ES2020/Hermes CI check; update `CONTRIBUTING.md` and `docs/tooling.md`.
+        - Add CI bundle-size check script (against budgets in `docs/design/README.md`) and ESNext portability CI check; update `CONTRIBUTING.md` and `docs/tooling.md`.
     - **Check:** Path resolution, bare-name rejection, `CompiledSchema`, limits, and DTO schema tests + CI size-check script.
 
 - [x] **Phase 3 — `@formgraph/expr-jsonlogic` & `@formgraph/expr-fn` evaluators & function registry (M1a)**
     - **Est. size:** ~25–35 files | **Depends on:** Phase 2
     - **Deliverables:**
-        - Scaffold `packages/expr-jsonlogic` (`lib`, `core` release group, `es2020.json`) + Hatsu sync.
+        - Scaffold `packages/expr-jsonlogic` (`lib`, `core` release group, `esnext.json`) + Hatsu sync.
         - Implement explicit `{ lang, expr }` evaluator contract (D19), synchronous pure `json-logic` evaluator built on `json-logic-engine`'s `LogicEngine` interpreter (`run()`, zero `new Function`; D5, D6, D15), exact static `collectDeps`, step budget (`limits.evalSteps`), `fn` registry, and aggregate operators (`sum`/`count`/`min`/`max`, `07 §3.2`).
     - **Check:** Evaluator, dependency inference, `fn` registry, and step-budget exhaustion tests + ≤ 4 kB size budget.
 
 - [x] **Phase 4 — `@formgraph/engine` scaffold, `FormStore`, layers, arrays & `Readable` interop (M1b)**
     - **Est. size:** ~40–55 files | **Depends on:** Phase 2 _(parallelizable with Phase 3)_
     - **Deliverables:**
-        - Scaffold `packages/engine` (`@formgraph/engine`, entries: `.`, `./core`, `./interop`; `core` release group, `es2020.json`) + Hatsu sync.
+        - Scaffold `packages/engine` (`@formgraph/engine`, entries: `.`, `./core`, `./interop`; `core` release group, `esnext.json`) + Hatsu sync.
         - Implement presence-based value layers (`current` > `loaded` > `default`, D1), transactional `FormStore` with commit entries & `CommitHooks` (D2), path-indexed `Readable<T>`, structural sharing, stable `rowKey`s & atomic array operations (D4), `observeReads`/`untracked` + `engine.batch` (D27), `ORIGIN_POLICY` table (D3), and core observation boundary with disabled-probe benchmark (D30).
         - Update `docs/patterns/core-runtime.md` replacing "proposed" with real paths.
     - **Check:** Unit + property tests (precedence, array ops) + disabled-probe overhead benchmark + Hatsu checks.
@@ -242,4 +242,4 @@ Every phase PR must follow these repository rules:
 | Bundle size exceeds budgets (≤ 15 kB core / ≤ 23 kB default)     | Medium / Medium     | CI size-limit script lands in Phase 2 and gates every subsequent PR.                                                       |
 | TypeScript inference slowness on large `defineSchema` calls      | Medium / Medium     | Type-performance benchmark in Phase 6; fall back to `formgraph typegen` (`21 §5`) if needed.                               |
 | PR exceeds 100 files due to `ts-package` + Hatsu generated files | Low / Medium        | At most one new package scaffolded per PR; split tests or secondary features into a follow-up PR if approaching ~80 files. |
-| Platform-specific globals leak into `contract` or `core`         | Low / High          | ES2020 `tsconfig` + `oxlint` global ban in Phase 1 + Hermes CI check in Phase 2.                                           |
+| Platform-specific globals leak into `contract` or `core`         | Low / High          | ESNext `tsconfig` + `oxlint` global ban in Phase 1 + portability CI check in Phase 2.                                      |

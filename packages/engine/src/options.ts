@@ -32,7 +32,7 @@ import {
     type TextResolver,
 } from "./text.js";
 
-// ─── ES2020 / Hermes-Portable Timer & Abort Helpers ──────────────────────────
+// ─── ESNext / Platform-Portable Timer & Abort Helpers ────────────────────────
 
 type TimerHandle = unknown;
 

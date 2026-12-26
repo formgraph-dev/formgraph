@@ -147,7 +147,7 @@ export type DebugMembers = {
 };
 
 // ---------------------------------------------------------------------------
-// Constants & pure-JS ES2020/Hermes utilities
+// Constants & pure-JS ESNext utilities
 // ---------------------------------------------------------------------------
 
 const DEFAULT_MAX_EVENTS = 500;
@@ -193,7 +193,7 @@ function validatePositiveInt(
     return value;
 }
 
-/** Pure-JS UTF-8 byte length estimator (no TextEncoder — ES2020/Hermes safe). */
+/** Pure-JS UTF-8 byte length estimator (no TextEncoder — ESNext / platform-agnostic). */
 function estimateUtf8Bytes(str: string): number {
     let bytes = 0;
     for (let i = 0; i < str.length; i++) {

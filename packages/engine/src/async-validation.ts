@@ -115,7 +115,7 @@ export interface AsyncValidationHost {
 }
 
 // ---------------------------------------------------------------------------
-// Portable AbortController & timer helpers (ES2020/Hermes safe)
+// Portable AbortController & timer helpers (ESNext / platform-agnostic)
 // ---------------------------------------------------------------------------
 
 function createAbortController(): AbortControllerLike {

@@ -201,7 +201,7 @@ function matchesAccept(file: AssetFile, patterns: readonly string[]): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal AbortController fallback for ES2020 hosts without AbortController
+// Minimal AbortController fallback for hosts without AbortController
 // ---------------------------------------------------------------------------
 
 interface LocalAbort {

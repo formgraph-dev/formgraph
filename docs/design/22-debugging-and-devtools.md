@@ -128,7 +128,7 @@ The host supplies policy at engine creation. Client requests cannot enable value
 
 ## 7. UI and transport are replaceable
 
-`@formgraph/devtools` consumes this protocol for layer inspection, dependency/cause navigation, timelines and schema/macro comparison. A browser panel is one client, not the engine integration model. React Native, workers, server processes and tests use the same ES2020 inspection plugin with host-supplied bridges; a native UI or remote agent is not required for core correctness.
+`@formgraph/devtools` consumes this protocol for layer inspection, dependency/cause navigation, timelines and schema/macro comparison. A browser panel is one client, not the engine integration model. React Native, workers, server processes and tests use the same ESNext inspection plugin with host-supplied bridges; a native UI or remote agent is not required for core correctness.
 
 The inspection protocol is **read-only**. A host may deliberately add buttons that call existing APIs (`setValue`, `validate`, history, reload), with its own authorization/confirmation, but these are separate from inspection requests and generate ordinary observable operations. No store patching, replaying debug DTOs as drafts, or automatic time travel: redacted/truncated history is not a recoverable execution log, and replaying I/O or acknowledgement state is unsafe.
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// Verifies that built ES2020/Hermes-targeted core packages contain no forbidden
-// DOM, Node, or post-ES2020/non-Hermes global references or `node:` specifiers (D24).
+// Verifies that built ESNext/platform-agnostic core packages contain no forbidden
+// DOM, Node, or non-portable global references or `node:` specifiers (D24).
 // Uses the TypeScript JS parser to inspect AST identifier references and module
 // specifiers, avoiding false positives on string literals, comments, property
 // names, or locally bound identifiers.
@@ -315,10 +315,7 @@ export async function checkFile(
                 const name = node.text;
                 if (!isBound(name)) {
                     if (FORBIDDEN_GLOBALS.has(name)) {
-                        report(
-                            node,
-                            `forbidden ES2020/Hermes global '${name}'`,
-                        );
+                        report(node, `forbidden platform global '${name}'`);
                     } else if (
                         name === "process" &&
                         ts.isPropertyAccessExpression(node.parent) &&
@@ -388,19 +385,19 @@ if (import.meta.main) {
 
     if (filesChecked === 0) {
         console.error(
-            "No built dist/*.js files found for ES2020 core packages. Run build first.",
+            "No built dist/*.js files found for ESNext core packages. Run build first.",
         );
         process.exit(1);
     }
 
     if (totalViolations > 0) {
         console.error(
-            `\nES2020/Hermes portability check failed with ${String(totalViolations)} violation(s).`,
+            `\nESNext portability check failed with ${String(totalViolations)} violation(s).`,
         );
         process.exit(1);
     }
 
     console.log(
-        `ES2020/Hermes portability check passed (${String(filesChecked)} built file(s) verified).`,
+        `ESNext portability check passed (${String(filesChecked)} built file(s) verified).`,
     );
 }

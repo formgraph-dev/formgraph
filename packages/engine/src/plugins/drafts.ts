@@ -54,7 +54,7 @@ export type DraftsMembers = {
 };
 
 // ---------------------------------------------------------------------------
-// Helpers (ES2020 / Hermes-safe)
+// Helpers (ESNext / platform-agnostic)
 // ---------------------------------------------------------------------------
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {

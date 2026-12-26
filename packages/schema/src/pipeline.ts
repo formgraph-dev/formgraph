@@ -18,7 +18,7 @@ import type {
 import { validateSchemaCore, validateSchemaInput } from "./validate.js";
 
 /**
- * Pure ES2020 UTF-8 byte length calculation (no TextEncoder/Buffer per D24).
+ * Pure ESNext UTF-8 byte length calculation (no TextEncoder/Buffer per D24).
  */
 export function utf8ByteLength(str: string): number {
     let bytes = 0;

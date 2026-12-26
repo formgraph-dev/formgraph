@@ -49,7 +49,7 @@ interface HistoryEntry {
 }
 
 // ---------------------------------------------------------------------------
-// Helpers (ES2020 / Hermes-safe cloning — no structuredClone)
+// Helpers (ESNext / platform-agnostic cloning — no structuredClone)
 // ---------------------------------------------------------------------------
 
 function cloneValue<T>(value: T): T {

@@ -29,8 +29,8 @@ export function bad(obj) {
         const violations = await checkFile("bad.js", source);
         expect(violations.map((v) => v.message)).toEqual([
             "forbidden 'node:' specifier 'node:fs'",
-            "forbidden ES2020/Hermes global 'document'",
-            "forbidden ES2020/Hermes global 'window'",
+            "forbidden platform global 'document'",
+            "forbidden platform global 'window'",
             "forbidden Node global 'process.env'",
             "forbidden dynamic 'eval(...)'",
             "forbidden dynamic 'new Function(...)'",
@@ -42,7 +42,7 @@ export function bad(obj) {
         const violations = await checkFile("multiline.js", source);
         expect(violations).toEqual([
             {
-                message: "forbidden ES2020/Hermes global 'window'",
+                message: "forbidden platform global 'window'",
                 line: 2,
             },
         ]);

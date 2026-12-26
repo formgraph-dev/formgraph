@@ -1,6 +1,6 @@
 // Platform-agnostic BCP 47 tag validation/normalization (10 §3.2) via `bcp-47`,
 // and core `{name}` message syntax checking (10 §2.1).
-// Never uses `Intl` so it works on ES2020 runtimes without Intl (D24).
+// Never uses `Intl` so it works on ESNext runtimes without Intl (D24).
 
 import { parse as parseBcp47, stringify as stringifyBcp47 } from "bcp-47";
 
