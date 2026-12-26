@@ -4,7 +4,7 @@ import { INTERNAL_ENGINE, type EngineInternals } from "../internal-bridge.js";
 import { formatDataPath, parseDataPath } from "../layers.js";
 import { EngineDiagnosticError } from "../origins.js";
 import type { HistoryOriginPolicy, WriteOrigin } from "../origins.js";
-import { definePlugin, type PluginFactory } from "../plugins.js";
+import { definePlugin } from "../plugins.js";
 import { trackRead, type Readable } from "../readable.js";
 
 // ---------------------------------------------------------------------------
@@ -139,13 +139,7 @@ function createBooleanReadable(getValue: () => boolean): {
 // Plugin factory
 // ---------------------------------------------------------------------------
 
-export const history: PluginFactory<
-    "history",
-    HistoryOptions | void,
-    HistoryMembers,
-    Record<never, never>,
-    HistoryMembers
-> = definePlugin<
+export const history = definePlugin<
     "history",
     HistoryOptions | void,
     HistoryMembers,

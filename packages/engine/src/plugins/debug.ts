@@ -8,7 +8,7 @@ import {
     type FormDebugSnapshot,
 } from "../internal-bridge.js";
 import { EngineDiagnosticError } from "../origins.js";
-import { definePlugin, type PluginFactory } from "../plugins.js";
+import { definePlugin } from "../plugins.js";
 
 function dataPathToSchemaPath(dp: DataPath): SchemaPath {
     return dp.replace(/\[\d+\]/g, "[*]") as SchemaPath;
@@ -520,13 +520,7 @@ function sanitizeJson(
 // Plugin factory (OPT-IN ONLY — never installed by default entries)
 // ---------------------------------------------------------------------------
 
-export const debug: PluginFactory<
-    "debug",
-    DebugOptions | void,
-    DebugMembers,
-    Record<never, never>,
-    DebugMembers
-> = definePlugin<
+export const debug = definePlugin<
     "debug",
     DebugOptions | void,
     DebugMembers,

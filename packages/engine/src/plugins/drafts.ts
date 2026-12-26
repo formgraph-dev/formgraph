@@ -9,7 +9,7 @@ import {
 import type { BaselineRowKeys } from "../arrays.js";
 import { INTERNAL_ENGINE, type EngineInternals } from "../internal-bridge.js";
 import { EngineDiagnosticError } from "../origins.js";
-import { definePlugin, type PluginFactory } from "../plugins.js";
+import { definePlugin } from "../plugins.js";
 import type { Conflict } from "../serialization.js";
 
 // ---------------------------------------------------------------------------
@@ -346,123 +346,92 @@ function isValidSnapshotShape(v: unknown): v is Snapshot {
 // Plugin factory
 // ---------------------------------------------------------------------------
 
-export const drafts: PluginFactory<
+export const drafts = definePlugin<
     "drafts",
     void,
     DraftsMembers,
     Record<never, never>,
-    DraftsMembers
-> = definePlugin<"drafts", void, DraftsMembers, Record<never, never>, true>(
-    "drafts",
-    {
-        privileged: true,
-        setup(ctx) {
-            const internals = (
-                ctx.engine as unknown as {
-                    readonly [INTERNAL_ENGINE]: EngineInternals;
+    true
+>("drafts", {
+    privileged: true,
+    setup(ctx) {
+        const internals = (
+            ctx.engine as unknown as {
+                readonly [INTERNAL_ENGINE]: EngineInternals;
+            }
+        )[INTERNAL_ENGINE];
+
+        ctx.origins.register("restore", {
+            targetLayer: "current",
+            triggersEffects: false,
+            runsReconciler: true,
+            marksTouched: false,
+            clearsComputedOverride: false,
+            setsComputedOverride: false,
+            emitsValueEvent: true,
+            clearsDirty: false,
+            updatesBaseline: false,
+            invalidate: false,
+            history: "clear",
+        });
+
+        const takeSnapshot = (): Snapshot => {
+            const snap = internals.store.snapshot();
+            const current = cloneJson(snap.values.current) as Record<
+                string,
+                Json
+            >;
+            const allPaths = internals.getAllConcreteDataPaths();
+
+            // Filter field values through fieldType.toSnapshot (09 §8.1).
+            const droppedByToSnapshot = new Set<DataPath>();
+            for (const dp of allPaths) {
+                const node = internals.getEffectiveNodeForDataPath(dp);
+                if (!node || node.kind !== "field" || !node.fieldType) {
+                    continue;
                 }
-            )[INTERNAL_ENGINE];
+                const ft = internals.fieldTypes.get(node.fieldType);
+                if (!ft?.toSnapshot) continue;
+                const curVal = getAtNested(current, dp);
+                if (curVal === undefined) continue;
+                const filtered = ft.toSnapshot(curVal);
+                if (filtered === undefined) {
+                    deleteAtNested(current as Record<string, unknown>, dp);
+                    droppedByToSnapshot.add(dp);
+                    internals.emitDiagnostic({
+                        code: "W_SNAPSHOT_ASSET_DROPPED",
+                        phase: "runtime",
+                        location: { pointer: `/${dp}`, schemaPath: dp },
+                        message: `Non-serializable asset value at '${dp}' was omitted from draft snapshot.`,
+                    });
+                } else if (!deepEqual(filtered, curVal)) {
+                    setAtNested(
+                        current as Record<string, unknown>,
+                        dp,
+                        filtered,
+                    );
+                    internals.emitDiagnostic({
+                        code: "W_SNAPSHOT_ASSET_DROPPED",
+                        phase: "runtime",
+                        location: { pointer: `/${dp}`, schemaPath: dp },
+                        message: `One or more non-ready asset items at '${dp}' were omitted from draft snapshot.`,
+                    });
+                }
+            }
 
-            ctx.origins.register("restore", {
-                targetLayer: "current",
-                triggersEffects: false,
-                runsReconciler: true,
-                marksTouched: false,
-                clearsComputedOverride: false,
-                setsComputedOverride: false,
-                emitsValueEvent: true,
-                clearsDirty: false,
-                updatesBaseline: false,
-                invalidate: false,
-                history: "clear",
-            });
-
-            const takeSnapshot = (): Snapshot => {
-                const snap = internals.store.snapshot();
-                const current = cloneJson(snap.values.current) as Record<
-                    string,
-                    Json
-                >;
-                const allPaths = internals.getAllConcreteDataPaths();
-
-                // Filter field values through fieldType.toSnapshot (09 §8.1).
-                const droppedByToSnapshot = new Set<DataPath>();
-                for (const dp of allPaths) {
-                    const node = internals.getEffectiveNodeForDataPath(dp);
-                    if (!node || node.kind !== "field" || !node.fieldType) {
-                        continue;
-                    }
-                    const ft = internals.fieldTypes.get(node.fieldType);
-                    if (!ft?.toSnapshot) continue;
-                    const curVal = getAtNested(current, dp);
-                    if (curVal === undefined) continue;
-                    const filtered = ft.toSnapshot(curVal);
-                    if (filtered === undefined) {
-                        deleteAtNested(current as Record<string, unknown>, dp);
-                        droppedByToSnapshot.add(dp);
-                        internals.emitDiagnostic({
-                            code: "W_SNAPSHOT_ASSET_DROPPED",
-                            phase: "runtime",
-                            location: { pointer: `/${dp}`, schemaPath: dp },
-                            message: `Non-serializable asset value at '${dp}' was omitted from draft snapshot.`,
-                        });
-                    } else if (!deepEqual(filtered, curVal)) {
+            const base: Record<string, Json> = {};
+            const unsent: DataPath[] = [];
+            for (const dp of allPaths) {
+                const node = internals.getEffectiveNodeForDataPath(dp);
+                if (!node) continue;
+                if (node.kind === "array" && !dp.includes("[")) {
+                    const bv = internals.store.getBaselineValue(dp);
+                    if (bv !== undefined) {
                         setAtNested(
-                            current as Record<string, unknown>,
+                            base as Record<string, unknown>,
                             dp,
-                            filtered,
+                            cloneJson(bv as Json),
                         );
-                        internals.emitDiagnostic({
-                            code: "W_SNAPSHOT_ASSET_DROPPED",
-                            phase: "runtime",
-                            location: { pointer: `/${dp}`, schemaPath: dp },
-                            message: `One or more non-ready asset items at '${dp}' were omitted from draft snapshot.`,
-                        });
-                    }
-                }
-
-                const base: Record<string, Json> = {};
-                const unsent: DataPath[] = [];
-                for (const dp of allPaths) {
-                    const node = internals.getEffectiveNodeForDataPath(dp);
-                    if (!node) continue;
-                    if (node.kind === "array" && !dp.includes("[")) {
-                        const bv = internals.store.getBaselineValue(dp);
-                        if (bv !== undefined) {
-                            setAtNested(
-                                base as Record<string, unknown>,
-                                dp,
-                                cloneJson(bv as Json),
-                            );
-                        }
-                        if (internals.store.isDirty(dp)) {
-                            unsent.push(dp);
-                            if (
-                                !droppedByToSnapshot.has(dp) &&
-                                getAtNested(current, dp) === undefined
-                            ) {
-                                const liveVal = internals.store.getValue(dp);
-                                if (liveVal !== undefined) {
-                                    setAtNested(
-                                        current as Record<string, unknown>,
-                                        dp,
-                                        cloneJson(liveVal as Json),
-                                    );
-                                }
-                            }
-                        }
-                        continue;
-                    }
-                    if (node.kind !== "field") continue;
-                    if (!dp.includes("[")) {
-                        const bv = internals.store.getBaselineValue(dp);
-                        if (bv !== undefined) {
-                            setAtNested(
-                                base as Record<string, unknown>,
-                                dp,
-                                cloneJson(bv as Json),
-                            );
-                        }
                     }
                     if (internals.store.isDirty(dp)) {
                         unsent.push(dp);
@@ -480,435 +449,450 @@ export const drafts: PluginFactory<
                             }
                         }
                     }
+                    continue;
                 }
-
-                const rows: Record<DataPath, readonly RowKey[]> = {};
-                for (const [k, v] of Object.entries(snap.meta.rows)) {
-                    rows[k as DataPath] = [...v];
+                if (node.kind !== "field") continue;
+                if (!dp.includes("[")) {
+                    const bv = internals.store.getBaselineValue(dp);
+                    if (bv !== undefined) {
+                        setAtNested(
+                            base as Record<string, unknown>,
+                            dp,
+                            cloneJson(bv as Json),
+                        );
+                    }
                 }
-
-                const baselineRows: Record<DataPath, BaselineRowKeys> = {};
-                for (const [k, v] of Object.entries(snap.meta.baselineRows)) {
-                    baselineRows[k as DataPath] = {
-                        keys: [...v.keys],
-                        ...(v.unresolved ? { unresolved: true } : {}),
-                    };
+                if (internals.store.isDirty(dp)) {
+                    unsent.push(dp);
+                    if (
+                        !droppedByToSnapshot.has(dp) &&
+                        getAtNested(current, dp) === undefined
+                    ) {
+                        const liveVal = internals.store.getValue(dp);
+                        if (liveVal !== undefined) {
+                            setAtNested(
+                                current as Record<string, unknown>,
+                                dp,
+                                cloneJson(liveVal as Json),
+                            );
+                        }
+                    }
                 }
+            }
 
-                return {
-                    formId: internals.formId,
-                    version: internals.version,
-                    schemaHash: internals.schemaHash,
-                    revision: snap.revision,
-                    takenAt: internals.now(),
-                    current,
-                    rows,
-                    baselineRows,
-                    base,
-                    unsent,
-                    optionDeps: cloneJson(internals.getOptionDeps()),
-                    stash: cloneJson(snap.meta.stash) as Record<
-                        string,
-                        unknown
-                    >,
-                    touched: Array.from(snap.meta.touched),
-                    overridden: Array.from(snap.meta.overridden),
+            const rows: Record<DataPath, readonly RowKey[]> = {};
+            for (const [k, v] of Object.entries(snap.meta.rows)) {
+                rows[k as DataPath] = [...v];
+            }
+
+            const baselineRows: Record<DataPath, BaselineRowKeys> = {};
+            for (const [k, v] of Object.entries(snap.meta.baselineRows)) {
+                baselineRows[k as DataPath] = {
+                    keys: [...v.keys],
+                    ...(v.unresolved ? { unresolved: true } : {}),
                 };
+            }
+
+            return {
+                formId: internals.formId,
+                version: internals.version,
+                schemaHash: internals.schemaHash,
+                revision: snap.revision,
+                takenAt: internals.now(),
+                current,
+                rows,
+                baselineRows,
+                base,
+                unsent,
+                optionDeps: cloneJson(internals.getOptionDeps()),
+                stash: cloneJson(snap.meta.stash) as Record<string, unknown>,
+                touched: Array.from(snap.meta.touched),
+                overridden: Array.from(snap.meta.overridden),
             };
+        };
 
-            const restoreSnapshot = async (
-                snapshot: Snapshot,
-                opts?: RestoreOptions,
-            ): Promise<RestoreResult> => {
-                await ctx.engine.ready;
+        const restoreSnapshot = async (
+            snapshot: Snapshot,
+            opts?: RestoreOptions,
+        ): Promise<RestoreResult> => {
+            await ctx.engine.ready;
 
-                if (internals.isSubmitting()) {
-                    throw new EngineDiagnosticError(
-                        "E_RESTORE_BUSY",
-                        "Cannot restore a draft snapshot while submission is in progress.",
-                    );
-                }
+            if (internals.isSubmitting()) {
+                throw new EngineDiagnosticError(
+                    "E_RESTORE_BUSY",
+                    "Cannot restore a draft snapshot while submission is in progress.",
+                );
+            }
 
-                if (!isValidSnapshotShape(snapshot)) {
-                    throw new EngineDiagnosticError(
-                        "E_SNAPSHOT_INVALID",
-                        "Draft snapshot is malformed or missing required fields.",
-                    );
-                }
+            if (!isValidSnapshotShape(snapshot)) {
+                throw new EngineDiagnosticError(
+                    "E_SNAPSHOT_INVALID",
+                    "Draft snapshot is malformed or missing required fields.",
+                );
+            }
 
+            if (
+                snapshot.formId !== internals.formId ||
+                snapshot.version !== internals.version
+            ) {
+                throw new EngineDiagnosticError(
+                    "E_SNAPSHOT_MISMATCH",
+                    `Draft snapshot (${snapshot.formId}@${snapshot.version}) does not match engine schema (${internals.formId}@${internals.version}).`,
+                    {
+                        expectedFormId: internals.formId,
+                        expectedVersion: internals.version,
+                        actualFormId: snapshot.formId,
+                        actualVersion: snapshot.version,
+                    },
+                );
+            }
+
+            const onStale = opts?.onStale ?? "conflict";
+            if (internals.isDisposed()) {
+                return {
+                    restored: false,
+                    stale: false,
+                    conflicts: [],
+                    droppedPaths: [],
+                };
+            }
+            const nextCurrent = cloneJson(snapshot.current) as Record<
+                string,
+                unknown
+            >;
+            const droppedPaths: DataPath[] = [];
+            const droppedDraftPaths = new Set<DataPath>();
+            const conflictPaths: DataPath[] = [];
+            const nextConflicts: Record<DataPath, Conflict> = {};
+
+            let stale = snapshot.schemaHash !== internals.schemaHash;
+
+            const isStaleDropped = (dp: DataPath): boolean => {
+                if (onStale !== "drop") return false;
                 if (
-                    snapshot.formId !== internals.formId ||
-                    snapshot.version !== internals.version
+                    !deepEqual(
+                        getAtNested(snapshot.base, dp),
+                        internals.store.getBaselineValue(dp),
+                    )
                 ) {
-                    throw new EngineDiagnosticError(
-                        "E_SNAPSHOT_MISMATCH",
-                        `Draft snapshot (${snapshot.formId}@${snapshot.version}) does not match engine schema (${internals.formId}@${internals.version}).`,
-                        {
-                            expectedFormId: internals.formId,
-                            expectedVersion: internals.version,
-                            actualFormId: snapshot.formId,
-                            actualVersion: snapshot.version,
-                        },
-                    );
+                    return true;
                 }
-
-                const onStale = opts?.onStale ?? "conflict";
-                if (internals.isDisposed()) {
-                    return {
-                        restored: false,
-                        stale: false,
-                        conflicts: [],
-                        droppedPaths: [],
-                    };
-                }
-                const nextCurrent = cloneJson(snapshot.current) as Record<
-                    string,
-                    unknown
-                >;
-                const droppedPaths: DataPath[] = [];
-                const droppedDraftPaths = new Set<DataPath>();
-                const conflictPaths: DataPath[] = [];
-                const nextConflicts: Record<DataPath, Conflict> = {};
-
-                let stale = snapshot.schemaHash !== internals.schemaHash;
-
-                const isStaleDropped = (dp: DataPath): boolean => {
-                    if (onStale !== "drop") return false;
+                const segRe = /\[(\d+)\]/g;
+                let m = segRe.exec(dp);
+                while (m !== null) {
+                    const anc = dp.slice(0, m.index) as DataPath;
                     if (
                         !deepEqual(
-                            getAtNested(snapshot.base, dp),
-                            internals.store.getBaselineValue(dp),
+                            getAtNested(snapshot.base, anc),
+                            internals.store.getBaselineValue(anc),
                         )
                     ) {
                         return true;
                     }
-                    const segRe = /\[(\d+)\]/g;
-                    let m = segRe.exec(dp);
-                    while (m !== null) {
-                        const anc = dp.slice(0, m.index) as DataPath;
-                        if (
-                            !deepEqual(
-                                getAtNested(snapshot.base, anc),
-                                internals.store.getBaselineValue(anc),
-                            )
-                        ) {
-                            return true;
-                        }
-                        m = segRe.exec(dp);
-                    }
-                    return false;
-                };
-                let stagedRowsForDg:
-                    | Readonly<Record<DataPath, readonly RowKey[]>>
-                    | undefined = snapshot.rows;
-                if (onStale === "drop") {
-                    const filtered: Record<DataPath, readonly RowKey[]> = {};
-                    for (const [k, v] of Object.entries(snapshot.rows)) {
-                        const arrDp = k as DataPath;
-                        if (!isStaleDropped(arrDp)) {
-                            filtered[arrDp] = v;
-                        }
-                    }
-                    stagedRowsForDg = filtered;
+                    m = segRe.exec(dp);
                 }
-
-                // Stage dynamic-group sub-schemas off-store using the draft's
-                // retained discriminator values so live store state and live
-                // schema remain untouched until the final atomic commit.
-                const stagedDg = await internals.stageDynamicGroups((dp) => {
-                    if (isStaleDropped(dp)) {
-                        return undefined;
+                return false;
+            };
+            let stagedRowsForDg:
+                | Readonly<Record<DataPath, readonly RowKey[]>>
+                | undefined = snapshot.rows;
+            if (onStale === "drop") {
+                const filtered: Record<DataPath, readonly RowKey[]> = {};
+                for (const [k, v] of Object.entries(snapshot.rows)) {
+                    const arrDp = k as DataPath;
+                    if (!isStaleDropped(arrDp)) {
+                        filtered[arrDp] = v;
                     }
-                    const v = getAtNested(nextCurrent, dp);
-                    return v !== undefined ? (v as Json) : undefined;
-                }, stagedRowsForDg);
-
-                if (internals.isDisposed()) {
-                    return {
-                        restored: false,
-                        stale: false,
-                        conflicts: [],
-                        droppedPaths: [],
-                    };
                 }
+                stagedRowsForDg = filtered;
+            }
 
-                const getNode = (dp: DataPath): CompiledNode | undefined => {
-                    const staged = stagedDg.resolveNode(dp);
-                    if (staged !== undefined) return staged ?? undefined;
-                    return internals.getEffectiveNodeForDataPath(dp);
+            // Stage dynamic-group sub-schemas off-store using the draft's
+            // retained discriminator values so live store state and live
+            // schema remain untouched until the final atomic commit.
+            const stagedDg = await internals.stageDynamicGroups((dp) => {
+                if (isStaleDropped(dp)) {
+                    return undefined;
+                }
+                const v = getAtNested(nextCurrent, dp);
+                return v !== undefined ? (v as Json) : undefined;
+            }, stagedRowsForDg);
+
+            if (internals.isDisposed()) {
+                return {
+                    restored: false,
+                    stale: false,
+                    conflicts: [],
+                    droppedPaths: [],
                 };
+            }
 
-                // Validate that every schema array present in `snapshot.current`
-                // has a matching `snapshot.rows` entry, and every schema array in
-                // `snapshot.base` has a matching `snapshot.baselineRows` entry.
-                const validateArrayTopology = (
-                    val: unknown,
-                    dp: string,
-                    isBaseline: boolean,
-                ): void => {
-                    if (dp !== "") {
-                        const node = getNode(dp as DataPath);
-                        if (node?.kind === "array") {
-                            if (val === null) return;
-                            if (!Array.isArray(val)) {
+            const getNode = (dp: DataPath): CompiledNode | undefined => {
+                const staged = stagedDg.resolveNode(dp);
+                if (staged !== undefined) return staged ?? undefined;
+                return internals.getEffectiveNodeForDataPath(dp);
+            };
+
+            // Validate that every schema array present in `snapshot.current`
+            // has a matching `snapshot.rows` entry, and every schema array in
+            // `snapshot.base` has a matching `snapshot.baselineRows` entry.
+            const validateArrayTopology = (
+                val: unknown,
+                dp: string,
+                isBaseline: boolean,
+            ): void => {
+                if (dp !== "") {
+                    const node = getNode(dp as DataPath);
+                    if (node?.kind === "array") {
+                        if (val === null) return;
+                        if (!Array.isArray(val)) {
+                            throw new EngineDiagnosticError(
+                                "E_SNAPSHOT_INVALID",
+                                `Snapshot ${isBaseline ? "baseline" : "current"} value at array "${dp}" must be an array.`,
+                            );
+                        }
+                        if (isBaseline) {
+                            const br = snapshot.baselineRows[dp as DataPath];
+                            if (!br || br.keys.length !== val.length) {
                                 throw new EngineDiagnosticError(
                                     "E_SNAPSHOT_INVALID",
-                                    `Snapshot ${isBaseline ? "baseline" : "current"} value at array "${dp}" must be an array.`,
+                                    `Snapshot is missing or has mismatched baselineRows for array "${dp}".`,
                                 );
                             }
-                            if (isBaseline) {
-                                const br =
-                                    snapshot.baselineRows[dp as DataPath];
-                                if (!br || br.keys.length !== val.length) {
-                                    throw new EngineDiagnosticError(
-                                        "E_SNAPSHOT_INVALID",
-                                        `Snapshot is missing or has mismatched baselineRows for array "${dp}".`,
-                                    );
-                                }
-                            } else {
-                                const rk = snapshot.rows[dp as DataPath];
-                                if (!rk || rk.length !== val.length) {
-                                    throw new EngineDiagnosticError(
-                                        "E_SNAPSHOT_INVALID",
-                                        `Snapshot is missing or has mismatched rows for array "${dp}".`,
-                                    );
-                                }
-                            }
-                            for (let i = 0; i < val.length; i++) {
-                                validateArrayTopology(
-                                    val[i],
-                                    `${dp}[${i}]`,
-                                    isBaseline,
+                        } else {
+                            const rk = snapshot.rows[dp as DataPath];
+                            if (!rk || rk.length !== val.length) {
+                                throw new EngineDiagnosticError(
+                                    "E_SNAPSHOT_INVALID",
+                                    `Snapshot is missing or has mismatched rows for array "${dp}".`,
                                 );
                             }
-                            return;
                         }
+                        for (let i = 0; i < val.length; i++) {
+                            validateArrayTopology(
+                                val[i],
+                                `${dp}[${i}]`,
+                                isBaseline,
+                            );
+                        }
+                        return;
                     }
-                    if (!isPlainObject(val)) return;
-                    for (const [k, child] of Object.entries(val)) {
-                        validateArrayTopology(
-                            child,
-                            dp ? `${dp}.${k}` : k,
-                            isBaseline,
-                        );
-                    }
-                };
-                validateArrayTopology(snapshot.current, "", false);
-                validateArrayTopology(snapshot.base, "", true);
-                const emitDrop = (dp: DataPath): void => {
-                    droppedPaths.push(dp);
-                    droppedDraftPaths.add(dp);
-                    internals.emitDiagnostic({
-                        code: "W_SNAPSHOT_PATH_DROPPED",
-                        phase: "runtime",
-                        location: {
-                            pointer: `/${dp}`,
-                            schemaPath: dp,
-                        },
-                        message: `Draft snapshot path '${dp}' does not exist in the current schema and was dropped.`,
-                    });
-                };
-
-                const leafEntries: Array<{
-                    readonly path: DataPath;
-                    readonly value: Json;
-                }> = [];
-                collectLeafEntries(nextCurrent, "", leafEntries, getNode);
-
-                for (const entry of leafEntries) {
-                    const node = getNode(entry.path);
-                    if (!node || !node.isDataNode) {
-                        deleteAtNested(nextCurrent, entry.path);
-                        emitDrop(entry.path);
-                        continue;
-                    }
-
-                    if (node.kind === "array" && Array.isArray(entry.value)) {
-                        pruneUnknownArraySubfields(
-                            entry.value as unknown[],
-                            entry.path,
-                            getNode,
-                            emitDrop,
-                        );
-                    }
-
-                    const snapBase = getAtNested(snapshot.base, entry.path);
-                    const liveBase = internals.store.getBaselineValue(
-                        entry.path,
+                }
+                if (!isPlainObject(val)) return;
+                for (const [k, child] of Object.entries(val)) {
+                    validateArrayTopology(
+                        child,
+                        dp ? `${dp}.${k}` : k,
+                        isBaseline,
                     );
-                    const baselineDiverged = !deepEqual(snapBase, liveBase);
-                    if (baselineDiverged) {
-                        stale = true;
-                        if (
-                            !deepEqual(entry.value, liveBase) &&
-                            onStale === "conflict"
-                        ) {
-                            nextConflicts[entry.path] = {
-                                path: entry.path,
-                                base: (snapBase ?? null) as Json,
-                                local: entry.value,
-                                external: (liveBase ?? null) as Json,
-                            };
-                            conflictPaths.push(entry.path);
-                        } else if (onStale === "drop") {
-                            // In `drop` mode, drop stale draft values so live baseline wins.
-                            deleteAtNested(nextCurrent, entry.path);
-                            droppedDraftPaths.add(entry.path);
-                        }
-                    }
+                }
+            };
+            validateArrayTopology(snapshot.current, "", false);
+            validateArrayTopology(snapshot.base, "", true);
+            const emitDrop = (dp: DataPath): void => {
+                droppedPaths.push(dp);
+                droppedDraftPaths.add(dp);
+                internals.emitDiagnostic({
+                    code: "W_SNAPSHOT_PATH_DROPPED",
+                    phase: "runtime",
+                    location: {
+                        pointer: `/${dp}`,
+                        schemaPath: dp,
+                    },
+                    message: `Draft snapshot path '${dp}' does not exist in the current schema and was dropped.`,
+                });
+            };
+
+            const leafEntries: Array<{
+                readonly path: DataPath;
+                readonly value: Json;
+            }> = [];
+            collectLeafEntries(nextCurrent, "", leafEntries, getNode);
+
+            for (const entry of leafEntries) {
+                const node = getNode(entry.path);
+                if (!node || !node.isDataNode) {
+                    deleteAtNested(nextCurrent, entry.path);
+                    emitDrop(entry.path);
+                    continue;
                 }
 
-                // Preserve live rows for unmodified/dropped arrays, and only apply
-                // draft row keys for array paths actually restored into `nextCurrent`.
-                const liveSnap = internals.store.snapshot();
-                const restoredArrayPaths = new Set<string>();
-                for (const entry of leafEntries) {
+                if (node.kind === "array" && Array.isArray(entry.value)) {
+                    pruneUnknownArraySubfields(
+                        entry.value as unknown[],
+                        entry.path,
+                        getNode,
+                        emitDrop,
+                    );
+                }
+
+                const snapBase = getAtNested(snapshot.base, entry.path);
+                const liveBase = internals.store.getBaselineValue(entry.path);
+                const baselineDiverged = !deepEqual(snapBase, liveBase);
+                if (baselineDiverged) {
+                    stale = true;
                     if (
-                        !droppedDraftPaths.has(entry.path) &&
-                        Array.isArray(entry.value)
+                        !deepEqual(entry.value, liveBase) &&
+                        onStale === "conflict"
                     ) {
-                        restoredArrayPaths.add(entry.path);
-                    }
-                }
-                const isUnderRestoredArray = (dp: string): boolean => {
-                    for (const ap of restoredArrayPaths) {
-                        if (
-                            dp === ap ||
-                            dp.startsWith(`${ap}[`) ||
-                            dp.startsWith(`${ap}.`)
-                        ) {
-                            return true;
-                        }
-                    }
-                    return false;
-                };
-
-                const nextRows: Record<DataPath, readonly RowKey[]> = {};
-                for (const [k, v] of Object.entries(liveSnap.meta.rows)) {
-                    if (!isUnderRestoredArray(k)) {
-                        nextRows[k as DataPath] = [...v];
-                    }
-                }
-                for (const [k, v] of Object.entries(snapshot.rows)) {
-                    if (!isUnderRestoredArray(k)) continue;
-                    const dp = k as DataPath;
-                    if (dp !== "" && !getNode(dp)) {
-                        continue;
-                    }
-                    nextRows[dp] = [...v];
-                }
-
-                // Restore `baselineRows` from `snapshot.baselineRows` for
-                // restored arrays while preserving live `baselineRows` for
-                // unmodified or dropped arrays.
-                const nextBaselineRows: Record<DataPath, BaselineRowKeys> = {};
-                for (const [k, v] of Object.entries(
-                    liveSnap.meta.baselineRows,
-                )) {
-                    if (!isUnderRestoredArray(k)) {
-                        nextBaselineRows[k as DataPath] = {
-                            keys: [...v.keys],
-                            ...(v.unresolved ? { unresolved: true } : {}),
+                        nextConflicts[entry.path] = {
+                            path: entry.path,
+                            base: (snapBase ?? null) as Json,
+                            local: entry.value,
+                            external: (liveBase ?? null) as Json,
                         };
+                        conflictPaths.push(entry.path);
+                    } else if (onStale === "drop") {
+                        // In `drop` mode, drop stale draft values so live baseline wins.
+                        deleteAtNested(nextCurrent, entry.path);
+                        droppedDraftPaths.add(entry.path);
                     }
                 }
-                for (const [k, v] of Object.entries(snapshot.baselineRows)) {
-                    if (!isUnderRestoredArray(k)) continue;
-                    const dp = k as DataPath;
-                    if (dp !== "" && !getNode(dp)) continue;
-                    nextBaselineRows[dp] = {
+            }
+
+            // Preserve live rows for unmodified/dropped arrays, and only apply
+            // draft row keys for array paths actually restored into `nextCurrent`.
+            const liveSnap = internals.store.snapshot();
+            const restoredArrayPaths = new Set<string>();
+            for (const entry of leafEntries) {
+                if (
+                    !droppedDraftPaths.has(entry.path) &&
+                    Array.isArray(entry.value)
+                ) {
+                    restoredArrayPaths.add(entry.path);
+                }
+            }
+            const isUnderRestoredArray = (dp: string): boolean => {
+                for (const ap of restoredArrayPaths) {
+                    if (
+                        dp === ap ||
+                        dp.startsWith(`${ap}[`) ||
+                        dp.startsWith(`${ap}.`)
+                    ) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+
+            const nextRows: Record<DataPath, readonly RowKey[]> = {};
+            for (const [k, v] of Object.entries(liveSnap.meta.rows)) {
+                if (!isUnderRestoredArray(k)) {
+                    nextRows[k as DataPath] = [...v];
+                }
+            }
+            for (const [k, v] of Object.entries(snapshot.rows)) {
+                if (!isUnderRestoredArray(k)) continue;
+                const dp = k as DataPath;
+                if (dp !== "" && !getNode(dp)) {
+                    continue;
+                }
+                nextRows[dp] = [...v];
+            }
+
+            // Restore `baselineRows` from `snapshot.baselineRows` for
+            // restored arrays while preserving live `baselineRows` for
+            // unmodified or dropped arrays.
+            const nextBaselineRows: Record<DataPath, BaselineRowKeys> = {};
+            for (const [k, v] of Object.entries(liveSnap.meta.baselineRows)) {
+                if (!isUnderRestoredArray(k)) {
+                    nextBaselineRows[k as DataPath] = {
                         keys: [...v.keys],
                         ...(v.unresolved ? { unresolved: true } : {}),
                     };
                 }
-                const nextTouched: DataPath[] = [];
-                for (const tp of snapshot.touched) {
-                    if (getNode(tp)) {
-                        nextTouched.push(tp);
+            }
+            for (const [k, v] of Object.entries(snapshot.baselineRows)) {
+                if (!isUnderRestoredArray(k)) continue;
+                const dp = k as DataPath;
+                if (dp !== "" && !getNode(dp)) continue;
+                nextBaselineRows[dp] = {
+                    keys: [...v.keys],
+                    ...(v.unresolved ? { unresolved: true } : {}),
+                };
+            }
+            const nextTouched: DataPath[] = [];
+            for (const tp of snapshot.touched) {
+                if (getNode(tp)) {
+                    nextTouched.push(tp);
+                }
+            }
+            const nextOverridden: DataPath[] | undefined =
+                snapshot.overridden !== undefined
+                    ? snapshot.overridden.filter((op) => Boolean(getNode(op)))
+                    : undefined;
+
+            // Restore acknowledged baseline for unsent dirty paths whose
+            // recorded baseline matches the live baseline (preserving
+            // acknowledgement-only dirty status without masking stale
+            // live server updates).
+            let nextAcknowledged: Record<string, unknown> | undefined;
+            if (snapshot.unsent.length > 0) {
+                const ack = cloneJson(liveSnap.meta.acknowledged) as Record<
+                    string,
+                    unknown
+                >;
+                let modifiedAck = false;
+                for (const up of snapshot.unsent) {
+                    if (droppedDraftPaths.has(up) || !getNode(up)) continue;
+                    const snapBase = getAtNested(snapshot.base, up);
+                    const liveBase = internals.store.getBaselineValue(up);
+                    if (
+                        snapBase !== undefined &&
+                        deepEqual(snapBase, liveBase) &&
+                        getAtNested(ack, up) === undefined
+                    ) {
+                        setAtNested(ack, up, snapBase as Json);
+                        modifiedAck = true;
                     }
                 }
-                const nextOverridden: DataPath[] | undefined =
-                    snapshot.overridden !== undefined
-                        ? snapshot.overridden.filter((op) =>
-                              Boolean(getNode(op)),
-                          )
-                        : undefined;
-
-                // Restore acknowledged baseline for unsent dirty paths whose
-                // recorded baseline matches the live baseline (preserving
-                // acknowledgement-only dirty status without masking stale
-                // live server updates).
-                let nextAcknowledged: Record<string, unknown> | undefined;
-                if (snapshot.unsent.length > 0) {
-                    const ack = cloneJson(liveSnap.meta.acknowledged) as Record<
-                        string,
-                        unknown
-                    >;
-                    let modifiedAck = false;
-                    for (const up of snapshot.unsent) {
-                        if (droppedDraftPaths.has(up) || !getNode(up)) continue;
-                        const snapBase = getAtNested(snapshot.base, up);
-                        const liveBase = internals.store.getBaselineValue(up);
-                        if (
-                            snapBase !== undefined &&
-                            deepEqual(snapBase, liveBase) &&
-                            getAtNested(ack, up) === undefined
-                        ) {
-                            setAtNested(ack, up, snapBase as Json);
-                            modifiedAck = true;
-                        }
-                    }
-                    if (modifiedAck) {
-                        nextAcknowledged = ack;
-                    }
+                if (modifiedAck) {
+                    nextAcknowledged = ack;
                 }
+            }
 
-                const committed = internals.store.applyRestoreSnapshot(
-                    {
-                        currentLayer: nextCurrent,
-                        rows: nextRows,
-                        baselineRows: nextBaselineRows,
-                        stash: cloneJson(snapshot.stash) as Record<
-                            string,
-                            unknown
-                        >,
-                        conflict: nextConflicts,
-                        touched: nextTouched,
-                        ...(nextOverridden !== undefined
-                            ? { overridden: nextOverridden }
-                            : {}),
-                        ...(nextAcknowledged !== undefined
-                            ? { acknowledged: nextAcknowledged }
-                            : {}),
-                    },
-                    "restore",
-                );
-                if (!committed) {
-                    return {
-                        restored: false,
-                        stale,
-                        droppedPaths,
-                        conflicts: conflictPaths,
-                    };
-                }
-
-                stagedDg.commit();
-                internals.reconcileAfterRestore(snapshot.optionDeps);
-
+            const committed = internals.store.applyRestoreSnapshot(
+                {
+                    currentLayer: nextCurrent,
+                    rows: nextRows,
+                    baselineRows: nextBaselineRows,
+                    stash: cloneJson(snapshot.stash) as Record<string, unknown>,
+                    conflict: nextConflicts,
+                    touched: nextTouched,
+                    ...(nextOverridden !== undefined
+                        ? { overridden: nextOverridden }
+                        : {}),
+                    ...(nextAcknowledged !== undefined
+                        ? { acknowledged: nextAcknowledged }
+                        : {}),
+                },
+                "restore",
+            );
+            if (!committed) {
                 return {
-                    restored: true,
+                    restored: false,
                     stale,
                     droppedPaths,
                     conflicts: conflictPaths,
                 };
-            };
+            }
+
+            stagedDg.commit();
+            internals.reconcileAfterRestore(snapshot.optionDeps);
 
             return {
-                methods: {
-                    snapshot: takeSnapshot,
-                    restore: restoreSnapshot,
-                },
+                restored: true,
+                stale,
+                droppedPaths,
+                conflicts: conflictPaths,
             };
-        },
+        };
+
+        return {
+            methods: {
+                snapshot: takeSnapshot,
+                restore: restoreSnapshot,
+            },
+        };
     },
-);
+});
