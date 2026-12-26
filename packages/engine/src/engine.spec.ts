@@ -561,4 +561,255 @@ describe("FormEngine (Phase 5 core)", () => {
         items.remove(1);
         expect(engine.getFormState().validating).toBe(false);
     });
+
+    it("applies static literal defaults recursively across nested arrays", () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "nested-defaults",
+            structure: [
+                {
+                    kind: "array",
+                    id: "orders",
+                    defaultValue: [{}],
+                    item: {
+                        kind: "group",
+                        id: "orderRow",
+                        children: [
+                            {
+                                kind: "array",
+                                id: "lines",
+                                defaultValue: [{}],
+                                item: {
+                                    kind: "group",
+                                    id: "lineRow",
+                                    children: [
+                                        {
+                                            kind: "field",
+                                            id: "sku",
+                                            fieldType: "text",
+                                            defaultValue: "DEFAULT-SKU",
+                                        },
+                                    ],
+                                },
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+        const engine = createFormEngine({ schema });
+        expect(engine.getValue("orders[0].lines[0].sku")).toBe("DEFAULT-SKU");
+    });
+
+    it("re-evaluates aggregates when emptying a nested array while a sibling parent row still has items", () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "nested-array-empty",
+            structure: [
+                {
+                    kind: "array",
+                    id: "orders",
+                    item: {
+                        kind: "group",
+                        id: "orderRow",
+                        children: [
+                            {
+                                kind: "array",
+                                id: "items",
+                                item: {
+                                    kind: "group",
+                                    id: "itemRow",
+                                    children: [
+                                        {
+                                            kind: "field",
+                                            id: "qty",
+                                            fieldType: "number",
+                                        },
+                                    ],
+                                },
+                            },
+                            {
+                                kind: "field",
+                                id: "emptyFlag",
+                                fieldType: "text",
+                                conditions: {
+                                    visible: {
+                                        lang: "json-logic",
+                                        expr: {
+                                            "==": [
+                                                {
+                                                    sum: [
+                                                        {
+                                                            var: "./items[*].qty",
+                                                        },
+                                                    ],
+                                                },
+                                                0,
+                                            ],
+                                        },
+                                    },
+                                },
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+        const engine = createFormEngine({
+            schema,
+            values: {
+                orders: [{ items: [{ qty: 5 }] }, { items: [{ qty: 7 }] }],
+            },
+            registry: { evaluators },
+        });
+        expect(engine.field("orders[0].emptyFlag").get().visible).toBe(false);
+        expect(engine.field("orders[1].emptyFlag").get().visible).toBe(false);
+
+        // Removing the last item in orders[0].items while orders[1].items still has rows
+        // must still seed and re-evaluate orders[0].emptyFlag to visible: true.
+        engine.array("orders[0].items").remove(0);
+        expect(engine.field("orders[0].emptyFlag").get().visible).toBe(true);
+        expect(engine.field("orders[1].emptyFlag").get().visible).toBe(false);
+    });
+
+    it("marks cross-row aggregate validation edges and re-validates other rows on change", () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "aggregate-validation",
+            structure: [
+                {
+                    kind: "array",
+                    id: "items",
+                    item: {
+                        kind: "group",
+                        id: "itemRow",
+                        children: [
+                            {
+                                kind: "field",
+                                id: "qty",
+                                fieldType: "number",
+                                validations: [
+                                    {
+                                        type: "max",
+                                        value: 10,
+                                        when: {
+                                            lang: "json-logic",
+                                            expr: {
+                                                ">": [
+                                                    {
+                                                        sum: [
+                                                            {
+                                                                var: "/items[*].qty",
+                                                            },
+                                                        ],
+                                                    },
+                                                    20,
+                                                ],
+                                            },
+                                        },
+                                        message: "Over total cap",
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+        const engine = createFormEngine({
+            schema,
+            values: { items: [{ qty: 15 }, { qty: 1 }] },
+            registry: { evaluators },
+        });
+
+        // Total is 16 (<= 20), so row 0's `max: 10` rule is inactive.
+        expect(engine.validate().valid).toBe(true);
+
+        // Updating row 1 raises total to 25 (> 20), activating row 0's rule via aggregate edge.
+        engine.setValue("items[1].qty", 10);
+        expect(engine.field("items[0].qty").get().valid).toBe(false);
+    });
+
+    it("preserves text template and params in confirmation metadata for field.report()", () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "report-confirm-meta",
+            structure: [{ kind: "field", id: "amount", fieldType: "number" }],
+        };
+        const severities = new SeverityRegistry();
+        severities.register("x-warn", {
+            extends: "warning",
+            gate: "warn-gate",
+        });
+        const engine = createFormEngine({
+            schema,
+            gates: { "warn-gate": "confirm" },
+            registry: {
+                severities,
+                textResolver: (ref) => ref.default ?? ref.key ?? "",
+            },
+        });
+
+        const amount = engine.field("amount");
+        amount.report("comp", [
+            {
+                severity: "x-warn",
+                message: {
+                    key: "warn.limit",
+                    default: "Limit exceeded",
+                    params: { tier: "gold" },
+                },
+            },
+        ]);
+        expect(engine.getFormState().gates["warn-gate"]?.confirmed).toBe(false);
+        engine.confirmGate("warn-gate");
+        expect(engine.getFormState().gates["warn-gate"]?.confirmed).toBe(true);
+
+        // Re-reporting with identical resolved text but changed params must invalidate confirmation.
+        amount.report("comp", [
+            {
+                severity: "x-warn",
+                message: {
+                    key: "warn.limit",
+                    default: "Limit exceeded",
+                    params: { tier: "platinum" },
+                },
+            },
+        ]);
+        expect(engine.getFormState().gates["warn-gate"]?.confirmed).toBe(false);
+    });
+
+    it("clears hidden date-time fields to empty string when whenHidden is 'clear'", () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "datetime-clear",
+            structure: [
+                { kind: "field", id: "show", fieldType: "boolean" },
+                {
+                    kind: "field",
+                    id: "scheduledAt",
+                    fieldType: "date-time",
+                    conditions: {
+                        visible: {
+                            lang: "json-logic",
+                            expr: { "==": [{ var: "/show" }, true] },
+                        },
+                    },
+                    whenHidden: "clear",
+                },
+            ],
+        };
+        const engine = createFormEngine({
+            schema,
+            values: {
+                show: true,
+                scheduledAt: "2025-05-01T12:00:00Z",
+            },
+            registry: { evaluators },
+        });
+        expect(engine.getValue("scheduledAt")).toBe("2025-05-01T12:00:00Z");
+
+        engine.setValue("show", false);
+        expect(engine.getValue("scheduledAt")).toBe("");
+    });
 });

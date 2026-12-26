@@ -331,6 +331,7 @@ function ancestorDataPaths(path: DataPath): DataPath[] {
 function emptyValueForFieldType(fieldType: string | undefined): Json {
     switch (fieldType) {
         case "text":
+        case "date-time":
             return "";
         case "boolean":
             return false;
@@ -1010,62 +1011,89 @@ export class FormEngine<
     }
 
     private _applyStaticDefaults(target: Record<string, Json>): void {
-        // First pass: non-wildcard fields and arrays (including nested groups).
+        // Collect literal defaults for both fields and arrays, ordered by wildcard
+        // depth so parent arrays are populated before nested arrays and fields
+        // inside nested array rows (e.g. orders -> orders[*].lines -> orders[*].lines[*].sku).
+        const byDepth = new Map<
+            number,
+            Array<{ schemaPath: SchemaPath; value: Json }>
+        >();
+        let maxDepth = 0;
+
         for (const node of this.schema.nodes.values()) {
-            if (!node.isDataNode || node.schemaPath.indexOf("[*]") !== -1) {
-                continue;
+            if (!node.isDataNode) continue;
+            if (node.kind !== "field" && node.kind !== "array") continue;
+            const dv = (node.node as { readonly defaultValue?: unknown })
+                .defaultValue;
+            if (dv === undefined || isExpressionValue(dv)) continue;
+
+            let depth = 0;
+            let idx = 0;
+            while (true) {
+                const found = node.schemaPath.indexOf("[*]", idx);
+                if (found === -1) break;
+                depth += 1;
+                idx = found + 3;
             }
-            if (node.kind === "field" || node.kind === "array") {
-                const dv = (node.node as { readonly defaultValue?: unknown })
-                    .defaultValue;
-                if (dv !== undefined && !isExpressionValue(dv)) {
+            if (depth > maxDepth) maxDepth = depth;
+            let list = byDepth.get(depth);
+            if (!list) {
+                list = [];
+                byDepth.set(depth, list);
+            }
+            list.push({ schemaPath: node.schemaPath, value: dv as Json });
+        }
+
+        for (let depth = 0; depth <= maxDepth; depth++) {
+            const entries = byDepth.get(depth);
+            if (!entries) continue;
+            for (const entry of entries) {
+                if (depth === 0) {
                     setNestedDefault(
                         target,
-                        node.schemaPath.split("."),
-                        dv as Json,
+                        entry.schemaPath.split("."),
+                        entry.value,
+                    );
+                } else {
+                    this._applyWildcardDefault(
+                        target,
+                        entry.schemaPath,
+                        entry.value,
                     );
                 }
             }
         }
-
-        // Second pass: apply row-field literal defaults to rows created by array defaults.
-        for (const node of this.schema.nodes.values()) {
-            if (
-                node.kind !== "field" ||
-                !node.isDataNode ||
-                node.schemaPath.indexOf("[*]") === -1
-            ) {
-                continue;
-            }
-            const dv = (node.node as Field).defaultValue;
-            if (dv === undefined || isExpressionValue(dv)) {
-                continue;
-            }
-            this._applyRowFieldDefault(target, node.schemaPath, dv as Json);
-        }
     }
 
-    private _applyRowFieldDefault(
+    private _applyWildcardDefault(
         root: Record<string, Json>,
-        schemaPath: SchemaPath,
+        schemaPath: string,
         value: Json,
     ): void {
         const starIdx = schemaPath.indexOf("[*]");
-        if (starIdx === -1) return;
+        if (starIdx === -1) {
+            if (schemaPath.length > 0) {
+                setNestedDefault(root, schemaPath.split("."), value);
+            }
+            return;
+        }
         const arrPath = schemaPath.slice(0, starIdx);
         const rest = schemaPath.slice(starIdx + 3);
         const arr = readPathFromObject(root, asDataPath(arrPath));
         if (!Array.isArray(arr)) return;
-        const subField = rest.startsWith(".") ? rest.slice(1) : rest;
-        if (!subField || subField.indexOf("[*]") !== -1) return;
-        const segs = subField.split(".");
+        const subPath = rest.startsWith(".") ? rest.slice(1) : rest;
+        if (!subPath) return;
         for (const row of arr) {
             if (
                 row !== null &&
                 typeof row === "object" &&
                 !Array.isArray(row)
             ) {
-                setNestedDefault(row as Record<string, Json>, segs, value);
+                this._applyWildcardDefault(
+                    row as Record<string, Json>,
+                    subPath,
+                    value,
+                );
             }
         }
     }
@@ -1618,20 +1646,37 @@ export class FormEngine<
                 const mapped: Notice[] | null =
                     notices === null
                         ? null
-                        : notices.map((n) => ({
-                              source: "component",
-                              rule: reporter,
-                              message: resolveText(n.message, {
-                                  ...(this._textResolver
-                                      ? { resolver: this._textResolver }
+                        : notices.map((n) => {
+                              const resolvedText = resolveTextDetailed(
+                                  n.message,
+                                  {
+                                      ...(this._textResolver
+                                          ? { resolver: this._textResolver }
+                                          : {}),
+                                  },
+                              );
+                              const notice: Notice = {
+                                  source: "component",
+                                  rule: reporter,
+                                  message: resolvedText.text,
+                                  severity: n.severity ?? "error",
+                                  ...(n.code !== undefined
+                                      ? { code: n.code }
                                       : {}),
-                              }),
-                              severity: n.severity ?? "error",
-                              ...(n.code !== undefined ? { code: n.code } : {}),
-                              ...(n.subPath !== undefined
-                                  ? { subPath: n.subPath }
-                                  : {}),
-                          }));
+                                  ...(n.subPath !== undefined
+                                      ? { subPath: n.subPath }
+                                      : {}),
+                              };
+                              attachNoticeConfirmationMeta(notice, {
+                                  ...(resolvedText.template !== undefined
+                                      ? { template: resolvedText.template }
+                                      : {}),
+                                  ...(resolvedText.params !== undefined
+                                      ? { params: resolvedText.params }
+                                      : {}),
+                              });
+                              return notice;
+                          });
                 if (this._notices.setComponent(rk, reporter, mapped)) {
                     this._invalidateField(dp);
                     this._notifyField(dp);
@@ -2008,17 +2053,19 @@ export class FormEngine<
             const descNode = this.graph.getNode(descSp);
             if (!descNode) continue;
             const expanded = expandSchemaPath(descSp, [], getRowCount);
-            if (expanded.length === 0) {
-                // Seed schema path even when array is empty so aggregate readers re-evaluate.
-                this._addSeed(dp, descSp, "value");
-            } else {
-                for (const descDp of expanded) {
-                    if (descDp.startsWith(prefix)) {
-                        this._evaluateNodeFlags(descNode, descDp);
-                        this._addSeed(descDp, descSp, "value");
-                        this._pendingChangedPaths.add(descDp);
-                    }
+            let matchedUnderEditedArray = 0;
+            for (const descDp of expanded) {
+                if (descDp.startsWith(prefix)) {
+                    matchedUnderEditedArray += 1;
+                    this._evaluateNodeFlags(descNode, descDp);
+                    this._addSeed(descDp, descSp, "value");
+                    this._pendingChangedPaths.add(descDp);
                 }
+            }
+            if (matchedUnderEditedArray === 0) {
+                // Seed schema path even when this edited array is empty (including when a
+                // sibling parent row still has descendants) so aggregate readers re-evaluate.
+                this._addSeed(dp, descSp, "value");
             }
         }
 

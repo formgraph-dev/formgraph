@@ -1745,6 +1745,9 @@ export function compileSchema(
                                 to: compiledNode.schemaPath,
                                 toFacet: "validation",
                                 kind: "read",
+                                ...(res.aggregateDeps.has(dep)
+                                    ? { aggregate: true }
+                                    : {}),
                             });
                         }
                     } else {
@@ -1765,6 +1768,9 @@ export function compileSchema(
                             to: compiledNode.schemaPath,
                             toFacet: "validation",
                             kind: "read",
+                            ...(res.aggregateDeps.has(dep)
+                                ? { aggregate: true }
+                                : {}),
                         });
                     }
                 } else {
@@ -1786,6 +1792,9 @@ export function compileSchema(
                         to: compiledNode.schemaPath,
                         toFacet: "validation",
                         kind: "read",
+                        ...(res.aggregateDeps.has(dep)
+                            ? { aggregate: true }
+                            : {}),
                     });
                 }
             }
@@ -1809,6 +1818,10 @@ export function compileSchema(
                             to: compiledNode.schemaPath,
                             toFacet: "validation",
                             kind: "read",
+                            ...(depRef.startsWith("/") &&
+                            resolved.includes("[*]")
+                                ? { aggregate: true }
+                                : {}),
                         });
                     }
                 }
