@@ -101,6 +101,9 @@ export function buildCompileRegistry(
             functions: new Set(reg.functions.keys()),
             validationSources: new Set(reg.sources.keys()),
             providers: new Set(reg.providers.keys()),
+            queryTransformers: new Set(reg.queryTransformers.keys()),
+            resultTransformers: new Set(reg.resultTransformers.keys()),
+            selectedResolvers: new Set(reg.selectedResolvers.keys()),
             schemaSources: new Set(reg.schemaSources.keys()),
             entitySources: new Set(reg.entitySources.keys()),
             inboundTransformers: new Set(reg.inboundTransformers.keys()),
@@ -119,6 +122,16 @@ export function buildCompileRegistry(
             : reg?.validators
               ? { validators: reg.validators.names() }
               : {}),
+        ...(reg?.providers ? { providers: new Set(reg.providers.keys()) } : {}),
+        ...(reg?.queryTransformers
+            ? { queryTransformers: new Set(reg.queryTransformers.keys()) }
+            : {}),
+        ...(reg?.resultTransformers
+            ? { resultTransformers: new Set(reg.resultTransformers.keys()) }
+            : {}),
+        ...(reg?.selectedResolvers
+            ? { selectedResolvers: new Set(reg.selectedResolvers.keys()) }
+            : {}),
     };
 }
 

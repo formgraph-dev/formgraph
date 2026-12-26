@@ -37,6 +37,7 @@ import {
     type CustomOriginConfig,
     EngineDiagnosticError,
     OriginRegistry,
+    type ValueLayer,
     type WriteOrigin,
 } from "./origins.js";
 import {
@@ -337,6 +338,18 @@ export class FormStore {
             ],
             segments,
         ).present;
+    }
+
+    getLayerValue(layer: ValueLayer, path: DataPath = ROOT_DATA_PATH): unknown {
+        const segments = parseDataPath(path);
+        const root =
+            layer === "current"
+                ? this.#state.currentLayer
+                : layer === "loaded"
+                  ? this.#state.loadedLayer
+                  : this.#state.defaultLayer;
+        const resolved = resolveLayers([root], segments);
+        return resolved.present ? resolved.value : undefined;
     }
 
     getBaselineValue(path: DataPath = ROOT_DATA_PATH): unknown {

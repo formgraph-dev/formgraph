@@ -24,6 +24,7 @@ export type ValueLayer = "default" | "loaded" | "current";
 
 export interface OriginPolicy {
     readonly triggersEffects: boolean;
+    readonly invalidate: boolean;
     readonly runsReconciler: boolean;
     readonly marksTouched: boolean;
     readonly clearsComputedOverride: boolean;
@@ -41,6 +42,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
     Object.freeze({
         user: Object.freeze({
             triggersEffects: true,
+            invalidate: true,
             runsReconciler: true,
             marksTouched: false,
             clearsComputedOverride: false,
@@ -52,6 +54,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
         }),
         host: Object.freeze({
             triggersEffects: true,
+            invalidate: true,
             runsReconciler: true,
             marksTouched: false,
             clearsComputedOverride: false,
@@ -63,6 +66,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
         }),
         effect: Object.freeze({
             triggersEffects: true,
+            invalidate: true,
             runsReconciler: true,
             marksTouched: false,
             clearsComputedOverride: false,
@@ -74,6 +78,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
         }),
         computed: Object.freeze({
             triggersEffects: false,
+            invalidate: true,
             runsReconciler: true,
             marksTouched: false,
             clearsComputedOverride: false,
@@ -85,6 +90,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
         }),
         load: Object.freeze({
             triggersEffects: false,
+            invalidate: false,
             runsReconciler: true,
             marksTouched: false,
             clearsComputedOverride: true,
@@ -96,6 +102,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
         }),
         resume: Object.freeze({
             triggersEffects: false,
+            invalidate: false,
             runsReconciler: true,
             marksTouched: false,
             clearsComputedOverride: false,
@@ -107,6 +114,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
         }),
         external: Object.freeze({
             triggersEffects: false,
+            invalidate: false,
             runsReconciler: true,
             marksTouched: false,
             clearsComputedOverride: false,
@@ -118,6 +126,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
         }),
         reset: Object.freeze({
             triggersEffects: false,
+            invalidate: false,
             runsReconciler: true,
             marksTouched: false,
             clearsComputedOverride: true,
@@ -129,6 +138,7 @@ export const ORIGIN_POLICY: Readonly<Record<CoreOrigin, OriginPolicy>> =
         }),
         default: Object.freeze({
             triggersEffects: false,
+            invalidate: false,
             runsReconciler: true,
             marksTouched: false,
             clearsComputedOverride: false,
@@ -259,6 +269,7 @@ export class OriginRegistry {
             emitsValueEvent: overrides?.emitsValueEvent ?? base.emitsValueEvent,
             clearsDirty: overrides?.clearsDirty ?? base.clearsDirty,
             updatesBaseline: overrides?.updatesBaseline ?? base.updatesBaseline,
+            invalidate: overrides?.invalidate ?? base.invalidate,
         });
         this.#custom.set(name, policy);
         return policy;

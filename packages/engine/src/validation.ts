@@ -362,8 +362,12 @@ export interface SyncValidationRunOptions {
     readonly evalExpr?: ExprEvaluator;
     readonly getValue: (ref: PathRef) => Json;
     readonly getOptions?: () =>
-        | ReadonlyArray<{ readonly value: Json }>
+        | ReadonlyArray<{ readonly value: Json; readonly disabled?: boolean }>
         | undefined;
+    readonly checkInOptions?: (value: Json) => {
+        readonly valid: boolean;
+        readonly skip: boolean;
+    };
     readonly onDiagnostic?: (diag: Diagnostic) => void;
     readonly severityBase: (sev: Severity) => "error" | "warning" | "info";
 }
@@ -416,6 +420,7 @@ export function runSyncValidation(
         evalExpr,
         getValue,
         getOptions,
+        checkInOptions,
         onDiagnostic,
         severityBase,
     } = opts;
@@ -649,6 +654,7 @@ export function runSyncValidation(
                 scope,
                 getValue,
                 getOptions,
+                checkInOptions,
                 regexEngine,
                 regexCache,
                 regexLengthLimit,
@@ -681,7 +687,15 @@ function evalBuiltinRule(
     _scope: EvalScope,
     getValue: (ref: PathRef) => Json,
     getOptions:
-        | (() => ReadonlyArray<{ readonly value: Json }> | undefined)
+        | (() =>
+              | ReadonlyArray<{
+                    readonly value: Json;
+                    readonly disabled?: boolean;
+                }>
+              | undefined)
+        | undefined,
+    checkInOptions:
+        | ((value: Json) => { readonly valid: boolean; readonly skip: boolean })
         | undefined,
     regexEngine: RegexEngine | undefined,
     regexCache: Map<string, CompiledRegex>,
@@ -829,9 +843,18 @@ function evalBuiltinRule(
     }
 
     if (type === "in-options") {
+        if (checkInOptions) {
+            const res = checkInOptions(value);
+            if (res.skip) return null;
+            return res.valid ? null : {};
+        }
         const options = getOptions?.();
         if (!options) return null;
-        const allowed = new Set(options.map((o) => JSON.stringify(o.value)));
+        const allowed = new Set(
+            options
+                .filter((o) => o.disabled !== true)
+                .map((o) => JSON.stringify(o.value)),
+        );
         if (Array.isArray(value)) {
             for (const item of value) {
                 if (!allowed.has(JSON.stringify(item))) {

@@ -17,6 +17,7 @@ import {
     type Content,
     type DataPath,
     type Diagnostic,
+    type Effect,
     type EvalScope,
     type Evaluator,
     type Expression,
@@ -35,7 +36,6 @@ import {
     type RowKey,
     type RowKeyPath,
     type SchemaPath,
-    type SelectOption,
     type Text,
     type ValidationConfig,
     type ValidationTrigger,
@@ -66,6 +66,21 @@ import {
     type Severity,
 } from "./notices.js";
 import {
+    DEFAULT_PROVIDER_VARIES,
+    isOptionDepEmpty,
+    normalizeOptionsSource,
+    OptionsManager,
+    type OptionsProvider,
+    type OptionsState,
+    type ProviderRegistration,
+    type QueryTransformer,
+    type ResolvedOption,
+    type ResultTransformer,
+    type ReverseFillSuppression,
+    type SelectedResolver,
+    type SelectedResolverRegistration,
+} from "./options.js";
+import {
     EngineDiagnosticError,
     isCoreOrigin,
     type CustomOrigin,
@@ -88,6 +103,7 @@ import {
     type SubmitHookPayload,
     type SubmitHookResult,
 } from "./plugins.js";
+import type { Readable } from "./readable.js";
 import { createDefaultRegexEngine, type CompiledRegex } from "./regex.js";
 import { isRegistry, type AnyRegistry } from "./registry.js";
 import { FormStore, type CommitHooks, type FormStoreOptions } from "./store.js";
@@ -108,6 +124,16 @@ export interface EngineRegistry {
     readonly severities?: SeverityRegistry;
     readonly regex?: RegexEngine;
     readonly textResolver?: TextResolver;
+    readonly providers?: ReadonlyMap<
+        string,
+        OptionsProvider | ProviderRegistration
+    >;
+    readonly queryTransformers?: ReadonlyMap<string, QueryTransformer>;
+    readonly resultTransformers?: ReadonlyMap<string, ResultTransformer>;
+    readonly selectedResolvers?: ReadonlyMap<
+        string,
+        SelectedResolver | SelectedResolverRegistration
+    >;
 }
 
 export interface CreateFormEngineOptions<
@@ -146,7 +172,7 @@ export interface FieldState<V = Json> {
     readonly label: string;
     readonly description: string;
     readonly placeholder: string;
-    readonly options?: readonly SelectOption[];
+    readonly options?: readonly ResolvedOption[];
 }
 
 export interface ContentState {
@@ -210,6 +236,7 @@ export interface FieldController<V = Json> {
     readonly path: DataPath;
     get(): FieldState<V>;
     subscribe(listener: EngineListener): EngineUnsubscribe;
+    readonly options?: Readable<OptionsState>;
     set(value: V): void;
     setInputError(
         message: string | null,
@@ -359,23 +386,6 @@ function cloneJson(value: Json): Json {
     return out;
 }
 
-function extractStaticOptions(
-    options: unknown,
-): readonly SelectOption[] | undefined {
-    if (Array.isArray(options)) {
-        return options as readonly SelectOption[];
-    }
-    if (
-        options !== null &&
-        typeof options === "object" &&
-        (options as { readonly source?: unknown }).source === "static" &&
-        Array.isArray((options as { readonly items?: unknown }).items)
-    ) {
-        return (options as { readonly items: readonly SelectOption[] }).items;
-    }
-    return undefined;
-}
-
 function setNestedDefault(
     root: Record<string, Json>,
     segments: readonly string[],
@@ -487,11 +497,24 @@ export class FormEngine<
     private _pendingValidatePaths = new Set<DataPath>();
     private _pendingClearNoticePaths = new Set<DataPath>();
     private _pendingAllowsEffects = false;
+    private _pendingAllowsInvalidate = false;
+    private _pendingSuppression: ReverseFillSuppression | null = null;
+    private _reverseFillBatchSeq = 0;
     private _deferredTargets: DirtyTarget[] = [];
     private readonly _groupChildNotices = new Map<
         RowKeyPath,
         Map<RowKeyPath, Notice[]>
     >();
+    private readonly _providers = new Map<string, ProviderRegistration>();
+    private readonly _queryTransformers = new Map<string, QueryTransformer>();
+    private readonly _resultTransformers = new Map<string, ResultTransformer>();
+    private readonly _selectedResolvers = new Map<
+        string,
+        SelectedResolverRegistration
+    >();
+    private readonly _userCleared = new Set<RowKeyPath>();
+    private readonly _options: OptionsManager;
+    private _locale = "en";
 
     // Cached lazy controllers & snapshots
     private readonly _fieldControllers = new Map<DataPath, FieldController>();
@@ -554,6 +577,18 @@ export class FormEngine<
                 }
                 this._evaluators = map;
             }
+            for (const [id, regEntry] of typedReg.providers.entries()) {
+                this._providers.set(id, regEntry);
+            }
+            for (const [id, fn] of typedReg.queryTransformers.entries()) {
+                this._queryTransformers.set(id, fn);
+            }
+            for (const [id, fn] of typedReg.resultTransformers.entries()) {
+                this._resultTransformers.set(id, fn);
+            }
+            for (const [id, regEntry] of typedReg.selectedResolvers.entries()) {
+                this._selectedResolvers.set(id, regEntry);
+            }
         } else {
             this._validators = plainReg?.validators
                 ? plainReg.validators.clone()
@@ -569,6 +604,36 @@ export class FormEngine<
             }
             if (plainReg?.textResolver) {
                 this._textResolver = plainReg.textResolver;
+            }
+            if (plainReg?.providers) {
+                for (const [id, entry] of plainReg.providers) {
+                    this._providers.set(
+                        id,
+                        typeof entry === "function"
+                            ? { fn: entry, varies: DEFAULT_PROVIDER_VARIES }
+                            : entry,
+                    );
+                }
+            }
+            if (plainReg?.queryTransformers) {
+                for (const [id, fn] of plainReg.queryTransformers) {
+                    this._queryTransformers.set(id, fn);
+                }
+            }
+            if (plainReg?.resultTransformers) {
+                for (const [id, fn] of plainReg.resultTransformers) {
+                    this._resultTransformers.set(id, fn);
+                }
+            }
+            if (plainReg?.selectedResolvers) {
+                for (const [id, entry] of plainReg.selectedResolvers) {
+                    this._selectedResolvers.set(
+                        id,
+                        typeof entry === "function"
+                            ? { fn: entry, varies: DEFAULT_PROVIDER_VARIES }
+                            : entry,
+                    );
+                }
             }
         }
 
@@ -661,30 +726,6 @@ export class FormEngine<
             }
         }
 
-        // Reject unsupported dynamic option sources (map/provider) until Phase 7.
-        for (const node of this.schema.nodes.values()) {
-            if (node.kind === "field") {
-                const opts = (
-                    node.node as Field & { readonly options?: unknown }
-                ).options;
-                if (
-                    opts !== undefined &&
-                    extractStaticOptions(opts) === undefined
-                ) {
-                    const rawSource =
-                        opts !== null && typeof opts === "object"
-                            ? (opts as { readonly source?: unknown }).source
-                            : undefined;
-                    const source =
-                        typeof rawSource === "string" ? rawSource : typeof opts;
-                    throw new EngineDiagnosticError(
-                        "E_SCHEMA",
-                        `Option source '${source}' at '${node.schemaPath}' is not supported by this engine build.`,
-                        { schemaPath: node.schemaPath, source },
-                    );
-                }
-            }
-        }
         this.diagnostics = diags;
         this.graph = new RuntimeGraph(this.schema);
         this._notices = new NoticeStore(this._severities, options.gates);
@@ -718,7 +759,53 @@ export class FormEngine<
             ...(loadedValues !== undefined ? { loadedValues } : {}),
         });
 
-        // Initial evaluation of all conditions (visible, disabled, readOnly, required).
+        this._options = new OptionsManager({
+            formId: this.schema.formId,
+            getLocale: () => this._locale,
+            getContext: () => this._context,
+            isDisposed: () => this._disposed,
+            getNode: (sp) => this.graph.getNode(sp),
+            toRowKeyPath: (dp) => this._toRowKeyPath(dp),
+            fromRowKeyPath: (rk) => this._fromRowKeyPath(rk),
+            getValue: (dp) => this.store.getValue(dp) as Json,
+            hasLoadedValue: (dp) =>
+                this.store.getLayerValue("loaded", dp) !== undefined,
+            getDefaultValue: (dp, node) => {
+                const def = this.store.getLayerValue("default", dp);
+                if (def !== undefined) return def as Json;
+                return emptyValueForFieldType(node.fieldType);
+            },
+            readPathRef: (dp, node, ref) => this._readByPathRef(dp, node, ref),
+            resolvePathRef: (dp, node, ref) =>
+                this._resolveChildRef(dp, node, ref),
+            buildEvalScope: (dp, node) => this._buildEvalScope(dp, node),
+            evalExpr: (expr, scope) => this._evalExpr(expr, scope),
+            collectExprDeps: (expr) => {
+                const evaluator = this._evaluators?.get(expr.lang);
+                return evaluator ? evaluator.collectDeps(expr.expr) : [];
+            },
+            getTextResolver: () => this._textResolver,
+            getProvider: (id) => this._providers.get(id),
+            getQueryTransformer: (id) => this._queryTransformers.get(id),
+            getResultTransformer: (id) => this._resultTransformers.get(id),
+            getSelectedResolver: (id) => this._selectedResolvers.get(id),
+            isUserCleared: (rk) => this._userCleared.has(rk),
+            writeEffectValue: (dp, value) => {
+                this._writeCascadeEffect(dp, value);
+            },
+            onOptionsUpdated: (dp) => {
+                this._invalidateField(dp);
+                this._notifyField(dp);
+                this._notifyForm();
+            },
+            onDiagnostic: (diag) => {
+                diags.push(diag);
+                this._emitProbe({ type: "diagnostic", diagnostic: diag });
+            },
+        });
+
+        // Initial evaluation of all option sources and conditions.
+        this._initializeAllOptions();
         this._evaluateAllConditions();
 
         // Install enabled registry plugins (docs/design/18-api-reference.md §10).
@@ -1223,6 +1310,7 @@ export class FormEngine<
         for (const k of changed) {
             this._pendingContextKeys.add(k);
         }
+        this._options.onEnvironmentChange("context");
         this._flushIfNotBatched();
     }
 
@@ -1255,8 +1343,49 @@ export class FormEngine<
         const dp = asDataPath(path);
         const origin: WriteOrigin = opts?.origin ?? "user";
         const prev = this.store.getValue(dp);
+        const sp = dataPathToSchemaPath(dp);
+        const node = this.graph.getNode(sp);
+        const onSelectEffects =
+            (origin === "user" || origin === "host") &&
+            node?.kind === "field" &&
+            !isOptionDepEmpty(value)
+                ? (
+                      node.node as Field & {
+                          readonly onSelect?: readonly Effect[];
+                      }
+                  ).onSelect
+                : undefined;
+
+        if (onSelectEffects && onSelectEffects.length > 0 && node) {
+            const selectedOpt = this._options.getResolvedOptionByValue(
+                dp,
+                node,
+                value as Json,
+            );
+            if (selectedOpt !== undefined) {
+                this._runReverseFillBatch(
+                    dp,
+                    node,
+                    value,
+                    origin,
+                    selectedOpt,
+                    onSelectEffects,
+                );
+                return;
+            }
+        }
+
         this.store.setValue(dp, value, origin);
-        if (prev === this.store.getValue(dp)) {
+        const next = this.store.getValue(dp);
+        if (origin === "user") {
+            const rk = this._toRowKeyPath(dp);
+            if (!isOptionDepEmpty(prev) && isOptionDepEmpty(next)) {
+                this._userCleared.add(rk);
+            } else if (!isOptionDepEmpty(next)) {
+                this._userCleared.delete(rk);
+            }
+        }
+        if (prev === next) {
             if (this._batchDepth > 0) {
                 this._pendingClearNoticePaths.add(dp);
                 this._pendingChangedPaths.add(dp);
@@ -1271,6 +1400,10 @@ export class FormEngine<
             return;
         }
         this._afterDataWrite(dp, origin);
+    }
+
+    awaitPendingValidity(): Promise<void> {
+        return this._options.awaitPendingValidity();
     }
 
     batch(fn: () => void): void {
@@ -1353,9 +1486,13 @@ export class FormEngine<
         this._deferredTargets = [];
         this._validatedOnce.clear();
         this._submitted = false;
+        this._userCleared.clear();
+        this._options.resetAll();
+        this._initializeAllOptions();
         this._flags.clear();
         this._evaluateAllConditions();
         this._invalidateAll();
+        this._options.notifyAll();
         this._notifyAll();
     }
 
@@ -1373,9 +1510,12 @@ export class FormEngine<
             this._groupChildNotices.clear();
             this._deferredTargets = [];
             this._validatedOnce.clear();
+            this._options.resetAll();
+            this._initializeAllOptions();
             this._flags.clear();
             this._evaluateAllConditions();
             this._invalidateAll();
+            this._options.notifyAll();
             this._notifyAll();
         }
     }
@@ -1702,6 +1842,18 @@ export class FormEngine<
         resolveDp: () => DataPath,
     ): FieldController {
         const busyKeyByReporter = new Map<string, RowKeyPath>();
+        const initialDp = resolveDp();
+        const initialNode = this.graph.getNode(dataPathToSchemaPath(initialDp));
+        const hasOptions =
+            initialNode?.kind === "field" &&
+            normalizeOptionsSource(
+                (initialNode.node as Field & { readonly options?: unknown })
+                    .options,
+            ) !== undefined;
+        const optionsReadable =
+            hasOptions && initialNode
+                ? this._options.getReadable(resolveDp, initialNode)
+                : undefined;
 
         return {
             get path(): DataPath {
@@ -1721,6 +1873,9 @@ export class FormEngine<
                     if (set!.size === 0) this._fieldSubs.delete(dp);
                 };
             },
+            ...(optionsReadable !== undefined
+                ? { options: optionsReadable }
+                : {}),
             set: (value) =>
                 (this.setValue as (p: DataPath, v: unknown) => void)(
                     resolveDp(),
@@ -2104,12 +2259,18 @@ export class FormEngine<
         this._pendingValidatePaths.clear();
         this._pendingClearNoticePaths.clear();
         this._pendingAllowsEffects = false;
+        this._pendingAllowsInvalidate = false;
+        this._pendingSuppression = null;
     }
 
     private _afterDataWrite(dp: DataPath, origin: WriteOrigin): void {
         const sp = dataPathToSchemaPath(dp);
-        if (this.store.origins.resolve(origin).triggersEffects) {
+        const policy = this.store.origins.resolve(origin);
+        if (policy.triggersEffects) {
             this._pendingAllowsEffects = true;
+        }
+        if (policy.invalidate) {
+            this._pendingAllowsInvalidate = true;
         }
         // Clear stale external/input notices for user/host/effect writes (06 §5).
         // When inside a batch, defer until the batch commits so aborted batches keep notices.
@@ -2243,6 +2404,7 @@ export class FormEngine<
                 this._fieldControllers.delete(key);
             }
         }
+        this._options.pruneRemovedRows();
 
         // Re-evaluate flags and seed descendant schema paths (for external aggregates).
         const getRowCount = (arrPath: DataPath): number =>
@@ -2257,6 +2419,7 @@ export class FormEngine<
             for (const descDp of expanded) {
                 if (descDp.startsWith(prefix)) {
                     matchedUnderEditedArray += 1;
+                    this._options.initializeField(descDp, descNode);
                     this._evaluateNodeFlags(descNode, descDp);
                     this._addSeed(descDp, descSp, "value");
                     this._pendingChangedPaths.add(descDp);
@@ -2313,6 +2476,8 @@ export class FormEngine<
         const directValidate = new Set(this._pendingValidatePaths);
         const clearNoticePaths = Array.from(this._pendingClearNoticePaths);
         const allowsEffects = this._pendingAllowsEffects;
+        const allowsInvalidate = this._pendingAllowsInvalidate;
+        const suppression = this._pendingSuppression;
         const deferred = this._deferredTargets;
 
         this._pendingSeeds.clear();
@@ -2321,6 +2486,8 @@ export class FormEngine<
         this._pendingValidatePaths.clear();
         this._pendingClearNoticePaths.clear();
         this._pendingAllowsEffects = false;
+        this._pendingAllowsInvalidate = false;
+        this._pendingSuppression = null;
         this._deferredTargets = [];
 
         for (const dp of clearNoticePaths) {
@@ -2460,6 +2627,48 @@ export class FormEngine<
                         depValidate.add(target.dataPath);
                     }
                 }
+            } else if (target.facet === "options") {
+                const prevFlags = this._getFlags(target.dataPath, node);
+                this._batchDepth++;
+                try {
+                    this._options.onDependencyChange(target.dataPath, node, {
+                        invalidate: allowsInvalidate,
+                        suppression,
+                    });
+                } finally {
+                    this._batchDepth--;
+                }
+                const nextFlags = this._evaluateNodeFlags(
+                    node,
+                    target.dataPath,
+                );
+                this._emitProbe({
+                    type: "facet:eval",
+                    tickId,
+                    schemaPath: target.schemaPath,
+                    dataPath: target.dataPath,
+                    facet: target.facet,
+                });
+                touchedFields.add(target.dataPath);
+                depValidate.add(target.dataPath);
+                if (
+                    allowsEffects &&
+                    prevFlags.visible &&
+                    !nextFlags.visible &&
+                    node.policies.whenHidden === "clear" &&
+                    node.kind === "field"
+                ) {
+                    this.store.setValue(
+                        target.dataPath,
+                        emptyValueForFieldType(node.fieldType),
+                        "effect",
+                    );
+                    for (const cp of this._clearNoticesForWrite(
+                        target.dataPath,
+                    )) {
+                        touchedFields.add(cp);
+                    }
+                }
             } else if (target.facet === "validation") {
                 depValidate.add(target.dataPath);
             }
@@ -2527,6 +2736,14 @@ export class FormEngine<
             steps,
             staleCount: dirtyTargets.length,
         });
+
+        // Drain synchronous cascade writes emitted during this tick (e.g. A -> B -> C).
+        if (
+            this._batchDepth === 0 &&
+            (this._pendingSeeds.size > 0 || this._pendingValidatePaths.size > 0)
+        ) {
+            this._runTick();
+        }
     }
 
     private _shouldValidateOnChange(dp: DataPath): boolean {
@@ -2599,8 +2816,11 @@ export class FormEngine<
                 const opts = (
                     node.node as Field & { readonly options?: unknown }
                 ).options;
-                return extractStaticOptions(opts);
+                if (!normalizeOptionsSource(opts)) return undefined;
+                return this._options.getItems(dp, node);
             },
+            checkInOptions: (val) =>
+                this._options.checkInOptions(dp, node, val),
             onDiagnostic: (diag) =>
                 this._emitProbe({
                     type: "diagnostic",
@@ -2678,6 +2898,140 @@ export class FormEngine<
                 this._notifyNode(targetDp);
             }
         }
+    }
+
+    // ─── Options & Reverse Fill Helpers ──────────────────────────────
+
+    private _initializeAllOptions(): void {
+        const getRowCount = (arrPath: DataPath): number =>
+            this.store.getRows(arrPath).length;
+        for (const sp of this.graph.nodeOrder) {
+            const node = this.graph.getNode(sp);
+            if (!node || node.kind !== "field") continue;
+            for (const dp of expandSchemaPath(sp, [], getRowCount)) {
+                this._options.initializeField(dp, node);
+            }
+        }
+    }
+
+    private _writeCascadeEffect(dp: DataPath, value: Json): void {
+        if (this._disposed) return;
+        const prev = this.store.getValue(dp);
+        this.store.setValue(dp, value, "effect");
+        if (prev === this.store.getValue(dp)) return;
+        this._afterDataWrite(dp, "effect");
+    }
+
+    private _runReverseFillBatch(
+        dp: DataPath,
+        node: CompiledNode,
+        value: unknown,
+        origin: WriteOrigin,
+        selectedOpt: ResolvedOption,
+        effects: readonly Effect[],
+    ): void {
+        const selectingRk = this._toRowKeyPath(dp);
+        const protectedPaths = new Set<RowKeyPath>([selectingRk]);
+
+        this.batch(() => {
+            const prev = this.store.getValue(dp);
+            this.store.setValue(dp, value, origin);
+            const next = this.store.getValue(dp);
+            if (origin === "user") {
+                if (!isOptionDepEmpty(prev) && isOptionDepEmpty(next)) {
+                    this._userCleared.add(selectingRk);
+                } else if (!isOptionDepEmpty(next)) {
+                    this._userCleared.delete(selectingRk);
+                }
+            }
+            if (prev !== next) {
+                this._afterDataWrite(dp, origin);
+            }
+
+            const baseScope = this._buildEvalScope(dp, node);
+            const selectedMeta =
+                selectedOpt.meta !== null &&
+                typeof selectedOpt.meta === "object" &&
+                !Array.isArray(selectedOpt.meta)
+                    ? (selectedOpt.meta as Record<string, Json>)
+                    : undefined;
+            const selectedScope: EvalScope = {
+                ...baseScope,
+                selected: {
+                    value: selectedOpt.value,
+                    label: selectedOpt.label,
+                    ...(selectedOpt.disabled ? { disabled: true } : {}),
+                    ...(selectedMeta !== undefined
+                        ? { meta: selectedMeta }
+                        : {}),
+                },
+            };
+
+            for (const eff of effects) {
+                if (eff.when !== undefined) {
+                    const cond =
+                        typeof eff.when === "boolean"
+                            ? eff.when
+                            : Boolean(
+                                  this._evalExpr(
+                                      eff.when as Expression,
+                                      selectedScope,
+                                  ),
+                              );
+                    if (!cond) continue;
+                }
+                const targetDp = this._resolveChildRef(dp, node, eff.target);
+                if (targetDp === null) continue;
+                const targetNode = this.graph.getNode(
+                    dataPathToSchemaPath(targetDp),
+                );
+                let nextTargetVal: Json;
+                if (eff.action === "set") {
+                    const rawVal = eff.value;
+                    if (isExpressionValue(rawVal)) {
+                        nextTargetVal = this._evalExpr(
+                            rawVal as Expression,
+                            selectedScope,
+                        );
+                    } else {
+                        nextTargetVal = (rawVal ?? null) as Json;
+                    }
+                } else if (eff.action === "clear") {
+                    nextTargetVal = emptyValueForFieldType(
+                        targetNode?.fieldType,
+                    );
+                } else if (eff.action === "reset") {
+                    const def = this.store.getLayerValue("default", targetDp);
+                    nextTargetVal =
+                        def !== undefined
+                            ? (def as Json)
+                            : emptyValueForFieldType(targetNode?.fieldType);
+                } else if (eff.action === "revert") {
+                    const loaded = this.store.getLayerValue("loaded", targetDp);
+                    const def = this.store.getLayerValue("default", targetDp);
+                    nextTargetVal =
+                        loaded !== undefined
+                            ? (loaded as Json)
+                            : def !== undefined
+                              ? (def as Json)
+                              : emptyValueForFieldType(targetNode?.fieldType);
+                } else {
+                    continue;
+                }
+
+                const targetPrev = this.store.getValue(targetDp);
+                this.store.setValue(targetDp, nextTargetVal, "effect");
+                protectedPaths.add(this._toRowKeyPath(targetDp));
+                if (targetPrev !== this.store.getValue(targetDp)) {
+                    this._afterDataWrite(targetDp, "effect");
+                }
+            }
+
+            this._pendingSuppression = {
+                batchId: ++this._reverseFillBatchSeq,
+                protectedPaths,
+            };
+        });
     }
 
     // ─── Conditions & Flags ───────────────────────────────────────────
@@ -2779,9 +3133,11 @@ export class FormEngine<
             true, // Fail closed on required (05 §4).
         );
 
+        const whenEmpty = this._options.getWhenEmptyFlags(dp, node);
+
         const flags: NodeFlags = {
-            visible: parentFlags.visible && ownVisible,
-            disabled: parentFlags.disabled || ownDisabled,
+            visible: parentFlags.visible && ownVisible && !whenEmpty.hide,
+            disabled: parentFlags.disabled || ownDisabled || whenEmpty.disable,
             readOnly: parentFlags.readOnly || ownReadOnly,
             required: ownRequired,
         };
@@ -3015,9 +3371,10 @@ export class FormEngine<
             ...(this._textResolver ? { resolver: this._textResolver } : {}),
             evalExpr: (e: Expression, s: EvalScope) => this._evalExpr(e, s),
         };
-        const staticOptions = fNode
-            ? extractStaticOptions(fNode.options)
-            : undefined;
+        const resolvedOptions =
+            fNode && node && normalizeOptionsSource(fNode.options)
+                ? this._options.getItems(dp, node)
+                : undefined;
 
         const state: FieldState = {
             path: dp,
@@ -3039,7 +3396,9 @@ export class FormEngine<
             label: resolveText(fNode?.label, resolveOpts),
             description: resolveText(fNode?.description, resolveOpts),
             placeholder: resolveText(fNode?.placeholder, resolveOpts),
-            ...(staticOptions !== undefined ? { options: staticOptions } : {}),
+            ...(resolvedOptions !== undefined
+                ? { options: resolvedOptions }
+                : {}),
         };
         this._fieldSnapshots.set(dp, state);
         return state;
@@ -3253,6 +3612,7 @@ export class FormEngine<
     dispose(): void {
         if (this._disposed) return;
         this._disposed = true;
+        this._options.dispose();
         const errors: unknown[] = [];
         for (const fn of this._disposeHooks.splice(0)) {
             try {

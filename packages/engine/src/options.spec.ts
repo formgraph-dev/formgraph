@@ -1,0 +1,1132 @@
+import { createJsonLogicEvaluator } from "@formgraph/expr-jsonlogic";
+import type {
+    Diagnostic,
+    FormSchema,
+    Json,
+    SelectOption,
+} from "@formgraph/schema";
+import { describe, expect, it } from "vitest";
+
+import {
+    createFormEngine,
+    createRegistry,
+    type OptionsProvider,
+    type SelectedResolver,
+} from "./core.js";
+
+function makeBaseRegistry() {
+    return createRegistry().evaluator("json-logic", createJsonLogicEvaluator());
+}
+
+function makeSchema(structure: FormSchema["structure"]): FormSchema {
+    return {
+        schemaVersion: "1.0",
+        formId: "options-test",
+        structure,
+    };
+}
+
+function staticOptions(items: SelectOption[]) {
+    return { source: "static" as const, items };
+}
+
+function flushMicrotasks(): Promise<void> {
+    return new Promise((resolve) => {
+        const g = globalThis as {
+            setTimeout?: (fn: () => void, ms: number) => unknown;
+        };
+        if (typeof g.setTimeout === "function") {
+            g.setTimeout(resolve, 0);
+        } else {
+            void Promise.resolve().then(resolve);
+        }
+    });
+}
+
+describe("Phase 7 — Option sources, cascading selects & provider async options", () => {
+    it("supports static options with $option filter, disableWhen + in-options rejection, and validateInOptions: false", () => {
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "minTier",
+                fieldType: "number",
+                defaultValue: 2,
+            },
+            {
+                kind: "field",
+                id: "plan",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [
+                        { value: "free", label: "Free", meta: { tier: 1 } },
+                        { value: "pro", label: "Pro", meta: { tier: 2 } },
+                        {
+                            value: "ent",
+                            label: "Enterprise",
+                            meta: { tier: 3, legacy: true },
+                        },
+                    ],
+                    filter: {
+                        lang: "json-logic",
+                        expr: {
+                            ">=": [
+                                { var: "$option.meta.tier" },
+                                { var: "/minTier" },
+                            ],
+                        },
+                    },
+                    disableWhen: {
+                        lang: "json-logic",
+                        expr: { "==": [{ var: "$option.meta.legacy" }, true] },
+                    },
+                },
+            },
+            {
+                kind: "field",
+                id: "customChoice",
+                fieldType: "choice",
+                validateInOptions: false,
+                options: staticOptions([
+                    { value: "a", label: "A" },
+                    { value: "b", label: "B" },
+                ]),
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: makeBaseRegistry(),
+        });
+
+        const planCtrl = engine.field("plan");
+        const opts = planCtrl.options!.get();
+        expect(opts.status).toBe("ready");
+        expect(opts.items.map((o) => [o.value, Boolean(o.disabled)])).toEqual([
+            ["pro", false],
+            ["ent", true],
+        ]);
+
+        // Selecting a disabled option fails in-options validation.
+        engine.setValue("plan", "ent", { origin: "user" });
+        engine.validate();
+        expect(
+            planCtrl.get().notices.some((n) => n.rule === "in-options"),
+        ).toBe(true);
+
+        // Selecting an enabled option passes in-options.
+        engine.setValue("plan", "pro", { origin: "user" });
+        engine.validate();
+        expect(
+            planCtrl.get().notices.some((n) => n.rule === "in-options"),
+        ).toBe(false);
+
+        // validateInOptions: false allows values outside the option list.
+        engine.setValue("customChoice", "other-value", { origin: "user" });
+        engine.validate();
+        expect(
+            engine
+                .field("customChoice")
+                .get()
+                .notices.some((n) => n.rule === "in-options"),
+        ).toBe(false);
+
+        engine.dispose();
+    });
+
+    it("resolves map sources for single-select, fallback, multi-select union with groupBy: 'parent', and runtime E_AMBIGUOUS_OPTION", () => {
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "country",
+                fieldType: "choice",
+                options: staticOptions([
+                    { value: "US", label: "United States" },
+                    { value: "CA", label: "Canada" },
+                    { value: "ZZ", label: "Other" },
+                ]),
+                defaultValue: "US",
+            },
+            {
+                kind: "field",
+                id: "state",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/country",
+                    map: {
+                        US: [
+                            { value: "NY", label: "New York" },
+                            { value: "CA", label: "California" },
+                        ],
+                        CA: [{ value: "ON", label: "Ontario" }],
+                    },
+                    fallback: [{ value: "NONE", label: "N/A" }],
+                },
+            },
+            {
+                kind: "field",
+                id: "regions",
+                fieldType: "multi-choice",
+                options: staticOptions([
+                    { value: "na", label: "North America" },
+                    { value: "eu", label: "Europe" },
+                ]),
+                defaultValue: ["eu", "na"],
+            },
+            {
+                kind: "field",
+                id: "hubs",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/regions",
+                    groupBy: "parent",
+                    map: {
+                        na: [{ value: "nyc", label: "New York" }],
+                        eu: [{ value: "fra", label: "Frankfurt" }],
+                    },
+                },
+            },
+            {
+                kind: "field",
+                id: "rawKeys",
+                fieldType: "text",
+                defaultValue: "a,b",
+            },
+            {
+                kind: "field",
+                id: "colliding",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    // Expression returning an array at runtime (not statically detectable as multi-choice)
+                    key: {
+                        lang: "json-logic",
+                        expr: ["a", "b"],
+                    },
+                    map: {
+                        a: [
+                            { value: "dup", label: "Dup A" },
+                            { value: "uniqA", label: "Unique A" },
+                        ],
+                        b: [{ value: "dup", label: "Dup B" }],
+                    },
+                },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: makeBaseRegistry(),
+        });
+
+        expect(
+            engine
+                .field("state")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["NY", "CA"]);
+
+        // Fallback when key is absent in map
+        engine.setValue("country", "ZZ", { origin: "user" });
+        expect(
+            engine
+                .field("state")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["NONE"]);
+
+        // Multi-select union preserves selection order & parent group labels
+        const hubItems = engine.field("hubs").options!.get().items;
+        expect(
+            hubItems.map((o) => [o.value, o.group?.value, o.group?.label]),
+        ).toEqual([
+            ["fra", "eu", "Europe"],
+            ["nyc", "na", "North America"],
+        ]);
+
+        // Runtime E_AMBIGUOUS_OPTION omits colliding values and sets status: 'error'
+        const colState = engine.field("colliding").options!.get();
+        expect(colState.status).toBe("error");
+        expect(colState.items.map((o) => o.value)).toEqual(["uniqA"]);
+        expect(
+            engine.diagnostics.some((d) => d.code === "E_AMBIGUOUS_OPTION"),
+        ).toBe(true);
+
+        engine.dispose();
+    });
+
+    it("applies origin-aware cascade invalidation (keep-if-valid, clear, reset, keep), skips load/reset origins, and drains A -> B -> C chains", () => {
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "a",
+                fieldType: "choice",
+                options: staticOptions([
+                    { value: "1", label: "One" },
+                    { value: "2", label: "Two" },
+                ]),
+                defaultValue: "1",
+            },
+            {
+                kind: "field",
+                id: "bKeepIfValid",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/a",
+                    map: {
+                        "1": [
+                            { value: "shared", label: "Shared" },
+                            { value: "only1", label: "Only 1" },
+                        ],
+                        "2": [{ value: "shared", label: "Shared" }],
+                    },
+                },
+                cascade: { onChange: "keep-if-valid" },
+            },
+            {
+                kind: "field",
+                id: "bClear",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/a",
+                    map: {
+                        "1": [{ value: "x", label: "X" }],
+                        "2": [{ value: "x", label: "X" }],
+                    },
+                },
+                cascade: { onChange: "clear" },
+            },
+            {
+                kind: "field",
+                id: "bReset",
+                fieldType: "choice",
+                defaultValue: "def2",
+                options: {
+                    source: "map",
+                    key: "/a",
+                    map: {
+                        "1": [{ value: "v1", label: "V1" }],
+                        "2": [
+                            { value: "def2", label: "Def 2" },
+                            { value: "other2", label: "Other 2" },
+                        ],
+                    },
+                },
+                cascade: { onChange: "reset" },
+            },
+            {
+                kind: "field",
+                id: "bKeep",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/a",
+                    map: {
+                        "1": [{ value: "k1", label: "K1" }],
+                        "2": [{ value: "k2", label: "K2" }],
+                    },
+                },
+                cascade: { onChange: "keep" },
+            },
+            {
+                kind: "field",
+                id: "cChain",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/bClear",
+                    map: {
+                        x: [{ value: "leaf", label: "Leaf" }],
+                    },
+                },
+                cascade: { onChange: "clear" },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: makeBaseRegistry(),
+            values: {
+                a: "1",
+                bKeepIfValid: "only1",
+                bClear: "x",
+                bReset: "v1",
+                bKeep: "k1",
+                cChain: "leaf",
+            },
+        });
+
+        // Non-invalidating origin ('load') must NOT clear child values even if invalid
+        engine.setValue("a", "2", { origin: "load" });
+        expect(engine.getValue("bKeepIfValid")).toBe("only1");
+        expect(engine.getValue("bClear")).toBe("x");
+        expect(engine.getValue("cChain")).toBe("leaf");
+
+        // Restore a = "1" via load, then change via 'user' (invalidating origin)
+        engine.setValue("a", "1", { origin: "load" });
+        engine.setValue("a", "2", { origin: "user" });
+
+        // bKeepIfValid had "only1" which is not in map["2"] -> cleared
+        expect(engine.getValue("bKeepIfValid")).toBeNull();
+        // bClear always clears -> null, which cascades synchronously to cChain -> null
+        expect(engine.getValue("bClear")).toBeNull();
+        expect(engine.getValue("cChain")).toBeNull();
+        // bReset resets to its defaultValue ("def2") which is valid in map["2"]
+        expect(engine.getValue("bReset")).toBe("def2");
+        // bKeep preserves "k1"
+        expect(engine.getValue("bKeep")).toBe("k1");
+
+        // keep-if-valid keeps value when still valid
+        engine.setValue("bKeepIfValid", "shared", { origin: "user" });
+        engine.setValue("a", "1", { origin: "user" });
+        expect(engine.getValue("bKeepIfValid")).toBe("shared");
+
+        engine.dispose();
+    });
+
+    it("enforces whenEmpty policies (disable, hide, show-empty, load) and blockedBy", () => {
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "parent",
+                fieldType: "choice",
+                options: staticOptions([{ value: "p1", label: "P1" }]),
+            },
+            {
+                kind: "field",
+                id: "cDisable",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/parent",
+                    map: { p1: [{ value: "1", label: "1" }] },
+                },
+                cascade: { whenEmpty: "disable" },
+            },
+            {
+                kind: "field",
+                id: "cHide",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/parent",
+                    map: { p1: [{ value: "1", label: "1" }] },
+                },
+                cascade: { whenEmpty: "hide" },
+            },
+            {
+                kind: "field",
+                id: "cShowEmpty",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/parent",
+                    map: { p1: [{ value: "1", label: "1" }] },
+                },
+                cascade: { whenEmpty: "show-empty" },
+            },
+            {
+                kind: "field",
+                id: "cLoad",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/parent",
+                    map: { p1: [{ value: "1", label: "1" }] },
+                    fallback: [{ value: "fb", label: "Fallback" }],
+                },
+                cascade: { whenEmpty: "load" },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: makeBaseRegistry(),
+        });
+
+        expect(engine.field("cDisable").get().disabled).toBe(true);
+        expect(engine.field("cDisable").options!.get().blockedBy).toEqual([
+            "/parent",
+        ]);
+        expect(engine.field("cHide").get().visible).toBe(false);
+        expect(engine.field("cShowEmpty").get().disabled).toBe(false);
+        expect(engine.field("cShowEmpty").get().visible).toBe(true);
+        expect(engine.field("cShowEmpty").options!.get().items).toEqual([]);
+        expect(
+            engine
+                .field("cLoad")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["fb"]);
+
+        // Once parent is populated, blocked fields unlock
+        engine.setValue("parent", "p1", { origin: "user" });
+        expect(engine.field("cDisable").get().disabled).toBe(false);
+        expect(
+            engine.field("cDisable").options!.get().blockedBy,
+        ).toBeUndefined();
+        expect(engine.field("cHide").get().visible).toBe(true);
+
+        engine.dispose();
+    });
+
+    it("supports autoSelectSingle and skips it when loaded layer exists or user cleared the field", () => {
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "country",
+                fieldType: "choice",
+                options: staticOptions([
+                    { value: "SG", label: "Singapore" },
+                    { value: "US", label: "United States" },
+                ]),
+            },
+            {
+                kind: "field",
+                id: "city",
+                fieldType: "choice",
+                autoSelectSingle: true,
+                options: {
+                    source: "map",
+                    key: "/country",
+                    map: {
+                        SG: [{ value: "sg", label: "Singapore" }],
+                        US: [
+                            { value: "ny", label: "New York" },
+                            { value: "sf", label: "San Francisco" },
+                        ],
+                    },
+                },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: makeBaseRegistry(),
+        });
+
+        // Setting country -> SG yields 1 option -> auto-selects "sg"
+        engine.setValue("country", "SG", { origin: "user" });
+        expect(engine.getValue("city")).toBe("sg");
+
+        // User explicitly clears city -> stays cleared even after toggling country
+        engine.setValue("city", null, { origin: "user" });
+        expect(engine.getValue("city")).toBeNull();
+        engine.setValue("country", "US", { origin: "user" });
+        engine.setValue("country", "SG", { origin: "user" });
+        expect(engine.getValue("city")).toBeNull();
+        engine.dispose();
+
+        // Loaded layer suppresses autoSelectSingle
+        const loadedEngine = createFormEngine({
+            schema,
+            registry: makeBaseRegistry(),
+            values: { country: "SG", city: null },
+        });
+        expect(loadedEngine.getValue("city")).toBeNull();
+        loadedEngine.dispose();
+    });
+
+    it("handles provider triggers (mount/open/query), ref-counted open/close, loadMore pagination, search debounce, and race cancellation", async () => {
+        const calls: Array<{ req: Json; aborted: boolean }> = [];
+        let pendingResolve: ((v: unknown) => void) | null = null;
+
+        const openProvider: OptionsProvider = (req, ctx) => {
+            const rec = { req, aborted: false };
+            calls.push(rec);
+            return new Promise((resolve) => {
+                pendingResolve = (val) => {
+                    rec.aborted = ctx.signal.aborted;
+                    resolve(val);
+                };
+            });
+        };
+
+        const pagedProvider: OptionsProvider = (req) => {
+            const r = req as { state: number | null };
+            if (r.state === null) {
+                return {
+                    options: [{ value: "1", label: "One" }],
+                    nextState: 2,
+                };
+            }
+            return {
+                options: [{ value: "2", label: "Two" }],
+                nextState: null,
+            };
+        };
+
+        const resolvers: Array<(v: SelectOption[]) => void> = [];
+        const searchProvider: OptionsProvider = () =>
+            new Promise((resolve) => {
+                resolvers.push(resolve as (v: SelectOption[]) => void);
+            });
+
+        const reg = makeBaseRegistry()
+            .provider("openP", openProvider)
+            .provider("pagedP", pagedProvider)
+            .provider("searchP", searchProvider);
+
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "lazy",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "openP",
+                    trigger: "open",
+                    dependsOn: [],
+                },
+            },
+            {
+                kind: "field",
+                id: "paged",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "pagedP",
+                    trigger: "mount",
+                    dependsOn: [],
+                },
+            },
+            {
+                kind: "field",
+                id: "searchable",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "searchP",
+                    trigger: "query",
+                    dependsOn: [],
+                    queryDebounceMs: 0,
+                },
+            },
+        ]);
+
+        const engine = createFormEngine({ schema, registry: reg });
+
+        // 1. Mount trigger + loadMore pagination
+        await flushMicrotasks();
+        const pagedOpts = engine.field("paged").options!;
+        expect(pagedOpts.get().status).toBe("ready");
+        expect(pagedOpts.get().items.map((o) => o.value)).toEqual(["1"]);
+        expect(pagedOpts.get().hasMore).toBe(true);
+
+        pagedOpts.get().loadMore();
+        await flushMicrotasks();
+        expect(pagedOpts.get().items.map((o) => o.value)).toEqual(["1", "2"]);
+        expect(pagedOpts.get().hasMore).toBe(false);
+
+        // 2. Ref-counted open/close: two opens, one close keeps loading, second close aborts
+        const lazyOpts = engine.field("lazy").options!;
+        expect(lazyOpts.get().status).toBe("idle");
+        lazyOpts.get().open();
+        lazyOpts.get().open();
+        expect(calls).toHaveLength(1);
+        expect(lazyOpts.get().status).toBe("loading");
+
+        lazyOpts.get().close();
+        expect(lazyOpts.get().status).toBe("loading");
+
+        lazyOpts.get().close();
+        expect(lazyOpts.get().status).toBe("idle");
+        pendingResolve!([{ value: "late", label: "Late" }]);
+        await flushMicrotasks();
+        expect(calls[0]!.aborted).toBe(true);
+        expect(lazyOpts.get().items).toEqual([]);
+
+        // 3. Search generation race: earlier slow response must not overwrite later response
+        const searchOpts = engine.field("searchable").options!;
+        searchOpts.get().search("a");
+        searchOpts.get().search("ab");
+        expect(resolvers).toHaveLength(2);
+
+        // Resolve the newer ("ab") request first, then the stale ("a") request
+        resolvers[1]!([{ value: "ab1", label: "AB 1" }]);
+        await flushMicrotasks();
+        expect(searchOpts.get().items.map((o) => o.value)).toEqual(["ab1"]);
+
+        resolvers[0]!([{ value: "a1", label: "A 1" }]);
+        await flushMicrotasks();
+        expect(searchOpts.get().items.map((o) => o.value)).toEqual(["ab1"]);
+
+        engine.dispose();
+    });
+
+    it("deduplicates concurrent in-flight requests across array rows, respects cache.ttlMs and varies, and reports E_TRANSFORM_FAILED", async () => {
+        let providerCalls = 0;
+        let resolveShared: ((v: SelectOption[]) => void) | null = null;
+
+        const sharedProvider: OptionsProvider = () => {
+            providerCalls++;
+            return new Promise((resolve) => {
+                resolveShared = resolve as (v: SelectOption[]) => void;
+            });
+        };
+
+        let cachedCalls = 0;
+        const cachedProvider: OptionsProvider = (_req, ctx) => {
+            cachedCalls++;
+            return [
+                {
+                    value: String(ctx.context.tenant ?? "default"),
+                    label: String(ctx.context.tenant ?? "default"),
+                },
+            ];
+        };
+
+        const reg = makeBaseRegistry()
+            .provider("sharedP", sharedProvider)
+            .provider("cachedP", cachedProvider, { varies: ["context"] })
+            .queryTransformer("skipOnEmpty", ({ deps }) =>
+                deps["/gate"] === "skip" ? null : { ok: true },
+            )
+            .queryTransformer("throwQ", () => {
+                throw new Error("bad query");
+            })
+            .resultTransformer("throwR", () => {
+                throw new Error("bad result");
+            });
+
+        const schema = makeSchema([
+            {
+                kind: "array",
+                id: "rows",
+                item: {
+                    kind: "group",
+                    id: "row",
+                    children: [
+                        {
+                            kind: "field",
+                            id: "item",
+                            fieldType: "choice",
+                            options: {
+                                source: "provider",
+                                providerId: "sharedP",
+                                trigger: "mount",
+                                dependsOn: [],
+                            },
+                        },
+                    ],
+                },
+            },
+            {
+                kind: "field",
+                id: "ctxField",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "cachedP",
+                    trigger: "mount",
+                    dependsOn: [],
+                    cache: { ttlMs: 60_000 },
+                },
+            },
+            {
+                kind: "field",
+                id: "gate",
+                fieldType: "text",
+                defaultValue: "skip",
+            },
+            {
+                kind: "field",
+                id: "skipped",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "cachedP",
+                    trigger: "mount",
+                    dependsOn: ["/gate"],
+                    queryTransformerId: "skipOnEmpty",
+                },
+            },
+            {
+                kind: "field",
+                id: "badQ",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "cachedP",
+                    trigger: "mount",
+                    dependsOn: [],
+                    queryTransformerId: "throwQ",
+                },
+            },
+            {
+                kind: "field",
+                id: "badR",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "cachedP",
+                    trigger: "mount",
+                    dependsOn: [],
+                    resultTransformerId: "throwR",
+                },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: { rows: [{ item: null }, { item: null }] },
+            context: { tenant: "t1" },
+        });
+
+        // Two array rows share a single in-flight call
+        expect(providerCalls).toBe(1);
+        resolveShared!([{ value: "v1", label: "V1" }]);
+        await flushMicrotasks();
+
+        expect(
+            engine
+                .field("rows[0].item")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["v1"]);
+        expect(
+            engine
+                .field("rows[1].item")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["v1"]);
+
+        // queryTransformer returning null skips provider call and stays idle
+        expect(engine.field("skipped").options!.get().status).toBe("idle");
+
+        // Context change invalidates provider with varies: ['context']
+        expect(
+            engine
+                .field("ctxField")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["t1"]);
+        const callsBeforeCtx = cachedCalls;
+        engine.setContext({ tenant: "t2" });
+        await flushMicrotasks();
+        expect(cachedCalls).toBeGreaterThan(callsBeforeCtx);
+        expect(
+            engine
+                .field("ctxField")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["t2"]);
+
+        // E_TRANSFORM_FAILED emitted for both query and result transformer throws
+        const transformDiags = engine.diagnostics.filter(
+            (d) => d.code === "E_TRANSFORM_FAILED",
+        );
+        expect(transformDiags.length).toBeGreaterThanOrEqual(2);
+        expect(engine.field("badQ").options!.get().status).toBe("error");
+        expect(engine.field("badR").options!.get().status).toBe("error");
+
+        engine.dispose();
+    });
+
+    it("verifies paginated/search selections via resolveSelectedSourceId + pendingValidity and falls back with W_CASCADE_UNVERIFIABLE when absent", async () => {
+        const diagnostics: Diagnostic[] = [];
+        const resolveSelected: SelectedResolver = async ({ values, deps }) => {
+            if (deps["/country"] === "US" && values.includes("ny")) {
+                return [{ value: "ny", label: "New York" }];
+            }
+            return [];
+        };
+
+        const searchP: OptionsProvider = () => ({
+            options: [{ value: "la", label: "Los Angeles" }],
+            nextState: 2,
+        });
+
+        const reg = makeBaseRegistry()
+            .provider("searchP", searchP)
+            .selectedResolver("resolveCity", resolveSelected);
+
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "country",
+                fieldType: "text",
+                defaultValue: "US",
+            },
+            {
+                kind: "field",
+                id: "verifiedCity",
+                fieldType: "choice",
+                resolveSelectedSourceId: "resolveCity",
+                options: {
+                    source: "provider",
+                    providerId: "searchP",
+                    trigger: "query",
+                    dependsOn: ["/country"],
+                },
+                cascade: { onChange: "keep-if-valid" },
+            },
+            {
+                kind: "field",
+                id: "unverifiedCity",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "searchP",
+                    trigger: "query",
+                    dependsOn: ["/country"],
+                },
+                cascade: { onChange: "keep-if-valid" },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: {
+                country: "US",
+                verifiedCity: "ny",
+                unverifiedCity: "ny",
+            },
+        });
+        engine.attachProbe((ev) => {
+            if (ev.type === "diagnostic" && ev.diagnostic) {
+                diagnostics.push(ev.diagnostic);
+            }
+        });
+
+        // Change country to CA: verifiedCity checks resolver -> invalid -> cleared;
+        // unverifiedCity has no resolver -> clears immediately + emits W_CASCADE_UNVERIFIABLE
+        engine.setValue("country", "CA", { origin: "user" });
+        expect(
+            engine.field("verifiedCity").options!.get().pendingValidity,
+        ).toBe(true);
+        expect(engine.getValue("unverifiedCity")).toBeNull();
+        expect(
+            diagnostics.some((d) => d.code === "W_CASCADE_UNVERIFIABLE"),
+        ).toBe(true);
+
+        await engine.awaitPendingValidity();
+        expect(
+            engine.field("verifiedCity").options!.get().pendingValidity,
+        ).toBe(false);
+        expect(engine.getValue("verifiedCity")).toBeNull();
+
+        // Set verifiedCity = "ny" and country = "US" -> resolver keeps "ny"
+        engine.setValue("verifiedCity", "ny", { origin: "user" });
+        engine.setValue("country", "US", { origin: "user" });
+        await engine.awaitPendingValidity();
+        expect(engine.getValue("verifiedCity")).toBe("ny");
+
+        engine.dispose();
+    });
+
+    it("supports reverse fill (onSelect with $selected) with batch-scoped cascade suppression while still invalidating unrelated dependents", () => {
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "country",
+                fieldType: "choice",
+                options: staticOptions([
+                    { value: "US", label: "United States" },
+                    { value: "CA", label: "Canada" },
+                ]),
+                defaultValue: "US",
+            },
+            {
+                kind: "field",
+                id: "city",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/country",
+                    map: {
+                        US: [
+                            {
+                                value: "tor",
+                                label: "Toronto (cross-listed)",
+                                meta: { country: "CA" },
+                            },
+                            {
+                                value: "nyc",
+                                label: "New York",
+                                meta: { country: "US" },
+                            },
+                        ],
+                        CA: [
+                            {
+                                value: "tor",
+                                label: "Toronto",
+                                meta: { country: "CA" },
+                            },
+                        ],
+                    },
+                },
+                cascade: { onChange: "clear" },
+                onSelect: [
+                    {
+                        on: "change",
+                        action: "set",
+                        target: "/country",
+                        value: {
+                            lang: "json-logic",
+                            expr: { var: "$selected.meta.country" },
+                        },
+                    },
+                ],
+            },
+            {
+                kind: "field",
+                id: "otherChild",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/country",
+                    map: {
+                        US: [{ value: "u1", label: "U1" }],
+                        CA: [{ value: "c1", label: "C1" }],
+                    },
+                },
+                cascade: { onChange: "clear" },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: makeBaseRegistry(),
+            values: { country: "US", otherChild: "u1" },
+        });
+
+        // Selecting "tor" triggers onSelect -> sets country = "CA".
+        // city is protected from cascade clear, while otherChild is NOT in the batch and clears.
+        engine.setValue("city", "tor", { origin: "user" });
+        expect(engine.getValue("country")).toBe("CA");
+        expect(engine.getValue("city")).toBe("tor");
+        expect(engine.getValue("otherChild")).toBeNull();
+
+        engine.dispose();
+    });
+
+    it("refreshes options on reset(), keeps disableWhen-disabled values on cascade, guards search() when blocked, and keys cache by deps-query", async () => {
+        let searchCalls = 0;
+        const reg = makeBaseRegistry()
+            .provider("qProvider", () => {
+                searchCalls++;
+                return [{ value: `r${String(searchCalls)}`, label: "R" }];
+            })
+            .queryTransformer("constReq", () => ({ fixed: true }));
+
+        const schema = makeSchema([
+            {
+                kind: "field",
+                id: "country",
+                fieldType: "choice",
+                options: staticOptions([
+                    { value: "US", label: "US" },
+                    { value: "CA", label: "CA" },
+                ]),
+                defaultValue: "US",
+            },
+            {
+                kind: "field",
+                id: "state",
+                fieldType: "choice",
+                options: {
+                    source: "map",
+                    key: "/country",
+                    map: {
+                        US: [{ value: "NY", label: "NY" }],
+                        CA: [{ value: "ON", label: "ON" }],
+                    },
+                },
+            },
+            {
+                kind: "field",
+                id: "lock",
+                fieldType: "boolean",
+                defaultValue: false,
+            },
+            {
+                kind: "field",
+                id: "tier",
+                fieldType: "choice",
+                options: {
+                    source: "static",
+                    items: [{ value: "pro", label: "Pro" }],
+                    disableWhen: {
+                        lang: "json-logic",
+                        expr: { "==": [{ var: "/lock" }, true] },
+                    },
+                },
+                cascade: { onChange: "keep-if-valid" },
+            },
+            {
+                kind: "field",
+                id: "gate",
+                fieldType: "text",
+            },
+            {
+                kind: "field",
+                id: "gatedSearch",
+                fieldType: "choice",
+                options: {
+                    source: "provider",
+                    providerId: "qProvider",
+                    trigger: "query",
+                    dependsOn: ["/gate"],
+                    queryDebounceMs: 0,
+                    queryTransformerId: "constReq",
+                    cache: { ttlMs: 60_000, key: "deps-query" },
+                },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: { country: "US", tier: "pro" },
+        });
+
+        // 1. reset() refreshes map options
+        expect(
+            engine
+                .field("state")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["NY"]);
+        engine.reset({ country: "CA" });
+        expect(
+            engine
+                .field("state")
+                .options!.get()
+                .items.map((o) => o.value),
+        ).toEqual(["ON"]);
+
+        // 2. disableWhen keeps selected value on cascade; in-options flags it
+        engine.setValue("tier", "pro", { origin: "user" });
+        engine.setValue("lock", true, { origin: "user" });
+        expect(engine.getValue("tier")).toBe("pro");
+        engine.validate();
+        expect(
+            engine
+                .field("tier")
+                .get()
+                .notices.some((n) => n.rule === "in-options"),
+        ).toBe(true);
+
+        // 3. search() does not invoke provider while blockedBy is non-empty
+        engine.field("gatedSearch").options!.get().search("abc");
+        await flushMicrotasks();
+        expect(searchCalls).toBe(0);
+
+        // 4. Once unblocked, cache.key: "deps-query" separates distinct queries despite constReq
+        engine.setValue("gate", "open", { origin: "user" });
+        engine.field("gatedSearch").options!.get().search("q1");
+        await flushMicrotasks();
+        engine.field("gatedSearch").options!.get().search("q2");
+        await flushMicrotasks();
+        expect(searchCalls).toBe(2);
+
+        engine.dispose();
+    });
+});

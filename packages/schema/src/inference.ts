@@ -150,6 +150,9 @@ export interface RegistryEntries {
     readonly outboundTransformers: object;
     readonly evaluators: string;
     readonly providers: string;
+    readonly queryTransformers: string;
+    readonly resultTransformers: string;
+    readonly selectedResolvers: string;
     readonly sources: string;
     readonly schemaSources: string;
     readonly entitySources: string;
@@ -169,6 +172,9 @@ export type CoreRegistryEntries = {
     readonly outboundTransformers: Record<never, OutboundTransformerEntry>;
     readonly evaluators: string;
     readonly providers: never;
+    readonly queryTransformers: never;
+    readonly resultTransformers: never;
+    readonly selectedResolvers: never;
     readonly sources: never;
     readonly schemaSources: never;
     readonly entitySources: never;

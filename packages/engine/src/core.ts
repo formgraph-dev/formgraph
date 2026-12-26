@@ -85,6 +85,26 @@ export {
     SeverityRegistry,
 } from "./notices.js";
 export {
+    type AsyncSource,
+    DEFAULT_PROVIDER_VARIES,
+    IDENTITY_QUERY_TRANSFORMER,
+    IDENTITY_RESULT_TRANSFORMER,
+    type OptionsProvider,
+    type OptionsState,
+    type OptionsStatus,
+    type ProviderRegistration,
+    type ProviderResult,
+    type ProviderVaries,
+    type QueryTransformer,
+    type ResolvedOption,
+    type ResultTransformer,
+    type SelectedResolver,
+    type SelectedResolverRegistration,
+    type SourceCtx,
+    type TransformCtx,
+    type Transformer,
+} from "./options.js";
+export {
     type CoreOrigin,
     type CustomOrigin,
     type CustomOriginConfig,
