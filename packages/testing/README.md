@@ -27,15 +27,14 @@ In `src/`:
 
 Run them with omni, for example `omni run test -p @formgraph/testing`.
 
-| Task | What it does |
-| ---- | ------------ |
-| `build` | Vite build into `dist/`. |
-| `check` | Format, lint, and type checks. |
-| `test:unit` | Unit tests: `src/**/*.spec.*`. |
+| Task               | What it does                                       |
+| ------------------ | -------------------------------------------------- |
+| `build`            | Vite build into `dist/`.                           |
+| `check`            | Format, lint, and type checks.                     |
+| `test:unit`        | Unit tests: `src/**/*.spec.*`.                     |
 | `test:integration` | Integration tests: `src/**/__tests__/**/*.spec.*`. |
-| `publish` | Publish to the registry (public). |
+| `publish`          | Publish to the registry (public).                  |
 
 ## Release
 
 Follows the core version, with its own tag and changelog.
-

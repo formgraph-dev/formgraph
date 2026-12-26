@@ -2,9 +2,7 @@
 name: "@formgraph/testing"
 
 extends:
-
   - "@workspace/omni/presets/ts-vite-lib.omni.yaml"
-
 
 dependencies:
   append:
@@ -16,13 +14,11 @@ dependencies:
     - "@formgraph/expr-jsonlogic"
 
 tasks:
-
   test:unit:
     enabled: true
 
   test:integration:
     enabled: true
-
 
   test:
     enabled: true
@@ -33,9 +29,5 @@ tasks:
   publish:
     enabled: true
 
-
-
-
 meta:
   publish: true
-
