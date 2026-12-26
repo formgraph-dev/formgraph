@@ -79,6 +79,9 @@ export interface DynamicGroupHost {
     getAllow?(): AllowList | undefined;
     getContext(): Record<string, Json>;
     getLocale(): string;
+    getTextFormatChecker?():
+        | { readonly id?: string; validate(template: string): void }
+        | undefined;
     getValue(dp: DataPath): Json;
     readDiscriminator(dp: DataPath, node: CompiledNode): Json;
     toRowKeyPath(dp: DataPath): RowKeyPath;
@@ -604,7 +607,11 @@ export class DynamicGroupManager {
             structure,
         };
 
-        const validated = validateSchemaInput(synthetic);
+        const textFormatChecker = this.#host.getTextFormatChecker?.();
+        const validated = validateSchemaInput(
+            synthetic,
+            textFormatChecker ? { textFormat: textFormatChecker } : undefined,
+        );
         if (hasErrors(validated.diagnostics)) {
             const firstErr =
                 validated.diagnostics.find((d) => isErrorDiagnostic(d)) ??

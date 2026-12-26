@@ -225,11 +225,21 @@ export {
     type ValueLayersSnapshot,
 } from "./store.js";
 export {
+    coreTextFormat,
     type ExprEvaluator,
+    type I18nOptions,
+    type I18nResolver,
     interpolateTemplate,
+    invokeTextFormat,
+    isTextFormat,
+    type LocaleSource,
+    type LocaleStatus,
     resolveText,
+    type TextBundleLookup,
     type TextFormat,
+    type TextFormatObject,
     type TextResolver,
+    validateTextMessage,
 } from "./text.js";
 export {
     ruleAppliesToPass,

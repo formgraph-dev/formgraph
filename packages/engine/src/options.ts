@@ -21,9 +21,15 @@ import {
     type StaticSource,
 } from "@formgraph/schema";
 
+import { dataPathToSchemaPath } from "./graph.js";
 import type { AbortSignalLike } from "./notices.js";
 import type { Readable } from "./readable.js";
-import { resolveText, type TextResolver } from "./text.js";
+import {
+    resolveText,
+    type TextBundleLookup,
+    type TextFormat,
+    type TextResolver,
+} from "./text.js";
 
 // ─── ES2020 / Hermes-Portable Timer & Abort Helpers ──────────────────────────
 
@@ -302,6 +308,8 @@ export interface OptionsManagerHost {
     evalExpr(expr: Expression, scope: EvalScope): Json;
     collectExprDeps(expr: Expression): readonly string[];
     getTextResolver(): TextResolver | undefined;
+    getTextLookup?(): TextBundleLookup | undefined;
+    getTextFormat?(): TextFormat | undefined;
     getProvider(id: string): ProviderRegistration | undefined;
     getQueryTransformer(id: string): QueryTransformer | undefined;
     getResultTransformer(id: string): ResultTransformer | undefined;
@@ -890,6 +898,31 @@ export class OptionsManager {
         this.#flushPendingWaiters();
     }
 
+    onLocaleChanged(): void {
+        this.#staticMemo.clear();
+        for (const entry of this.#entries.values()) {
+            const dp = this.#host.fromRowKeyPath(entry.rk);
+            if (dp === null) {
+                continue;
+            }
+            const node = this.#host.getNode(dataPathToSchemaPath(dp));
+            const choiceField = node ? getChoiceField(node) : undefined;
+            const source = choiceField
+                ? normalizeOptionsSource(choiceField.options)
+                : undefined;
+            if (
+                node &&
+                choiceField &&
+                source &&
+                (source.source === "static" || source.source === "map") &&
+                (!entry.blockedBy || entry.blockedBy.length === 0)
+            ) {
+                this.#computeSyncOptions(dp, node, choiceField, source, entry);
+            }
+            this.#notifyEntry(entry, dp);
+        }
+    }
+
     pruneRemovedRows(): void {
         for (const [rk, entry] of Array.from(this.#entries.entries())) {
             if (this.#host.fromRowKeyPath(rk) === null) {
@@ -1197,9 +1230,15 @@ export class OptionsManager {
                         option: item,
                     }),
                 ));
+        const lookup = this.#host.getTextLookup?.();
+        const format = this.#host.getTextFormat?.();
+        const locale = this.#host.getLocale();
         const label = resolveText(item.label, {
             scope,
             ...(resolver ? { resolver } : {}),
+            ...(lookup ? { lookup } : {}),
+            ...(format ? { format } : {}),
+            ...(locale ? { locale } : {}),
             evalExpr: (expr, evalScope) => this.#host.evalExpr(expr, evalScope),
         });
         const resolvedGroup =
@@ -1210,6 +1249,9 @@ export class OptionsManager {
                       label: resolveText(item.group.label, {
                           scope,
                           ...(resolver ? { resolver } : {}),
+                          ...(lookup ? { lookup } : {}),
+                          ...(format ? { format } : {}),
+                          ...(locale ? { locale } : {}),
                           evalExpr: (expr, evalScope) =>
                               this.#host.evalExpr(expr, evalScope),
                       }),

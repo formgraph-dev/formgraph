@@ -12,14 +12,20 @@ import {
     type ValidationTrigger,
 } from "@formgraph/schema";
 
-import type {
-    AbortSignalLike,
-    Notice,
-    NoticeInput,
-    Severity,
+import {
+    attachNoticeConfirmationMeta,
+    type AbortSignalLike,
+    type Notice,
+    type NoticeInput,
+    type Severity,
 } from "./notices.js";
 import type { AsyncSource, SourceCtx } from "./options.js";
-import { resolveText, type TextResolver } from "./text.js";
+import {
+    resolveTextDetailed,
+    type TextBundleLookup,
+    type TextFormat,
+    type TextResolver,
+} from "./text.js";
 import { ruleAppliesToPass } from "./validation.js";
 
 // ---------------------------------------------------------------------------
@@ -83,6 +89,8 @@ export interface AsyncValidationHost {
     getContext(): Record<string, Json>;
     getLocale(): string;
     getTextResolver(): TextResolver | undefined;
+    getTextLookup?(): TextBundleLookup | undefined;
+    getTextFormat?(): TextFormat | undefined;
     getValue(dp: DataPath): Json;
     readPathRef(dp: DataPath, node: CompiledNode, ref: PathRef): Json;
     toRowKeyPath(dp: DataPath): RowKeyPath;
@@ -567,18 +575,30 @@ export class AsyncValidationManager {
 
             if (rule.pendingMessage !== undefined) {
                 const resolver = this.#host.getTextResolver();
-                const text = resolveText(
-                    rule.pendingMessage,
-                    resolver ? { resolver } : undefined,
-                );
-                state.notices = [
-                    {
-                        severity: "info",
-                        message: text,
-                        source: "async",
-                        rule: rule.sourceId,
-                    },
-                ];
+                const lookup = this.#host.getTextLookup?.();
+                const format = this.#host.getTextFormat?.();
+                const locale = this.#host.getLocale();
+                const resolved = resolveTextDetailed(rule.pendingMessage, {
+                    ...(resolver ? { resolver } : {}),
+                    ...(lookup ? { lookup } : {}),
+                    ...(format ? { format } : {}),
+                    locale,
+                });
+                const notice: Notice = {
+                    severity: "info",
+                    message: resolved.text,
+                    source: "async",
+                    rule: rule.sourceId,
+                };
+                attachNoticeConfirmationMeta(notice, {
+                    ...(resolved.template !== undefined
+                        ? { template: resolved.template }
+                        : {}),
+                    ...(resolved.params !== undefined
+                        ? { params: resolved.params }
+                        : {}),
+                });
+                state.notices = [notice];
                 noticesChanged = true;
             } else if (state.notices.length > 0) {
                 state.notices = [];
@@ -797,25 +817,39 @@ export class AsyncValidationManager {
         const list = Array.isArray(result) ? result : [result];
         const defaultSev = this.#host.normalizeSeverity(rule.severity);
         const textResolver = this.#host.getTextResolver();
+        const lookup = this.#host.getTextLookup?.();
+        const format = this.#host.getTextFormat?.();
+        const locale = this.#host.getLocale();
         const out: Notice[] = [];
         for (const item of list) {
             if (!item || typeof item !== "object") continue;
-            const msg = resolveText(
-                item.message,
-                textResolver ? { resolver: textResolver } : undefined,
-            );
-            out.push({
+            const resolved = resolveTextDetailed(item.message, {
+                ...(textResolver ? { resolver: textResolver } : {}),
+                ...(lookup ? { lookup } : {}),
+                ...(format ? { format } : {}),
+                locale,
+            });
+            const notice: Notice = {
                 severity: item.severity
                     ? this.#host.normalizeSeverity(item.severity)
                     : defaultSev,
-                message: msg,
+                message: resolved.text,
                 source: "async",
                 rule: rule.sourceId,
                 ...(item.code !== undefined ? { code: item.code } : {}),
                 ...(item.subPath !== undefined
                     ? { subPath: item.subPath }
                     : {}),
+            };
+            attachNoticeConfirmationMeta(notice, {
+                ...(resolved.template !== undefined
+                    ? { template: resolved.template }
+                    : {}),
+                ...(resolved.params !== undefined
+                    ? { params: resolved.params }
+                    : {}),
             });
+            out.push(notice);
         }
         return out;
     }

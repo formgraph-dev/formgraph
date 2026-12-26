@@ -1,4 +1,5 @@
 export * from "./core.js";
+export { icu, ICU_VALIDATOR_MESSAGES, icuFormat, icuPlugin } from "./icu.js";
 export {
     assets,
     assetsPlugin,
@@ -44,6 +45,7 @@ import {
     type RegistryInit,
     type TextFormat,
 } from "./core.js";
+import { icuPlugin } from "./icu.js";
 import type { RequiredPluginNames } from "./plugins.js";
 import { assetsPlugin } from "./plugins/assets.js";
 import type { AnyRegistry, EntriesFromInit } from "./registry.js";
@@ -59,12 +61,19 @@ function isCompiledSchemaInput(input: unknown): input is CompiledSchema {
     );
 }
 
-function wrapPlainRegistryWithAssets(plain: EngineRegistry): AnyRegistry {
-    // Install assetsPlugin on a base registry and layer plain entries on a
+function wrapPlainRegistryWithDefaults(
+    plain: EngineRegistry,
+    installAssets: boolean,
+    installIcu: boolean,
+): AnyRegistry {
+    // Install built-in plugins on a base registry and layer plain entries on a
     // child via `.extend()` so overlapping custom registrations (e.g. `asset`
     // fieldType or `accept` validator) shadow plugin defaults without throwing
     // E_REGISTRY_DUPLICATE.
-    const wrapped = coreCreateRegistry().plugin(assetsPlugin).extend();
+    const base = coreCreateRegistry();
+    if (installAssets) base.plugin(assetsPlugin);
+    if (installIcu) base.plugin(icuPlugin);
+    const wrapped = base.extend();
     if (plain.evaluators) {
         for (const [id, ev] of plain.evaluators) wrapped.evaluator(id, ev);
     }
@@ -159,28 +168,42 @@ function wrapPlainRegistryWithAssets(plain: EngineRegistry): AnyRegistry {
             wrapped.assetStore(id, store);
         }
     }
+    if (plain.localeSources) {
+        for (const [id, src] of plain.localeSources) {
+            wrapped.localeSource(id, src);
+        }
+    }
     if (plain.textResolver) {
         Object.assign(wrapped, { textResolver: plain.textResolver });
     }
     return wrapped;
 }
 
-function withDefaultAssets(
+function withDefaultPlugins(
     reg: AnyRegistry | EngineRegistry | undefined,
     pluginOpts?: Readonly<Record<string, unknown>>,
 ): AnyRegistry | EngineRegistry {
-    const disabled = pluginOpts?.["assets"] === false;
-    if (disabled) {
+    const installAssets = pluginOpts?.["assets"] !== false;
+    const installIcu = pluginOpts?.["icu"] !== false;
+    if (!installAssets && !installIcu) {
         return reg ?? coreCreateRegistry();
     }
     if (!reg) {
-        return coreCreateRegistry().plugin(assetsPlugin);
+        const base = coreCreateRegistry();
+        if (installAssets) base.plugin(assetsPlugin);
+        if (installIcu) base.plugin(icuPlugin);
+        return base;
     }
     if (isRegistry(reg)) {
-        if (reg.plugins.has("assets")) return reg;
-        return reg.extend().plugin(assetsPlugin);
+        const needAssets = installAssets && !reg.plugins.has("assets");
+        const needIcu = installIcu && !reg.plugins.has("icu");
+        if (!needAssets && !needIcu) return reg;
+        const next = reg.extend();
+        if (needAssets) next.plugin(assetsPlugin);
+        if (needIcu) next.plugin(icuPlugin);
+        return next;
     }
-    return wrapPlainRegistryWithAssets(reg);
+    return wrapPlainRegistryWithDefaults(reg, installAssets, installIcu);
 }
 
 export function createRegistry(): Registry<CoreRegistryEntries>;
@@ -191,6 +214,9 @@ export function createRegistry(init?: RegistryInit): AnyRegistry {
     const reg = init ? coreCreateRegistry(init) : coreCreateRegistry();
     if (!reg.plugins.has("assets")) {
         reg.plugin(assetsPlugin);
+    }
+    if (!reg.plugins.has("icu")) {
+        reg.plugin(icuPlugin);
     }
     return reg;
 }
@@ -208,7 +234,7 @@ export function loadSchema(
     input: unknown,
     opts?: LoadOptions,
 ): Promise<LoadResult<unknown>> {
-    const registry = withDefaultAssets(opts?.registry);
+    const registry = withDefaultPlugins(opts?.registry);
     return coreLoadSchema(input, { ...opts, registry });
 }
 
@@ -236,7 +262,7 @@ export function createFormEngine<C = unknown>(
     PatchPayloadOf<C>
 >;
 export function createFormEngine(options: CreateFormEngineOptions): FormEngine {
-    const registry = withDefaultAssets(
+    const registry = withDefaultPlugins(
         options.registry,
         options.plugins as Readonly<Record<string, unknown>> | undefined,
     );
@@ -290,7 +316,7 @@ export function createFormEngineFrom(
         readonly allow?: AllowList;
     },
 ): Promise<FormEngine> {
-    const registry = withDefaultAssets(
+    const registry = withDefaultPlugins(
         options?.registry,
         options?.plugins as Readonly<Record<string, unknown>> | undefined,
     );

@@ -4,6 +4,8 @@
 
 import { parse as parseBcp47, stringify as stringifyBcp47 } from "bcp-47";
 
+import type { FormSchema, Node, Text } from "./types.js";
+
 const ICU_ARGUMENT_KEYWORDS = new Set([
     "plural",
     "select",
@@ -128,4 +130,244 @@ export function checkCoreMessageSyntax(message: string): MessageCheckResult {
     }
 
     return { ok: true };
+}
+
+/**
+ * Builds the deduplicated BCP 47 fallback chain for `locale` followed by
+ * `fallbackLocales` (10 §3.2): drops one subtag at a time from `locale`
+ * (`zh-Hant-TW` → `zh-Hant` → `zh`), then appends each fallback locale
+ * (with its own subtag truncation chain) in order.
+ */
+export function getLocaleFallbackChain(
+    locale: string,
+    fallbackLocales?: readonly string[],
+): string[] {
+    const chain: string[] = [];
+    const seen = new Set<string>();
+
+    const pushChain = (raw: string): void => {
+        let cur = isValidBcp47Tag(raw) ? normalizeBcp47Tag(raw) : raw;
+        while (cur.length > 0) {
+            if (!seen.has(cur)) {
+                seen.add(cur);
+                chain.push(cur);
+            }
+            const dash = cur.lastIndexOf("-");
+            if (dash === -1) {
+                break;
+            }
+            cur = cur.slice(0, dash);
+        }
+    };
+
+    pushChain(locale);
+    if (fallbackLocales) {
+        for (const fb of fallbackLocales) {
+            pushChain(fb);
+        }
+    }
+    return chain;
+}
+
+export interface SchemaMessageEntry {
+    readonly message: string;
+    readonly pointer: string;
+}
+
+export interface CollectedSchemaMessages {
+    readonly messages: readonly SchemaMessageEntry[];
+    readonly referencedKeys: ReadonlySet<string>;
+}
+
+/**
+ * Collects all schema/default/inline-bundle message templates and referenced
+ * translation keys from a normalized `FormSchema` for formatter revalidation
+ * (`10 §2.1`) and runtime `LocaleSource` bundle checks (`10 §3.4`).
+ */
+export function collectSchemaMessages(
+    schema: FormSchema,
+): CollectedSchemaMessages {
+    const messages: SchemaMessageEntry[] = [];
+    const referencedKeys = new Set<string>();
+
+    const recordText = (text: Text | undefined, pointer: string): void => {
+        if (text === undefined) {
+            return;
+        }
+        if (typeof text === "string") {
+            messages.push({ message: text, pointer });
+            return;
+        }
+        if (typeof text.key === "string" && text.key.length > 0) {
+            referencedKeys.add(text.key);
+        }
+        if (typeof text.default === "string") {
+            messages.push({
+                message: text.default,
+                pointer: `${pointer}/default`,
+            });
+        }
+    };
+
+    const recordOptionList = (items: unknown, basePtr: string): void => {
+        if (!Array.isArray(items)) return;
+        for (let j = 0; j < items.length; j++) {
+            const opt = items[j] as {
+                readonly label?: Text;
+                readonly group?: { readonly label?: Text };
+            };
+            recordText(opt.label, `${basePtr}/${String(j)}/label`);
+            if (opt.group && typeof opt.group === "object") {
+                recordText(
+                    opt.group.label,
+                    `${basePtr}/${String(j)}/group/label`,
+                );
+            }
+        }
+    };
+
+    const recordOptionsField = (
+        fieldOptions: unknown,
+        basePtr: string,
+    ): void => {
+        if (Array.isArray(fieldOptions)) {
+            recordOptionList(fieldOptions, basePtr);
+        } else if (fieldOptions && typeof fieldOptions === "object") {
+            const src = fieldOptions as {
+                readonly source?: string;
+                readonly items?: unknown;
+                readonly map?: Readonly<Record<string, unknown>>;
+                readonly fallback?: unknown;
+            };
+            if (src.source === "static") {
+                recordOptionList(src.items, `${basePtr}/items`);
+            } else if (src.source === "map") {
+                if (src.map && typeof src.map === "object") {
+                    for (const [mapKey, opts] of Object.entries(src.map)) {
+                        recordOptionList(opts, `${basePtr}/map/${mapKey}`);
+                    }
+                }
+                if (src.fallback) {
+                    recordOptionList(src.fallback, `${basePtr}/fallback`);
+                }
+            }
+        }
+    };
+
+    const recordFieldUi = (ui: unknown, basePtr: string): void => {
+        if (!ui || typeof ui !== "object") return;
+        const u = ui as {
+            readonly prefix?: Text;
+            readonly suffix?: Text;
+        };
+        recordText(u.prefix, `${basePtr}/prefix`);
+        recordText(u.suffix, `${basePtr}/suffix`);
+    };
+
+    const visitNodes = (nodes: readonly Node[], basePointer: string): void => {
+        for (let i = 0; i < nodes.length; i++) {
+            const node = nodes[i]!;
+            const nodePtr = `${basePointer}/${String(i)}`;
+            if ("label" in node) {
+                recordText(node.label, `${nodePtr}/label`);
+            }
+            if ("description" in node) {
+                recordText(node.description, `${nodePtr}/description`);
+            }
+            if (node.kind === "field") {
+                recordText(node.placeholder, `${nodePtr}/placeholder`);
+                if (node.validations) {
+                    for (let j = 0; j < node.validations.length; j++) {
+                        recordText(
+                            node.validations[j]!.message,
+                            `${nodePtr}/validations/${String(j)}/message`,
+                        );
+                    }
+                }
+                if ("options" in node) {
+                    recordOptionsField(node.options, `${nodePtr}/options`);
+                }
+                if ("ui" in node) {
+                    recordFieldUi(node.ui, `${nodePtr}/ui`);
+                }
+                if (
+                    "fallback" in node &&
+                    node.fallback &&
+                    typeof node.fallback === "object"
+                ) {
+                    const fb = node.fallback as {
+                        readonly options?: unknown;
+                        readonly ui?: unknown;
+                    };
+                    if (fb.options !== undefined) {
+                        recordOptionsField(
+                            fb.options,
+                            `${nodePtr}/fallback/options`,
+                        );
+                    }
+                    if (fb.ui !== undefined) {
+                        recordFieldUi(fb.ui, `${nodePtr}/fallback/ui`);
+                    }
+                }
+                if (node.asyncValidations) {
+                    for (let j = 0; j < node.asyncValidations.length; j++) {
+                        recordText(
+                            node.asyncValidations[j]!.pendingMessage,
+                            `${nodePtr}/asyncValidations/${String(j)}/pendingMessage`,
+                        );
+                    }
+                }
+            } else if (node.kind === "group") {
+                if (node.children) {
+                    visitNodes(node.children, `${nodePtr}/children`);
+                }
+                if (node.validations) {
+                    for (let j = 0; j < node.validations.length; j++) {
+                        recordText(
+                            node.validations[j]!.message,
+                            `${nodePtr}/validations/${String(j)}/message`,
+                        );
+                    }
+                }
+            } else if (node.kind === "array") {
+                if (node.ui && typeof node.ui === "object") {
+                    const u = node.ui as {
+                        readonly addLabel?: Text;
+                        readonly emptyText?: Text;
+                    };
+                    recordText(u.addLabel, `${nodePtr}/ui/addLabel`);
+                    recordText(u.emptyText, `${nodePtr}/ui/emptyText`);
+                }
+                if (node.item) {
+                    visitNodes([node.item], `${nodePtr}/item`);
+                }
+                if (node.validations) {
+                    for (let j = 0; j < node.validations.length; j++) {
+                        recordText(
+                            node.validations[j]!.message,
+                            `${nodePtr}/validations/${String(j)}/message`,
+                        );
+                    }
+                }
+            }
+        }
+    };
+
+    recordText(schema.title, "/title");
+    visitNodes(schema.structure, "/structure");
+
+    if (schema.locales) {
+        for (const [tag, bundle] of Object.entries(schema.locales)) {
+            if (bundle.translations) {
+                for (const [k, v] of Object.entries(bundle.translations)) {
+                    messages.push({
+                        message: v,
+                        pointer: `/locales/${tag}/translations/${k}`,
+                    });
+                }
+            }
+        }
+    }
+
+    return { messages, referencedKeys };
 }

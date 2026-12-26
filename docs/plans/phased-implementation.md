@@ -150,7 +150,7 @@ Every phase PR must follow these repository rules:
         - `@formgraph/engine/plugins/assets`: asset stores, pending-work gate, `toSnapshot` field-type hooks (`08 §2.1`), wired into default `@formgraph/engine` entry.
     - **Check:** Effect/computed/asset upload/pending-gate/submit tests + ≤ 15 kB core / ~1.5 kB `assets` size budgets.
 
-- [ ] **Phase 10 — Localization, core `{name}` formatter & `icu` built-in plugin (M3b)**
+- [x] **Phase 10 — Localization, core `{name}` formatter & `icu` built-in plugin (M3b)**
     - **Est. size:** ~25–35 files | **Depends on:** Phase 6 _(parallelizable with Phases 7–9)_
     - **Deliverables:**
         - In `packages/engine`: `LocalizableString`, resolver chain (host → contract `locales` → fallback → `default`, D18), BCP 47 normalization, `localeSources`, `setLocale` (no state mutation), core `{name}` formatter, `@formgraph/engine/icu` plugin (`10 §2.1`), and localization inspection probes.

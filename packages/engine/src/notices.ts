@@ -473,6 +473,92 @@ export class NoticeStore {
         this._confirmations.delete(gate);
     }
 
+    /**
+     * Re-resolves stored notice messages in place on locale change without
+     * re-running validation or altering validity, confirmations, or metadata
+     * (docs/design/10-localization.md §3.4).
+     */
+    reResolveMessages(
+        resolve: (
+            template: Text,
+            params?: Readonly<Record<string, Json>>,
+        ) => string,
+    ): boolean {
+        const updateList = (list: readonly Notice[]): readonly Notice[] => {
+            let changed = false;
+            const next = list.map((notice) => {
+                const meta = noticeConfirmationMeta.get(notice);
+                if (!meta || meta.template === undefined) {
+                    return notice;
+                }
+                const message = resolve(meta.template, meta.params);
+                if (message === notice.message) {
+                    return notice;
+                }
+                changed = true;
+                const updated: Notice = { ...notice, message };
+                noticeConfirmationMeta.set(updated, meta);
+                return updated;
+            });
+            return changed ? next : list;
+        };
+
+        let anyChanged = false;
+        const nextForm = updateList(this._formNotices);
+        if (nextForm !== this._formNotices) {
+            this._formNotices = nextForm;
+            anyChanged = true;
+        }
+
+        for (const [key, bucket] of this._buckets) {
+            let bucketChanged = false;
+            const nextInput = updateList(bucket.input);
+            if (nextInput !== bucket.input) {
+                bucket.input = nextInput;
+                bucketChanged = true;
+            }
+            const nextSync = updateList(bucket.sync);
+            if (nextSync !== bucket.sync) {
+                bucket.sync = nextSync;
+                bucketChanged = true;
+            }
+            const nextGroup = updateList(bucket.group);
+            if (nextGroup !== bucket.group) {
+                bucket.group = nextGroup;
+                bucketChanged = true;
+            }
+            const nextAsync = updateList(bucket.async);
+            if (nextAsync !== bucket.async) {
+                bucket.async = nextAsync;
+                bucketChanged = true;
+            }
+            const nextExternal = updateList(bucket.external);
+            if (nextExternal !== bucket.external) {
+                bucket.external = nextExternal;
+                bucketChanged = true;
+            }
+            for (const [rep, list] of bucket.component) {
+                const nextList = updateList(list);
+                if (nextList !== list) {
+                    bucket.component.set(rep, nextList);
+                    bucketChanged = true;
+                }
+            }
+            for (const [k, list] of bucket.plugin) {
+                const nextList = updateList(list);
+                if (nextList !== list) {
+                    bucket.plugin.set(k, nextList);
+                    bucketChanged = true;
+                }
+            }
+            if (bucketChanged) {
+                this._recomputeSummary(key);
+                anyChanged = true;
+            }
+        }
+        return anyChanged;
+    }
+
     isGateConfirmed(
         gate: string,
         isEligible: (key: RowKeyPath) => boolean,

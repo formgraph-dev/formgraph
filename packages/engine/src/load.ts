@@ -28,7 +28,12 @@ import type {
 } from "./plugins.js";
 import { compileSafeRegex, createDefaultRegexEngine } from "./regex.js";
 import { isRegistry, type AnyRegistry, type Registry } from "./registry.js";
-import type { TextFormat } from "./text.js";
+import {
+    coreTextFormat,
+    isTextFormat,
+    toTextFormatChecker,
+    type TextFormat,
+} from "./text.js";
 
 // ---------------------------------------------------------------------------
 // SchemaLoadError & LoadResult (docs/design/18-api-reference.md §1–§2)
@@ -161,7 +166,25 @@ export function buildCompileRegistry(
         ...(reg?.assetStores
             ? { assetStores: new Set(reg.assetStores.keys()) }
             : {}),
+        ...(reg?.localeSources
+            ? { localeSources: new Set(reg.localeSources.keys()) }
+            : {}),
     };
+}
+
+function resolveLoadTextFormat(opts: LoadOptions): TextFormat {
+    if (opts.textFormat) {
+        return opts.textFormat;
+    }
+    if (isRegistry(opts.registry)) {
+        const icuFactory = opts.registry.plugins.get("icu") as
+            | { readonly textFormat?: unknown }
+            | undefined;
+        if (icuFactory && isTextFormat(icuFactory.textFormat)) {
+            return icuFactory.textFormat;
+        }
+    }
+    return coreTextFormat;
 }
 
 /**
@@ -250,17 +273,11 @@ export async function loadSchema(
         }
     }
 
-    const pipelineTextFormat = opts.textFormat
-        ? {
-              id: opts.textFormat.id,
-              validate: (template: string) => {
-                  const err = opts.textFormat?.validate?.(template);
-                  if (err) {
-                      throw new Error(err);
-                  }
-              },
-          }
-        : undefined;
+    const chosenTextFormat = resolveLoadTextFormat(opts);
+    const pipelineTextFormat =
+        chosenTextFormat !== coreTextFormat
+            ? toTextFormatChecker(chosenTextFormat)
+            : undefined;
 
     const pipeRes = await runSchemaPipeline(input, {
         ...(opts.limits ? { limits: opts.limits } : {}),
@@ -281,6 +298,8 @@ export async function loadSchema(
         ...(opts.allow ? { allow: opts.allow } : {}),
         ...(opts.strict !== undefined ? { strict: opts.strict } : {}),
         pointers: pipeRes.pointers,
+        textFormat: chosenTextFormat,
+        textFormatCustom: opts.textFormat !== undefined,
     });
 
     const diagnostics = [...pipeRes.diagnostics, ...compileRes.diagnostics];

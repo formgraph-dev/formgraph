@@ -175,6 +175,8 @@ export interface CompiledSchema<C = unknown> {
     readonly stats: CompiledStats;
     readonly refs: CompiledRefs;
     readonly pointers: ReadonlyMap<string, string>;
+    readonly textFormat?: unknown;
+    readonly textFormatCustom?: boolean;
 }
 
 export interface CompileSchemaOptions {
@@ -184,6 +186,8 @@ export interface CompileSchemaOptions {
     readonly strict?: boolean;
     readonly pointers?: ReadonlyMap<string, string>;
     readonly sources?: ReadonlyMap<string, MacroSource>;
+    readonly textFormat?: unknown;
+    readonly textFormatCustom?: boolean;
 }
 
 export type CompileSchemaResult =
@@ -2935,6 +2939,12 @@ export function compileSchema(
         },
         refs,
         pointers: pointers ?? new Map<string, string>(),
+        ...(opts.textFormat !== undefined
+            ? { textFormat: opts.textFormat }
+            : {}),
+        ...(opts.textFormatCustom !== undefined
+            ? { textFormatCustom: opts.textFormatCustom }
+            : {}),
     };
 
     return { ok: true, schema: compiled, diagnostics };
