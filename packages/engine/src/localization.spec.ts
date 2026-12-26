@@ -661,4 +661,70 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
         expect(engine.field("a").get().errors[0]?.message).toBe("Error ES");
         expect(validatorCalls).toBe(callsBefore);
     });
+
+    it("settles superseded setLocale promptly when a form subscriber calls setLocale or dispose reentrantly", async () => {
+        const neverSettling = new Promise<LocaleBundle>(() => {});
+        const source: LocaleSource = ({ locale }) => {
+            if (locale === "fr" || locale === "de") return neverSettling;
+            if (locale === "es") {
+                return { translations: { "field.a": "Hola" } };
+            }
+            return null;
+        };
+
+        const reg = createCoreRegistry().localeSource("loc", source);
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "reentrant-locale",
+            localeSourceId: "loc",
+            locales: { en: { translations: { "field.a": "Hello" } } },
+            structure: [
+                {
+                    kind: "field",
+                    id: "a",
+                    fieldType: "text",
+                    label: { key: "field.a", default: "Hello" },
+                },
+            ],
+        };
+
+        const engine = createCoreEngine({
+            registry: reg,
+            i18n: { locale: "en" },
+            schema,
+        });
+        await engine.ready;
+
+        let triggered = false;
+        let nested: Promise<void> | null = null;
+        const unsub = engine.subscribeForm(() => {
+            if (
+                engine.getFormState().localeStatus === "loading" &&
+                !triggered
+            ) {
+                triggered = true;
+                nested = engine.setLocale("es");
+            }
+        });
+
+        await engine.setLocale("fr");
+        expect(nested).not.toBeNull();
+        await nested;
+        unsub();
+        expect(engine.locale).toBe("es");
+        expect(engine.field("a").get().label).toBe("Hola");
+
+        const engine2 = createCoreEngine({
+            registry: reg,
+            i18n: { locale: "en" },
+            schema,
+        });
+        await engine2.ready;
+        engine2.subscribeForm(() => {
+            if (engine2.getFormState().localeStatus === "loading") {
+                engine2.dispose();
+            }
+        });
+        await engine2.setLocale("de");
+    });
 });

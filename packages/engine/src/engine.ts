@@ -8222,16 +8222,28 @@ export class FormEngine<
             const abort = this._createAbortController();
             this._localeAbort = abort;
             this._localeStatus = "loading";
-            if (!isInitial) {
-                this._formSnapshot = null;
-                this._notifyForm();
-            }
 
             let resolveCancel!: () => void;
             const cancelPromise = new Promise<null>((resolve) => {
                 resolveCancel = () => resolve(null);
             });
             this._localeCancelWaiter = resolveCancel;
+
+            if (!isInitial) {
+                this._formSnapshot = null;
+                this._notifyForm();
+            }
+
+            if (
+                this._disposed ||
+                gen !== this._localeGen ||
+                abort.signal.aborted
+            ) {
+                if (this._localeCancelWaiter === resolveCancel) {
+                    this._localeCancelWaiter = null;
+                }
+                return;
+            }
 
             const fetchPromise = Promise.all(
                 missing.map(async (tag) => {
