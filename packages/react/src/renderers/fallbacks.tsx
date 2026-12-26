@@ -1,7 +1,12 @@
+import {
+    describeBy,
+    formatReadOnlyFallbackValue,
+    isDevRuntime,
+    truncateJson,
+} from "@formgraph/binding-core";
 import type {
     ContentController,
     FieldController,
-    FieldState,
 } from "@formgraph/engine/core";
 import type { Field } from "@formgraph/schema";
 import { Fragment } from "react";
@@ -9,50 +14,11 @@ import { Fragment } from "react";
 import { useContent, useField, useRegisterElement } from "../hooks.js";
 import type { FallbackRendererProps, FieldRendererProps } from "../registry.js";
 
-function truncateJson(value: unknown, maxLen = 200): string {
-    try {
-        const json = JSON.stringify(value);
-        if (json === undefined) return "undefined";
-        return json.length > maxLen ? `${json.slice(0, maxLen)}…` : json;
-    } catch {
-        return String(value);
-    }
-}
-
-function formatProdValue(state: FieldState): string {
-    const val = state.value;
-    if (val === null || val === undefined || val === "") {
-        return "Not available on this device";
-    }
-    if (state.options && state.options.length > 0) {
-        const match = state.options.find((opt) => Object.is(opt.value, val));
-        if (match) return match.label;
-    }
-    if (
-        typeof val === "string" ||
-        typeof val === "number" ||
-        typeof val === "boolean"
-    ) {
-        return String(val);
-    }
-    return "Not available on this device";
-}
-
-function describeBy(
-    hasDescription: boolean,
-    hasFeedback: boolean,
-    ids: { description: string; feedback: string },
-): string | undefined {
-    const parts: string[] = [];
-    if (hasDescription) parts.push(ids.description);
-    if (hasFeedback) parts.push(ids.feedback);
-    return parts.length > 0 ? parts.join(" ") : undefined;
-}
-
 /**
- * Built-in dev-mode field fallback (`docs/design/11-rendering-and-adapters.md` §4.2).
+ * Built-in diagnostic field fallback (`docs/design/11-rendering-and-adapters.md` §4.2).
+ * Shown by default in development builds when no renderer matches a field.
  */
-export function DevFallback({ controller, node }: FieldRendererProps) {
+export function DiagnosticFallback({ controller, node }: FieldRendererProps) {
     const { state, ids, onFocus, onBlur } = useField(controller);
     const ref = useRegisterElement(controller);
     const hasFeedback = state.feedback.length > 0;
@@ -64,7 +30,7 @@ export function DevFallback({ controller, node }: FieldRendererProps) {
 
     return (
         <div
-            data-formgraph-fallback="dev"
+            data-formgraph-fallback="diagnostic"
             data-testid={state.testId || undefined}
             style={{
                 border: "1px dashed #d97706",
@@ -111,9 +77,10 @@ export function DevFallback({ controller, node }: FieldRendererProps) {
 }
 
 /**
- * Built-in production-mode field fallback (`docs/design/11-rendering-and-adapters.md` §4.2).
+ * Built-in read-only field fallback (`docs/design/11-rendering-and-adapters.md` §4.2).
+ * Shown by default in production builds when no renderer matches a field.
  */
-export function ProdFallback({ controller, node }: FieldRendererProps) {
+export function ReadOnlyFallback({ controller, node }: FieldRendererProps) {
     const { state, ids, onFocus, onBlur } = useField(controller);
     const ref = useRegisterElement(controller);
     const hasFeedback = state.feedback.length > 0;
@@ -125,7 +92,7 @@ export function ProdFallback({ controller, node }: FieldRendererProps) {
 
     return (
         <div
-            data-formgraph-fallback="prod"
+            data-formgraph-fallback="readonly"
             data-testid={state.testId || undefined}
         >
             <label id={ids.label} htmlFor={ids.input}>
@@ -147,7 +114,7 @@ export function ProdFallback({ controller, node }: FieldRendererProps) {
                 onFocus={onFocus}
                 onBlur={onBlur}
             >
-                {formatProdValue(state)}
+                {formatReadOnlyFallbackValue(state)}
             </div>
             {hasFeedback ? (
                 <div id={ids.feedback} role="alert">
@@ -174,20 +141,6 @@ function BuiltInContentFallback({
     );
 }
 
-function isDevRuntime(): boolean {
-    try {
-        const g = globalThis as {
-            __DEV__?: unknown;
-            process?: { env?: { NODE_ENV?: string } };
-        };
-        if (g.__DEV__ === true) return true;
-        if (g.process?.env?.NODE_ENV === "development") return true;
-    } catch {
-        // Unknown means production (§6).
-    }
-    return false;
-}
-
 /**
  * Built-in fallback dispatcher for all node kinds (`11 §4.2`).
  */
@@ -203,9 +156,9 @@ export function BuiltInFallback(
             compiled: compiled as FieldRendererProps["compiled"],
         };
         return useDev ? (
-            <DevFallback {...fieldProps} />
+            <DiagnosticFallback {...fieldProps} />
         ) : (
-            <ProdFallback {...fieldProps} />
+            <ReadOnlyFallback {...fieldProps} />
         );
     }
     if (compiled.kind === "content") {

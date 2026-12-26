@@ -31,7 +31,9 @@
     "publishConfig": {
         "access": "public"
     },
-    "dependencies": {},
+    "dependencies": {
+        "@formgraph/binding-core": "workspace:^"
+    },
     "devDependencies": {
         "@formgraph/engine": "workspace:^",
         "@formgraph/schema": "workspace:^",

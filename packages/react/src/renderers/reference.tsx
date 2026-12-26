@@ -1,3 +1,4 @@
+import { describeBy } from "@formgraph/binding-core";
 import type { FieldState, Notice } from "@formgraph/engine/core";
 import type { Json } from "@formgraph/schema";
 import { useEffect, useRef, useState } from "react";
@@ -23,12 +24,9 @@ import {
 function getDescribedBy(
     description: string,
     feedback: readonly Notice[],
-    ids: { description: string; feedback: string },
+    ids: { readonly description: string; readonly feedback: string },
 ): string | undefined {
-    const parts: string[] = [];
-    if (description) parts.push(ids.description);
-    if (feedback.length > 0) parts.push(ids.feedback);
-    return parts.length > 0 ? parts.join(" ") : undefined;
+    return describeBy(Boolean(description), feedback.length > 0, ids);
 }
 
 function FeedbackList({

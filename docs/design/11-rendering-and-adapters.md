@@ -285,7 +285,7 @@ A field type can be registered in the engine with no renderer on this client (fo
   Both field fallbacks wire the label, `ids`, `testId` (§8.1), notices and `registerElement` (a focusable element, `tabIndex=-1` on web), so `firstInvalid`, focus and the error summary still reach them. A required, invalid field the user can't edit still shows why submit is blocked.
 - **Overriding the built-ins.** They are defaults only:
   - set `fallback` (one component or per kind, §4) to replace them for the kinds you cover;
-  - adapters export them (`DevFallback`, `ProdFallback`, and `BuiltInFallback`, which picks by `platform.dev`), so a host can wrap or reuse them, for example `fallback: { field: (p) => <Tracked><ProdFallback {...p} /></Tracked> }`;
+  - adapters export them (`DiagnosticFallback`, `ReadOnlyFallback`, and `BuiltInFallback`, which picks by `platform.dev`), so a host can wrap or reuse them, for example `fallback: { field: (p) => <Tracked><ReadOnlyFallback {...p} /></Tracked> }`;
   - set `platform.dev` explicitly to choose the mode;
   - reword the production text through the resolver key `formgraph.unsupported`.
 - **Check before mounting.** `renderers.missing(schema): Array<{ fieldType: string; paths: DataPath[] }>` is pure and runs the same lookup without rendering. Hosts call it after `loadSchema` to refuse the form, load another contract version, or show "update the app". Treating a non-empty result as fatal is the host's choice; the engine has no `strict` for it, because it doesn't know about renderers.

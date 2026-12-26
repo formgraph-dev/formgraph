@@ -21,6 +21,25 @@
         "playwright": "catalog:",
       },
     },
+    "packages/binding-core": {
+      "name": "@formgraph/binding-core",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+      "peerDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+      },
+    },
     "packages/engine": {
       "name": "@formgraph/engine",
       "version": "0.0.0",
@@ -117,6 +136,9 @@
     "packages/react": {
       "name": "@formgraph/react",
       "version": "0.0.0",
+      "dependencies": {
+        "@formgraph/binding-core": "workspace:^",
+      },
       "devDependencies": {
         "@formgraph/engine": "workspace:^",
         "@formgraph/schema": "workspace:^",
@@ -275,6 +297,8 @@
     "@blazediff/core": ["@blazediff/core@1.10.0", "", {}, "sha512-AOQff0zgR7cGsZL+4E7hVkmujoPUpm0J9xzWGWZj5wCjd3gmxESXAPfKyuzs93VdpQNFhHlBhfOjrcZ+XTERtQ=="],
 
     "@commander-js/extra-typings": ["@commander-js/extra-typings@15.1.0", "", { "peerDependencies": { "commander": "~15.1.0" } }, "sha512-FsI7l5tFON52RyyDKyCkvwFl+peHZuP5TZ7AhxbDFGo/5T6KQd4+KE48aJ8jrDSSAQDvZ8hYKX47fmwZ5bGFNw=="],
+
+    "@formgraph/binding-core": ["@formgraph/binding-core@workspace:packages/binding-core"],
 
     "@formgraph/engine": ["@formgraph/engine@workspace:packages/engine"],
 

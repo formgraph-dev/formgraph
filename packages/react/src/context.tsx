@@ -1,5 +1,8 @@
+import { resolveRelativeDataPath } from "@formgraph/binding-core";
 import type { FormEngine, ScopeController } from "@formgraph/engine/core";
 import { createContext, useContext, useMemo, type ReactNode } from "react";
+
+export { resolveRelativeDataPath };
 
 const FormEngineContext = createContext<FormEngine | null>(null);
 const ScopeContext = createContext<ScopeController | null>(null);
@@ -30,31 +33,6 @@ export interface ScopeProviderProps {
     readonly path?: string;
     readonly controller?: ScopeController;
     readonly children?: ReactNode;
-}
-
-/**
- * Resolves a relative data path (`"."`, `"./child"`, `"../sibling"`, or a plain
- * child segment) against a scope's base `DataPath`.
- */
-export function resolveRelativeDataPath(basePath: string, rel: string): string {
-    if (rel === ".") return basePath;
-    const segments = basePath ? basePath.split(".") : [];
-    let rest = rel;
-    while (rest.startsWith("./") || rest.startsWith("../") || rest === "..") {
-        if (rest.startsWith("./")) {
-            rest = rest.slice(2);
-        } else if (rest.startsWith("../")) {
-            segments.pop();
-            rest = rest.slice(3);
-        } else {
-            segments.pop();
-            rest = "";
-        }
-    }
-    if (rest && rest !== ".") {
-        segments.push(rest);
-    }
-    return segments.join(".");
 }
 
 export function ScopeProvider({

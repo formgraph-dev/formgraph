@@ -4,7 +4,7 @@ React 19 adapter, hooks, ranked renderer registry, SSR glue, and unstyled access
 
 ## Exports
 
-- `@formgraph/react`: `FormProvider`, `ScopeProvider`, `FormRenderer`, `useFormEngine`, `useScope`, `useReadable`, `useField`, `useForm`, `useArray`, `useScopeController`, `useContent`, `useDynamicGroup`, `useWizard`, `useTracked`, `useRegisterElement`, `defineRenderers`, tester helpers (`rankWith`, `and`, `or`, `not`, `isField`, `isFieldType`, `hasVariant`, `hasExt`, `isKind`), `createReactFormEngine`, `createWebFocusDriver`, `createDefaultOnSubmitFailed`, `DevFallback`, `ProdFallback`, `BuiltInFallback`, and `referenceRenderers`.
+- `@formgraph/react`: `FormProvider`, `ScopeProvider`, `FormRenderer`, `useFormEngine`, `useScope`, `useReadable`, `useField`, `useForm`, `useArray`, `useScopeController`, `useContent`, `useDynamicGroup`, `useWizard`, `useTracked`, `useRegisterElement`, `defineRenderers`, tester helpers (`rankWith`, `and`, `or`, `not`, `isField`, `isFieldType`, `hasVariant`, `hasExt`, `isKind`), `createReactFormEngine`, `createWebFocusDriver`, `createDefaultOnSubmitFailed`, `DiagnosticFallback`, `ReadOnlyFallback`, `BuiltInFallback`, and `referenceRenderers`.
 - `@formgraph/react/renderers`: unstyled accessible reference renderers and built-in fallbacks.
 
 ## Tasks

@@ -64,11 +64,11 @@ export {
     ChoiceFieldRenderer,
     ContentRenderer,
     DateFieldRenderer,
-    DevFallback,
+    DiagnosticFallback,
     DynamicGroupRenderer,
     GroupRenderer,
     NumberFieldRenderer,
-    ProdFallback,
+    ReadOnlyFallback,
     referenceRenderers,
     TextFieldRenderer,
 } from "./renderers/index.js";

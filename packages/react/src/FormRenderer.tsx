@@ -1,3 +1,8 @@
+import {
+    emitMissingRendererWarning,
+    resolveDataPath,
+    type BaseFormRendererProps,
+} from "@formgraph/binding-core";
 import type {
     ArrayController,
     ContentController,
@@ -14,7 +19,6 @@ import type {
     DynamicGroup,
     Field,
     Group,
-    SchemaPath,
 } from "@formgraph/schema";
 import { Fragment, useRef, type ReactNode } from "react";
 
@@ -30,27 +34,7 @@ import type { RendererRegistry } from "./registry.js";
 import { BuiltInFallback } from "./renderers/fallbacks.js";
 import { referenceRenderers } from "./renderers/reference.js";
 
-export interface FormRendererProps {
-    /** Ranked renderer registry; defaults to unstyled `referenceRenderers`. */
-    readonly renderers?: RendererRegistry | undefined;
-    /** Platform label passed to renderer testers (default: `"web"`). */
-    readonly platform?: string | undefined;
-    /** Optional dev-mode override for the built-in field fallback. */
-    readonly dev?: boolean | undefined;
-    /** Optional callback invoked when a field falls back to a fallback renderer (`W_NO_RENDERER`). */
-    readonly onWarning?: ((code: string, path: string) => void) | undefined;
-}
-
-function resolveDataPath(
-    schemaPath: SchemaPath,
-    rowIndices: readonly number[],
-): DataPath {
-    let idx = 0;
-    return schemaPath.replace(/\[\*?\]/g, () => {
-        const i = rowIndices[idx++];
-        return `[${i ?? 0}]`;
-    }) as DataPath;
-}
+export type FormRendererProps = BaseFormRendererProps<RendererRegistry>;
 
 interface WalkContext {
     readonly engine: FormEngine;
@@ -79,12 +63,15 @@ function FieldNodeView({
     });
     const { state: visible } = useField(controller, "visible");
 
-    const fieldType = compiled.fieldType ?? compiled.node.fieldType;
     // Emit W_NO_RENDERER synchronously on first fallback render (also works in SSR)
     // and deduplicate per fieldType per FormRenderer mount.
-    if (resolved.isFallback && !ctx.warnedFieldTypes.has(fieldType)) {
-        ctx.warnedFieldTypes.add(fieldType);
-        ctx.onWarning?.("W_NO_RENDERER", dataPath);
+    if (resolved.isFallback) {
+        emitMissingRendererWarning(
+            compiled,
+            dataPath,
+            ctx.warnedFieldTypes,
+            ctx.onWarning,
+        );
     }
 
     if (!visible && !resolved.renderHidden) {
