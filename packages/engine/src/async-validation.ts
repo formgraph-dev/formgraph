@@ -58,8 +58,10 @@ const runtimeGlobals = globalThis as {
     clearTimeout?: (id: TimerHandle) => void;
 };
 
+type RawValidationResult = true | NoticeInput | readonly NoticeInput[];
+
 interface CacheEntry {
-    readonly notices: readonly Notice[];
+    readonly result: RawValidationResult;
     readonly expiresAt: number | null;
 }
 
@@ -69,6 +71,8 @@ interface RuleRuntimeState {
     timer: TimerHandle | null;
     pending: boolean;
     settledKey: string | null;
+    settledExpiresAt: number | null;
+    activeKey: string | null;
     notices: readonly Notice[];
 }
 
@@ -159,7 +163,7 @@ class LruCache {
         this.#maxSize = Math.max(0, maxSize);
     }
 
-    get(key: string): readonly Notice[] | undefined {
+    get(key: string): CacheEntry | undefined {
         const entry = this.#map.get(key);
         if (!entry) return undefined;
         if (entry.expiresAt !== null && Date.now() >= entry.expiresAt) {
@@ -169,11 +173,19 @@ class LruCache {
         // Refresh LRU order.
         this.#map.delete(key);
         this.#map.set(key, entry);
-        return entry.notices;
+        return entry;
     }
 
-    set(key: string, notices: readonly Notice[], ttlMs?: number): void {
-        if (this.#maxSize <= 0) return;
+    set(
+        key: string,
+        result: RawValidationResult,
+        ttlMs?: number,
+    ): number | null {
+        const expiresAt =
+            ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0
+                ? Date.now() + ttlMs
+                : null;
+        if (this.#maxSize <= 0) return expiresAt;
         if (this.#map.has(key)) {
             this.#map.delete(key);
         } else if (this.#map.size >= this.#maxSize) {
@@ -182,11 +194,8 @@ class LruCache {
                 this.#map.delete(oldest);
             }
         }
-        const expiresAt =
-            ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0
-                ? Date.now() + ttlMs
-                : null;
-        this.#map.set(key, { notices, expiresAt });
+        this.#map.set(key, { result, expiresAt });
+        return expiresAt;
     }
 
     clear(): void {
@@ -244,6 +253,8 @@ export class AsyncValidationManager {
                 timer: null,
                 pending: false,
                 settledKey: null,
+                settledExpiresAt: null,
+                activeKey: null,
                 notices: [],
             };
             map.set(index, state);
@@ -318,8 +329,49 @@ export class AsyncValidationManager {
             state.abort = null;
         }
         state.pending = false;
+        state.activeKey = null;
         if (wasPending && dp !== null) {
             this.#host.onProbe("async:cancel", dp, sourceId);
+        }
+    }
+
+    /**
+     * Invalidates any pending or settled async rule state on `dp` whose input
+     * key no longer matches the field's current value/included inputs. Called
+     * when a value changes even if the current validation mode skips running a
+     * validation pass (e.g. `validation.mode: "blur"`).
+     */
+    invalidateFieldForValueChange(dp: DataPath, node: CompiledNode): void {
+        const rules = getAsyncRules(node);
+        if (rules.length === 0) return;
+        const rk = this.#host.toRowKeyPath(dp);
+        const map = this.#fields.get(rk);
+        if (!map) return;
+        const value = this.#host.getValue(dp);
+        let changed = false;
+        for (let i = 0; i < rules.length; i++) {
+            const rule = rules[i]!;
+            const state = map.get(i);
+            if (!state) continue;
+            const included = this.#readIncluded(dp, node, rule.include);
+            const currentKey = this.#buildKey(rule.sourceId, value, included);
+            const stalePending =
+                (state.pending || state.timer !== null) &&
+                state.activeKey !== currentKey;
+            const staleSettled =
+                state.settledKey !== null && state.settledKey !== currentKey;
+            if (stalePending || staleSettled) {
+                this.#cancelRule(state, dp, rule.sourceId);
+                state.settledKey = null;
+                state.settledExpiresAt = null;
+                state.notices = [];
+                changed = true;
+            }
+        }
+        if (changed) {
+            this.#publishFieldNotices(rk);
+            this.#host.onValidatingChanged(dp);
+            this.#flushWaiters();
         }
     }
 
@@ -477,18 +529,24 @@ export class AsyncValidationManager {
             const included = this.#readIncluded(dp, node, rule.include);
             const cacheKey = this.#buildKey(rule.sourceId, value, included);
 
-            // Already settled for this exact input? Reuse without re-running.
-            if (state.settledKey === cacheKey && !state.pending) {
+            // Already settled for this exact input and not expired? Reuse without re-running.
+            const settledValid =
+                state.settledKey === cacheKey &&
+                !state.pending &&
+                (state.settledExpiresAt === null ||
+                    Date.now() < state.settledExpiresAt);
+            if (settledValid) {
                 continue;
             }
 
-            // Check LRU result cache first.
+            // Check LRU result cache first (stores raw result so each rule applies its own severity).
             const cache = this.#getCache(rule.sourceId, reg.cacheSize);
             const cached = cache.get(cacheKey);
             if (cached !== undefined) {
                 this.#cancelRule(state, dp, rule.sourceId);
                 state.settledKey = cacheKey;
-                state.notices = cached;
+                state.settledExpiresAt = cached.expiresAt;
+                state.notices = this.#normalizeResult(cached.result, rule);
                 noticesChanged = true;
                 continue;
             }
@@ -497,6 +555,8 @@ export class AsyncValidationManager {
             this.#cancelRule(state, dp, rule.sourceId);
             const gen = state.generation;
             state.settledKey = null;
+            state.settledExpiresAt = null;
+            state.activeKey = cacheKey;
             state.pending = true;
             startedAny = true;
 
@@ -571,6 +631,7 @@ export class AsyncValidationManager {
                         }
                         state.abort = null;
                         state.pending = false;
+                        state.activeKey = null;
 
                         const currentDp = this.#host.fromRowKeyPath(rk);
                         if (currentDp === null || this.#host.hasSyncError(rk)) {
@@ -583,10 +644,38 @@ export class AsyncValidationManager {
                             return;
                         }
 
+                        // Guard against values/included inputs having changed without a validation pass.
+                        const liveVal = this.#host.getValue(currentDp);
+                        const liveIncluded = this.#readIncluded(
+                            currentDp,
+                            node,
+                            rule.include,
+                        );
+                        if (
+                            this.#buildKey(
+                                rule.sourceId,
+                                liveVal,
+                                liveIncluded,
+                            ) !== cacheKey
+                        ) {
+                            state.notices = [];
+                            state.settledKey = null;
+                            state.settledExpiresAt = null;
+                            this.#publishFieldNotices(rk);
+                            this.#host.onValidatingChanged(currentDp);
+                            this.#flushWaiters();
+                            return;
+                        }
+
                         const notices = this.#normalizeResult(result, rule);
+                        const expiresAt = cache.set(
+                            cacheKey,
+                            result,
+                            reg.cacheTtlMs,
+                        );
                         state.notices = notices;
                         state.settledKey = cacheKey;
-                        cache.set(cacheKey, notices, reg.cacheTtlMs);
+                        state.settledExpiresAt = expiresAt;
                         this.#publishFieldNotices(rk);
                         this.#host.onProbe(
                             "async:complete",
@@ -608,10 +697,33 @@ export class AsyncValidationManager {
                         // Thrown errors are never cached.
                         state.abort = null;
                         state.pending = false;
+                        state.activeKey = null;
                         state.settledKey = null;
+                        state.settledExpiresAt = null;
+                        const currentDp = this.#host.fromRowKeyPath(rk);
+                        if (currentDp !== null) {
+                            const liveVal = this.#host.getValue(currentDp);
+                            const liveIncluded = this.#readIncluded(
+                                currentDp,
+                                node,
+                                rule.include,
+                            );
+                            if (
+                                this.#buildKey(
+                                    rule.sourceId,
+                                    liveVal,
+                                    liveIncluded,
+                                ) !== cacheKey
+                            ) {
+                                state.notices = [];
+                                this.#publishFieldNotices(rk);
+                                this.#host.onValidatingChanged(currentDp);
+                                this.#flushWaiters();
+                                return;
+                            }
+                        }
                         const msg =
                             err instanceof Error ? err.message : String(err);
-                        const currentDp = this.#host.fromRowKeyPath(rk);
                         this.#host.onDiagnostic(
                             createDiagnostic(
                                 "W_FUNCTION_THREW",
@@ -746,11 +858,37 @@ export class AsyncValidationManager {
         });
     }
 
-    /** Clears all cached results (called on `reload`, `restore`, `setContext`). */
+    /**
+     * Clears all cached results and invalidates rule memoization & in-flight
+     * requests (called on `reload`, `restore`, `setContext`).
+     */
     clearCache(): void {
         for (const cache of this.#caches.values()) {
             cache.clear();
         }
+        const affectedDps: DataPath[] = [];
+        for (const [rk, map] of this.#fields) {
+            const dp = this.#host.fromRowKeyPath(rk);
+            let fieldChanged = false;
+            for (const st of map.values()) {
+                const hadPending = st.pending || st.timer !== null;
+                if (hadPending) {
+                    this.#cancelRule(st, dp, "");
+                    st.notices = [];
+                    fieldChanged = true;
+                }
+                st.settledKey = null;
+                st.settledExpiresAt = null;
+            }
+            if (fieldChanged) {
+                this.#publishFieldNotices(rk);
+                if (dp !== null) affectedDps.push(dp);
+            }
+        }
+        for (const dp of affectedDps) {
+            this.#host.onValidatingChanged(dp);
+        }
+        this.#flushWaiters();
     }
 
     /**

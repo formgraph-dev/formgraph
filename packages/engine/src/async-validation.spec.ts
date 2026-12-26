@@ -288,9 +288,111 @@ describe("Async validation (Phase 8)", () => {
         engine.setValue("username", "available");
         d1.resolve({ message: "Username taken" });
         await engine.awaitAsyncValidation();
+        // Allow the rejected/stale completion handler microtasks to run before asserting.
+        await Promise.resolve();
+        await Promise.resolve();
+        await sleep(10);
 
         expect(engine.getValue("username")).toBe("available");
         expect(engine.field("username").get().errors).toEqual([]);
+        engine.dispose();
+    });
+
+    it("applies rule-specific severity on shared cache hits, expires settled TTL, and skips submit when awaitAsync is false", async () => {
+        const reg = createRegistry();
+        let calls = 0;
+        reg.source(
+            "shared",
+            () => {
+                calls += 1;
+                return { message: "Flagged" };
+            },
+            { cacheSize: 16, cacheTtlMs: 25 },
+        );
+        const pending = deferred<true | { message: string }>();
+        reg.source("slow", () => pending.promise);
+        reg.submitTarget("noop", () => ({}));
+
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "async-edge-cases",
+            validation: { mode: "change" },
+            submission: { targetId: "noop", awaitAsync: false },
+            structure: [
+                {
+                    kind: "field",
+                    id: "primary",
+                    fieldType: "text",
+                    asyncValidations: [
+                        {
+                            sourceId: "shared",
+                            severity: "error",
+                            debounceMs: 0,
+                            trigger: "change",
+                        },
+                    ],
+                },
+                {
+                    kind: "field",
+                    id: "secondary",
+                    fieldType: "text",
+                    asyncValidations: [
+                        {
+                            sourceId: "shared",
+                            severity: "warning",
+                            debounceMs: 0,
+                            trigger: "change",
+                        },
+                    ],
+                },
+                {
+                    kind: "field",
+                    id: "slowField",
+                    fieldType: "text",
+                    asyncValidations: [
+                        {
+                            sourceId: "slow",
+                            debounceMs: 0,
+                            trigger: "change",
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const engine = createFormEngine({ schema, registry: reg });
+        engine.setValue("primary", "same");
+        await sleep(10);
+        await engine.awaitAsyncValidation();
+        expect(calls).toBe(1);
+        expect(engine.field("primary").get().notices[0]?.severity).toBe(
+            "error",
+        );
+
+        // Cache hit on secondary rule must apply secondary's warning severity.
+        engine.setValue("secondary", "same");
+        await sleep(10);
+        await engine.awaitAsyncValidation();
+        expect(calls).toBe(1);
+        expect(engine.field("secondary").get().notices[0]?.severity).toBe(
+            "warning",
+        );
+
+        // After TTL expires, settled value must re-validate against the source.
+        await sleep(35);
+        engine.validate("primary");
+        await engine.awaitAsyncValidation();
+        expect(calls).toBe(2);
+
+        // With awaitAsync: false, pending async validation stops submission instead of submitting unchecked data.
+        engine.setValue("primary", "");
+        engine.setValue("slowField", "checking");
+        await sleep(10);
+        const submitRes = await engine.submit();
+        expect(submitRes).toEqual({ status: "skipped", reason: "validating" });
+
+        pending.resolve(true);
+        await engine.awaitAsyncValidation();
         engine.dispose();
     });
 });

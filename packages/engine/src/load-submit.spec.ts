@@ -599,4 +599,225 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         expect(new Set(keys).size).toBe(keys.length);
         resumed.dispose();
     });
+
+    it("enforces timeout abort on hanging targets, isolates terminal hooks, preserves uncovered edits, and reconciles snapshots", async () => {
+        const badHookPlugin = definePlugin("x-bad-hook", {
+            setup(api) {
+                api.submission.on("success", () => {
+                    throw new Error("terminal hook exploded");
+                });
+                return {};
+            },
+        });
+        const reg = createRegistry()
+            .plugin(badHookPlugin)
+            .evaluator("x-show-extra", {
+                id: "x-show-extra",
+                compile: () => (scope: { readonly values: unknown }) =>
+                    (scope.values as Record<string, unknown> | undefined)
+                        ?.showExtra === true,
+                collectDeps: () => ["/showExtra"],
+            });
+        let targetMode: "hang" | "entity" | "fail-reconcile" = "hang";
+        reg.submitTarget("save", async () => {
+            if (targetMode === "hang") {
+                return await new Promise<never>(() => {});
+            }
+            if (targetMode === "fail-reconcile") {
+                throw new Error("Network lost");
+            }
+            return {
+                entity: {
+                    title: "Server Title",
+                    hiddenNote: "server-hidden",
+                    showExtra: false,
+                    extra: "",
+                },
+            };
+        });
+        reg.entitySource(
+            "checkStatus",
+            async () =>
+                ({
+                    status: "confirmed",
+                }) as unknown as Json,
+        );
+
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "submit-hardening",
+            submission: {
+                targetId: "save",
+                reconcileTargetId: "checkStatus",
+                timeoutMs: 30,
+            } as NonNullable<FormSchema["submission"]>,
+            structure: [
+                { kind: "field", id: "title", fieldType: "text" },
+                {
+                    kind: "field",
+                    id: "hiddenNote",
+                    fieldType: "text",
+                    conditions: { visible: false },
+                    whenHidden: "exclude",
+                },
+                {
+                    kind: "field",
+                    id: "showExtra",
+                    fieldType: "boolean",
+                    defaultValue: false,
+                },
+                {
+                    kind: "field",
+                    id: "extra",
+                    fieldType: "text",
+                    conditions: {
+                        visible: { lang: "x-show-extra", expr: true },
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: {
+                title: "Initial",
+                hiddenNote: "initial-hidden",
+                showExtra: false,
+                extra: "",
+            },
+        });
+
+        // 1. Hanging target aborts at timeoutMs and unlocks the form.
+        const timedOut = await engine.submit();
+        expect(timedOut).toEqual({
+            status: "aborted",
+            reason: "timeout",
+            reconciliationId: "rec_1",
+        });
+        expect(engine.getFormState().submitting).toBe(false);
+
+        // 2. Async component validator is awaited during submit and blocks when invalid.
+        const unregComp = engine
+            .field("title")
+            .onValidate("async-comp", async ({ trigger }) => {
+                expect(trigger).toBe("submit");
+                await Promise.resolve();
+                return [{ message: "Component says no", severity: "error" }];
+            });
+        const invalidComp = await engine.submit();
+        expect(invalidComp.status).toBe("invalid");
+        unregComp();
+        engine.field("title").report("async-comp", null);
+        engine.validate("title");
+
+        // 3. Successful response entity preserves edits to uncovered/excluded fields,
+        // and throwing terminal success hook does not reject submit().
+        targetMode = "entity";
+        engine.setValue("title", "Edited");
+        engine.setValue("hiddenNote", "unsent-local-edit");
+        const okRes = await engine.submit();
+        expect(okRes.status).toBe("ok");
+        expect(engine.getValue("title")).toBe("Server Title");
+        expect(engine.getValue("hiddenNote")).toBe("unsent-local-edit");
+        expect(engine.field("hiddenNote").get().dirty).toBe(true);
+
+        // 4. Reconciliation without entity acknowledges the submitted snapshot, not later edits.
+        targetMode = "fail-reconcile";
+        engine.setValue("title", "SubmittedV2");
+        const failed = await engine.submit();
+        expect(failed.status).toBe("error");
+        const recId =
+            failed.status === "error" ? failed.reconciliationId : undefined;
+        expect(recId).toBeDefined();
+        engine.setValue("title", "PostSubmitV3");
+        const recRes = await engine.reconcileSubmit(recId!);
+        expect(recRes.status).toBe("confirmed");
+        expect(engine.getValue("title")).toBe("PostSubmitV3");
+        expect(engine.field("title").get().dirty).toBe(true);
+
+        // 5. applyExternal schedules dependency processing (visibility recomputes).
+        expect(engine.field("extra").get().visible).toBe(false);
+        engine.applyExternal([{ path: "showExtra", op: "set", value: true }]);
+        expect(engine.field("extra").get().visible).toBe(true);
+
+        engine.dispose();
+    });
+
+    it("acknowledges removed array rows on submit and preserves uncovered array removals on response entity", async () => {
+        const reg = createRegistry();
+        let respondWithEntity = false;
+        reg.submitTarget("save", async () =>
+            respondWithEntity
+                ? {
+                      entity: {
+                          title: "Saved",
+                          items: [{ label: "kept" }],
+                      },
+                  }
+                : {},
+        );
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "array-ack-removal",
+            submission: { targetId: "save" },
+            structure: [
+                { kind: "field", id: "title", fieldType: "text" },
+                {
+                    kind: "array",
+                    id: "items",
+                    item: {
+                        kind: "group",
+                        id: "item",
+                        children: [
+                            { kind: "field", id: "label", fieldType: "text" },
+                        ],
+                    },
+                },
+                {
+                    kind: "array",
+                    id: "hiddenItems",
+                    conditions: { visible: false },
+                    whenHidden: "exclude",
+                    item: {
+                        kind: "group",
+                        id: "hiddenItem",
+                        children: [
+                            { kind: "field", id: "label", fieldType: "text" },
+                        ],
+                    },
+                },
+            ],
+        };
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: {
+                title: "Init",
+                items: [{ label: "kept" }, { label: "removed" }],
+                hiddenItems: [{ label: "h1" }, { label: "h2" }],
+            },
+        });
+
+        engine.array("items").remove(1);
+        expect(engine.getFormState().dirty).toBe(true);
+        const res1 = await engine.submit();
+        expect(res1.status).toBe("ok");
+        expect(engine.getValue("items")).toEqual([{ label: "kept" }]);
+        expect(engine.getFormState().dirty).toBe(false);
+
+        // Remove row from excluded/uncovered array while submitting with response entity
+        // that also canonicalizes an edited object-array cell.
+        respondWithEntity = true;
+        engine.setValue("title", "Updated");
+        engine.setValue("items[0].label", "local-edit");
+        engine.array("hiddenItems").remove(1);
+        const res2 = await engine.submit();
+        expect(res2.status).toBe("ok");
+        expect(engine.getValue("title")).toBe("Saved");
+        expect(engine.getValue("items[0].label")).toBe("kept");
+        expect(engine.field("items[0].label").get().dirty).toBe(false);
+        expect(engine.getValue("hiddenItems")).toEqual([{ label: "h1" }]);
+        engine.dispose();
+    });
 });

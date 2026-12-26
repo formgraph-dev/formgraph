@@ -265,6 +265,90 @@ export function dataPathToWireSegments(
     return out;
 }
 
+type PatternToken = string | "*";
+
+function parseSchemaPattern(sp: SchemaPath): readonly PatternToken[] {
+    const out: PatternToken[] = [];
+    let i = 0;
+    while (i < sp.length) {
+        if (sp[i] === ".") {
+            i += 1;
+            continue;
+        }
+        if (sp.startsWith("[*]", i)) {
+            out.push("*");
+            i += 3;
+            continue;
+        }
+        let end = i;
+        while (end < sp.length && sp[end] !== "." && sp[end] !== "[") {
+            end += 1;
+        }
+        if (end > i) {
+            out.push(sp.slice(i, end));
+            i = end;
+        } else {
+            break;
+        }
+    }
+    return out;
+}
+
+function schemaPathToWirePattern(
+    sp: SchemaPath,
+    schema: CompiledSchema,
+): readonly PatternToken[] {
+    const tokens = parseSchemaPattern(sp);
+    const out: PatternToken[] = [];
+    const schemaSegs: string[] = [];
+
+    for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i]!;
+        if (tok === "*") {
+            out.push("*");
+            schemaSegs.push("[*]");
+            continue;
+        }
+        schemaSegs.push(schemaSegs.length === 0 ? tok : `.${tok}`);
+        const curSp = schemaSegs.join("") as SchemaPath;
+        const node = schema.nodes.get(curSp);
+        const serializeAs = node ? getSerializeAs(node) : undefined;
+        if (serializeAs) {
+            if (i === tokens.length - 1 && !schemaSegs.includes("[*]")) {
+                const parsed = parseDataPath(asDataPath(serializeAs));
+                if (!parsed.every(isSafeWireSegment)) return [];
+                return parsed.map((s) =>
+                    typeof s === "number" ? String(s) : s,
+                );
+            }
+            for (const w of serializeAs.split(".")) {
+                if (!isSafeWireSegment(w)) return [];
+                out.push(w);
+            }
+        } else {
+            if (!isSafeWireSegment(tok)) return [];
+            out.push(tok);
+        }
+    }
+    return out;
+}
+
+function materializeSchemaPattern(
+    dataPattern: readonly PatternToken[],
+    indices: readonly number[],
+): DataPath {
+    const segs: DataSegment[] = [];
+    let idx = 0;
+    for (const tok of dataPattern) {
+        if (tok === "*") {
+            segs.push(indices[idx++] ?? 0);
+        } else {
+            segs.push(tok);
+        }
+    }
+    return formatDataPath(segs);
+}
+
 /**
  * Maps a wire path (from `applyExternal` or `ExternalErrors`) back to a concrete
  * `DataPath` plus optional `subPath` when the path goes deeper than a field.
@@ -279,26 +363,7 @@ export function mapWirePathToDataPath(
         : rawPath;
     if (normalized.length === 0) return null;
 
-    // 1. Check exact `serializeAs` match on top-level/scoped nodes.
-    for (const node of schema.nodes.values()) {
-        if (!node.isDataNode) continue;
-        const sa = getSerializeAs(node);
-        if (!sa) continue;
-        if (normalized === sa) {
-            return { dataPath: asDataPath(node.schemaPath) };
-        }
-        if (normalized.startsWith(`${sa}.`)) {
-            const remainder = normalized.slice(sa.length + 1);
-            if (node.kind === "field") {
-                return {
-                    dataPath: asDataPath(node.schemaPath),
-                    subPath: remainder,
-                };
-            }
-        }
-    }
-
-    // 2. Parse as data path (accepting bracket or dot array indices like `rows.0.qty`).
+    // 1. Parse wire path into segments (accepting bracket or dot array indices like `rows.0.qty`).
     const parts = normalized.split(".");
     const rebuilt: DataSegment[] = [];
     for (const part of parts) {
@@ -316,7 +381,81 @@ export function mapWirePathToDataPath(
         }
     }
 
-    // Walk longest prefix that matches a known schema data node.
+    // 2. Match against composed wire patterns (inverse of `dataPathToWireSegments`,
+    //    supporting `serializeAs` on top-level fields, arrays, and nested array items).
+    let bestMatch: {
+        readonly dataPath: DataPath;
+        readonly subPath?: string;
+        readonly matchedLen: number;
+        readonly exact: boolean;
+    } | null = null;
+
+    for (const node of schema.nodes.values()) {
+        if (!node.isDataNode) continue;
+        const wirePattern = schemaPathToWirePattern(node.schemaPath, schema);
+        if (wirePattern.length === 0 || wirePattern.length > rebuilt.length) {
+            continue;
+        }
+        if (wirePattern.length < rebuilt.length && node.kind !== "field") {
+            continue;
+        }
+        const indices: number[] = [];
+        let matched = true;
+        for (let i = 0; i < wirePattern.length; i++) {
+            const pTok = wirePattern[i]!;
+            const rSeg = rebuilt[i]!;
+            if (pTok === "*") {
+                if (typeof rSeg !== "number") {
+                    matched = false;
+                    break;
+                }
+                indices.push(rSeg);
+            } else {
+                if (String(rSeg) !== pTok) {
+                    matched = false;
+                    break;
+                }
+            }
+        }
+        if (!matched) continue;
+
+        const exact = wirePattern.length === rebuilt.length;
+        if (
+            !bestMatch ||
+            (exact && !bestMatch.exact) ||
+            (exact === bestMatch.exact &&
+                wirePattern.length > bestMatch.matchedLen)
+        ) {
+            const dataPattern = parseSchemaPattern(node.schemaPath);
+            const dataPath = materializeSchemaPattern(dataPattern, indices);
+            if (exact) {
+                bestMatch = {
+                    dataPath,
+                    matchedLen: wirePattern.length,
+                    exact: true,
+                };
+            } else {
+                const subPath = rebuilt
+                    .slice(wirePattern.length)
+                    .map((s) => String(s))
+                    .join(".");
+                bestMatch = {
+                    dataPath,
+                    subPath,
+                    matchedLen: wirePattern.length,
+                    exact: false,
+                };
+            }
+        }
+    }
+
+    if (bestMatch) {
+        return bestMatch.subPath !== undefined
+            ? { dataPath: bestMatch.dataPath, subPath: bestMatch.subPath }
+            : { dataPath: bestMatch.dataPath };
+    }
+
+    // 3. Fallback: walk longest prefix matching a direct schema data path.
     for (let len = rebuilt.length; len >= 1; len--) {
         const prefix = rebuilt.slice(0, len);
         const dp = formatDataPath(prefix);
@@ -339,6 +478,35 @@ export function mapWirePathToDataPath(
     return null;
 }
 
+function expandPatternContainers(
+    current: unknown,
+    tokens: readonly PatternToken[],
+    idx: number,
+    visit: (container: Record<string, Json>) => void,
+): void {
+    if (idx >= tokens.length) {
+        if (isRecord(current)) {
+            visit(current);
+        }
+        return;
+    }
+    const tok = tokens[idx]!;
+    if (tok === "*") {
+        if (!Array.isArray(current)) return;
+        for (let i = 0; i < current.length; i++) {
+            expandPatternContainers(current[i], tokens, idx + 1, visit);
+        }
+        return;
+    }
+    if (
+        !isRecord(current) ||
+        !Object.prototype.hasOwnProperty.call(current, tok)
+    ) {
+        return;
+    }
+    expandPatternContainers(current[tok], tokens, idx + 1, visit);
+}
+
 /**
  * Applies reverse `serializeAs` mapping to a raw entity before the inbound transformer.
  */
@@ -349,19 +517,56 @@ export function applyReverseSerializeAs(
     if (!isRecord(rawEntity)) return rawEntity;
     const mapped = cloneJson(rawEntity) as Record<string, Json>;
 
+    // Sort aliased data nodes shallowest-first so ancestor array/group aliases
+    // are reversed before their nested descendants are processed.
+    const aliasedNodes: {
+        readonly node: CompiledNode;
+        readonly sa: string;
+        readonly pattern: readonly PatternToken[];
+    }[] = [];
     for (const node of schema.nodes.values()) {
         if (!node.isDataNode) continue;
         const sa = getSerializeAs(node);
-        if (!sa || node.schemaPath.includes("[*]")) continue;
-        const wireSegs = parseDataPath(asDataPath(sa));
-        const read = readNestedValue(rawEntity, wireSegs);
-        if (read.present) {
-            const dataSegs = parseDataPath(asDataPath(node.schemaPath));
-            setNestedValue(mapped, dataSegs, read.value);
-            if (sa !== node.schemaPath) {
-                deleteNestedKey(mapped, wireSegs);
+        if (!sa) continue;
+        aliasedNodes.push({
+            node,
+            sa,
+            pattern: parseSchemaPattern(node.schemaPath),
+        });
+    }
+    aliasedNodes.sort((a, b) => a.pattern.length - b.pattern.length);
+
+    for (const { node, sa, pattern } of aliasedNodes) {
+        if (!node.schemaPath.includes("[*]")) {
+            const wireSegs = parseDataPath(asDataPath(sa));
+            const read = readNestedValue(mapped, wireSegs);
+            if (read.present) {
+                const dataSegs = parseDataPath(asDataPath(node.schemaPath));
+                setNestedValue(mapped, dataSegs, read.value);
+                if (sa !== node.schemaPath) {
+                    deleteNestedKey(mapped, wireSegs);
+                }
             }
+            continue;
         }
+
+        // Wildcard node: ancestors have already been reversed in `mapped`.
+        const ownKey = pattern[pattern.length - 1];
+        if (typeof ownKey !== "string" || ownKey === "*") continue;
+        const ancestorTokens = pattern.slice(0, pattern.length - 1);
+        const relWireSegs = sa.split(".").filter((s) => s.length > 0);
+        if (relWireSegs.length === 0 || !relWireSegs.every(isSafeWireSegment)) {
+            continue;
+        }
+        expandPatternContainers(mapped, ancestorTokens, 0, (container) => {
+            const read = readNestedValue(container, relWireSegs);
+            if (read.present) {
+                setNestedValue(container, [ownKey], read.value);
+                if (relWireSegs.length !== 1 || relWireSegs[0] !== ownKey) {
+                    deleteNestedKey(container, relWireSegs);
+                }
+            }
+        });
     }
 
     return mapped;
@@ -443,34 +648,58 @@ export function fillMissingEmptyValues(
         }
     }
 
-    // Fill fields inside loaded array rows.
-    for (const node of schema.nodes.values()) {
-        if (!node.isDataNode || node.kind !== "field") continue;
-        const sp = node.schemaPath;
-        const wildcardIdx = sp.indexOf("[*]");
-        if (wildcardIdx < 0) continue;
-
-        const arrSp = sp.slice(0, wildcardIdx);
-        const tail = sp.slice(wildcardIdx + 3);
-        const arrSegs = parseDataPath(asDataPath(arrSp));
-        const arrRead = readNestedValue(result, arrSegs);
-        if (!arrRead.present || !Array.isArray(arrRead.value)) continue;
-
-        const tailPath = tail.startsWith(".") ? tail.slice(1) : tail;
-        if (tailPath.includes("[*]")) continue; // nested arrays handled if needed
-        const tailSegs =
-            tailPath.length > 0 ? parseDataPath(asDataPath(tailPath)) : [];
-
-        for (let i = 0; i < arrRead.value.length; i++) {
-            const fullSegs: DataSegment[] = [...arrSegs, i, ...tailSegs];
-            const cellRead = readNestedValue(result, fullSegs);
-            if (!cellRead.present) {
-                const empty =
-                    node.fieldType && getEmptyForType
-                        ? getEmptyForType(node.fieldType)
-                        : emptyValueForType(node.fieldType);
-                setNestedValue(result, fullSegs, empty);
+    // Fill fields and nested arrays inside loaded array rows (recursively across nested arrays).
+    const fillWildcardNode = (
+        current: unknown,
+        tokens: readonly PatternToken[],
+        idx: number,
+        leafValue: () => Json,
+    ): void => {
+        if (idx >= tokens.length) return;
+        const tok = tokens[idx]!;
+        if (tok === "*") {
+            if (!Array.isArray(current)) return;
+            for (let i = 0; i < current.length; i++) {
+                fillWildcardNode(current[i], tokens, idx + 1, leafValue);
             }
+            return;
+        }
+        if (!isRecord(current)) return;
+        if (idx === tokens.length - 1) {
+            if (!Object.prototype.hasOwnProperty.call(current, tok)) {
+                current[tok] = leafValue();
+            }
+            return;
+        }
+        const nextTok = tokens[idx + 1];
+        if (nextTok === "*") {
+            // Do not create rows for absent arrays.
+            if (!Object.prototype.hasOwnProperty.call(current, tok)) return;
+            fillWildcardNode(current[tok], tokens, idx + 1, leafValue);
+            return;
+        }
+        if (
+            !Object.prototype.hasOwnProperty.call(current, tok) ||
+            !isRecord(current[tok])
+        ) {
+            current[tok] = {};
+        }
+        fillWildcardNode(current[tok], tokens, idx + 1, leafValue);
+    };
+
+    for (const node of schema.nodes.values()) {
+        if (!node.isDataNode) continue;
+        const sp = node.schemaPath;
+        if (!sp.includes("[*]")) continue;
+        const tokens = parseSchemaPattern(sp);
+        if (node.kind === "array") {
+            fillWildcardNode(result, tokens, 0, () => []);
+        } else if (node.kind === "field") {
+            fillWildcardNode(result, tokens, 0, () =>
+                node.fieldType && getEmptyForType
+                    ? getEmptyForType(node.fieldType)
+                    : emptyValueForType(node.fieldType),
+            );
         }
     }
 

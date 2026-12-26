@@ -20,6 +20,11 @@ export class RowKeyAllocator {
     #counter = 0;
 
     next(): RowKey {
+        if (this.#counter >= Number.MAX_SAFE_INTEGER) {
+            throw new RangeError(
+                "RowKeyAllocator exhausted safe integer key range.",
+            );
+        }
         this.#counter += 1;
         return `#k${this.#counter}` as RowKey;
     }
@@ -41,7 +46,12 @@ export class RowKeyAllocator {
             const match = /^#k(\d+)$/.exec(key);
             if (!match) continue;
             const n = Number(match[1]);
-            if (Number.isInteger(n) && n > this.#counter) {
+            if (!Number.isSafeInteger(n) || n >= Number.MAX_SAFE_INTEGER) {
+                throw new RangeError(
+                    `Resumed RowKey '${key}' exceeds supported safe integer counter range.`,
+                );
+            }
+            if (n > this.#counter) {
                 this.#counter = n;
             }
         }

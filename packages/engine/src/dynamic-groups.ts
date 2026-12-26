@@ -87,8 +87,12 @@ export interface DynamicGroupHost {
         groupSchemaPath: SchemaPath,
         subNodes: ReadonlyMap<SchemaPath, CompiledNode>,
         subEdges: readonly CompiledEdge[],
-        childSchemaPaths: readonly SchemaPath[],
+        rootChildPaths: readonly SchemaPath[],
+        defaultChildSchemaPaths?: readonly SchemaPath[],
+        groupDataPath?: DataPath,
+        groupRowKeyPath?: RowKeyPath,
     ): void;
+    expandSchemaPath?(sp: SchemaPath): readonly DataPath[];
     applyOrphanPolicy(
         groupDataPath: DataPath,
         policy: "discard" | "stash",
@@ -169,18 +173,23 @@ interface CompiledSubSchemaEntry {
     readonly hash: string;
     readonly nodes: ReadonlyMap<SchemaPath, CompiledNode>;
     readonly edges: readonly CompiledEdge[];
+    readonly rootChildPaths: readonly SchemaPath[];
+    readonly attachedNodePaths: readonly SchemaPath[];
     readonly childSchemaPaths: readonly SchemaPath[];
     readonly nodeCount: number;
 }
 
 interface GroupRuntimeEntry {
+    readonly rk: RowKeyPath;
     readonly schemaPath: SchemaPath;
     readonly dataScope: SchemaPath;
     readonly raw: DynamicGroup;
+    lastDataPath: DataPath;
     status: DynamicGroupStatus;
     discriminator: Json;
     discriminatorKey: string | null;
     activeKey: string | null;
+    attachedNodePaths: readonly SchemaPath[];
     childSchemaPaths: readonly SchemaPath[];
     rawNodes: readonly Node[] | null;
     hash: string | null;
@@ -208,16 +217,96 @@ export class DynamicGroupManager {
         this.#host = host;
     }
 
-    /**
-     * Registers all static `dynamic-group` nodes present in the compiled schema
-     * and initiates initial loads when their discriminator already has a value.
-     */
-    init(): void {
-        const schema = this.#host.getBaseSchema();
+    #collectDynamicGroupInstances(): Array<{
+        readonly dp: DataPath;
+        readonly node: CompiledNode;
+    }> {
+        const schema = this.#host.getCompiledSchema();
+        const out: Array<{
+            readonly dp: DataPath;
+            readonly node: CompiledNode;
+        }> = [];
         for (const node of schema.nodes.values()) {
             if (node.kind !== "dynamic-group") continue;
-            if (node.schemaPath.includes("[*]")) continue;
-            const dp = asDataPath(node.schemaPath);
+            if (!node.schemaPath.includes("[*]")) {
+                out.push({ dp: asDataPath(node.schemaPath), node });
+            } else if (this.#host.expandSchemaPath) {
+                for (const dp of this.#host.expandSchemaPath(node.schemaPath)) {
+                    out.push({ dp, node });
+                }
+            }
+        }
+        return out;
+    }
+
+    #materializeChildDataPath(
+        groupSchemaPath: SchemaPath,
+        groupDataPath: DataPath,
+        childSchemaPath: SchemaPath,
+    ): DataPath {
+        if (
+            groupSchemaPath !== (groupDataPath as string) &&
+            childSchemaPath.startsWith(groupSchemaPath)
+        ) {
+            return asDataPath(
+                `${groupDataPath}${childSchemaPath.slice(groupSchemaPath.length)}`,
+            );
+        }
+        return asDataPath(childSchemaPath);
+    }
+
+    #pruneStaleGroups(activeRks: ReadonlySet<RowKeyPath>): void {
+        let prunedAny = false;
+        for (const [rk, entry] of Array.from(this.#groups.entries())) {
+            if (!activeRks.has(rk)) {
+                entry.generation += 1;
+                if (entry.abort !== null) {
+                    entry.abort.abort();
+                    entry.abort = null;
+                }
+                const liveDp = this.#host.fromRowKeyPath(rk);
+                if (liveDp !== null && entry.childSchemaPaths.length > 0) {
+                    const oldChildDps = entry.childSchemaPaths.map((sp) =>
+                        this.#materializeChildDataPath(
+                            entry.schemaPath,
+                            liveDp,
+                            sp,
+                        ),
+                    );
+                    this.#host.applyOrphanPolicy(
+                        liveDp,
+                        entry.raw.orphanPolicy ?? "discard",
+                        entry.activeKey,
+                        null,
+                        oldChildDps,
+                    );
+                }
+                this.#groups.delete(rk);
+                this.#host.graftSubSchema(
+                    entry.schemaPath,
+                    new Map(),
+                    [],
+                    [],
+                    undefined,
+                    liveDp ?? entry.lastDataPath,
+                    rk,
+                );
+                prunedAny = true;
+            }
+        }
+        if (prunedAny) {
+            this.#flushWaiters();
+        }
+    }
+
+    /**
+     * Registers all `dynamic-group` instances present in the composite schema
+     * (including concrete array rows and attached sub-schemas) and initiates
+     * initial loads when their discriminator already has a value.
+     */
+    init(): void {
+        const instances = this.#collectDynamicGroupInstances();
+        for (const { dp, node } of instances) {
             const entry = this.#ensureEntry(dp, node);
             const disc = this.#host.readDiscriminator(dp, node);
             const discKey =
@@ -244,13 +333,16 @@ export class DynamicGroupManager {
         let entry = this.#groups.get(rk);
         if (!entry) {
             entry = {
+                rk,
                 schemaPath: node.schemaPath,
                 dataScope: node.dataScope,
                 raw: node.node as DynamicGroup,
+                lastDataPath: dp,
                 status: "idle",
                 discriminator: null,
                 discriminatorKey: null,
                 activeKey: null,
+                attachedNodePaths: [],
                 childSchemaPaths: [],
                 rawNodes: null,
                 hash: null,
@@ -263,6 +355,8 @@ export class DynamicGroupManager {
                 controller: null,
             };
             this.#groups.set(rk, entry);
+        } else {
+            entry.lastDataPath = dp;
         }
         return entry;
     }
@@ -283,15 +377,15 @@ export class DynamicGroupManager {
     }
 
     /**
-     * Called after values change to check if any `dynamic-group` discriminator changed.
+     * Called after values or array rows change to check if any `dynamic-group`
+     * discriminator changed (across base schema, concrete rows, and nested sub-schemas).
      */
     checkDiscriminators(): void {
         if (this.#host.isDisposed()) return;
-        const schema = this.#host.getBaseSchema();
-        for (const node of schema.nodes.values()) {
-            if (node.kind !== "dynamic-group") continue;
-            if (node.schemaPath.includes("[*]")) continue;
-            const dp = asDataPath(node.schemaPath);
+        const instances = this.#collectDynamicGroupInstances();
+        const activeRks = new Set<RowKeyPath>();
+        for (const { dp, node } of instances) {
+            activeRks.add(this.#host.toRowKeyPath(dp));
             const entry = this.#ensureEntry(dp, node);
             const disc = this.#host.readDiscriminator(dp, node);
             const discKey =
@@ -301,6 +395,7 @@ export class DynamicGroupManager {
             if (discKey === entry.discriminatorKey) continue;
             void this.#loadForDiscriminator(dp, entry, disc, false);
         }
+        this.#pruneStaleGroups(activeRks);
     }
 
     #getCacheSize(raw: DynamicGroup): number {
@@ -341,6 +436,31 @@ export class DynamicGroupManager {
         entry.cache.set(key, compiled);
     }
 
+    #checkNodeBudget(
+        entry: GroupRuntimeEntry,
+        newNodeCount: number,
+    ): Diagnostic | null {
+        const hostLimits = this.#host.getLimits?.();
+        const limits = resolveLimits(hostLimits);
+        const current = this.#host.getCompiledSchema();
+        const existingAttached = new Set<SchemaPath>(entry.attachedNodePaths);
+        let otherNodes = 0;
+        for (const sp of current.nodes.keys()) {
+            if (!existingAttached.has(sp)) {
+                otherNodes += 1;
+            }
+        }
+        if (otherNodes + newNodeCount > limits.nodes) {
+            return createDiagnostic(
+                "E_LIMIT_EXCEEDED",
+                "compile",
+                `Sub-schema for '${entry.schemaPath}' exceeds limits.nodes (${limits.nodes}).`,
+                { location: { pointer: "", schemaPath: entry.schemaPath } },
+            );
+        }
+        return null;
+    }
+
     #compileSubNodes(
         entry: GroupRuntimeEntry,
         rawNodes: readonly Node[],
@@ -348,19 +468,9 @@ export class DynamicGroupManager {
         | { readonly ok: true; readonly compiled: CompiledSubSchemaEntry }
         | { readonly ok: false; readonly diagnostic: Diagnostic } {
         const base = this.#host.getBaseSchema();
+        const current = this.#host.getCompiledSchema();
         const hostLimits = this.#host.getLimits?.();
         const hostAllow = this.#host.getAllow?.();
-        const limits = resolveLimits(hostLimits);
-
-        // Compute existing node count outside this group's current children.
-        const current = this.#host.getCompiledSchema();
-        const existingChildren = new Set<SchemaPath>(entry.childSchemaPaths);
-        let otherNodes = 0;
-        for (const sp of current.nodes.keys()) {
-            if (!existingChildren.has(sp)) {
-                otherNodes += 1;
-            }
-        }
 
         // Build a synthetic FormSchema placing rawNodes under the group's effective dataScope.
         const scopeStr = entry.dataScope as string;
@@ -371,23 +481,47 @@ export class DynamicGroupManager {
             wrapperPath = undefined;
         } else {
             const segments = scopeStr.split(".");
-            let wrapped: Node = {
-                kind: "group",
-                id: segments[segments.length - 1]!,
-                dataScope: true,
-                children: [...rawNodes],
-            };
-            for (let i = segments.length - 2; i >= 0; i--) {
-                wrapped = {
-                    kind: "group",
-                    id: segments[i]!,
-                    dataScope: true,
-                    children: [wrapped],
-                };
+            let children: Node[] = [...rawNodes];
+            for (let i = segments.length - 1; i >= 0; i--) {
+                const seg = segments[i]!;
+                if (seg.endsWith("[*]")) {
+                    const arrId = seg.slice(0, -3);
+                    children = [
+                        {
+                            kind: "array",
+                            id: arrId,
+                            item: {
+                                kind: "group",
+                                id: "__dg_item__",
+                                children,
+                            },
+                        },
+                    ];
+                } else {
+                    children = [
+                        {
+                            kind: "group",
+                            id: seg,
+                            dataScope: true,
+                            children,
+                        },
+                    ];
+                }
             }
-            structure = [wrapped];
+            structure = children;
             wrapperPath = entry.dataScope;
         }
+
+        // Carry effective inherited policies from the dynamic-group node (form + ancestor containers).
+        const dgCompiled = current.nodes.get(entry.schemaPath);
+        const inheritedPolicies = dgCompiled
+            ? {
+                  whenHidden: dgCompiled.policies.whenHidden,
+                  whenDisabled: dgCompiled.policies.whenDisabled,
+                  validateHidden: dgCompiled.policies.validateHidden,
+                  validateDisabled: dgCompiled.policies.validateDisabled,
+              }
+            : base.schema.policies;
 
         const safeId = entry.raw.id.replace(/[^A-Za-z0-9_-]/g, "_");
         const synthetic: FormSchema = {
@@ -395,6 +529,12 @@ export class DynamicGroupManager {
             formId: `${base.formId}__dg__${safeId}`,
             ...(base.schema.title !== undefined
                 ? { title: base.schema.title }
+                : {}),
+            ...(inheritedPolicies !== undefined
+                ? { policies: inheritedPolicies }
+                : {}),
+            ...(base.schema.validation !== undefined
+                ? { validation: base.schema.validation }
                 : {}),
             structure,
         };
@@ -430,41 +570,54 @@ export class DynamicGroupManager {
             return { ok: false, diagnostic: firstErr };
         }
 
+        // Select descendants via structural ancestry so non-data-scoped groups
+        // and content nodes (`__group__:`, `__content__:`) are retained while
+        // synthetic wrapper ancestors are excluded.
+        let rootChildPaths: SchemaPath[];
+        if (wrapperPath === undefined) {
+            rootChildPaths = [...compiledRes.schema.rootChildren];
+        } else {
+            const wrapperNode = compiledRes.schema.nodes.get(wrapperPath);
+            rootChildPaths = wrapperNode ? [...wrapperNode.children] : [];
+        }
+
         const subNodes = new Map<SchemaPath, CompiledNode>();
+        const attachedNodePaths: SchemaPath[] = [];
         const childSchemaPaths: SchemaPath[] = [];
-        const scopePrefix = scopeStr === "" ? "" : `${scopeStr}.`;
-        for (const [sp, n] of compiledRes.schema.nodes) {
-            if (sp === wrapperPath) continue;
-            if (scopePrefix === "" || sp.startsWith(scopePrefix)) {
-                subNodes.set(sp, n);
-                if (
-                    n.isDataNode &&
-                    !sp.includes("[*]") &&
-                    (n.kind === "field" || n.kind === "array")
-                ) {
-                    childSchemaPaths.push(sp);
-                }
+        const rootChildSet = new Set<SchemaPath>(rootChildPaths);
+        const queue: SchemaPath[] = [...rootChildPaths];
+        while (queue.length > 0) {
+            const sp = queue.shift()!;
+            const n = compiledRes.schema.nodes.get(sp);
+            if (!n || subNodes.has(sp)) continue;
+            const reparented: CompiledNode = rootChildSet.has(sp)
+                ? { ...n, parent: entry.schemaPath }
+                : n;
+            subNodes.set(sp, reparented);
+            attachedNodePaths.push(sp);
+            const rel = sp.startsWith(entry.schemaPath)
+                ? sp.slice(entry.schemaPath.length)
+                : sp;
+            if (
+                n.isDataNode &&
+                !rel.includes("[*]") &&
+                (n.kind === "field" || n.kind === "array")
+            ) {
+                childSchemaPaths.push(sp);
+            }
+            for (const c of n.children) {
+                queue.push(c);
             }
         }
 
         // Enforce `limits.nodes` across base + all attached sub-schemas.
-        if (otherNodes + subNodes.size > limits.nodes) {
-            return {
-                ok: false,
-                diagnostic: createDiagnostic(
-                    "E_LIMIT_EXCEEDED",
-                    "compile",
-                    `Sub-schema for '${entry.schemaPath}' exceeds limits.nodes (${limits.nodes}).`,
-                    { location: { pointer: "", schemaPath: entry.schemaPath } },
-                ),
-            };
+        const budgetErr = this.#checkNodeBudget(entry, subNodes.size);
+        if (budgetErr) {
+            return { ok: false, diagnostic: budgetErr };
         }
 
         const subEdges = compiledRes.schema.edges.filter(
-            (e) =>
-                scopePrefix === "" ||
-                e.to.startsWith(scopePrefix) ||
-                e.from.startsWith(scopePrefix),
+            (e) => subNodes.has(e.to) || subNodes.has(e.from as SchemaPath),
         );
 
         return {
@@ -474,6 +627,8 @@ export class DynamicGroupManager {
                 hash: hashJson(rawNodes),
                 nodes: subNodes,
                 edges: subEdges,
+                rootChildPaths,
+                attachedNodePaths,
                 childSchemaPaths,
                 nodeCount: subNodes.size,
             },
@@ -487,9 +642,10 @@ export class DynamicGroupManager {
         discKey: string | null,
         compiled: CompiledSubSchemaEntry | null,
     ): void {
+        const expectedGen = entry.generation;
         const oldActiveKey = entry.activeKey;
         const oldChildDataPaths = entry.childSchemaPaths.map((sp) =>
-            asDataPath(sp),
+            this.#materializeChildDataPath(entry.schemaPath, dp, sp),
         );
         const policy = entry.raw.orphanPolicy ?? "discard";
 
@@ -504,9 +660,11 @@ export class DynamicGroupManager {
             );
         }
 
+        if (entry.generation !== expectedGen) return;
+
         if (compiled === null) {
-            this.#host.graftSubSchema(entry.schemaPath, new Map(), [], []);
             entry.activeKey = null;
+            entry.attachedNodePaths = [];
             entry.childSchemaPaths = [];
             entry.rawNodes = null;
             entry.hash = null;
@@ -514,18 +672,27 @@ export class DynamicGroupManager {
             entry.error = null;
             entry.discriminator = discriminator;
             entry.discriminatorKey = discKey;
+            this.#host.graftSubSchema(
+                entry.schemaPath,
+                new Map(),
+                [],
+                [],
+                undefined,
+                dp,
+                entry.rk,
+            );
+            if (entry.generation !== expectedGen) return;
             this.#notify(entry);
+            this.checkDiscriminators();
             this.#flushWaiters();
             return;
         }
 
-        this.#host.graftSubSchema(
-            entry.schemaPath,
-            compiled.nodes,
-            compiled.edges,
-            compiled.childSchemaPaths,
-        );
+        // Commit entry bookkeeping BEFORE dispatching host graft notifications so
+        // any synchronous re-entrant discriminator change inside a subscriber
+        // starts a newer generation that is not overwritten when this call unwinds.
         entry.activeKey = discKey;
+        entry.attachedNodePaths = compiled.attachedNodePaths;
         entry.childSchemaPaths = compiled.childSchemaPaths;
         entry.rawNodes = compiled.rawNodes;
         entry.hash = compiled.hash;
@@ -534,9 +701,23 @@ export class DynamicGroupManager {
         entry.discriminator = discriminator;
         entry.discriminatorKey = discKey;
 
-        this.#host.seedSubSchemaDefaults(dp, compiled.childSchemaPaths);
+        this.#host.graftSubSchema(
+            entry.schemaPath,
+            compiled.nodes,
+            compiled.edges,
+            compiled.rootChildPaths,
+            compiled.childSchemaPaths,
+            dp,
+            entry.rk,
+        );
+        if (entry.generation !== expectedGen) return;
+
         this.#host.onProbe("dynamic-group:graft", dp, entry.raw.schemaSourceId);
         this.#notify(entry);
+
+        // Discover any nested dynamic groups introduced by the newly grafted sub-schema
+        // BEFORE flushing pending waiters so `awaitPending()` waits for nested loads too.
+        this.checkDiscriminators();
         this.#flushWaiters();
     }
 
@@ -571,10 +752,28 @@ export class DynamicGroupManager {
             return;
         }
 
-        // Check per-group LRU schemaCache.
+        // Check per-group LRU schemaCache (re-verifying current composite node budget).
         if (!bypassCache) {
             const cached = this.#getFromCache(entry, discKey);
             if (cached) {
+                const budgetErr = this.#checkNodeBudget(
+                    entry,
+                    cached.nodeCount,
+                );
+                if (budgetErr) {
+                    entry.status = "error";
+                    entry.error = budgetErr;
+                    this.#host.onDiagnostic(budgetErr);
+                    this.#host.onProbe(
+                        "dynamic-group:error",
+                        dp,
+                        entry.raw.schemaSourceId,
+                        budgetErr,
+                    );
+                    this.#notify(entry);
+                    this.#flushWaiters();
+                    return;
+                }
                 this.#applyCompiled(dp, entry, discriminator, discKey, cached);
                 return;
             }
@@ -626,6 +825,11 @@ export class DynamicGroupManager {
                 return;
             }
             entry.abort = null;
+            const liveDp = this.#host.fromRowKeyPath(entry.rk);
+            if (liveDp === null) {
+                return;
+            }
+            entry.lastDataPath = liveDp;
 
             if (!Array.isArray(rawNodes)) {
                 const diag = createDiagnostic(
@@ -666,7 +870,7 @@ export class DynamicGroupManager {
 
             this.#putInCache(entry, discKey, compiledRes.compiled);
             this.#applyCompiled(
-                dp,
+                liveDp,
                 entry,
                 discriminator,
                 discKey,
@@ -904,10 +1108,17 @@ export class DynamicGroupManager {
                         createDiagnostic(
                             "W_RESUME_SCHEMA_CHANGED",
                             "runtime",
-                            `Resumed sub-schema hash mismatch for '${dp}'.`,
+                            `Resumed sub-schema hash mismatch for '${dp}'; dropping inline nodes and re-fetching.`,
                             { location: { pointer: "", schemaPath: dp } },
                         ),
                     );
+                    void this.#loadForDiscriminator(
+                        dp,
+                        entry,
+                        item.discriminator,
+                        true,
+                    );
+                    continue;
                 }
                 if (discKey !== null) {
                     this.#putInCache(entry, discKey, compiledRes.compiled);

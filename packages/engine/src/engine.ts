@@ -246,7 +246,7 @@ export type SubmitResult<Payload = Json> =
       }
     | {
           readonly status: "skipped";
-          readonly reason: "clean" | "already-submitting";
+          readonly reason: "clean" | "already-submitting" | "validating";
       };
 
 export interface ReconcileSubmitOptions {
@@ -282,6 +282,7 @@ export interface EngineState {
         readonly conflict: Record<DataPath, Conflict>;
         readonly rows: Record<DataPath, readonly RowKey[]>;
         readonly baselineRows: Record<DataPath, BaselineRowKeys>;
+        readonly loadedBaselineRows?: Record<DataPath, BaselineRowKeys>;
     };
     readonly subSchemas?: Record<string, ExportedSubSchema>;
     readonly plugins?: Record<string, Json>;
@@ -614,6 +615,15 @@ export class FormEngine<
         string,
         {
             readonly serializedPaths: readonly DataPath[];
+            readonly ackPaths: readonly DataPath[];
+            readonly snapshotValues: ReadonlyArray<{
+                readonly path: DataPath;
+                readonly value: unknown;
+            }>;
+            readonly topologyArrays: ReadonlyArray<{
+                readonly path: DataPath;
+                readonly keys: readonly RowKey[];
+            }>;
             readonly mode: "full" | "patch";
         }
     >();
@@ -623,8 +633,9 @@ export class FormEngine<
         PluginInstance<Record<string, unknown>>
     >();
     private readonly _attachedSubSchemas = new Map<
-        SchemaPath,
+        RowKeyPath,
         {
+            readonly groupSchemaPath: SchemaPath;
             readonly nodes: ReadonlyMap<SchemaPath, CompiledNode>;
             readonly edges: readonly CompiledSchema["edges"][number][];
             readonly childSchemaPaths: readonly SchemaPath[];
@@ -1125,9 +1136,26 @@ export class FormEngine<
             toRowKeyPath: (dp) => this._toRowKeyPath(dp),
             fromRowKeyPath: (rk) => this._fromRowKeyPath(rk),
             getSchemaSource: (id) => this._schemaSources.get(id),
-            graftSubSchema: (groupSp, subNodes, subEdges, childSps) => {
-                this._graftSubSchema(groupSp, subNodes, subEdges, childSps);
+            graftSubSchema: (
+                groupSp,
+                subNodes,
+                subEdges,
+                rootChildPaths,
+                defaultChildSps,
+                groupDp,
+                groupRk,
+            ) => {
+                this._graftSubSchema(
+                    groupSp,
+                    subNodes,
+                    subEdges,
+                    rootChildPaths,
+                    defaultChildSps,
+                    groupDp,
+                    groupRk,
+                );
             },
+            expandSchemaPath: (sp) => this._expandSchemaPath(sp),
             applyOrphanPolicy: (
                 groupDp,
                 policy,
@@ -1226,8 +1254,18 @@ export class FormEngine<
         if (options.resume !== undefined) {
             this._applyResumeState(options.resume);
             this._dynamicGroups.init();
-            this._phase = "ready";
-            this.ready = Promise.resolve();
+            if (this._dynamicGroups.hasPending()) {
+                this._phase = "loading";
+                this.ready = this._dynamicGroups.awaitPending().then(() => {
+                    if (this._disposed) return;
+                    this._phase = "ready";
+                    this._invalidateAll();
+                    this._notifyAll();
+                });
+            } else {
+                this._phase = "ready";
+                this.ready = Promise.resolve();
+            }
         } else {
             this._dynamicGroups.init();
             const loadCfg = this.schema.schema.load;
@@ -1238,6 +1276,14 @@ export class FormEngine<
             ) {
                 this._phase = "loading";
                 this.ready = this._performInitialLoad(loadCfg);
+            } else if (this._dynamicGroups.hasPending()) {
+                this._phase = "loading";
+                this.ready = this._dynamicGroups.awaitPending().then(() => {
+                    if (this._disposed) return;
+                    this._phase = "ready";
+                    this._invalidateAll();
+                    this._notifyAll();
+                });
             } else {
                 this._phase = "ready";
                 this.ready = Promise.resolve();
@@ -2231,6 +2277,142 @@ export class FormEngine<
                     },
                 ]);
             }
+        }
+    }
+
+    private _validateSyncForSubmit(): void {
+        const targets = this._allConcreteDataPaths();
+        for (const dp of targets) {
+            this._runSyncForPath(dp, "validate");
+        }
+        for (const dp of targets) {
+            this._invalidateNode(dp);
+        }
+        this._formSnapshot = null;
+        for (const dp of targets) {
+            this._notifyNode(dp);
+        }
+        this._notifyForm();
+    }
+
+    private async _runAsyncComponentValidators(
+        signal: AbortSignalLike,
+    ): Promise<void> {
+        const targets = this._allConcreteDataPaths();
+        const tasks: Array<Promise<void>> = [];
+        const touchedPaths: DataPath[] = [];
+
+        for (const dp of targets) {
+            const rk = this._toRowKeyPath(dp);
+            const compMap = this._componentValidators.get(rk);
+            if (!compMap || compMap.size === 0) continue;
+
+            const sp = dataPathToSchemaPath(dp);
+            const node = this.graph.getNode(sp);
+            if (node) {
+                const flags = this._getFlags(dp, node);
+                const skipHidden =
+                    !flags.visible && !node.policies.validateHidden;
+                const skipDisabled =
+                    flags.disabled && !node.policies.validateDisabled;
+                if (skipHidden || skipDisabled) {
+                    for (const reporter of compMap.keys()) {
+                        this._notices.setComponent(rk, reporter, []);
+                    }
+                    touchedPaths.push(dp);
+                    continue;
+                }
+            }
+            const scope = node ? this._buildEvalScope(dp, node) : undefined;
+            for (const [reporter, fn] of compMap) {
+                touchedPaths.push(dp);
+                tasks.push(
+                    (async () => {
+                        try {
+                            const list = await fn({
+                                trigger: "submit",
+                                signal,
+                            });
+                            if (signal.aborted || this._disposed) return;
+                            if (!list || list.length === 0) {
+                                this._notices.setComponent(rk, reporter, []);
+                                return;
+                            }
+                            const mapped: Notice[] = list.map((item) => {
+                                const resolved = resolveTextDetailed(
+                                    item.message,
+                                    {
+                                        ...(scope ? { scope } : {}),
+                                        ...(this._textResolver
+                                            ? { resolver: this._textResolver }
+                                            : {}),
+                                        evalExpr: (e, s) =>
+                                            this._evalExpr(e, s),
+                                    },
+                                );
+                                const notice: Notice = {
+                                    source: "component",
+                                    rule: reporter,
+                                    message: resolved.text,
+                                    severity: item.severity ?? "error",
+                                    ...(item.code !== undefined
+                                        ? { code: item.code }
+                                        : {}),
+                                    ...(item.subPath !== undefined
+                                        ? { subPath: item.subPath }
+                                        : {}),
+                                };
+                                attachNoticeConfirmationMeta(notice, {
+                                    ...(resolved.template !== undefined
+                                        ? { template: resolved.template }
+                                        : {}),
+                                    ...(resolved.params !== undefined
+                                        ? { params: resolved.params }
+                                        : {}),
+                                });
+                                return notice;
+                            });
+                            this._notices.setComponent(rk, reporter, mapped);
+                        } catch (err) {
+                            if (signal.aborted || this._disposed) return;
+                            const msg =
+                                err instanceof Error
+                                    ? err.message
+                                    : "Validation failed";
+                            this._emitProbe({
+                                type: "diagnostic",
+                                diagnostic: createDiagnostic(
+                                    "W_FUNCTION_THREW",
+                                    "runtime",
+                                    `Component validator '${reporter}' at '${dp}' threw: ${msg}`,
+                                ),
+                            });
+                            this._notices.setComponent(rk, reporter, [
+                                {
+                                    source: "component",
+                                    rule: reporter,
+                                    message: "Validation failed",
+                                    severity: "error",
+                                },
+                            ]);
+                        }
+                    })(),
+                );
+            }
+        }
+
+        if (tasks.length > 0) {
+            await Promise.all(tasks);
+        }
+        if (touchedPaths.length > 0 && !this._disposed) {
+            for (const dp of touchedPaths) {
+                this._invalidateNode(dp);
+            }
+            this._formSnapshot = null;
+            for (const dp of touchedPaths) {
+                this._notifyNode(dp);
+            }
+            this._notifyForm();
         }
     }
 
@@ -3270,6 +3452,15 @@ export class FormEngine<
                 if (this._shouldValidateOnChange(dp)) {
                     this._runSyncForPath(dp, "change", tickId);
                     touchedFields.add(dp);
+                } else {
+                    const sp = dataPathToSchemaPath(dp);
+                    const node = this.graph.getNode(sp);
+                    if (node && node.kind === "field") {
+                        this._asyncValidation.invalidateFieldForValueChange(
+                            dp,
+                            node,
+                        );
+                    }
                 }
             }
 
@@ -4385,7 +4576,23 @@ export class FormEngine<
             }
             this._loadAbort = null;
             const prepared = this._prepareInboundEntity(raw, loadCfg);
+            const schemaBefore = this.schema;
             this._applyLoadedEntity(prepared, "replace");
+            await this._dynamicGroups.awaitPending(controller.signal);
+            if (
+                this._disposed ||
+                controller.signal.aborted ||
+                gen !== this._loadGen
+            ) {
+                throw new EngineDiagnosticError(
+                    "E_SUPERSEDED",
+                    "Initial load was superseded.",
+                );
+            }
+            if (this.schema !== schemaBefore) {
+                const preparedAfter = this._prepareInboundEntity(raw, loadCfg);
+                this._applyLoadedEntity(preparedAfter, "replace");
+            }
             this._phase = "ready";
             this._emitProbe({ type: "load:complete", sourceId });
             this._invalidateAll();
@@ -4478,7 +4685,19 @@ export class FormEngine<
         }
 
         const prepared = this._prepareInboundEntity(raw, loadCfg);
+        const schemaBefore = this.schema;
         this._applyLoadedEntity(prepared, policy);
+        await this._dynamicGroups.awaitPending(opts?.signal);
+        if (this._disposed || gen !== this._loadGen || opts?.signal?.aborted) {
+            throw new EngineDiagnosticError(
+                "E_SUPERSEDED",
+                "Reload was superseded or aborted.",
+            );
+        }
+        if (this.schema !== schemaBefore) {
+            const preparedAfter = this._prepareInboundEntity(raw, loadCfg);
+            this._applyLoadedEntity(preparedAfter, policy);
+        }
         this._asyncValidation.clearCache();
         this._phase = "ready";
         this._emitProbe({
@@ -4605,11 +4824,21 @@ export class FormEngine<
     private _serializeWithMeta(opts?: SerializeOptions): {
         readonly payload: Json;
         readonly serializedPaths: readonly DataPath[];
+        readonly ackPaths: readonly DataPath[];
+        readonly topologyArrays: ReadonlyArray<{
+            readonly path: DataPath;
+            readonly keys: readonly RowKey[];
+        }>;
     } {
         const mode =
             opts?.mode ?? this.schema.schema.submission?.mode ?? "full";
         const root: Record<string, Json> = {};
         const serializedPaths: DataPath[] = [];
+        const ackPaths: DataPath[] = [];
+        const topologyArrays: Array<{
+            readonly path: DataPath;
+            readonly keys: readonly RowKey[];
+        }> = [];
 
         const shouldIncludeField = (
             dp: DataPath,
@@ -4647,11 +4876,45 @@ export class FormEngine<
             if (!node || !node.isDataNode) continue;
 
             if (node.kind === "array") {
+                // Respect ancestor-array exclusion or primitive-array handling before
+                // processing nested arrays inside that ancestor.
+                let skipNestedArray = false;
+                for (const arrPath of excludedArrays) {
+                    if (dp.startsWith(`${arrPath}[`)) {
+                        skipNestedArray = true;
+                        break;
+                    }
+                }
+                if (!skipNestedArray) {
+                    for (const arrPath of primitiveArrays) {
+                        if (dp.startsWith(`${arrPath}[`)) {
+                            skipNestedArray = true;
+                            break;
+                        }
+                    }
+                }
+                if (skipNestedArray) {
+                    excludedArrays.add(dp);
+                    continue;
+                }
+
+                let insideIncludedOuterArray = false;
+                for (const arrPath of includedArrays) {
+                    if (dp.startsWith(`${arrPath}[`)) {
+                        insideIncludedOuterArray = true;
+                        break;
+                    }
+                }
+
                 if (!shouldIncludeField(dp, node)) {
                     excludedArrays.add(dp);
                     continue;
                 }
-                if (mode === "patch" && !this.store.isDirty(dp)) {
+                if (
+                    mode === "patch" &&
+                    !insideIncludedOuterArray &&
+                    !this.store.isDirty(dp)
+                ) {
                     excludedArrays.add(dp);
                     continue;
                 }
@@ -4662,7 +4925,10 @@ export class FormEngine<
                     const otherNode = this.graph.getNode(
                         dataPathToSchemaPath(other),
                     );
-                    return otherNode?.kind === "field";
+                    return (
+                        otherNode?.kind === "field" ||
+                        otherNode?.kind === "array"
+                    );
                 });
                 if (
                     !Array.isArray(val) ||
@@ -4671,6 +4937,7 @@ export class FormEngine<
                 ) {
                     setNestedValue(root, wireSegs, val);
                     primitiveArrays.add(dp);
+                    ackPaths.push(dp);
                 } else {
                     // Seed empty row objects so descendant field serialization
                     // applies `whenHidden`, `whenDisabled`, `serializeAs`, and
@@ -4682,6 +4949,10 @@ export class FormEngine<
                     );
                 }
                 serializedPaths.push(dp);
+                topologyArrays.push({
+                    path: dp,
+                    keys: [...this.store.getRows(dp)],
+                });
                 includedArrays.add(dp);
                 continue;
             }
@@ -4725,6 +4996,7 @@ export class FormEngine<
             const wireSegs = dataPathToWireSegments(dp, this.schema);
             setNestedValue(root, wireSegs, value);
             serializedPaths.push(dp);
+            ackPaths.push(dp);
         }
 
         let payload: Json = root;
@@ -4737,7 +5009,103 @@ export class FormEngine<
             }
         }
 
-        return { payload, serializedPaths };
+        return { payload, serializedPaths, ackPaths, topologyArrays };
+    }
+
+    private _applyResponseEntity(
+        prepared: Json,
+        coveredPaths: readonly DataPath[],
+    ): void {
+        const isCovered = (dp: DataPath): boolean => {
+            for (const cp of coveredPaths) {
+                if (
+                    dp === cp ||
+                    dp.startsWith(`${cp}.`) ||
+                    dp.startsWith(`${cp}[`)
+                ) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        const hasCoveredDescendant = (dp: DataPath): boolean => {
+            if (isCovered(dp)) return true;
+            for (const cp of coveredPaths) {
+                if (cp.startsWith(`${dp}[`) || cp.startsWith(`${dp}.`)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        // Preserve local edits to uncovered/excluded paths so a server response
+        // entity cannot silently discard unsent edits.
+        const snap = this.store.snapshot();
+        const uncoveredEdits: Array<{
+            readonly path: DataPath;
+            readonly value: unknown;
+        }> = [];
+        const coveredByUncoveredArray = new Set<DataPath>();
+
+        // Capture dirty uncovered arrays whole (handling removed rows cleanly)
+        // before scanning remaining dirty leaves. Skip arrays that are covered
+        // or have any covered descendant so server-canonicalized row values are
+        // not overwritten; uncovered cells inside such arrays are preserved by
+        // the dirty-leaf loop below.
+        for (const dp of this._allConcreteDataPaths()) {
+            const sp = dataPathToSchemaPath(dp);
+            const node = this.graph.getNode(sp);
+            if (!node || node.kind !== "array") continue;
+            if (hasCoveredDescendant(dp) || !this.store.isDirty(dp)) continue;
+            // Skip nested arrays whose ancestor array is already captured.
+            let hasCapturedAncestor = false;
+            for (const anc of coveredByUncoveredArray) {
+                if (dp.startsWith(`${anc}[`)) {
+                    hasCapturedAncestor = true;
+                    break;
+                }
+            }
+            if (hasCapturedAncestor) continue;
+            const val = this.store.getValue(dp);
+            if (val !== undefined) {
+                uncoveredEdits.push({
+                    path: dp,
+                    value: cloneJson(val as Json),
+                });
+                coveredByUncoveredArray.add(dp);
+            }
+        }
+
+        for (const dp of snap.meta.dirty) {
+            if (hasCoveredDescendant(dp)) continue;
+            let underCapturedArray = false;
+            for (const anc of coveredByUncoveredArray) {
+                if (dp === anc || dp.startsWith(`${anc}[`)) {
+                    underCapturedArray = true;
+                    break;
+                }
+            }
+            if (underCapturedArray) continue;
+            const val = this.store.getValue(dp);
+            if (val === undefined) continue;
+            uncoveredEdits.push({
+                path: dp,
+                value: cloneJson(val as Json),
+            });
+        }
+
+        this._applyLoadedEntity(prepared, "replace");
+
+        if (uncoveredEdits.length > 0) {
+            this.store.transact("user", () => {
+                for (const { path, value } of uncoveredEdits) {
+                    this.store.setValue(path, value, "user");
+                }
+            });
+            this._evaluateAllConditions();
+            this._dynamicGroups.checkDiscriminators();
+        }
     }
 
     // ─── Submission, Cancellation & Reconciliation (09 §4) ────────────
@@ -4772,6 +5140,7 @@ export class FormEngine<
         this._submitAbort = abortCtrl;
         this._submitAbortReason = null;
         let timeoutHandle: EngineTimerHandle | null = null;
+        const priorPhase = this._phase;
 
         const onExternalAbort = (): void => {
             if (this._submitAbortReason === null) {
@@ -4786,17 +5155,63 @@ export class FormEngine<
                 opts.signal.addEventListener?.("abort", onExternalAbort);
             }
         }
-        if (
+        const effectiveTimeoutMs =
             subCfg?.timeoutMs !== undefined &&
             Number.isFinite(subCfg.timeoutMs) &&
-            subCfg.timeoutMs > 0 &&
+            subCfg.timeoutMs > 0
+                ? subCfg.timeoutMs
+                : 30_000;
+        if (
+            !this._serverMode &&
             typeof engineRuntimeGlobals.setTimeout === "function"
         ) {
             timeoutHandle = engineRuntimeGlobals.setTimeout(() => {
                 this._submitAbortReason = "timeout";
                 abortCtrl.abort();
-            }, subCfg.timeoutMs);
+            }, effectiveTimeoutMs);
         }
+
+        const ABORT_SENTINEL = Symbol("submit-abort");
+        const raceAbort = <T>(
+            promise: Promise<T>,
+        ): Promise<T | typeof ABORT_SENTINEL> => {
+            if (abortCtrl.signal.aborted) {
+                promise.then(
+                    () => {},
+                    () => {},
+                );
+                return Promise.resolve(ABORT_SENTINEL);
+            }
+            return new Promise<T | typeof ABORT_SENTINEL>((resolve, reject) => {
+                let settled = false;
+                const onAbort = (): void => {
+                    if (settled) return;
+                    settled = true;
+                    resolve(ABORT_SENTINEL);
+                };
+                abortCtrl.signal.addEventListener?.("abort", onAbort);
+                promise.then(
+                    (val) => {
+                        abortCtrl.signal.removeEventListener?.(
+                            "abort",
+                            onAbort,
+                        );
+                        if (settled) return;
+                        settled = true;
+                        resolve(val);
+                    },
+                    (err) => {
+                        abortCtrl.signal.removeEventListener?.(
+                            "abort",
+                            onAbort,
+                        );
+                        if (settled) return;
+                        settled = true;
+                        reject(err);
+                    },
+                );
+            });
+        };
 
         this._submitting = true;
         this._submitLocked = true;
@@ -4809,32 +5224,122 @@ export class FormEngine<
             ...(subCfg?.targetId ? { sourceId: subCfg.targetId } : {}),
         });
 
+        let finalized = false;
+        const finalize = (): void => {
+            if (finalized) return;
+            finalized = true;
+            if (
+                timeoutHandle !== null &&
+                typeof engineRuntimeGlobals.clearTimeout === "function"
+            ) {
+                engineRuntimeGlobals.clearTimeout(timeoutHandle);
+                timeoutHandle = null;
+            }
+            if (opts?.signal) {
+                opts.signal.removeEventListener?.("abort", onExternalAbort);
+            }
+            this._submitAbort = null;
+            this._submitAbortReason = null;
+            this._submitting = false;
+            this._submitLocked = false;
+            this._drainQueuedExternalOps();
+            this._formSnapshot = null;
+            this._notifyForm();
+        };
+
+        const dispatchHookIsolated = (
+            hook: (
+                p: SubmitHookPayload,
+            ) => SubmitHookResult | void | Promise<SubmitHookResult | void>,
+            payloadArg: SubmitHookPayload,
+        ): void => {
+            try {
+                const res = hook(payloadArg);
+                if (
+                    res !== null &&
+                    res !== undefined &&
+                    typeof (res as PromiseLike<unknown>).then === "function"
+                ) {
+                    (res as PromiseLike<unknown>).then(undefined, (err) => {
+                        this._emitProbe({
+                            type: "diagnostic",
+                            diagnostic: createDiagnostic(
+                                "W_FUNCTION_THREW",
+                                "runtime",
+                                `Submit terminal hook rejected: ${err instanceof Error ? err.message : String(err)}`,
+                            ),
+                        });
+                    });
+                }
+            } catch (err) {
+                this._emitProbe({
+                    type: "diagnostic",
+                    diagnostic: createDiagnostic(
+                        "W_FUNCTION_THREW",
+                        "runtime",
+                        `Submit terminal hook threw: ${err instanceof Error ? err.message : String(err)}`,
+                    ),
+                });
+            }
+        };
+
         const failWith = (
             result: SubmitResult<Payload>,
+            failureHookPayload?: SubmitHookPayload,
         ): SubmitResult<Payload> => {
             if (result.status === "error") {
                 this._lastSubmitError = result.error;
             }
-            this._phase = "ready";
+            this._phase = priorPhase === "error" ? "error" : "ready";
             this._emitProbe({
                 type: "submit:fail",
                 reason: result.status,
                 ...(subCfg?.targetId ? { sourceId: subCfg.targetId } : {}),
             });
+            // Finalize and release the submit lock BEFORE firing terminal observers
+            // so throwing/hanging hooks cannot corrupt result or leave form locked.
+            finalize();
+            if (failureHookPayload) {
+                for (const hook of this._submitHooks.failure) {
+                    dispatchHookIsolated(hook, failureHookPayload);
+                }
+            }
             if (this._onSubmitFailed) {
                 try {
                     this._onSubmitFailed(result as SubmitResult);
-                } catch {
-                    // Best-effort failure callback.
+                } catch (err) {
+                    this._emitProbe({
+                        type: "diagnostic",
+                        diagnostic: createDiagnostic(
+                            "W_FUNCTION_THREW",
+                            "runtime",
+                            `onSubmitFailed threw: ${err instanceof Error ? err.message : String(err)}`,
+                        ),
+                    });
                 }
             }
             return result;
         };
 
         try {
+            // 0. Wait for initial engine readiness (entity load & initial dynamic schemas).
+            try {
+                const readyRes = await raceAbort(this.ready);
+                if (readyRes === ABORT_SENTINEL || abortCtrl.signal.aborted) {
+                    return failWith({
+                        status: "aborted",
+                        reason: this._submitAbortReason ?? "cancelled",
+                    });
+                }
+            } catch (err) {
+                return failWith({ status: "error", error: err });
+            }
+
             // 1. Wait for pending dynamic-group loads and check schema errors.
-            await this._dynamicGroups.awaitPending(abortCtrl.signal);
-            if (abortCtrl.signal.aborted) {
+            const dgWait = await raceAbort(
+                this._dynamicGroups.awaitPending(abortCtrl.signal),
+            );
+            if (dgWait === ABORT_SENTINEL || abortCtrl.signal.aborted) {
                 return failWith({
                     status: "aborted",
                     reason: this._submitAbortReason ?? "cancelled",
@@ -4854,24 +5359,45 @@ export class FormEngine<
                 return failWith({ status: "invalid", notices });
             }
 
-            // 2. Run sync validation and trigger all eligible async rules immediately.
-            this.validate();
-
-            // 3. Await in-flight async validation (unless `awaitAsync: false`) & pending option validity.
-            const pendingChecks: Promise<unknown>[] = [
-                this._options.awaitPendingValidity(),
-            ];
-            if (subCfg?.awaitAsync !== false) {
-                pendingChecks.push(
-                    this._asyncValidation.awaitPending(abortCtrl.signal),
-                );
-            }
-            await Promise.all(pendingChecks);
-            if (abortCtrl.signal.aborted) {
+            // 2. Run sync validation, trigger eligible async rules, and run component validators.
+            this._validateSyncForSubmit();
+            const compWait = await raceAbort(
+                this._runAsyncComponentValidators(abortCtrl.signal),
+            );
+            if (compWait === ABORT_SENTINEL || abortCtrl.signal.aborted) {
                 return failWith({
                     status: "aborted",
                     reason: this._submitAbortReason ?? "cancelled",
                 });
+            }
+
+            // 3. Await pending option validity and handle async validation per `awaitAsync`.
+            const optWait = await raceAbort(
+                this._options.awaitPendingValidity(),
+            );
+            if (optWait === ABORT_SENTINEL || abortCtrl.signal.aborted) {
+                return failWith({
+                    status: "aborted",
+                    reason: this._submitAbortReason ?? "cancelled",
+                });
+            }
+            if (subCfg?.awaitAsync === false) {
+                if (this._asyncValidation.hasPending()) {
+                    return failWith({
+                        status: "skipped",
+                        reason: "validating",
+                    });
+                }
+            } else {
+                const asyncWait = await raceAbort(
+                    this._asyncValidation.awaitPending(abortCtrl.signal),
+                );
+                if (asyncWait === ABORT_SENTINEL || abortCtrl.signal.aborted) {
+                    return failWith({
+                        status: "aborted",
+                        reason: this._submitAbortReason ?? "cancelled",
+                    });
+                }
             }
 
             // 4. Re-check notices, unresolved conflicts, and confirmation gates.
@@ -4929,22 +5455,43 @@ export class FormEngine<
             }
 
             // 5. Serialize payload (applying outbound transformer if configured).
-            const { payload: rawPayload, serializedPaths } =
-                this._serializeWithMeta({ mode, confirmed });
+            const {
+                payload: rawPayload,
+                serializedPaths,
+                ackPaths,
+                topologyArrays,
+            } = this._serializeWithMeta({ mode, confirmed });
             let payload: Json = rawPayload;
             const transformId = subCfg?.transformerId;
             if (transformId) {
                 const fn = this._outboundTransformers.get(transformId);
                 if (fn) {
                     // Already called synchronously inside _serializeWithMeta; support async return too.
-                    payload = await Promise.resolve(payload);
+                    const awaited = await raceAbort(Promise.resolve(payload));
+                    if (
+                        awaited === ABORT_SENTINEL ||
+                        abortCtrl.signal.aborted
+                    ) {
+                        return failWith({
+                            status: "aborted",
+                            reason: this._submitAbortReason ?? "cancelled",
+                        });
+                    }
+                    payload = awaited;
                 }
             }
 
             if (mode === "patch" && serializedPaths.length === 0) {
                 this._phase = this._submitted ? "submitted" : "ready";
+                finalize();
                 return { status: "skipped", reason: "clean" };
             }
+
+            // Capture submitted values for snapshot acknowledgement and reconciliation.
+            const snapshotValues = ackPaths.map((p) => ({
+                path: p,
+                value: cloneJson(this.store.getValue(p) as Json),
+            }));
 
             // 6. Run plugin `before` submit hooks.
             const hookPayload: SubmitHookPayload = {
@@ -4952,9 +5499,10 @@ export class FormEngine<
                 mode,
             };
             for (const hook of this._submitHooks.before) {
-                const hookRes: SubmitHookResult | void =
-                    await hook(hookPayload);
-                if (abortCtrl.signal.aborted) {
+                const hookRes = await raceAbort(
+                    Promise.resolve(hook(hookPayload)),
+                );
+                if (hookRes === ABORT_SENTINEL || abortCtrl.signal.aborted) {
                     return failWith({
                         status: "aborted",
                         reason: this._submitAbortReason ?? "cancelled",
@@ -4966,10 +5514,13 @@ export class FormEngine<
                     "stop" in hookRes &&
                     hookRes.stop === true
                 ) {
-                    return failWith({
-                        status: "error",
-                        error: hookRes.reason,
-                    });
+                    return failWith(
+                        {
+                            status: "error",
+                            error: hookRes.reason,
+                        },
+                        hookPayload,
+                    );
                 }
             }
 
@@ -4986,27 +5537,49 @@ export class FormEngine<
                         "E_SUBMIT_TARGET",
                         `Unknown submit target '${subCfg.targetId}'.`,
                     );
-                    return failWith({ status: "error", error: err });
+                    return failWith(
+                        { status: "error", error: err },
+                        hookPayload,
+                    );
                 }
 
                 if (reconcileTargetId) {
                     reconciliationId = `rec_${String(++this._reconcileSeq)}`;
                     this._pendingReconciliations.set(reconciliationId, {
                         serializedPaths,
+                        ackPaths,
+                        snapshotValues,
+                        topologyArrays,
                         mode,
                     });
                 }
 
                 try {
-                    const targetRes = await target(
-                        { payload, mode, confirmed, serializedPaths },
-                        {
-                            signal: abortCtrl.signal,
-                            context: this._context,
-                            locale: this._locale,
-                            formId: this._baseSchema.formId,
-                        },
+                    const targetRes = await raceAbort(
+                        Promise.resolve(
+                            target(
+                                { payload, mode, confirmed, serializedPaths },
+                                {
+                                    signal: abortCtrl.signal,
+                                    context: this._context,
+                                    locale: this._locale,
+                                    formId: this._baseSchema.formId,
+                                },
+                            ),
+                        ),
                     );
+                    if (
+                        targetRes === ABORT_SENTINEL ||
+                        abortCtrl.signal.aborted
+                    ) {
+                        return failWith({
+                            status: "aborted",
+                            reason: this._submitAbortReason ?? "cancelled",
+                            ...(reconciliationId !== undefined
+                                ? { reconciliationId }
+                                : {}),
+                        });
+                    }
                     response = targetRes ?? undefined;
                 } catch (err) {
                     if (abortCtrl.signal.aborted) {
@@ -5018,26 +5591,16 @@ export class FormEngine<
                                 : {}),
                         });
                     }
-                    for (const hook of this._submitHooks.failure) {
-                        await hook(hookPayload);
-                    }
-                    return failWith({
-                        status: "error",
-                        error: err,
-                        ...(reconciliationId !== undefined
-                            ? { reconciliationId }
-                            : {}),
-                    });
-                }
-
-                if (abortCtrl.signal.aborted) {
-                    return failWith({
-                        status: "aborted",
-                        reason: this._submitAbortReason ?? "cancelled",
-                        ...(reconciliationId !== undefined
-                            ? { reconciliationId }
-                            : {}),
-                    });
+                    return failWith(
+                        {
+                            status: "error",
+                            error: err,
+                            ...(reconciliationId !== undefined
+                                ? { reconciliationId }
+                                : {}),
+                        },
+                        hookPayload,
+                    );
                 }
 
                 if (reconciliationId !== undefined) {
@@ -5047,14 +5610,14 @@ export class FormEngine<
                 // Target returned structured validation errors.
                 if (response?.errors && response.errors.length > 0) {
                     this.mapExternalErrors(response.errors);
-                    for (const hook of this._submitHooks.failure) {
-                        await hook(hookPayload);
-                    }
-                    return failWith({
-                        status: "error",
-                        error: response.errors,
-                        notices: this.summary(),
-                    });
+                    return failWith(
+                        {
+                            status: "error",
+                            error: response.errors,
+                            notices: this.summary(),
+                        },
+                        hookPayload,
+                    );
                 }
             }
 
@@ -5064,46 +5627,43 @@ export class FormEngine<
                     response.entity,
                     this.schema.schema.load,
                 );
-                this._applyLoadedEntity(prepared, "replace");
-            } else {
-                const ackPaths = response?.acknowledgedPaths ?? serializedPaths;
-                if (ackPaths.length > 0) {
-                    this.store.acknowledge(ackPaths);
+                const covered = response.acknowledgedPaths ?? ackPaths;
+                this._applyResponseEntity(prepared, covered);
+            } else if (response?.acknowledgedPaths !== undefined) {
+                if (response.acknowledgedPaths.length > 0) {
+                    this.store.acknowledge(response.acknowledgedPaths);
                 }
+            } else if (snapshotValues.length > 0 || topologyArrays.length > 0) {
+                this.store.acknowledgeSnapshot(snapshotValues, topologyArrays);
             }
 
             this._submitted = true;
             this._submitCount += 1;
             this._phase = "submitted";
-            for (const hook of this._submitHooks.success) {
-                await hook(hookPayload);
-            }
             this._emitProbe({
                 type: "submit:complete",
                 ...(subCfg?.targetId ? { sourceId: subCfg.targetId } : {}),
             });
+            // Finalize and unlock BEFORE dispatching terminal success observers.
+            finalize();
+            for (const hook of this._submitHooks.success) {
+                dispatchHookIsolated(hook, hookPayload);
+            }
             return {
                 status: "ok",
                 payload: payload as Payload,
                 ...(response !== undefined ? { response } : {}),
             };
+        } catch (err) {
+            if (abortCtrl.signal.aborted) {
+                return failWith({
+                    status: "aborted",
+                    reason: this._submitAbortReason ?? "cancelled",
+                });
+            }
+            return failWith({ status: "error", error: err });
         } finally {
-            if (
-                timeoutHandle !== null &&
-                typeof engineRuntimeGlobals.clearTimeout === "function"
-            ) {
-                engineRuntimeGlobals.clearTimeout(timeoutHandle);
-            }
-            if (opts?.signal) {
-                opts.signal.removeEventListener?.("abort", onExternalAbort);
-            }
-            this._submitAbort = null;
-            this._submitAbortReason = null;
-            this._submitting = false;
-            this._submitLocked = false;
-            this._drainQueuedExternalOps();
-            this._formSnapshot = null;
-            this._notifyForm();
+            finalize();
         }
     }
 
@@ -5161,9 +5721,15 @@ export class FormEngine<
                         raw.entity,
                         this.schema.schema.load,
                     );
-                    this._applyLoadedEntity(prepared, "replace");
-                } else if (pending.serializedPaths.length > 0) {
-                    this.store.acknowledge(pending.serializedPaths);
+                    this._applyResponseEntity(prepared, pending.ackPaths);
+                } else if (
+                    pending.snapshotValues.length > 0 ||
+                    pending.topologyArrays.length > 0
+                ) {
+                    this.store.acknowledgeSnapshot(
+                        pending.snapshotValues,
+                        pending.topologyArrays,
+                    );
                 }
                 this._submitted = true;
                 this._submitCount += 1;
@@ -5245,6 +5811,7 @@ export class FormEngine<
 
         const pathMode = opts?.paths ?? "wire";
         const touched = new Set<DataPath>();
+        const effectiveValueChanged = new Set<DataPath>();
 
         this.store.transact("external", () => {
             for (const ch of changes) {
@@ -5271,6 +5838,9 @@ export class FormEngine<
                     this.store.revert(dp);
                     this.store.clearConflict(dp, "external");
                     touched.add(dp);
+                    if (!deepEqual(externalVal, localVal)) {
+                        effectiveValueChanged.add(dp);
+                    }
                 } else if (deepEqual(externalVal, localVal)) {
                     this.store.setValue(dp, externalVal, "external");
                     this.store.revert(dp);
@@ -5301,6 +5871,29 @@ export class FormEngine<
                 }
             }
         });
+
+        for (const dp of effectiveValueChanged) {
+            const sp = dataPathToSchemaPath(dp);
+            // Seed dependency processing with `invalidate = false` so external
+            // updates re-evaluate dependent conditions, options, validation, and
+            // dynamic discriminators without triggering user-edit invalidation effects.
+            this._addSeed(dp, sp, "value", false);
+            this._pendingChangedPaths.add(dp);
+            if (this._shouldValidateOnChange(dp)) {
+                this._pendingValidatePaths.add(dp);
+            } else {
+                const node = this.graph.getNode(sp);
+                if (node) {
+                    this._asyncValidation.invalidateFieldForValueChange(
+                        dp,
+                        node,
+                    );
+                }
+            }
+        }
+        if (effectiveValueChanged.size > 0) {
+            this._flushIfNotBatched();
+        }
 
         for (const dp of touched) {
             this._invalidateNode(dp);
@@ -5350,16 +5943,47 @@ export class FormEngine<
 
     // ─── Dynamic Sub-form Grafting (08 §5) ────────────────────────────
 
+    private _expandSchemaPath(sp: SchemaPath): DataPath[] {
+        const idx = sp.indexOf("[*]");
+        if (idx === -1) return [asDataPath(sp)];
+        const arrSp = sp.slice(0, idx);
+        const rest = sp.slice(idx + 3);
+        const out: DataPath[] = [];
+        const expand = (prefix: string, suffix: string): void => {
+            const nextIdx = suffix.indexOf("[*]");
+            const arrDp = asDataPath(prefix);
+            const len = this.store.getRows(arrDp).length;
+            for (let i = 0; i < len; i++) {
+                if (nextIdx === -1) {
+                    out.push(asDataPath(`${prefix}[${i}]${suffix}`));
+                } else {
+                    expand(
+                        `${prefix}[${i}]${suffix.slice(0, nextIdx)}`,
+                        suffix.slice(nextIdx + 3),
+                    );
+                }
+            }
+        };
+        expand(arrSp, rest);
+        return out;
+    }
+
     private _graftSubSchema(
         groupSchemaPath: SchemaPath,
         subNodes: ReadonlyMap<SchemaPath, CompiledNode>,
         subEdges: readonly CompiledSchema["edges"][number][],
         childSchemaPaths: readonly SchemaPath[],
+        defaultChildSchemaPaths?: readonly SchemaPath[],
+        groupDataPath?: DataPath,
+        groupRowKeyPath?: RowKeyPath,
     ): void {
+        const seedDp = groupDataPath ?? asDataPath(groupSchemaPath);
+        const attachKey = groupRowKeyPath ?? this._toRowKeyPath(seedDp);
         if (subNodes.size === 0) {
-            this._attachedSubSchemas.delete(groupSchemaPath);
+            this._attachedSubSchemas.delete(attachKey);
         } else {
-            this._attachedSubSchemas.set(groupSchemaPath, {
+            this._attachedSubSchemas.set(attachKey, {
+                groupSchemaPath,
                 nodes: subNodes,
                 edges: subEdges,
                 childSchemaPaths,
@@ -5373,13 +5997,17 @@ export class FormEngine<
         const mergedDataPaths = new Set<SchemaPath>(this._baseSchema.dataPaths);
         const mergedEdges = [...this._baseSchema.edges];
 
-        for (const [gSp, attached] of this._attachedSubSchemas) {
-            const gNode = mergedNodes.get(gSp);
-            if (gNode) {
-                mergedNodes.set(gSp, {
-                    ...gNode,
-                    children: attached.childSchemaPaths,
-                });
+        // Accumulate children per groupSchemaPath so heterogeneous array rows
+        // sharing a wildcard dynamic-group schemaPath merge without overwriting.
+        const mergedGroupChildren = new Map<SchemaPath, Set<SchemaPath>>();
+        for (const attached of this._attachedSubSchemas.values()) {
+            let childSet = mergedGroupChildren.get(attached.groupSchemaPath);
+            if (!childSet) {
+                childSet = new Set<SchemaPath>();
+                mergedGroupChildren.set(attached.groupSchemaPath, childSet);
+            }
+            for (const csp of attached.childSchemaPaths) {
+                childSet.add(csp);
             }
             for (const [sp, n] of attached.nodes) {
                 mergedNodes.set(sp, n);
@@ -5391,6 +6019,15 @@ export class FormEngine<
                 mergedEdges.push(e);
             }
         }
+        for (const [gSp, childSet] of mergedGroupChildren) {
+            const gNode = mergedNodes.get(gSp);
+            if (gNode) {
+                mergedNodes.set(gSp, {
+                    ...gNode,
+                    children: Array.from(childSet),
+                });
+            }
+        }
 
         this.schema = {
             ...this._baseSchema,
@@ -5399,6 +6036,15 @@ export class FormEngine<
             edges: mergedEdges,
         };
         this.graph = new RuntimeGraph(this.schema);
+
+        // Seed defaults BEFORE condition evaluation and subscriber notifications
+        // so sibling conditions and observers see the initialized defaults.
+        if (defaultChildSchemaPaths && defaultChildSchemaPaths.length > 0) {
+            this.store.transact("default", () => {
+                this._seedDynamicGroupDefaults(seedDp, defaultChildSchemaPaths);
+            });
+        }
+
         this._flags.clear();
         this._evaluateAllConditions();
         this._invalidateAll();
@@ -5449,18 +6095,40 @@ export class FormEngine<
     }
 
     private _seedDynamicGroupDefaults(
-        _groupDp: DataPath,
+        groupDp: DataPath,
         childSchemaPaths: readonly SchemaPath[],
     ): void {
+        const groupSp = dataPathToSchemaPath(groupDp);
         for (const sp of childSchemaPaths) {
             const node = this.schema.nodes.get(sp);
             if (!node || !node.isDataNode) continue;
             const dv = (node.node as { readonly defaultValue?: unknown })
                 .defaultValue;
             if (dv !== undefined && !isExpressionValue(dv)) {
-                const dp = asDataPath(sp);
+                const dp =
+                    groupSp !== (groupDp as string) && sp.startsWith(groupSp)
+                        ? asDataPath(`${groupDp}${sp.slice(groupSp.length)}`)
+                        : asDataPath(sp);
                 if (this.store.getValue(dp) === undefined) {
-                    this.store.setValue(dp, dv as Json, "default");
+                    const firstBracket = dp.indexOf("[");
+                    if (firstBracket !== -1) {
+                        const arrPath = asDataPath(dp.slice(0, firstBracket));
+                        if (
+                            this.store.getLayerValue("current", arrPath) !==
+                            undefined
+                        ) {
+                            this.store.setValue(dp, dv as Json, "host");
+                        } else if (
+                            this.store.getLayerValue("loaded", arrPath) !==
+                            undefined
+                        ) {
+                            this.store.setValue(dp, dv as Json, "load");
+                        } else {
+                            this.store.setValue(dp, dv as Json, "default");
+                        }
+                    } else {
+                        this.store.setValue(dp, dv as Json, "default");
+                    }
                 }
             }
         }
@@ -5512,6 +6180,11 @@ export class FormEngine<
                     DataPath,
                     BaselineRowKeys
                 >,
+                loadedBaselineRows:
+                    this.store.getLoadedBaselineRows() as Record<
+                        DataPath,
+                        BaselineRowKeys
+                    >,
             },
             ...(Object.keys(subSchemas).length > 0 ? { subSchemas } : {}),
             ...(Object.keys(pluginStates).length > 0
@@ -5555,6 +6228,9 @@ export class FormEngine<
             conflict: state.meta.conflict,
             rows: state.meta.rows,
             baselineRows: state.meta.baselineRows,
+            ...(state.meta.loadedBaselineRows
+                ? { loadedBaselineRows: state.meta.loadedBaselineRows }
+                : {}),
             revision: state.revision,
         });
 

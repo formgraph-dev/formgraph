@@ -272,4 +272,211 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         expect(resumed.dynamicGroup("extra").state.get().status).toBe("ready");
         resumed.dispose();
     });
+
+    it("waits for initial async dynamic schemas in ready and refetches on tampered inline resume hash", async () => {
+        const reg = createRegistry();
+        let fetches = 0;
+        reg.schemaSource("asyncSub", async () => {
+            fetches += 1;
+            await Promise.resolve();
+            return [
+                {
+                    kind: "field" as const,
+                    id: "secretCode",
+                    fieldType: "text" as const,
+                    defaultValue: "loaded-default",
+                },
+            ];
+        });
+
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "dg-ready-hash",
+            structure: [
+                {
+                    kind: "field",
+                    id: "mode",
+                    fieldType: "text",
+                    defaultValue: "a",
+                },
+                {
+                    kind: "dynamic-group",
+                    id: "dyn",
+                    dataScope: true,
+                    discriminator: "/mode",
+                    schemaSourceId: "asyncSub",
+                    orphanPolicy: "discard",
+                },
+            ],
+        };
+
+        const engine = createFormEngine({ schema, registry: reg });
+        await engine.ready;
+        expect(engine.dynamicGroup("dyn").state.get().status).toBe("ready");
+        expect(engine.getValue("dyn.secretCode")).toBe("loaded-default");
+        expect(fetches).toBe(1);
+
+        // Tamper with inline sub-schema hash so resume must refetch authoritative schema.
+        const exported = engine.exportState({ subSchemas: "inline" });
+        const tampered = {
+            ...exported,
+            subSchemas: Object.fromEntries(
+                Object.entries(exported.subSchemas ?? {}).map(([k, v]) => [
+                    k,
+                    { ...v, hash: "00000000" },
+                ]),
+            ),
+        };
+        engine.dispose();
+
+        const resumed = createFormEngine({
+            schema,
+            registry: reg,
+            resume: tampered,
+        });
+        await resumed.ready;
+        expect(fetches).toBe(2);
+        expect(resumed.dynamicGroup("dyn").state.get().status).toBe("ready");
+        resumed.dispose();
+    });
+
+    it("awaits nested dynamic groups in ready, prunes removed nested groups, and isolates heterogeneous array rows", async () => {
+        const reg = createRegistry();
+        reg.schemaSource("outerSource", async ({ discriminator }) => {
+            await Promise.resolve();
+            if (discriminator === "withNested") {
+                return [
+                    {
+                        kind: "field" as const,
+                        id: "innerKind",
+                        fieldType: "text" as const,
+                        defaultValue: "leaf",
+                    },
+                    {
+                        kind: "dynamic-group" as const,
+                        id: "inner",
+                        dataScope: true,
+                        discriminator: "../innerKind",
+                        schemaSourceId: "innerSource",
+                        orphanPolicy: "discard" as const,
+                    },
+                ];
+            }
+            return [
+                {
+                    kind: "field" as const,
+                    id: "simple",
+                    fieldType: "text" as const,
+                    defaultValue: "ok",
+                },
+            ];
+        });
+        reg.schemaSource("innerSource", async () => {
+            await Promise.resolve();
+            return [
+                {
+                    kind: "field" as const,
+                    id: "leafVal",
+                    fieldType: "text" as const,
+                    defaultValue: "nested-default",
+                },
+            ];
+        });
+        reg.schemaSource("rowSource", async ({ discriminator }) => {
+            await Promise.resolve();
+            if (discriminator === "car") {
+                return [
+                    {
+                        kind: "field" as const,
+                        id: "wheels",
+                        fieldType: "number" as const,
+                        defaultValue: 4,
+                    },
+                ];
+            }
+            return [
+                {
+                    kind: "field" as const,
+                    id: "sails",
+                    fieldType: "number" as const,
+                    defaultValue: 2,
+                },
+            ];
+        });
+
+        const schema: FormSchema = {
+            schemaVersion: "0.1",
+            formId: "dg-nested-and-array",
+            structure: [
+                {
+                    kind: "field",
+                    id: "outerKind",
+                    fieldType: "text",
+                    defaultValue: "withNested",
+                },
+                {
+                    kind: "dynamic-group",
+                    id: "outer",
+                    dataScope: true,
+                    discriminator: "/outerKind",
+                    schemaSourceId: "outerSource",
+                    orphanPolicy: "discard",
+                },
+                {
+                    kind: "array",
+                    id: "vehicles",
+                    item: {
+                        kind: "group",
+                        id: "vehicle",
+                        children: [
+                            { kind: "field", id: "type", fieldType: "text" },
+                            {
+                                kind: "dynamic-group",
+                                id: "details",
+                                dataScope: true,
+                                discriminator: "../type",
+                                schemaSourceId: "rowSource",
+                                orphanPolicy: "discard",
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({
+            schema,
+            registry: reg,
+            values: {
+                outerKind: "withNested",
+                vehicles: [{ type: "car" }, { type: "boat" }],
+            },
+        });
+
+        await engine.ready;
+        // Nested dynamic group resolved before ready
+        expect(engine.getValue("outer.inner.leafVal")).toBe("nested-default");
+        // Heterogeneous array-scoped dynamic groups keep their distinct row defaults
+        expect(engine.getValue("vehicles[0].details.wheels")).toBe(4);
+        expect(engine.getValue("vehicles[1].details.sails")).toBe(2);
+
+        // Switching outer discriminator prunes the removed nested dynamic group
+        engine.setValue("outerKind", "plain");
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(engine.getValue("outer.simple")).toBe("ok");
+        expect(engine.getValue("outer.inner.leafVal")).toBeUndefined();
+
+        // Moving and removing array rows tracks attached sub-schemas by RowKeyPath
+        engine.array("vehicles").move(0, 1);
+        engine.array("vehicles").remove(0);
+        engine.array("vehicles").remove(0);
+        expect(
+            engine.schema.nodes.has("vehicles[*].details.wheels" as never),
+        ).toBe(false);
+        expect(
+            engine.schema.nodes.has("vehicles[*].details.sails" as never),
+        ).toBe(false);
+        engine.dispose();
+    });
 });
