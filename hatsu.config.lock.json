@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "source": "hatsu.config.ts",
     "env": {},
-    "configHash": "sha256-8d7d9a5763e1cddc00b21529023c4601dc88aec38cbce1c995410ec42ecf1829",
+    "configHash": "sha256-862f15be0e4e29954cd2f389b6022736bf63c4f9c9911fa5df44a1d7e92938ef",
     "config": {
         "schemaVersion": 1,
         "repository": {
@@ -35,6 +35,10 @@
                         "exact": true,
                         "tag": "next"
                     },
+                    "npm-testing": {
+                        "exact": true,
+                        "tag": "next"
+                    },
                     "github-release": {
                         "exact": true
                     }
@@ -57,6 +61,10 @@
                         "tag": "latest"
                     },
                     "npm-macros": {
+                        "exact": true,
+                        "tag": "latest"
+                    },
+                    "npm-testing": {
                         "exact": true,
                         "tag": "latest"
                     },
@@ -115,7 +123,8 @@
                             "packages/expr-jsonlogic/**",
                             "packages/expr-fn/**",
                             "packages/engine/**",
-                            "packages/macros/**"
+                            "packages/macros/**",
+                            "packages/testing/**"
                         ]
                     },
                     "tag": "v{{version}}"
@@ -131,6 +140,24 @@
                         "path": "packages/macros/CHANGELOG.md",
                         "scope": [
                             "packages/macros/**"
+                        ],
+                        "rollup": true
+                    },
+                    "role": "follower",
+                    "follows": "core",
+                    "tag": "{{groupBaseName}}-v{{version}}"
+                },
+                "@formgraph/testing": {
+                    "files": [
+                        {
+                            "path": "packages/testing/package.json",
+                            "kind": "manifest"
+                        }
+                    ],
+                    "changelog": {
+                        "path": "packages/testing/CHANGELOG.md",
+                        "scope": [
+                            "packages/testing/**"
                         ],
                         "rollup": true
                     },
@@ -211,6 +238,23 @@
                             {
                                 "name": "@formgraph/macros",
                                 "dir": "packages/macros"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "id": "npm-testing",
+                    "adapter": "npm",
+                    "order": 3,
+                    "groups": [
+                        "core"
+                    ],
+                    "options": {
+                        "provenance": true,
+                        "packages": [
+                            {
+                                "name": "@formgraph/testing",
+                                "dir": "packages/testing"
                             }
                         ]
                     }

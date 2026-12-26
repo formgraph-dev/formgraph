@@ -53,8 +53,8 @@ import {
 
 import type { BaselineRowKeys } from "./arrays.js";
 import {
-    AsyncValidationManager,
     DEFAULT_VALIDATION_CACHE_SIZE,
+    AsyncValidationManager,
     type ValidationSource,
     type ValidationSourceRegistration,
 } from "./async-validation.js";
@@ -123,6 +123,15 @@ import {
     type OriginPolicy,
     type WriteOrigin,
 } from "./origins.js";
+import {
+    encodeFieldIds,
+    formatTestId,
+    resolvePlatform,
+    type FieldIds,
+    type FocusDriver,
+    type Platform,
+    type TestIdsOptions,
+} from "./platform.js";
 import {
     createPluginStore,
     isBuiltInPluginName,
@@ -352,12 +361,17 @@ export interface CreateFormEngineOptions<
     readonly resume?: EngineState;
     readonly gates?: Readonly<Record<string, GatePolicy>>;
     readonly onSubmitFailed?: (result: SubmitResult) => void;
+    readonly platform?: Partial<Platform>;
+    readonly focusDriver?: FocusDriver;
+    readonly idPrefix?: string;
+    readonly testIds?: TestIdsOptions | false;
     readonly storeOptions?: Omit<FormStoreOptions, "limits" | "inspection">;
 }
 
 export interface FieldState<V = Json> {
     readonly path: DataPath;
     readonly schemaPath: SchemaPath;
+    readonly testId: string;
     readonly value: V;
     readonly visible: boolean;
     readonly disabled: boolean;
@@ -393,6 +407,7 @@ export interface ContentState {
 export interface ScopeState {
     readonly path: DataPath;
     readonly schemaPath: SchemaPath;
+    readonly testId: string;
     readonly visible: boolean;
     readonly disabled: boolean;
     readonly readOnly: boolean;
@@ -412,6 +427,7 @@ export interface ArrayRowInfo {
 export interface ArrayState {
     readonly path: DataPath;
     readonly schemaPath: SchemaPath;
+    readonly testId: string;
     readonly rows: readonly ArrayRowInfo[];
     readonly length: number;
     readonly visible: boolean;
@@ -444,6 +460,7 @@ export interface FormState {
 
 export interface FieldController<V = Json> {
     readonly path: DataPath;
+    readonly ids: FieldIds;
     get(): FieldState<V>;
     subscribe(listener: EngineListener): EngineUnsubscribe;
     readonly options?: Readable<OptionsState>;
@@ -456,6 +473,8 @@ export interface FieldController<V = Json> {
     onValidate(reporter: string, fn: ComponentValidate): EngineUnsubscribe;
     setBusy(reporter: string, busy: boolean): void;
     resolveConflict(choice: "local" | "external"): void;
+    registerElement(el: unknown): EngineUnsubscribe;
+    focus(): Promise<boolean>;
     readonly handlers: {
         readonly onChange: (value: V) => void;
         readonly onBlur: () => void;
@@ -480,6 +499,8 @@ export interface ScopeController {
     field(relativePath: string): FieldController;
     array(relativePath: string): ArrayController;
     scope(relativePath: string): ScopeController;
+    registerElement(el: unknown): EngineUnsubscribe;
+    focus(): Promise<boolean>;
 }
 
 export interface ArrayMutationOptions {
@@ -496,6 +517,8 @@ export interface ArrayController {
     move(from: number, to: number, opts?: ArrayMutationOptions): void;
     swap(a: number, b: number, opts?: ArrayMutationOptions): void;
     row(index: number): ScopeController;
+    registerElement(el: unknown): EngineUnsubscribe;
+    focus(): Promise<boolean>;
 }
 
 export interface ValidateResult {
@@ -843,6 +866,12 @@ export class FormEngine<
     private _localeAbort: EngineAbortControllerLike | null = null;
     private _localeCancelWaiter: (() => void) | null = null;
 
+    private readonly _platform: Platform;
+    private readonly _focusDriver: FocusDriver | undefined;
+    private readonly _idPrefix: string;
+    private readonly _testIds: TestIdsOptions | false | undefined;
+    private readonly _elements = new Map<RowKeyPath, unknown[]>();
+
     // Cached lazy controllers & snapshots
     private readonly _fieldControllers = new Map<DataPath, FieldController>();
     private readonly _contentControllers = new Map<string, ContentController>();
@@ -863,6 +892,10 @@ export class FormEngine<
     constructor(options: CreateFormEngineOptions) {
         const resolvedLimits = resolveLimits(options.limits);
         this.limits = resolvedLimits;
+        this._platform = resolvePlatform(options.platform);
+        this._focusDriver = options.focusDriver;
+        this._idPrefix = options.idPrefix ?? "fg";
+        this._testIds = options.testIds;
 
         const reg = options.registry;
         const typedReg = isRegistry(reg) ? reg : undefined;
@@ -1274,6 +1307,7 @@ export class FormEngine<
         });
 
         this._asyncValidation = new AsyncValidationManager({
+            platform: this._platform,
             isDisposed: () => this._disposed,
             isServerMode: () => this._serverMode,
             getFormId: () => this._baseSchema.formId,
@@ -1408,6 +1442,7 @@ export class FormEngine<
         });
 
         this._options = new OptionsManager({
+            platform: this._platform,
             formId: this.schema.formId,
             getLocale: () => this._locale,
             getContext: () => this._context,
@@ -2956,9 +2991,21 @@ export class FormEngine<
                 ? this._options.getReadable(resolveDp, initialNode)
                 : undefined;
 
+        const self = this;
+        let cachedIdsRk: RowKeyPath | null = null;
+        let cachedIds: FieldIds | null = null;
+
         return {
             get path(): DataPath {
                 return resolveDp();
+            },
+            get ids(): FieldIds {
+                const rk = self._toRowKeyPath(resolveDp());
+                if (cachedIds === null || cachedIdsRk !== rk) {
+                    cachedIdsRk = rk;
+                    cachedIds = encodeFieldIds(rk, self._idPrefix);
+                }
+                return cachedIds;
             },
             get: () => this._getFieldState(resolveDp()),
             subscribe: (listener) => {
@@ -3103,6 +3150,8 @@ export class FormEngine<
             resolveConflict: (choice) => {
                 this.resolveConflict(resolveDp(), choice);
             },
+            registerElement: (el) => this._registerElement(resolveDp(), el),
+            focus: () => this._focusPath(resolveDp()),
             handlers: {
                 onChange: (value) =>
                     (this.setValue as (p: DataPath, v: unknown) => void)(
@@ -3296,6 +3345,8 @@ export class FormEngine<
             field: (rel) => this.field(joinRel(rel)),
             array: (rel) => this.array(joinRel(rel)),
             scope: (rel) => this.scope(joinRel(rel)),
+            registerElement: (el) => this._registerElement(dp, el),
+            focus: () => this._focusPath(dp),
         };
         this._scopeControllers.set(dp, ctrl);
         return ctrl;
@@ -3327,9 +3378,83 @@ export class FormEngine<
             move: (from, to, opts) => this.moveRow(dp, from, to, opts),
             swap: (a, b, opts) => this.swapRows(dp, a, b, opts),
             row: (index) => this.scope(`${dp}[${String(index)}]`),
+            registerElement: (el) => this._registerElement(dp, el),
+            focus: () => this._focusPath(dp),
         };
         this._arrayControllers.set(dp, ctrl);
         return ctrl;
+    }
+
+    private _registerElement(dp: DataPath, el: unknown): EngineUnsubscribe {
+        if (this._disposed) return () => {};
+        const rk = this._toRowKeyPath(dp);
+        let stack = this._elements.get(rk);
+        if (!stack) {
+            stack = [];
+            this._elements.set(rk, stack);
+        }
+        stack.push(el);
+        let active = true;
+        return () => {
+            if (!active) return;
+            active = false;
+            const current = this._elements.get(rk);
+            if (!current) return;
+            const idx = current.lastIndexOf(el);
+            if (idx !== -1) {
+                current.splice(idx, 1);
+            }
+            if (current.length === 0) {
+                this._elements.delete(rk);
+            }
+        };
+    }
+
+    private async _focusPath(dp: DataPath): Promise<boolean> {
+        if (this._disposed) return false;
+        const invokeFocus = (el: unknown): boolean | Promise<boolean> => {
+            if (this._focusDriver) {
+                return this._focusDriver.focus(el);
+            }
+            if (
+                el !== null &&
+                typeof el === "object" &&
+                typeof (el as { focus?: unknown }).focus === "function"
+            ) {
+                (el as { focus: () => void }).focus();
+                return true;
+            }
+            return false;
+        };
+        const lookupTop = (): unknown => {
+            const rk = this._toRowKeyPath(dp);
+            const stack = this._elements.get(rk);
+            return stack && stack.length > 0
+                ? stack[stack.length - 1]
+                : undefined;
+        };
+
+        const immediate = lookupTop();
+        if (immediate !== undefined) {
+            const ok = await invokeFocus(immediate);
+            if (ok) return true;
+        }
+        if (this._revealHooks.length > 0) {
+            await this.reveal(dp);
+            if (this._disposed) return false;
+            const afterReveal = lookupTop();
+            if (afterReveal !== undefined) {
+                const ok = await invokeFocus(afterReveal);
+                if (ok) return true;
+            }
+        }
+        await new Promise<void>((resolve) => {
+            this._platform.nextFrame(() => resolve());
+        });
+        if (this._disposed) return false;
+        const deferred = lookupTop();
+        if (deferred === undefined) return false;
+        return Boolean(await invokeFocus(deferred));
     }
 
     // ─── Internal Scheduler (04 §6) ───────────────────────────────────
@@ -3528,10 +3653,15 @@ export class FormEngine<
                 onStalePath(key);
             }
         }
-        // Release busy tokens belonging to removed rows.
+        // Release busy tokens and registered elements belonging to removed rows.
         for (const rk of Array.from(this._busyReporters.keys())) {
             if (this._fromRowKeyPath(rk) === null) {
                 this._busyReporters.delete(rk);
+            }
+        }
+        for (const rk of Array.from(this._elements.keys())) {
+            if (this._fromRowKeyPath(rk) === null) {
+                this._elements.delete(rk);
             }
         }
         // Dispose controller extensions belonging to removed rows and evict
@@ -5639,6 +5769,7 @@ export class FormEngine<
         const state: FieldState = {
             path: dp,
             schemaPath: sp,
+            testId: formatTestId(dp, this._testIds),
             value: this.store.getValue(dp) as Json,
             visible: flags.visible,
             disabled: flags.disabled,
@@ -5708,6 +5839,7 @@ export class FormEngine<
         const state: ScopeState = {
             path: dp,
             schemaPath: sp,
+            testId: formatTestId(dp, this._testIds),
             visible: flags.visible,
             disabled: flags.disabled,
             readOnly: flags.readOnly,
@@ -5746,6 +5878,7 @@ export class FormEngine<
         const state: ArrayState = {
             path: dp,
             schemaPath: sp,
+            testId: formatTestId(dp, this._testIds),
             rows,
             length: rows.length,
             visible: flags.visible,
@@ -6950,11 +7083,8 @@ export class FormEngine<
             subCfg.timeoutMs > 0
                 ? subCfg.timeoutMs
                 : 30_000;
-        if (
-            !this._serverMode &&
-            typeof engineRuntimeGlobals.setTimeout === "function"
-        ) {
-            timeoutHandle = engineRuntimeGlobals.setTimeout(() => {
+        if (!this._serverMode) {
+            timeoutHandle = this._platform.setTimeout(() => {
                 this._submitAbortReason = "timeout";
                 abortCtrl.abort();
             }, effectiveTimeoutMs);
@@ -7019,11 +7149,8 @@ export class FormEngine<
         const finalize = (): void => {
             if (finalized) return;
             finalized = true;
-            if (
-                timeoutHandle !== null &&
-                typeof engineRuntimeGlobals.clearTimeout === "function"
-            ) {
-                engineRuntimeGlobals.clearTimeout(timeoutHandle);
+            if (timeoutHandle !== null) {
+                this._platform.clearTimeout(timeoutHandle);
                 timeoutHandle = null;
             }
             if (opts?.signal) {
@@ -8756,6 +8883,7 @@ export class FormEngine<
         }
         this._extensionDisposers.clear();
         this._rowExtensions.clear();
+        this._elements.clear();
         if (this._pluginFormNotices.size > 0) {
             this._pluginFormNotices.clear();
             this._syncFormNotices();
@@ -8794,7 +8922,7 @@ export class FormEngine<
             version: this._baseSchema.schemaVersion,
             schemaHash: this._schemaHash,
             fieldTypes: this._fieldTypes,
-            now: () => Date.now(),
+            now: () => this._platform.now(),
             scheduleMicrotask: (fn) => {
                 void Promise.resolve().then(fn);
             },

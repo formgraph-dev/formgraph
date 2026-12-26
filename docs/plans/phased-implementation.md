@@ -175,7 +175,7 @@ Every phase PR must follow these repository rules:
 
 ### Track B — Integrations & Ecosystem
 
-- [ ] **Phase 13 — `@formgraph/testing` harness & adapter conformance suite (M4b)**
+- [x] **Phase 13 — `@formgraph/testing` harness & adapter conformance suite (M4b)**
     - **Est. size:** ~30–40 files | **Depends on:** Phase 12
     - **Deliverables:**
         - Scaffold `packages/testing` (`lib`, `follower` release group) + Hatsu sync.

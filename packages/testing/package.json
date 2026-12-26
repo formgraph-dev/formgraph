@@ -1,0 +1,52 @@
+{
+    "name": "@formgraph/testing",
+    "version": "0.0.0",
+    "description": "Testing harness, fakes, controllable clock, E2E selectors, and adapter conformance suite for Formgraph",
+    "homepage": "https://github.com/formgraph-dev/formgraph#readme",
+    "bugs": {
+        "url": "https://github.com/formgraph-dev/formgraph/issues"
+    },
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/formgraph-dev/formgraph.git",
+        "directory": "packages/testing"
+    },
+    "files": [
+        "dist"
+    ],
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.mjs",
+            "require": "./dist/index.mjs"
+        },
+        "./adapter": {
+            "types": "./dist/adapter.d.ts",
+            "import": "./dist/adapter.mjs",
+            "require": "./dist/adapter.mjs"
+        },
+        "./e2e": {
+            "types": "./dist/e2e.d.ts",
+            "import": "./dist/e2e.mjs",
+            "require": "./dist/e2e.mjs"
+        }
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "dependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^"
+    },
+    "devDependencies": {
+        "@formgraph/expr-jsonlogic": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    }
+}

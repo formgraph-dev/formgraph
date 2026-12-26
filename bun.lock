@@ -147,6 +147,23 @@
         "vitest": "catalog:",
       },
     },
+    "packages/testing": {
+      "name": "@formgraph/testing",
+      "version": "0.0.0",
+      "dependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+      },
+      "devDependencies": {
+        "@formgraph/expr-jsonlogic": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+    },
     "packages/tsconfig": {
       "name": "@formgraph/tsconfig",
       "version": "0.0.0",
@@ -228,6 +245,8 @@
     "@formgraph/release": ["@formgraph/release@workspace:packages/release"],
 
     "@formgraph/schema": ["@formgraph/schema@workspace:packages/schema"],
+
+    "@formgraph/testing": ["@formgraph/testing@workspace:packages/testing"],
 
     "@formgraph/tsconfig": ["@formgraph/tsconfig@workspace:packages/tsconfig"],
 

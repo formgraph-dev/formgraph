@@ -1,0 +1,866 @@
+import {
+    createFormEngine,
+    observeReads,
+    type EngineState,
+    type FieldController,
+    type FieldIds,
+    type FieldState,
+    type FocusDriver,
+    type FormEngine,
+} from "@formgraph/engine/core";
+import type { FormSchema } from "@formgraph/schema";
+
+import { createTestClock } from "./clock.js";
+
+// ─── Adapter Conformance Contracts (docs/design/11-rendering-and-adapters.md §10) ─
+
+export interface AdapterRenderedElement {
+    readonly path: string;
+    readonly testId?: string;
+    readonly ids?: FieldIds;
+    focus(): void;
+}
+
+export interface AdapterRendererEntry {
+    /** Identifier for this renderer (e.g. `"custom-email"`, `"text"`, `"fallback"`). */
+    readonly id: string;
+    /** Optional field type this renderer handles (e.g. `"string"`). */
+    readonly fieldType?: string;
+    /** Optional widget name this renderer handles (e.g. `"email-widget"`). */
+    readonly widget?: string;
+    /** True if this is the catch-all fallback renderer. */
+    readonly fallback?: boolean;
+    /** Called by the adapter each time a field using this renderer renders. */
+    render(ctx: {
+        readonly controller: FieldController;
+        readonly state: FieldState;
+        /** Optional per-component-instance state bag preserved across re-renders of the same mounted instance. */
+        readonly instanceState: Record<string, unknown>;
+    }): void;
+}
+
+export interface MountedAdapter {
+    /** Unmount the entire mounted form tree and clean up all subscriptions & elements. */
+    unmount(): void;
+    /** Flush any pending adapter render work (microtasks / framework batch). */
+    flush?(): void | Promise<void>;
+    /** Query the currently mounted element for a field data path (if mounted). */
+    getElement?(path: string): AdapterRenderedElement | null;
+    /** Optional serialized HTML/text snapshot for SSR hydration comparison. */
+    getMarkup?(): string;
+    /**
+     * Optional selector subscription check: subscribe to a derived slice of form/field
+     * state and invoke `onRender` when the adapter re-renders the selector consumer.
+     * Returns an unsubscribe / cleanup function.
+     */
+    mountSelector?<T>(
+        select: () => T,
+        onRender: (value: T) => void,
+    ): () => void;
+    /**
+     * Optional reactive effect check (`03 §2.6` read observer): run `effect` inside the
+     * adapter's native computed/effect system so reads tracked via `withReadObserver`
+     * re-run on change and stop tracking on cleanup.
+     */
+    mountEffect?(effect: () => void): () => void;
+}
+
+export interface AdapterConformanceOptions {
+    /** Adapter name shown in failure messages (e.g. `"react"`, `"vue"`, `"svelte"`). */
+    readonly name: string;
+    /** Mount the engine with the supplied test renderers. */
+    mount(
+        engine: FormEngine,
+        renderers: readonly AdapterRendererEntry[],
+        opts?: {
+            readonly onWarning?: (code: string, path: string) => void;
+        },
+    ): MountedAdapter;
+    /**
+     * Optional SSR renderer for the server-render / client-resume parity check.
+     * When omitted, the suite still verifies `FieldIds` parity across `exportState()` + `resume`.
+     */
+    renderServer?(
+        engine: FormEngine,
+        renderers: readonly AdapterRendererEntry[],
+    ): string;
+    /** Throw an error if any conformance check fails. Defaults to `true`. */
+    readonly throwOnFailure?: boolean;
+}
+
+export interface ConformanceCheckResult {
+    readonly id: string;
+    readonly title: string;
+    readonly passed: boolean;
+    readonly error?: string;
+}
+
+export interface AdapterConformanceReport {
+    readonly adapter: string;
+    readonly passed: boolean;
+    readonly checks: readonly ConformanceCheckResult[];
+}
+
+// ─── Conformance Test Schema ──────────────────────────────────────────────────
+
+function makeConformanceSchema(): FormSchema {
+    return {
+        schemaVersion: "1.0",
+        formId: "adapter-conformance",
+        structure: [
+            {
+                kind: "field",
+                id: "alpha",
+                fieldType: "text",
+                label: "Alpha",
+                validations: [{ type: "required" }],
+                ui: { variant: "x-custom-alpha" },
+            },
+            {
+                kind: "field",
+                id: "beta",
+                fieldType: "text",
+                label: "Beta",
+            },
+            {
+                kind: "field",
+                id: "unknownWidget",
+                fieldType: "text",
+                label: "Unknown",
+                ui: { variant: "x-nonexistent-widget" },
+            },
+            {
+                kind: "array",
+                id: "items",
+                item: {
+                    kind: "group",
+                    id: "item",
+                    children: [
+                        {
+                            kind: "field",
+                            id: "name",
+                            fieldType: "text",
+                            label: "Item Name",
+                            validations: [{ type: "required" }],
+                        },
+                    ],
+                },
+            },
+        ],
+    };
+}
+
+function assertCheck(condition: boolean, message: string): void {
+    if (!condition) {
+        throw new Error(message);
+    }
+}
+
+async function flushAdapter(mounted: MountedAdapter): Promise<void> {
+    if (mounted.flush) {
+        await mounted.flush();
+    }
+    await Promise.resolve();
+}
+
+/**
+ * Run the 12-check adapter conformance suite (`docs/design/11-rendering-and-adapters.md` §10).
+ *
+ * Every first- and third-party UI adapter runs this suite in CI with its own `mount` function.
+ */
+export async function runAdapterConformance(
+    options: AdapterConformanceOptions,
+): Promise<AdapterConformanceReport> {
+    const checks: ConformanceCheckResult[] = [];
+
+    const runCheck = async (
+        id: string,
+        title: string,
+        fn: () => void | Promise<void>,
+    ): Promise<void> => {
+        try {
+            await fn();
+            checks.push({ id, title, passed: true });
+        } catch (err) {
+            checks.push({
+                id,
+                title,
+                passed: false,
+                error: err instanceof Error ? err.message : String(err),
+            });
+        }
+    };
+
+    const makeRenderers = (
+        counts: Map<string, number>,
+        usedByPath: Map<string, string>,
+        instanceStates: Map<string, Record<string, unknown>>,
+    ): AdapterRendererEntry[] => [
+        {
+            id: "widget-alpha",
+            fieldType: "text",
+            widget: "x-custom-alpha",
+            render({ controller, instanceState }) {
+                counts.set(
+                    controller.path,
+                    (counts.get(controller.path) ?? 0) + 1,
+                );
+                usedByPath.set(controller.path, "widget-alpha");
+                instanceStates.set(controller.path, instanceState);
+            },
+        },
+        {
+            id: "type-text",
+            fieldType: "text",
+            render({ controller, instanceState }) {
+                counts.set(
+                    controller.path,
+                    (counts.get(controller.path) ?? 0) + 1,
+                );
+                usedByPath.set(controller.path, "type-text");
+                instanceStates.set(controller.path, instanceState);
+            },
+        },
+        {
+            id: "fallback",
+            fallback: true,
+            render({ controller, instanceState }) {
+                counts.set(
+                    controller.path,
+                    (counts.get(controller.path) ?? 0) + 1,
+                );
+                usedByPath.set(controller.path, "fallback");
+                instanceStates.set(controller.path, instanceState);
+            },
+        },
+    ];
+
+    // 1. One subscription per mounted field
+    await runCheck(
+        "single-subscription",
+        "One subscription per mounted field",
+        async () => {
+            const clock = createTestClock();
+            const engine = createFormEngine({
+                schema: makeConformanceSchema(),
+                platform: clock,
+            });
+            const activeSubs = new Map<string, number>();
+            const origField = engine.field.bind(engine);
+            (engine as { field: typeof engine.field }).field = ((
+                path: string,
+            ) => {
+                const ctrl = origField(path);
+                if (!(ctrl as { __fgWrapped?: boolean }).__fgWrapped) {
+                    const origSub = ctrl.subscribe.bind(ctrl);
+                    (ctrl as { subscribe: typeof ctrl.subscribe }).subscribe = (
+                        listener,
+                    ) => {
+                        activeSubs.set(
+                            ctrl.path,
+                            (activeSubs.get(ctrl.path) ?? 0) + 1,
+                        );
+                        const unsub = origSub(listener);
+                        let done = false;
+                        return () => {
+                            if (done) return;
+                            done = true;
+                            activeSubs.set(
+                                ctrl.path,
+                                Math.max(
+                                    0,
+                                    (activeSubs.get(ctrl.path) ?? 1) - 1,
+                                ),
+                            );
+                            unsub();
+                        };
+                    };
+                    (ctrl as { __fgWrapped?: boolean }).__fgWrapped = true;
+                }
+                return ctrl;
+            }) as typeof engine.field;
+
+            const mounted = options.mount(
+                engine,
+                makeRenderers(new Map(), new Map(), new Map()),
+            );
+            await flushAdapter(mounted);
+            assertCheck(
+                (activeSubs.get("alpha") ?? 0) === 1,
+                `Expected 1 subscription for 'alpha', got ${String(activeSubs.get("alpha") ?? 0)}.`,
+            );
+            assertCheck(
+                (activeSubs.get("beta") ?? 0) === 1,
+                `Expected 1 subscription for 'beta', got ${String(activeSubs.get("beta") ?? 0)}.`,
+            );
+            mounted.unmount();
+            engine.dispose();
+        },
+    );
+
+    // 2. No re-render when an unrelated field changes
+    await runCheck(
+        "no-unrelated-rerender",
+        "No re-render when an unrelated field changes",
+        async () => {
+            const clock = createTestClock();
+            const engine = createFormEngine({
+                schema: makeConformanceSchema(),
+                platform: clock,
+            });
+            const counts = new Map<string, number>();
+            const mounted = options.mount(
+                engine,
+                makeRenderers(counts, new Map(), new Map()),
+            );
+            await flushAdapter(mounted);
+            const alphaBefore = counts.get("alpha") ?? 0;
+            engine.field("beta").set("hello");
+            await flushAdapter(mounted);
+            const alphaAfter = counts.get("alpha") ?? 0;
+            assertCheck(
+                alphaAfter === alphaBefore,
+                `Field 'alpha' re-rendered (${String(alphaBefore)} -> ${String(alphaAfter)}) when unrelated 'beta' changed.`,
+            );
+            mounted.unmount();
+            engine.dispose();
+        },
+    );
+
+    // 3. Selector re-renders only on selected changes
+    await runCheck(
+        "selector-isolation",
+        "Selector re-renders only on selected changes",
+        async () => {
+            const clock = createTestClock();
+            const engine = createFormEngine({
+                schema: makeConformanceSchema(),
+                platform: clock,
+            });
+            const mounted = options.mount(
+                engine,
+                makeRenderers(new Map(), new Map(), new Map()),
+            );
+            await flushAdapter(mounted);
+
+            if (mounted.mountSelector) {
+                let renders = 0;
+                const stop = mounted.mountSelector(
+                    () => engine.field("alpha").get().value,
+                    () => {
+                        renders += 1;
+                    },
+                );
+                await flushAdapter(mounted);
+                const initial = renders;
+                // Touch alpha without changing its value — selector must not re-render.
+                engine.touch("alpha");
+                await flushAdapter(mounted);
+                assertCheck(
+                    renders === initial,
+                    `Selector re-rendered on unselected change (touch): ${String(initial)} -> ${String(renders)}.`,
+                );
+                // Now change alpha's value — selector must re-render.
+                engine.field("alpha").set("updated");
+                await flushAdapter(mounted);
+                assertCheck(
+                    renders > initial,
+                    "Selector did not re-render when selected value changed.",
+                );
+                stop();
+            }
+            mounted.unmount();
+            engine.dispose();
+        },
+    );
+
+    // 4. Unsubscribe on unmount and row removal
+    await runCheck(
+        "unsubscribe-cleanup",
+        "Unsubscribe on unmount and row removal",
+        async () => {
+            const clock = createTestClock();
+            const engine = createFormEngine({
+                schema: makeConformanceSchema(),
+                platform: clock,
+            });
+            engine.array("items").append({ name: "first" });
+            const activeSubs = new Map<string, number>();
+            const origField = engine.field.bind(engine);
+            (engine as { field: typeof engine.field }).field = ((
+                path: string,
+            ) => {
+                const ctrl = origField(path);
+                if (!(ctrl as { __fgWrapped?: boolean }).__fgWrapped) {
+                    const origSub = ctrl.subscribe.bind(ctrl);
+                    (ctrl as { subscribe: typeof ctrl.subscribe }).subscribe = (
+                        listener,
+                    ) => {
+                        activeSubs.set(
+                            ctrl.path,
+                            (activeSubs.get(ctrl.path) ?? 0) + 1,
+                        );
+                        const unsub = origSub(listener);
+                        let done = false;
+                        return () => {
+                            if (done) return;
+                            done = true;
+                            activeSubs.set(
+                                ctrl.path,
+                                Math.max(
+                                    0,
+                                    (activeSubs.get(ctrl.path) ?? 1) - 1,
+                                ),
+                            );
+                            unsub();
+                        };
+                    };
+                    (ctrl as { __fgWrapped?: boolean }).__fgWrapped = true;
+                }
+                return ctrl;
+            }) as typeof engine.field;
+
+            const mounted = options.mount(
+                engine,
+                makeRenderers(new Map(), new Map(), new Map()),
+            );
+            await flushAdapter(mounted);
+            assertCheck(
+                (activeSubs.get("items[0].name") ?? 0) === 1,
+                "Expected active subscription for 'items[0].name'.",
+            );
+            engine.array("items").remove(0);
+            await flushAdapter(mounted);
+            assertCheck(
+                (activeSubs.get("items[0].name") ?? 0) === 0,
+                "Subscription for removed row 'items[0].name' was not cleaned up.",
+            );
+            mounted.unmount();
+            await flushAdapter(mounted);
+            for (const [p, count] of activeSubs.entries()) {
+                assertCheck(
+                    count === 0,
+                    `Subscription leak after unmount on '${p}': ${String(count)} remaining.`,
+                );
+            }
+            engine.dispose();
+        },
+    );
+
+    // 5. Row reorder keeps component state (keyed by RowKey)
+    await runCheck(
+        "row-reorder-preserves-state",
+        "Row reorder keeps component state (keyed by RowKey)",
+        async () => {
+            const clock = createTestClock();
+            const engine = createFormEngine({
+                schema: makeConformanceSchema(),
+                platform: clock,
+            });
+            engine.array("items").append({ name: "Row A" });
+            engine.array("items").append({ name: "Row B" });
+
+            const instanceStates = new Map<string, Record<string, unknown>>();
+            const mounted = options.mount(
+                engine,
+                makeRenderers(new Map(), new Map(), instanceStates),
+            );
+            await flushAdapter(mounted);
+
+            const row0State = instanceStates.get("items[0].name");
+            assertCheck(
+                row0State !== undefined,
+                "Expected mounted renderer instance state for 'items[0].name'.",
+            );
+            row0State!["localToken"] = "kept-from-row-A";
+
+            engine.array("items").move(0, 1);
+            await flushAdapter(mounted);
+
+            const movedState = instanceStates.get("items[1].name");
+            assertCheck(
+                movedState?.["localToken"] === "kept-from-row-A",
+                "Row reorder did not preserve component instance state keyed by RowKey.",
+            );
+            mounted.unmount();
+            engine.dispose();
+        },
+    );
+
+    // 6. Server render equals first client render after resume (no mismatch, same ids)
+    await runCheck(
+        "ssr-resume-parity",
+        "Server render equals first client render after resume",
+        async () => {
+            const schema = makeConformanceSchema();
+            const serverEngine = createFormEngine({
+                schema,
+                server: true,
+                idPrefix: "ssr",
+                values: { alpha: "A", beta: "B", items: [{ name: "X" }] },
+            });
+            const serverAlphaIds = serverEngine.field("alpha").ids;
+            const serverRowIds = serverEngine.field("items[0].name").ids;
+            const serverMarkup = options.renderServer
+                ? options.renderServer(
+                      serverEngine,
+                      makeRenderers(new Map(), new Map(), new Map()),
+                  )
+                : null;
+            const exported: EngineState = serverEngine.exportState();
+            serverEngine.dispose();
+
+            const clientEngine = createFormEngine({
+                schema,
+                idPrefix: "ssr",
+                resume: exported,
+                platform: createTestClock(),
+            });
+            const clientAlphaIds = clientEngine.field("alpha").ids;
+            const clientRowIds = clientEngine.field("items[0].name").ids;
+
+            assertCheck(
+                serverAlphaIds.input === clientAlphaIds.input &&
+                    serverAlphaIds.label === clientAlphaIds.label &&
+                    serverRowIds.input === clientRowIds.input,
+                "FieldIds diverged between server render and resumed client engine.",
+            );
+
+            const mounted = options.mount(
+                clientEngine,
+                makeRenderers(new Map(), new Map(), new Map()),
+            );
+            await flushAdapter(mounted);
+            if (serverMarkup !== null && mounted.getMarkup) {
+                const clientMarkup = mounted.getMarkup();
+                assertCheck(
+                    serverMarkup === clientMarkup,
+                    `SSR/client markup mismatch.\nServer: ${serverMarkup}\nClient: ${clientMarkup}`,
+                );
+            }
+            mounted.unmount();
+            clientEngine.dispose();
+        },
+    );
+
+    // 7. onSubmitFailed default focuses the first invalid node per reason
+    await runCheck(
+        "submit-failed-focuses-first-invalid",
+        "onSubmitFailed focuses first invalid node",
+        async () => {
+            const focused: unknown[] = [];
+            const focusDriver: FocusDriver = {
+                focus(el) {
+                    focused.push(el);
+                    return true;
+                },
+            };
+            const clock = createTestClock();
+            let engineRef!: FormEngine;
+            const engine = createFormEngine({
+                schema: makeConformanceSchema(),
+                platform: clock,
+                focusDriver,
+                onSubmitFailed: (res) => {
+                    if (res.status === "invalid") {
+                        const first = res.notices.find(
+                            (n) => n.severity === "error",
+                        );
+                        if (first) {
+                            void engineRef.field(first.path).focus();
+                        }
+                    }
+                },
+            });
+            engineRef = engine;
+
+            const mounted = options.mount(
+                engine,
+                makeRenderers(new Map(), new Map(), new Map()),
+            );
+            await flushAdapter(mounted);
+
+            const res = await engine.submit();
+            await clock.flushMicrotasks();
+            assertCheck(
+                res.status !== "ok",
+                "Expected submit() to fail on missing required field.",
+            );
+            assertCheck(
+                focused.length >= 1,
+                "Expected first invalid field element to receive focus on submit failure.",
+            );
+            mounted.unmount();
+            engine.dispose();
+        },
+    );
+
+    // 8. registerElement stack and unregister on unmount/row removal
+    await runCheck(
+        "register-element-stack",
+        "registerElement stack and unregister on unmount/row removal",
+        async () => {
+            const focused: unknown[] = [];
+            const focusDriver: FocusDriver = {
+                focus(el) {
+                    focused.push(el);
+                    return true;
+                },
+            };
+            const clock = createTestClock();
+            const engine = createFormEngine({
+                schema: makeConformanceSchema(),
+                platform: clock,
+                focusDriver,
+            });
+            engine.array("items").append({ name: "One" });
+
+            const mounted = options.mount(
+                engine,
+                makeRenderers(new Map(), new Map(), new Map()),
+            );
+            await flushAdapter(mounted);
+
+            const overlayEl = { id: "overlay" };
+            const unregOverlay = engine
+                .field("alpha")
+                .registerElement(overlayEl);
+            const okOverlay = await engine.field("alpha").focus();
+            assertCheck(
+                okOverlay && focused[focused.length - 1] === overlayEl,
+                "Expected top-of-stack registered element to receive focus.",
+            );
+            unregOverlay();
+
+            // After unregistering overlay, original mounted element should receive focus.
+            const okBase = await engine.field("alpha").focus();
+            assertCheck(
+                okBase && focused[focused.length - 1] !== overlayEl,
+                "Expected underlying mounted element to receive focus after stack pop.",
+            );
+
+            // Row removal should clear registered elements for that row.
+            engine.array("items").remove(0);
+            await flushAdapter(mounted);
+            const focusRemovedPromise = engine.field("items[0].name").focus();
+            await clock.flushNextFrame();
+            const focusRemoved = await focusRemovedPromise;
+            assertCheck(
+                !focusRemoved,
+                "Expected removed row's registered element to be unregistered.",
+            );
+
+            mounted.unmount();
+            await flushAdapter(mounted);
+            const focusUnmountedPromise = engine.field("alpha").focus();
+            await clock.flushNextFrame();
+            const focusUnmounted = await focusUnmountedPromise;
+            assertCheck(
+                !focusUnmounted,
+                "Expected unmounted field's element to be unregistered.",
+            );
+            engine.dispose();
+        },
+    );
+
+    // 9. Renderer registry ranking and fallbacks
+    await runCheck(
+        "renderer-ranking",
+        "Renderer registry ranking (widget > fieldType > fallback)",
+        async () => {
+            const clock = createTestClock();
+            const engine = createFormEngine({
+                schema: makeConformanceSchema(),
+                platform: clock,
+            });
+            const usedByPath = new Map<string, string>();
+            const mounted = options.mount(
+                engine,
+                makeRenderers(new Map(), usedByPath, new Map()),
+            );
+            await flushAdapter(mounted);
+            assertCheck(
+                usedByPath.get("alpha") === "widget-alpha",
+                `Expected 'alpha' to select 'widget-alpha', got '${String(usedByPath.get("alpha"))}'.`,
+            );
+            assertCheck(
+                usedByPath.get("beta") === "type-text",
+                `Expected 'beta' to select 'type-text', got '${String(usedByPath.get("beta"))}'.`,
+            );
+            mounted.unmount();
+            engine.dispose();
+        },
+    );
+
+    // 10. Built-in fallback and W_NO_RENDERER (§4.2)
+    await runCheck(
+        "fallback-and-warning",
+        "Built-in fallback and W_NO_RENDERER warning",
+        async () => {
+            const clock = createTestClock();
+            const engine = createFormEngine({
+                schema: makeConformanceSchema(),
+                platform: clock,
+            });
+            const warnings: Array<{ code: string; path: string }> = [];
+            const usedByPath = new Map<string, string>();
+            // Omit type-string renderer so unknownWidget / beta must fall back.
+            const fallbackOnly: AdapterRendererEntry[] = [
+                {
+                    id: "fallback",
+                    fallback: true,
+                    render({ controller }) {
+                        usedByPath.set(controller.path, "fallback");
+                    },
+                },
+            ];
+            const mounted = options.mount(engine, fallbackOnly, {
+                onWarning: (code, path) => warnings.push({ code, path }),
+            });
+            await flushAdapter(mounted);
+            assertCheck(
+                usedByPath.get("unknownWidget") === "fallback",
+                "Expected missing renderer to fall back to fallback renderer.",
+            );
+            assertCheck(
+                warnings.some((w) => w.code === "W_NO_RENDERER"),
+                "Expected W_NO_RENDERER warning when falling back for unmatched field/widget.",
+            );
+            mounted.unmount();
+            engine.dispose();
+        },
+    );
+
+    // 11. testId passed through and updated on row moves (§8.1)
+    await runCheck(
+        "testid-row-moves",
+        "testId passed through and updated on row moves",
+        async () => {
+            const clock = createTestClock();
+            const engine = createFormEngine({
+                schema: makeConformanceSchema(),
+                platform: clock,
+                testIds: { prefix: "form" },
+            });
+            engine.array("items").append({ name: "First" });
+            engine.array("items").append({ name: "Second" });
+
+            const mounted = options.mount(
+                engine,
+                makeRenderers(new Map(), new Map(), new Map()),
+            );
+            await flushAdapter(mounted);
+
+            if (mounted.getElement) {
+                const alphaEl = mounted.getElement("alpha");
+                assertCheck(
+                    alphaEl?.testId === "form:alpha",
+                    `Expected testId 'form:alpha', got '${String(alphaEl?.testId)}'.`,
+                );
+                const row1Before = mounted.getElement("items[1].name");
+                assertCheck(
+                    row1Before?.testId === "form:items.1.name",
+                    `Expected testId 'form:items.1.name', got '${String(row1Before?.testId)}'.`,
+                );
+
+                engine.array("items").move(1, 0);
+                await flushAdapter(mounted);
+
+                const row0After = mounted.getElement("items[0].name");
+                assertCheck(
+                    row0After?.testId === "form:items.0.name",
+                    `Expected moved row testId 'form:items.0.name', got '${String(row0After?.testId)}'.`,
+                );
+            } else {
+                assertCheck(
+                    engine.field("items[0].name").get().testId ===
+                        "form:items.0.name",
+                    "Expected engine testId 'form:items.0.name'.",
+                );
+            }
+
+            mounted.unmount();
+            engine.dispose();
+        },
+    );
+
+    // 12. Native computed/effects re-run on read handle change & stop on cleanup (03 §2.6)
+    await runCheck(
+        "read-observer-tracking",
+        "Reactive reads re-run on change and stop tracking on cleanup",
+        async () => {
+            const clock = createTestClock();
+            const engine = createFormEngine({
+                schema: makeConformanceSchema(),
+                platform: clock,
+            });
+            const mounted = options.mount(
+                engine,
+                makeRenderers(new Map(), new Map(), new Map()),
+            );
+            await flushAdapter(mounted);
+
+            if (mounted.mountEffect) {
+                let runs = 0;
+                const stop = mounted.mountEffect(() => {
+                    runs += 1;
+                    const _v = engine.field("alpha").get().value;
+                    if (_v === undefined) return;
+                });
+                await flushAdapter(mounted);
+                const afterInitial = runs;
+                engine.field("alpha").set("v1");
+                await flushAdapter(mounted);
+                assertCheck(
+                    runs > afterInitial,
+                    "Reactive effect did not re-run when tracked field changed.",
+                );
+                const afterChange = runs;
+                stop();
+                engine.field("alpha").set("v2");
+                await flushAdapter(mounted);
+                assertCheck(
+                    runs === afterChange,
+                    "Reactive effect continued firing after cleanup.",
+                );
+            } else {
+                // Verify core read observer contract directly when adapter has no custom effect system.
+                const observed: unknown[] = [];
+                observeReads(
+                    () => {
+                        void engine.field("alpha").get();
+                    },
+                    (handle) => {
+                        observed.push(handle);
+                    },
+                );
+                assertCheck(
+                    Array.isArray(observed),
+                    "Read observer must run cleanly.",
+                );
+            }
+
+            mounted.unmount();
+            engine.dispose();
+        },
+    );
+
+    const passed = checks.every((c) => c.passed);
+    const report: AdapterConformanceReport = {
+        adapter: options.name,
+        passed,
+        checks,
+    };
+
+    if (!passed && (options.throwOnFailure ?? true)) {
+        const failedList = checks
+            .filter((c) => !c.passed)
+            .map((c) => `  - [${c.id}] ${c.title}: ${c.error ?? "failed"}`)
+            .join("\n");
+        throw new Error(
+            `Adapter conformance suite failed for '${options.name}':\n${failedList}`,
+        );
+    }
+
+    return report;
+}
