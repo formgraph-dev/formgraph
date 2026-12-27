@@ -62,7 +62,7 @@ const SSR_SCHEMA: FormSchema = {
 };
 
 describe("@formgraph/solid-web SSR", () => {
-    test("renders accessible HTML, fallbacks, and resume parity via renderToString without DOM", () => {
+    test("renders accessible HTML, fallbacks, and server-side state restoration via renderToString without DOM", () => {
         const engine = createSolidWebFormEngine({
             schema: SSR_SCHEMA,
             server: true,

@@ -674,15 +674,15 @@ export function DateFieldRenderer(
                 aria-describedby={describedBy()}
                 onInput={(e) => {
                     const input = e.currentTarget;
-                    const raw = input.value;
-                    lastDraft = raw;
-                    setDraft(raw);
                     if (input.validity?.badInput) {
                         props.controller.setInputError(
                             "Invalid date or time value",
                         );
                         return;
                     }
+                    const raw = input.value;
+                    lastDraft = raw;
+                    setDraft(raw);
                     if (raw === "") {
                         props.controller.setInputError(null);
                         setValue(null);
@@ -729,18 +729,31 @@ export function GroupRenderer(props: GroupRendererProps): SolidElement {
             : undefined,
     );
 
+    const descriptionId = createMemo(() => `${state().path}-description`);
+    const feedbackId = createMemo(() => `${state().path}-feedback`);
+    const describedBy = createMemo(() => {
+        const parts: string[] = [];
+        if (description()) parts.push(descriptionId());
+        if (state().feedback.length > 0) parts.push(feedbackId());
+        return parts.length > 0 ? parts.join(" ") : undefined;
+    });
+
     return (
         <fieldset
             ref={groupRef}
             tabindex={-1}
             data-testid={state().testId || undefined}
             disabled={state().disabled}
+            aria-invalid={state().severity === "error" ? "true" : undefined}
+            aria-describedby={describedBy()}
         >
             <Show when={label()}>{(l) => <legend>{l()}</legend>}</Show>
-            <Show when={description()}>{(d) => <p>{d()}</p>}</Show>
+            <Show when={description()}>
+                {(d) => <p id={descriptionId()}>{d()}</p>}
+            </Show>
             {props.children}
             <FeedbackList
-                feedbackId={`${props.controller.path}-feedback`}
+                feedbackId={feedbackId()}
                 notices={state().feedback}
             />
         </fieldset>
@@ -766,6 +779,14 @@ export function ArrayRenderer(props: ArrayRendererProps): SolidElement {
             ? engineAccessor().resolveText(props.node.description, state().path)
             : undefined,
     );
+    const descriptionId = createMemo(() => `${state().path}-description`);
+    const feedbackId = createMemo(() => `${state().path}-feedback`);
+    const describedBy = createMemo(() => {
+        const parts: string[] = [];
+        if (description()) parts.push(descriptionId());
+        if (state().feedback.length > 0) parts.push(feedbackId());
+        return parts.length > 0 ? parts.join(" ") : undefined;
+    });
 
     return (
         <fieldset
@@ -774,9 +795,12 @@ export function ArrayRenderer(props: ArrayRendererProps): SolidElement {
             data-testid={state().testId || undefined}
             disabled={state().disabled}
             aria-invalid={state().severity === "error" ? "true" : undefined}
+            aria-describedby={describedBy()}
         >
             <Show when={label()}>{(l) => <legend>{l()}</legend>}</Show>
-            <Show when={description()}>{(d) => <p>{d()}</p>}</Show>
+            <Show when={description()}>
+                {(d) => <p id={descriptionId()}>{d()}</p>}
+            </Show>
             <For
                 each={state().rows}
                 keyed={(row: { readonly key: string }) => row.key}
@@ -851,7 +875,7 @@ export function ArrayRenderer(props: ArrayRendererProps): SolidElement {
                 )}
             </Show>
             <FeedbackList
-                feedbackId={`${props.controller.path}-feedback`}
+                feedbackId={feedbackId()}
                 notices={state().feedback}
             />
         </fieldset>
@@ -884,6 +908,14 @@ export function DynamicGroupRenderer(
               )
             : undefined,
     );
+    const descriptionId = createMemo(() => `${scopeState().path}-description`);
+    const feedbackId = createMemo(() => `${scopeState().path}-feedback`);
+    const describedBy = createMemo(() => {
+        const parts: string[] = [];
+        if (description()) parts.push(descriptionId());
+        if (scopeState().feedback.length > 0) parts.push(feedbackId());
+        return parts.length > 0 ? parts.join(" ") : undefined;
+    });
 
     return (
         <fieldset
@@ -892,9 +924,15 @@ export function DynamicGroupRenderer(
             data-testid={scopeState().testId || undefined}
             data-status={dynState().status}
             disabled={scopeState().disabled}
+            aria-invalid={
+                scopeState().severity === "error" ? "true" : undefined
+            }
+            aria-describedby={describedBy()}
         >
             <Show when={label()}>{(l) => <legend>{l()}</legend>}</Show>
-            <Show when={description()}>{(d) => <p>{d()}</p>}</Show>
+            <Show when={description()}>
+                {(d) => <p id={descriptionId()}>{d()}</p>}
+            </Show>
             <Show when={dynState().status === "loading"}>
                 {(_shown) => <p role="status">Loading...</p>}
             </Show>
@@ -918,7 +956,7 @@ export function DynamicGroupRenderer(
             </Show>
             {props.children}
             <FeedbackList
-                feedbackId={`${scopeState().path}-feedback`}
+                feedbackId={feedbackId()}
                 notices={scopeState().feedback}
             />
         </fieldset>

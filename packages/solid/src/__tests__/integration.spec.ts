@@ -520,4 +520,25 @@ describe("@formgraph/solid integration", () => {
         expect(shallowEqual({ a: 1 }, { a: 1 })).toBe(true);
         expect(shallowEqual({ a: 1 }, { a: 2 })).toBe(false);
     });
+
+    test("useReadable refreshes immediately after subscribing when source mutates before flush", () => {
+        const engine = createSolidFormEngine({
+            schema: BASIC_SCHEMA,
+            values: { first: "Alpha" },
+        });
+
+        let state!: () => { readonly value: unknown };
+        let dispose!: () => void;
+        createRoot((d) => {
+            dispose = d;
+            state = useReadable(() => engine.field("first"));
+            expect(state().value).toBe("Alpha");
+            // Mutate between initial read and effect subscription
+            engine.field("first").set("Beta");
+        });
+
+        flush();
+        expect(state().value).toBe("Beta");
+        dispose();
+    });
 });

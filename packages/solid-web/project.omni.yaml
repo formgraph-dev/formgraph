@@ -25,6 +25,9 @@ tasks:
 
   test:component:
     enabled: true
+    dependencies:
+      append:
+        - build
     # The component config imports the browser environment, which the preset's key doesn't list.
     cache:
       key:

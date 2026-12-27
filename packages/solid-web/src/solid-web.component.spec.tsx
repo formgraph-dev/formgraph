@@ -7,6 +7,7 @@ import {
 import { render } from "@solidjs/web";
 import { createEffect, createSignal, flush, onCleanup } from "solid-js";
 import { describe, expect, test } from "vitest";
+import { commands } from "vitest/browser";
 
 import {
     createSolidWebFormEngine,
@@ -148,9 +149,10 @@ const solidConformanceHarness = createAdapterConformanceHarness({
         );
     },
     // SolidJS 2 splits @solidjs/web via package export conditions ("browser" vs
-    // "node"): renderToString is only implemented on the Node server entry and
-    // is verified end-to-end (including exportState -> initialState resume
-    // parity) in solid-web.ssr.spec.tsx.
+    // "node"): renderToString is only implemented on the Node server entry.
+    // Real server-to-browser SSR resume markup & ID parity is verified below via
+    // Vitest's Node browser command (`renderSolidWebSsr`) against the built SSR
+    // bundle (`dist/server/index.mjs`).
     skipChecks: ["ssr-resume-parity"],
 });
 
@@ -444,6 +446,169 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         } finally {
             unmount();
             container.remove();
+        }
+    });
+
+    test("GroupRenderer and ArrayRenderer associate descriptions and feedback via aria-describedby and aria-invalid", () => {
+        const schema: FormSchema = {
+            formId: "solid-a11y-container",
+            schemaVersion: "1.0",
+            structure: [
+                {
+                    id: "profile",
+                    kind: "group",
+                    dataScope: true,
+                    label: "Profile",
+                    description: "Personal details",
+                    children: [
+                        {
+                            id: "name",
+                            kind: "field",
+                            fieldType: "text",
+                            label: "Name",
+                        },
+                    ],
+                },
+                {
+                    id: "items",
+                    kind: "array",
+                    label: "Items",
+                    description: "At least one item",
+                    minItems: 1,
+                    item: {
+                        id: "row",
+                        kind: "group",
+                        dataScope: true,
+                        children: [
+                            {
+                                id: "title",
+                                kind: "field",
+                                fieldType: "text",
+                                label: "Title",
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+        const { container, engine, cleanup } = mountTestForm(schema, {
+            profile: { name: "" },
+            items: [],
+        });
+        try {
+            const profileFieldset = container.querySelector(
+                '[data-testid="profile"]',
+            ) as HTMLFieldSetElement;
+            expect(profileFieldset.getAttribute("aria-describedby")).toBe(
+                "profile-description",
+            );
+
+            void engine.validate();
+            flush();
+            const itemsFieldset = container.querySelector(
+                '[data-testid="items"]',
+            ) as HTMLFieldSetElement;
+            expect(itemsFieldset.getAttribute("aria-invalid")).toBe("true");
+            expect(itemsFieldset.getAttribute("aria-describedby")).toBe(
+                "items-description items-feedback",
+            );
+        } finally {
+            cleanup();
+        }
+    });
+
+    test("Node SSR renderToString matches first resumed Chromium browser render (markup & IDs)", async () => {
+        const schema: FormSchema = {
+            formId: "solid-ssr-browser-parity",
+            schemaVersion: "1.0",
+            structure: [
+                {
+                    id: "email",
+                    kind: "field",
+                    fieldType: "text",
+                    label: "Email address",
+                    description: "Primary contact",
+                },
+                {
+                    id: "heading",
+                    kind: "content",
+                    label: "Overview",
+                    ui: { variant: "heading" },
+                },
+            ],
+        };
+
+        const renderSolidWebSsr = (
+            commands as unknown as {
+                renderSolidWebSsr: (
+                    s: FormSchema,
+                    v: Record<string, unknown>,
+                    prefix: string,
+                ) => Promise<{
+                    html: string;
+                    exported: ReturnType<
+                        ReturnType<
+                            typeof createSolidWebFormEngine
+                        >["exportState"]
+                    >;
+                    emailIds: { input: string; label: string };
+                }>;
+            }
+        ).renderSolidWebSsr;
+
+        const server = await renderSolidWebSsr(
+            schema,
+            { email: "ada@example.com" },
+            "ssr",
+        );
+
+        const resumed = createSolidWebFormEngine({
+            schema,
+            idPrefix: "ssr",
+            resume: server.exported,
+        });
+        expect(resumed.field("email").ids.input).toBe(server.emailIds.input);
+        expect(resumed.field("email").ids.label).toBe(server.emailIds.label);
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const unmount = render(
+            () => (
+                <FormProvider engine={resumed}>
+                    <FormRenderer dev={false} />
+                </FormProvider>
+            ),
+            container,
+        );
+        flush();
+
+        try {
+            // Solid's DOM `value` property does not reflect as a static HTML
+            // attribute the way SSR does, so normalize both into canonical DOM
+            // structure + live input values for true browser parity.
+            const serverHost = document.createElement("div");
+            serverHost.innerHTML = normalizeSolidMarkup(server.html);
+            const serverInput = serverHost.querySelector(
+                "input",
+            ) as HTMLInputElement;
+            const clientInput = container.querySelector(
+                "input",
+            ) as HTMLInputElement;
+
+            expect(clientInput.id).toBe(serverInput.id);
+            expect(clientInput.value).toBe(serverInput.value);
+            expect(clientInput.value).toBe("ada@example.com");
+
+            // Strip `value="..."` attribute from server snapshot so DOM structure
+            // comparison verifies every tag, id, label, and aria attribute identically.
+            serverInput.removeAttribute("value");
+            expect(normalizeSolidMarkup(container.innerHTML)).toBe(
+                normalizeSolidMarkup(serverHost.innerHTML),
+            );
+        } finally {
+            unmount();
+            container.remove();
+            resumed.dispose();
         }
     });
 });

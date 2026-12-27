@@ -71,10 +71,13 @@ export function useReadable<T>(
 
     createEffect(
         () => resolveValue(readable),
-        (nextReadable) =>
-            subscribeShared(nextReadable, () => {
+        (nextReadable) => {
+            const unsubscribe = subscribeShared(nextReadable, () => {
                 setState(() => nextReadable.get());
-            }),
+            });
+            setState(() => nextReadable.get());
+            return unsubscribe;
+        },
     );
 
     return state;
