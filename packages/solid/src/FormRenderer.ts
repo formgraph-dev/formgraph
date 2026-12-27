@@ -26,6 +26,7 @@ import {
     Show,
     createComponent,
     createMemo,
+    dynamicComponent,
     untrack,
     type Accessor,
     type Element as SolidElement,
@@ -92,6 +93,10 @@ function createKeyedShow<T>(props: KeyedShowProps<T>): SolidElement {
     );
 }
 
+const PassThroughContainer = (props: {
+    readonly children?: SolidElement;
+}): SolidElement => props.children;
+
 function FieldNodeView(props: {
     readonly compiled: CompiledNode<Field>;
     readonly parent: CompiledNode | undefined;
@@ -123,31 +128,25 @@ function FieldNodeView(props: {
         return res;
     });
 
-    const activeComponent = createMemo(() =>
+    const Renderer = dynamicComponent(() =>
         visible() || resolved().renderHidden
             ? (resolved().component ?? props.ctx().fallback)
             : undefined,
     );
 
-    return createKeyedShow({
-        get when() {
-            return activeComponent();
+    return createComponent(Renderer, {
+        get controller() {
+            return controller() as FieldController;
         },
-        children: (comp) =>
-            createComponent(comp, {
-                get controller() {
-                    return controller() as FieldController;
-                },
-                get node() {
-                    return props.compiled.node;
-                },
-                get compiled() {
-                    return props.compiled;
-                },
-                get dev() {
-                    return props.ctx().dev;
-                },
-            }),
+        get node() {
+            return props.compiled.node;
+        },
+        get compiled() {
+            return props.compiled;
+        },
+        get dev() {
+            return props.ctx().dev;
+        },
     });
 }
 
@@ -173,8 +172,11 @@ function GroupNodeView(props: {
         });
     });
 
-    const activeComponent = createMemo(
-        () => resolved().component ?? props.ctx().fallback,
+    const Renderer = dynamicComponent<AnyRendererComponent>(
+        () =>
+            resolved().component ??
+            props.ctx().fallback ??
+            (PassThroughContainer as AnyRendererComponent),
     );
 
     return createComponent(Show, {
@@ -183,39 +185,26 @@ function GroupNodeView(props: {
         },
         children: (_shown) => {
             const renderBody = (): SolidElement =>
-                createKeyedShow({
-                    get when() {
-                        return activeComponent();
+                createComponent(Renderer, {
+                    get controller() {
+                        return controller() as ScopeController;
                     },
-                    get fallback() {
+                    get node() {
+                        return props.compiled.node;
+                    },
+                    get compiled() {
+                        return props.compiled;
+                    },
+                    get dev() {
+                        return props.ctx().dev;
+                    },
+                    get children() {
                         return renderChildren(
                             props.compiled,
                             props.rowIndices,
                             props.ctx,
                         );
                     },
-                    children: (comp) =>
-                        createComponent(comp, {
-                            get controller() {
-                                return controller() as ScopeController;
-                            },
-                            get node() {
-                                return props.compiled.node;
-                            },
-                            get compiled() {
-                                return props.compiled;
-                            },
-                            get dev() {
-                                return props.ctx().dev;
-                            },
-                            get children() {
-                                return renderChildren(
-                                    props.compiled,
-                                    props.rowIndices,
-                                    props.ctx,
-                                );
-                            },
-                        }),
                 });
 
             if (props.compiled.isDataNode) {
@@ -255,8 +244,11 @@ function ArrayNodeView(props: {
         });
     });
 
-    const activeComponent = createMemo(
-        () => resolved().component ?? props.ctx().fallback,
+    const Renderer = dynamicComponent<AnyRendererComponent>(
+        () =>
+            resolved().component ??
+            props.ctx().fallback ??
+            (PassThroughContainer as AnyRendererComponent),
     );
 
     const renderRowReactive = (
@@ -294,32 +286,23 @@ function ArrayNodeView(props: {
             return state().visible || resolved().renderHidden;
         },
         children: (_shown) =>
-            createKeyedShow({
-                get when() {
-                    return activeComponent();
+            createComponent(Renderer, {
+                get controller() {
+                    return controller() as ArrayController;
                 },
-                get fallback() {
+                get node() {
+                    return props.compiled.node;
+                },
+                get compiled() {
+                    return props.compiled;
+                },
+                renderRow,
+                get dev() {
+                    return props.ctx().dev;
+                },
+                get children() {
                     return renderRows();
                 },
-                children: (comp) =>
-                    createComponent(comp, {
-                        get controller() {
-                            return controller() as ArrayController;
-                        },
-                        get node() {
-                            return props.compiled.node;
-                        },
-                        get compiled() {
-                            return props.compiled;
-                        },
-                        renderRow,
-                        get dev() {
-                            return props.ctx().dev;
-                        },
-                        get children() {
-                            return renderRows();
-                        },
-                    }),
             }),
     });
 }
@@ -347,8 +330,11 @@ function DynamicGroupNodeView(props: {
         });
     });
 
-    const activeComponent = createMemo(
-        () => resolved().component ?? props.ctx().fallback,
+    const Renderer = dynamicComponent<AnyRendererComponent>(
+        () =>
+            resolved().component ??
+            props.ctx().fallback ??
+            (PassThroughContainer as AnyRendererComponent),
     );
 
     return createComponent(Show, {
@@ -382,33 +368,24 @@ function DynamicGroupNodeView(props: {
                 });
 
             const body = (): SolidElement =>
-                createKeyedShow({
-                    get when() {
-                        return activeComponent();
+                createComponent(Renderer, {
+                    get controller() {
+                        return resolved().usesScopeController
+                            ? (scopeController() as ScopeController)
+                            : (controller() as DynamicGroupController);
                     },
-                    get fallback() {
+                    get node() {
+                        return props.compiled.node;
+                    },
+                    get compiled() {
+                        return props.compiled;
+                    },
+                    get dev() {
+                        return props.ctx().dev;
+                    },
+                    get children() {
                         return renderDynChildren();
                     },
-                    children: (comp) =>
-                        createComponent(comp, {
-                            get controller() {
-                                return resolved().usesScopeController
-                                    ? (scopeController() as ScopeController)
-                                    : (controller() as DynamicGroupController);
-                            },
-                            get node() {
-                                return props.compiled.node;
-                            },
-                            get compiled() {
-                                return props.compiled;
-                            },
-                            get dev() {
-                                return props.ctx().dev;
-                            },
-                            get children() {
-                                return renderDynChildren();
-                            },
-                        }),
                 });
 
             return createComponent(ScopeProvider, {
@@ -451,31 +428,25 @@ function ContentNodeView(props: {
         });
     });
 
-    const activeComponent = createMemo(() =>
+    const Renderer = dynamicComponent(() =>
         visible() || resolved().renderHidden
             ? (resolved().component ?? props.ctx().fallback)
             : undefined,
     );
 
-    return createKeyedShow({
-        get when() {
-            return activeComponent();
+    return createComponent(Renderer, {
+        get controller() {
+            return controller() as ContentController;
         },
-        children: (comp) =>
-            createComponent(comp, {
-                get controller() {
-                    return controller() as ContentController;
-                },
-                get node() {
-                    return props.compiled.node;
-                },
-                get compiled() {
-                    return props.compiled;
-                },
-                get dev() {
-                    return props.ctx().dev;
-                },
-            }),
+        get node() {
+            return props.compiled.node;
+        },
+        get compiled() {
+            return props.compiled;
+        },
+        get dev() {
+            return props.ctx().dev;
+        },
     });
 }
 
