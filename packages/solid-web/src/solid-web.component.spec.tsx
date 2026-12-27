@@ -5,13 +5,7 @@ import {
     runAdapterConformance,
 } from "@formgraph/testing/adapter";
 import { render } from "@solidjs/web";
-import {
-    createComponent,
-    createEffect,
-    createSignal,
-    flush,
-    onCleanup,
-} from "solid-js";
+import { createEffect, createSignal, flush, onCleanup } from "solid-js";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -29,7 +23,6 @@ import {
     useTracked,
     type FieldRendererProps,
 } from "./index.js";
-import { Div } from "./renderers/dom.js";
 
 function normalizeSolidMarkup(html: string): string {
     return html
@@ -79,42 +72,34 @@ const solidConformanceHarness = createAdapterConformanceHarness({
                 },
             );
 
-            return createComponent(Div, {
-                get id() {
-                    return ids().input;
-                },
-                ref: registerRef,
-                tabindex: 0,
-                get "data-path"() {
-                    return state().path;
-                },
-                get "data-testid"() {
-                    return state().testId || undefined;
-                },
-                get children() {
-                    const s = state();
-                    spec.render({
-                        controller: props.controller,
-                        state: s,
-                        instanceState,
-                    });
-                    return helpers.formatDisplayValue(s.value);
-                },
-            });
+            return (
+                <div
+                    id={ids().input}
+                    ref={registerRef}
+                    tabindex={0}
+                    data-path={state().path}
+                    data-testid={state().testId || undefined}
+                >
+                    {(() => {
+                        const s = state();
+                        spec.render({
+                            controller: props.controller,
+                            state: s,
+                            instanceState,
+                        });
+                        return helpers.formatDisplayValue(s.value);
+                    })()}
+                </div>
+            );
         };
     },
     mountForm(container, { engine, registry, onWarning }) {
         return render(
-            () =>
-                createComponent(FormProvider, {
-                    engine,
-                    get children() {
-                        return createComponent(FormRenderer, {
-                            renderers: registry,
-                            onWarning,
-                        });
-                    },
-                }),
+            () => (
+                <FormProvider engine={engine}>
+                    <FormRenderer renderers={registry} onWarning={onWarning} />
+                </FormProvider>
+            ),
             container,
         );
     },
@@ -130,13 +115,11 @@ const solidConformanceHarness = createAdapterConformanceHarness({
             return null;
         }
         return render(
-            () =>
-                createComponent(FormProvider, {
-                    engine,
-                    get children() {
-                        return createComponent(Probe, {});
-                    },
-                }),
+            () => (
+                <FormProvider engine={engine}>
+                    <Probe />
+                </FormProvider>
+            ),
             host,
         );
     },
@@ -156,20 +139,18 @@ const solidConformanceHarness = createAdapterConformanceHarness({
             return null;
         }
         return render(
-            () =>
-                createComponent(FormProvider, {
-                    engine,
-                    get children() {
-                        return createComponent(Probe, {});
-                    },
-                }),
+            () => (
+                <FormProvider engine={engine}>
+                    <Probe />
+                </FormProvider>
+            ),
             host,
         );
     },
     // SolidJS 2 splits @solidjs/web via package export conditions ("browser" vs
     // "node"): renderToString is only implemented on the Node server entry and
     // is verified end-to-end (including exportState -> initialState resume
-    // parity) in solid-web.ssr.spec.ts.
+    // parity) in solid-web.ssr.spec.tsx.
     skipChecks: ["ssr-resume-parity"],
 });
 
@@ -189,13 +170,11 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
             values: values as never,
         });
         const unmount = render(
-            () =>
-                createComponent(FormProvider, {
-                    engine,
-                    get children() {
-                        return createComponent(FormRenderer, {});
-                    },
-                }),
+            () => (
+                <FormProvider engine={engine}>
+                    <FormRenderer />
+                </FormProvider>
+            ),
             container,
         );
         flush();
@@ -444,14 +423,11 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const [active, setActive] = createSignal(engineA);
         const unmount = render(() => {
             onCleanup(() => undefined);
-            return createComponent(FormProvider, {
-                get engine() {
-                    return active();
-                },
-                get children() {
-                    return createComponent(FormRenderer, {});
-                },
-            });
+            return (
+                <FormProvider engine={active()}>
+                    <FormRenderer />
+                </FormProvider>
+            );
         }, container);
         flush();
 

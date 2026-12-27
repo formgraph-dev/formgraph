@@ -43,6 +43,7 @@
         "playwright": "^1.66.0",
         "@vitest/browser-playwright": "5.1.2",
         "vite": "^8.4.3",
+        "@solidjs/vite-plugin": "^3.0.1",
         "unplugin-dts": "^1.1.2",
         "rolldown": "^1.6.0",
         "typescript": "^7.1.2",

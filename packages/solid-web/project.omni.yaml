@@ -37,6 +37,7 @@ tasks:
 
   build:
     enabled: true
+    exec: bun run build
 
   publish:
     enabled: true

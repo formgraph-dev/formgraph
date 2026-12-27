@@ -5,6 +5,7 @@ import baseConfig from "./vite.config.ts";
 
 export default mergeConfig(mergeConfig(baseConfig, unitTestConfig), {
     test: {
+        environment: "node",
         testTimeout: 5000,
         include: ["./src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}"],
         exclude: [

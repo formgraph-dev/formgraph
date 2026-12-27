@@ -1,6 +1,5 @@
 import type { FormSchema } from "@formgraph/schema";
 import { renderToString } from "@solidjs/web";
-import { createComponent } from "solid-js";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -76,14 +75,11 @@ describe("@formgraph/solid-web SSR", () => {
             },
         });
 
-        const html = renderToString(() =>
-            createComponent(FormProvider, {
-                engine,
-                get children() {
-                    return createComponent(FormRenderer, { dev: false });
-                },
-            }),
-        );
+        const html = renderToString(() => (
+            <FormProvider engine={engine}>
+                <FormRenderer dev={false} />
+            </FormProvider>
+        ));
 
         expect(html).toContain("Email address");
         expect(html).toContain("ada@example.com");
@@ -101,30 +97,21 @@ describe("@formgraph/solid-web SSR", () => {
             resume: exported,
         });
         expect(resumed.field("email").ids).toEqual(engine.field("email").ids);
-        const resumedHtml = renderToString(() =>
-            createComponent(FormProvider, {
-                engine: resumed,
-                get children() {
-                    return createComponent(FormRenderer, { dev: false });
-                },
-            }),
-        );
+        const resumedHtml = renderToString(() => (
+            <FormProvider engine={resumed}>
+                <FormRenderer dev={false} />
+            </FormProvider>
+        ));
         expect(resumedHtml).toBe(html);
     });
 
     test("renders diagnostic fallback when dev=true and renderer is missing", () => {
         const engine = createSolidWebFormEngine({ schema: SSR_SCHEMA });
-        const html = renderToString(() =>
-            createComponent(FormProvider, {
-                engine,
-                get children() {
-                    return createComponent(FormRenderer, {
-                        renderers: defineRenderers({}),
-                        dev: true,
-                    });
-                },
-            }),
-        );
+        const html = renderToString(() => (
+            <FormProvider engine={engine}>
+                <FormRenderer renderers={defineRenderers({})} dev={true} />
+            </FormProvider>
+        ));
 
         expect(html).toContain('data-formgraph-fallback="diagnostic"');
         expect(html).toContain("x-signature");
