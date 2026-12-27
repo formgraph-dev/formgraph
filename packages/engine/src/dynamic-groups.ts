@@ -30,6 +30,7 @@ import type { AbortSignalLike } from "./notices.js";
 import type { AsyncSource, SourceCtx } from "./options.js";
 import { EngineDiagnosticError } from "./origins.js";
 import { createMemoReadable, type Readable } from "./readable.js";
+import { createAbortController, type AbortControllerLike } from "./utils.js";
 
 // ---------------------------------------------------------------------------
 // Dynamic sub-form types (docs/design/08-async-data-and-registries.md §5)
@@ -126,46 +127,8 @@ export interface DynamicGroupHost {
 }
 
 // ---------------------------------------------------------------------------
-// Portable helpers (AbortController & deterministic FNV-1a hash)
+// Deterministic FNV-1a hash
 // ---------------------------------------------------------------------------
-
-interface AbortControllerLike {
-    readonly signal: AbortSignalLike;
-    abort(): void;
-}
-
-const runtimeGlobals = globalThis as {
-    AbortController?: new () => AbortControllerLike;
-};
-
-function createAbortController(): AbortControllerLike {
-    if (typeof runtimeGlobals.AbortController === "function") {
-        return new runtimeGlobals.AbortController();
-    }
-    let aborted = false;
-    const listeners = new Set<() => void>();
-    const signal: AbortSignalLike = {
-        get aborted() {
-            return aborted;
-        },
-        addEventListener(_type: "abort", fn: () => void) {
-            listeners.add(fn);
-        },
-        removeEventListener(_type: "abort", fn: () => void) {
-            listeners.delete(fn);
-        },
-    };
-    return {
-        signal,
-        abort() {
-            if (aborted) return;
-            aborted = true;
-            for (const fn of Array.from(listeners)) {
-                fn();
-            }
-        },
-    };
-}
 
 export function hashJson(value: unknown): string {
     const str = JSON.stringify(value) ?? "";

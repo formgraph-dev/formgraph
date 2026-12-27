@@ -14,6 +14,7 @@ import type {
     SelectOption,
     ValidationRule,
 } from "./types.js";
+import { isRecord } from "./utils.js";
 
 type TextField = FieldOf<"text">;
 type NumberField = FieldOf<"number">;
@@ -74,10 +75,6 @@ const ASSET_ITEM_SCHEMA: JsonSchema = {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isStaticFalse(v: unknown): boolean {
     return v === false;

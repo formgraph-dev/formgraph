@@ -195,6 +195,7 @@ import {
     type TextFormat,
     type TextResolver,
 } from "./text.js";
+import { cloneJson } from "./utils.js";
 import { runSyncValidation, ValidatorRegistry } from "./validation.js";
 
 export type EngineListener = () => void;
@@ -612,20 +613,6 @@ function isExpressionValue(value: unknown): value is Expression {
         typeof (value as Record<string, unknown>)["lang"] === "string" &&
         "expr" in (value as Record<string, unknown>)
     );
-}
-
-function cloneJson(value: Json): Json {
-    if (value === null || typeof value !== "object") {
-        return value;
-    }
-    if (Array.isArray(value)) {
-        return value.map(cloneJson);
-    }
-    const out: Record<string, Json> = {};
-    for (const k of Object.keys(value)) {
-        out[k] = cloneJson((value as Record<string, Json>)[k]!);
-    }
-    return out;
 }
 
 function setNestedDefault(

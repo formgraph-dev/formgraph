@@ -31,6 +31,7 @@ import {
     type TextFormat,
     type TextResolver,
 } from "./text.js";
+import { escapePointerSegment } from "./utils.js";
 
 export interface ValidatorContext {
     readonly dataPath: DataPath;
@@ -81,10 +82,6 @@ export interface StandardSchemaV1<T = unknown> {
             value: unknown,
         ) => StandardSchemaResult<T> | Promise<StandardSchemaResult<T>>;
     };
-}
-
-function escapePointerSegment(seg: string): string {
-    return seg.replace(/~/g, "~0").replace(/\//g, "~1");
 }
 
 function formatStandardPath(

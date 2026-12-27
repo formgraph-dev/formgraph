@@ -11,6 +11,12 @@ import { INTERNAL_ENGINE, type EngineInternals } from "../internal-bridge.js";
 import { EngineDiagnosticError } from "../origins.js";
 import { definePlugin } from "../plugins.js";
 import type { Conflict } from "../serialization.js";
+import {
+    containsReservedProtoKey,
+    deepEqual,
+    isPlainObject,
+    toNullProtoValue as cloneJson,
+} from "../utils.js";
 
 // ---------------------------------------------------------------------------
 // Types (docs/design/09-loading-and-submission.md §8, 18-api-reference.md §5)
@@ -56,79 +62,6 @@ export type DraftsMembers = {
 // ---------------------------------------------------------------------------
 // Helpers (ESNext / platform-agnostic)
 // ---------------------------------------------------------------------------
-
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-    if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
-    const proto = Object.getPrototypeOf(v);
-    return proto === Object.prototype || proto === null;
-}
-
-function isReservedProtoKey(key: string): boolean {
-    return key === "__proto__" || key === "constructor" || key === "prototype";
-}
-
-function containsReservedProtoKey(v: unknown): boolean {
-    if (v === null || typeof v !== "object") return false;
-    if (Array.isArray(v)) {
-        return v.some((item) => containsReservedProtoKey(item));
-    }
-    if (!isPlainObject(v)) return false;
-    for (const k of Object.keys(v)) {
-        if (isReservedProtoKey(k) || containsReservedProtoKey(v[k])) {
-            return true;
-        }
-    }
-    return false;
-}
-
-function cloneJson<T>(value: T): T {
-    if (value === null || typeof value !== "object") return value;
-    if (Array.isArray(value)) {
-        return value.map((item) => cloneJson(item)) as unknown as T;
-    }
-    const out = Object.create(null) as Record<string, unknown>;
-    for (const k of Object.keys(value as Record<string, unknown>)) {
-        if (isReservedProtoKey(k)) continue;
-        out[k] = cloneJson((value as Record<string, unknown>)[k]);
-    }
-    return out as T;
-}
-
-function deepEqual(a: unknown, b: unknown): boolean {
-    if (Object.is(a, b)) return true;
-    if (
-        a === null ||
-        b === null ||
-        typeof a !== "object" ||
-        typeof b !== "object"
-    ) {
-        return false;
-    }
-    if (Array.isArray(a) || Array.isArray(b)) {
-        if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-            return false;
-        }
-        for (let i = 0; i < a.length; i++) {
-            if (!deepEqual(a[i], b[i])) return false;
-        }
-        return true;
-    }
-    const keysA = Object.keys(a as Record<string, unknown>);
-    const keysB = Object.keys(b as Record<string, unknown>);
-    if (keysA.length !== keysB.length) return false;
-    for (const k of keysA) {
-        if (
-            !Object.hasOwn(b as Record<string, unknown>, k) ||
-            !deepEqual(
-                (a as Record<string, unknown>)[k],
-                (b as Record<string, unknown>)[k],
-            )
-        ) {
-            return false;
-        }
-    }
-    return true;
-}
 
 function collectLeafEntries(
     obj: unknown,

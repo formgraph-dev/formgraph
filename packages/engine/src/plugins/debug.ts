@@ -9,10 +9,7 @@ import {
 } from "../internal-bridge.js";
 import { EngineDiagnosticError } from "../origins.js";
 import { definePlugin } from "../plugins.js";
-
-function dataPathToSchemaPath(dp: DataPath): SchemaPath {
-    return dp.replace(/\[\d+\]/g, "[*]") as SchemaPath;
-}
+import { dataPathToSchemaPath, escapePointerSegment } from "../utils.js";
 
 // ---------------------------------------------------------------------------
 // Types (docs/design/22-debugging-and-devtools.md §4)
@@ -210,10 +207,6 @@ function estimateUtf8Bytes(str: string): number {
         }
     }
     return bytes;
-}
-
-function escapePointerSegment(seg: string): string {
-    return seg.replace(/~/g, "~0").replace(/\//g, "~1");
 }
 
 function dataPathToPointer(path: string): string {
