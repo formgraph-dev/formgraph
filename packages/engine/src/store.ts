@@ -32,6 +32,7 @@ import {
     parseDataPath,
     resolveLayers,
     setAtPath,
+    toNullProtoRecord,
 } from "./layers.js";
 import {
     type CustomOriginConfig,
@@ -222,12 +223,8 @@ export class FormStore {
             }
         }
 
-        const defaultLayer = options.defaultValues
-            ? ({ ...options.defaultValues } as Record<string, unknown>)
-            : {};
-        const loadedLayer = options.loadedValues
-            ? ({ ...options.loadedValues } as Record<string, unknown>)
-            : {};
+        const defaultLayer = toNullProtoRecord(options.defaultValues);
+        const loadedLayer = toNullProtoRecord(options.loadedValues);
 
         assertNoUndefined(defaultLayer, ROOT_DATA_PATH);
         assertNoUndefined(loadedLayer, ROOT_DATA_PATH);
@@ -235,7 +232,7 @@ export class FormStore {
         this.#state = {
             defaultLayer,
             loadedLayer,
-            currentLayer: {},
+            currentLayer: toNullProtoRecord(),
             touched: new Set(),
             overridden: new Set(),
             focused: null,
@@ -1178,7 +1175,7 @@ export class FormStore {
         assertNoUndefined(values, ROOT_DATA_PATH);
         this.transact("load", () => {
             const prevLoaded = this.#state.loadedLayer;
-            this.#state.loadedLayer = { ...values };
+            this.#state.loadedLayer = toNullProtoRecord(values);
             this.#recordEntry(
                 "values.loaded",
                 ROOT_DATA_PATH,
@@ -1191,7 +1188,7 @@ export class FormStore {
             if (!options.preserveCurrent) {
                 const prevCurrent = this.#state.currentLayer;
                 if (Object.keys(prevCurrent).length > 0) {
-                    this.#state.currentLayer = {};
+                    this.#state.currentLayer = toNullProtoRecord();
                     this.#recordEntry(
                         "values.current",
                         ROOT_DATA_PATH,
@@ -1205,7 +1202,7 @@ export class FormStore {
 
             if (Object.keys(this.#state.acknowledged).length > 0) {
                 const prevAck = this.#state.acknowledged;
-                this.#state.acknowledged = {};
+                this.#state.acknowledged = toNullProtoRecord();
                 this.#recordEntry(
                     "meta.acknowledged",
                     ROOT_DATA_PATH,
@@ -1218,7 +1215,7 @@ export class FormStore {
 
             if (Object.keys(this.#state.computedBaseline).length > 0) {
                 const prevCb = this.#state.computedBaseline;
-                this.#state.computedBaseline = {};
+                this.#state.computedBaseline = toNullProtoRecord();
                 this.#recordEntry(
                     "meta.computedBaseline",
                     ROOT_DATA_PATH,
@@ -1230,7 +1227,7 @@ export class FormStore {
             }
 
             if (Object.keys(this.#state.defaultCells).length > 0) {
-                this.#state.defaultCells = {};
+                this.#state.defaultCells = toNullProtoRecord();
             }
 
             if (this.#state.overridden.size > 0) {
@@ -1324,8 +1321,8 @@ export class FormStore {
                 const prev = this.#state.acknowledged;
                 const currentResolved = this.getValue(ROOT_DATA_PATH);
                 this.#state.acknowledged = isPlainObject(currentResolved)
-                    ? { ...currentResolved }
-                    : {};
+                    ? toNullProtoRecord(currentResolved)
+                    : toNullProtoRecord();
                 const nextBaselineRows: Record<DataPath, BaselineRowKeys> =
                     {} as Record<DataPath, BaselineRowKeys>;
                 for (const arrPath of Object.keys(
@@ -2149,16 +2146,12 @@ export class FormStore {
         assertNoUndefined(input.currentLayer, ROOT_DATA_PATH);
 
         this.transact("resume", () => {
-            this.#state.defaultLayer = { ...input.defaultLayer };
-            this.#state.loadedLayer = { ...input.loadedLayer };
-            this.#state.currentLayer = { ...input.currentLayer };
-            this.#state.acknowledged = input.acknowledged
-                ? { ...input.acknowledged }
-                : {};
-            this.#state.computedBaseline = {};
-            this.#state.defaultCells = input.defaultCells
-                ? { ...input.defaultCells }
-                : {};
+            this.#state.defaultLayer = toNullProtoRecord(input.defaultLayer);
+            this.#state.loadedLayer = toNullProtoRecord(input.loadedLayer);
+            this.#state.currentLayer = toNullProtoRecord(input.currentLayer);
+            this.#state.acknowledged = toNullProtoRecord(input.acknowledged);
+            this.#state.computedBaseline = toNullProtoRecord();
+            this.#state.defaultCells = toNullProtoRecord(input.defaultCells);
             this.#state.touched = new Set(input.touched ?? []);
             this.#state.overridden = new Set(input.overridden ?? []);
             this.#state.stash = input.stash
@@ -2332,7 +2325,7 @@ export class FormStore {
                 this.#state.computedBaseline = nextComputedBaseline;
             }
 
-            this.#state.currentLayer = { ...input.currentLayer };
+            this.#state.currentLayer = toNullProtoRecord(input.currentLayer);
             this.#state.rows = { ...input.rows };
             for (const keys of Object.values(input.rows)) {
                 this.#rowKeys.observeKeys(keys);
@@ -2415,7 +2408,7 @@ export class FormStore {
                 candidates,
             );
 
-            this.#state.currentLayer = { ...input.currentLayer };
+            this.#state.currentLayer = toNullProtoRecord(input.currentLayer);
             this.#state.rows = { ...input.rows };
             for (const keys of Object.values(input.rows)) {
                 this.#rowKeys.observeKeys(keys);
@@ -2517,7 +2510,9 @@ export class FormStore {
                 this.#state.overridden = new Set(input.overridden);
             }
             if (input.acknowledged !== undefined) {
-                this.#state.acknowledged = { ...input.acknowledged };
+                this.#state.acknowledged = toNullProtoRecord(
+                    input.acknowledged,
+                );
             }
 
             if (this.#activeTx) {
@@ -3484,7 +3479,7 @@ export class FormStore {
     #revertRoot(): void {
         const prevCurrent = this.#state.currentLayer;
         if (Object.keys(prevCurrent).length > 0) {
-            this.#state.currentLayer = {};
+            this.#state.currentLayer = toNullProtoRecord();
             this.#recordEntry(
                 "values.current",
                 ROOT_DATA_PATH,
@@ -3496,7 +3491,7 @@ export class FormStore {
         }
         if (Object.keys(this.#state.computedBaseline).length > 0) {
             const prevCb = this.#state.computedBaseline;
-            this.#state.computedBaseline = {};
+            this.#state.computedBaseline = toNullProtoRecord();
             this.#recordEntry(
                 "meta.computedBaseline",
                 ROOT_DATA_PATH,
@@ -3507,7 +3502,7 @@ export class FormStore {
             );
         }
         if (Object.keys(this.#state.defaultCells).length > 0) {
-            this.#state.defaultCells = {};
+            this.#state.defaultCells = toNullProtoRecord();
         }
         if (Object.keys(this.#state.conflict).length > 0) {
             this.clearAllConflicts("reset");

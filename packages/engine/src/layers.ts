@@ -244,6 +244,41 @@ export function getAtPath(
     return cur;
 }
 
+export function isReservedProtoKey(key: string): boolean {
+    return key === "__proto__" || key === "constructor" || key === "prototype";
+}
+
+/**
+ * Recursively clones plain objects into null-prototype objects (`Object.create(null)`),
+ * dropping reserved prototype keys (`__proto__`, `constructor`, `prototype`).
+ */
+export function toNullProtoValue<T>(value: T): T {
+    if (value === null || typeof value !== "object") {
+        return value;
+    }
+    if (Array.isArray(value)) {
+        return value.map((item) => toNullProtoValue(item)) as unknown as T;
+    }
+    if (!isPlainObject(value)) {
+        return value;
+    }
+    const out = Object.create(null) as Record<string, unknown>;
+    for (const k of Object.keys(value)) {
+        if (isReservedProtoKey(k)) continue;
+        out[k] = toNullProtoValue(value[k]);
+    }
+    return out as T;
+}
+
+export function toNullProtoRecord(
+    value?: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+    if (!value) {
+        return Object.create(null) as Record<string, unknown>;
+    }
+    return toNullProtoValue(value as Record<string, unknown>);
+}
+
 /**
  * Structural-sharing immutable set at `segments`.
  */
@@ -253,7 +288,7 @@ export function setAtPath(
     value: unknown,
 ): unknown {
     if (segments.length === 0) {
-        return value;
+        return toNullProtoValue(value);
     }
     const [head, ...rest] = segments;
     if (typeof head === "number") {
@@ -261,8 +296,18 @@ export function setAtPath(
         arr[head] = setAtPath(arr[head], rest, value);
         return arr;
     }
-    const obj: Record<string, unknown> = isPlainObject(root) ? { ...root } : {};
     const key = head!;
+    if (isReservedProtoKey(key)) {
+        return isPlainObject(root) ? root : Object.create(null);
+    }
+    const obj = Object.create(null) as Record<string, unknown>;
+    if (isPlainObject(root)) {
+        for (const k of Object.keys(root)) {
+            if (!isReservedProtoKey(k)) {
+                obj[k] = root[k];
+            }
+        }
+    }
     obj[key] = setAtPath(
         Object.hasOwn(obj, key) ? obj[key] : undefined,
         rest,
@@ -280,7 +325,7 @@ export function deleteAtPath(
     segments: readonly DataSegment[],
 ): { readonly root: unknown; readonly deleted: boolean } {
     if (segments.length === 0) {
-        return { root: {}, deleted: true };
+        return { root: Object.create(null), deleted: true };
     }
     const [head, ...rest] = segments;
     if (typeof head === "number") {
@@ -301,13 +346,17 @@ export function deleteAtPath(
         return { root: next, deleted: true };
     }
     const key = head!;
-    if (!isPlainObject(root) || !Object.hasOwn(root, key)) {
+    if (
+        isReservedProtoKey(key) ||
+        !isPlainObject(root) ||
+        !Object.hasOwn(root, key)
+    ) {
         return { root, deleted: false };
     }
     if (rest.length === 0) {
-        const next: Record<string, unknown> = {};
+        const next = Object.create(null) as Record<string, unknown>;
         for (const k of Object.keys(root)) {
-            if (k !== key) {
+            if (k !== key && !isReservedProtoKey(k)) {
                 next[k] = root[k];
             }
         }
@@ -317,7 +366,12 @@ export function deleteAtPath(
     if (!child.deleted) {
         return { root, deleted: false };
     }
-    const next: Record<string, unknown> = { ...root };
+    const next = Object.create(null) as Record<string, unknown>;
+    for (const k of Object.keys(root)) {
+        if (!isReservedProtoKey(k)) {
+            next[k] = root[k];
+        }
+    }
     if (isPlainObject(child.root) && Object.keys(child.root).length === 0) {
         delete next[key];
     } else {
@@ -383,10 +437,12 @@ function mergePlainObjects(
     for (let i = objects.length - 1; i >= 0; i--) {
         const obj = objects[i]!;
         for (const k of Object.keys(obj)) {
-            keys.add(k);
+            if (!isReservedProtoKey(k)) {
+                keys.add(k);
+            }
         }
     }
-    const result: Record<string, unknown> = {};
+    const result = Object.create(null) as Record<string, unknown>;
     for (const key of keys) {
         let firstPlain = false;
         const nested: Record<string, unknown>[] = [];

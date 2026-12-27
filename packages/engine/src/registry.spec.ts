@@ -75,7 +75,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
             });
 
         const schema = defineSchema(reg, {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "checkout",
             submission: {
                 targetId: "api",
@@ -137,7 +137,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
     it("loads runtime JSON via loadSchema and createFormEngineFrom, throwing SchemaLoadError on failure", async () => {
         const reg = createRegistry();
         const json = JSON.stringify({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "runtime-form",
             structure: [
                 {
@@ -176,7 +176,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
 
         const loaded = await loadSchema(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "plain-reg",
                 structure: [
                     {
@@ -198,7 +198,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         const severitiesOnlyReg: EngineRegistry = { severities };
         const loadedWithSeveritiesOnly = await loadSchema(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "plain-reg-sev-only",
                 structure: [
                     {
@@ -218,7 +218,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         const typedReg = createRegistry();
         const badSubmit = await loadSchema(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "unknown-submit",
                 structure: [{ kind: "field", id: "a", fieldType: "text" }],
                 submit: { target: "missing-target" },
@@ -281,7 +281,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         }
 
         const json = JSON.stringify({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "from-req",
             structure: [{ kind: "field", id: "a", fieldType: "text" }],
         });

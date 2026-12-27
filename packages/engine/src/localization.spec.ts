@@ -25,7 +25,7 @@ import { EngineDiagnosticError } from "./origins.js";
 describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, LocaleSource & setLocale", () => {
     it("normalizes BCP 47 tags and rejects POSIX underscores with E_INVALID_LOCALE", async () => {
         const schema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "bcp47-test",
             structure: [{ kind: "field", id: "name", fieldType: "text" }],
         };
@@ -109,7 +109,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
                 },
             },
             schema: {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "interleave-test",
                 localeSourceId: "main",
                 locales: {
@@ -171,7 +171,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
 
     it("rejects ICU syntax in core without icu plugin with E_PLUGIN_MISSING and supports it in default entry", async () => {
         const icuSchema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "icu-gating",
             structure: [
                 {
@@ -238,7 +238,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
         };
 
         const schema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "fmt-precedence",
             structure: [
                 {
@@ -283,7 +283,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
 
         // Creation-time revalidation throws E_INVALID_MESSAGE when active formatter rejects a message
         const badSchema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "reval-test",
             structure: [
                 {
@@ -348,7 +348,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
             registry: reg,
             i18n: { locale: "en" },
             schema: {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "atomic-switch",
                 localeSourceId: "i18n",
                 structure: [
@@ -466,7 +466,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
 
         const reg = createCoreRegistry().localeSource("src", source);
         const schema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "runtime-bundle-diag",
             localeSourceId: "src",
             structure: [
@@ -527,7 +527,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
         const engine = createCoreEngine({
             registry: reg,
             schema: {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "expr-params",
                 structure: [
                     {
@@ -564,7 +564,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
         const engine = createCoreEngine({
             registry: reg,
             schema: {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "locale-error",
                 localeSourceId: "broken",
                 structure: [{ kind: "field", id: "x", fieldType: "text" }],
@@ -609,7 +609,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
             registry: reg,
             i18n: { locale: "en-US" },
             schema: {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "cr-regressions",
                 localeSourceId: "loc",
                 locales: {
@@ -674,7 +674,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
 
         const reg = createCoreRegistry().localeSource("loc", source);
         const schema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "reentrant-locale",
             localeSourceId: "loc",
             locales: { en: { translations: { "field.a": "Hello" } } },

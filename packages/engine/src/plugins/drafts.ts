@@ -63,13 +63,32 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
     return proto === Object.prototype || proto === null;
 }
 
+function isReservedProtoKey(key: string): boolean {
+    return key === "__proto__" || key === "constructor" || key === "prototype";
+}
+
+function containsReservedProtoKey(v: unknown): boolean {
+    if (v === null || typeof v !== "object") return false;
+    if (Array.isArray(v)) {
+        return v.some((item) => containsReservedProtoKey(item));
+    }
+    if (!isPlainObject(v)) return false;
+    for (const k of Object.keys(v)) {
+        if (isReservedProtoKey(k) || containsReservedProtoKey(v[k])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 function cloneJson<T>(value: T): T {
     if (value === null || typeof value !== "object") return value;
     if (Array.isArray(value)) {
         return value.map((item) => cloneJson(item)) as unknown as T;
     }
-    const out: Record<string, unknown> = {};
+    const out = Object.create(null) as Record<string, unknown>;
     for (const k of Object.keys(value as Record<string, unknown>)) {
+        if (isReservedProtoKey(k)) continue;
         out[k] = cloneJson((value as Record<string, unknown>)[k]);
     }
     return out as T;
@@ -292,7 +311,7 @@ function isUniqueNonEmptyRowKeys(v: unknown): v is readonly string[] {
 }
 
 function isValidSnapshotShape(v: unknown): v is Snapshot {
-    if (!isPlainObject(v)) return false;
+    if (!isPlainObject(v) || containsReservedProtoKey(v)) return false;
     if (
         typeof v.formId !== "string" ||
         typeof v.version !== "string" ||

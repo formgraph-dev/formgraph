@@ -601,24 +601,39 @@ export const debug = definePlugin<
         let pendingBatch: RingItem[] = [];
         let flushScheduled = false;
 
-        // Precompute incoming `computed` and `default` edges to enforce
-        // redaction/context capture policies on derived fields (22 §6.1).
+        // Precompute incoming `computed`, `default`, and `validation` edges to enforce
+        // redaction/context capture policies on derived fields and notice messages (22 §4-§6.1).
         const computeSourcesByTarget = new Map<string, string[]>();
+        const noticeSourcesByTarget = new Map<string, string[]>();
         let cachedSchema: unknown = null;
         const ensureComputeSources = (): void => {
             const cur = internals.schema;
             if (cur === cachedSchema) return;
             cachedSchema = cur;
             computeSourcesByTarget.clear();
+            noticeSourcesByTarget.clear();
             for (const e of cur.edges) {
-                if (e.toFacet !== "computed" && e.toFacet !== "default")
-                    continue;
-                let list = computeSourcesByTarget.get(e.to);
-                if (!list) {
-                    list = [];
-                    computeSourcesByTarget.set(e.to, list);
+                if (e.toFacet === "computed" || e.toFacet === "default") {
+                    let list = computeSourcesByTarget.get(e.to);
+                    if (!list) {
+                        list = [];
+                        computeSourcesByTarget.set(e.to, list);
+                    }
+                    list.push(e.from);
                 }
-                list.push(e.from);
+                if (
+                    e.toFacet === "computed" ||
+                    e.toFacet === "default" ||
+                    e.toFacet === "validation" ||
+                    e.toFacet === "message"
+                ) {
+                    let list = noticeSourcesByTarget.get(e.to);
+                    if (!list) {
+                        list = [];
+                        noticeSourcesByTarget.set(e.to, list);
+                    }
+                    list.push(e.from);
+                }
             }
         };
 
@@ -655,13 +670,16 @@ export const debug = definePlugin<
             });
         };
 
-        const isDerivedRedacted = (schemaPath: SchemaPath): boolean => {
+        const isDerivedRedacted = (
+            schemaPath: SchemaPath,
+            sourceMap: ReadonlyMap<string, string[]> = computeSourcesByTarget,
+        ): boolean => {
             ensureComputeSources();
             const visited = new Set<string>();
             const stack: string[] = [schemaPath];
             while (stack.length > 0) {
                 const cur = stack.pop()!;
-                const sources = computeSourcesByTarget.get(cur);
+                const sources = sourceMap.get(cur);
                 if (!sources) continue;
                 for (const src of sources) {
                     if (visited.has(src)) continue;
@@ -734,8 +752,6 @@ export const debug = definePlugin<
                         : ev.reason;
             }
             if (ev.phase !== undefined) base.phase = ev.phase;
-            if (ev.reconciliationId !== undefined)
-                base.reconciliationId = ev.reconciliationId;
             if (ev.conflictCount !== undefined)
                 base.conflictCount = ev.conflictCount;
             if (ev.locale !== undefined) base.locale = ev.locale;
@@ -948,10 +964,14 @@ export const debug = definePlugin<
                       );
             }
             if (captureNotices) {
+                const redactNoticeMessage =
+                    !captureValues ||
+                    derivedRedacted ||
+                    isDerivedRedacted(snap.schemaPath, noticeSourcesByTarget);
                 dto.notices = snap.notices.map((n) => ({
                     severity: n.severity,
                     source: n.source,
-                    message: derivedRedacted
+                    message: redactNoticeMessage
                         ? REDACTED_MARKER
                         : sanitizeJson(
                               n.message,

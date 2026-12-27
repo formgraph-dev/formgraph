@@ -379,7 +379,7 @@ describe("expandSchema", () => {
         const reg = createMacroRegistry([badRefEmitter]);
         const pipeRes = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "source-attr",
                 structure: [{ macro: "x-bad-ref", id: "m" }],
             },
@@ -420,7 +420,7 @@ describe("expandSchema", () => {
         const reg = createMacroRegistry([pair]);
         const pipeRes = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "no-false-attr",
                 structure: [
                     { macro: "x-two", id: "m" },
@@ -574,7 +574,7 @@ describe("expandSchema", () => {
         };
         const pipeBad = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "bad-out",
                 structure: [{ macro: "x-bad-out", id: "b" }],
             },

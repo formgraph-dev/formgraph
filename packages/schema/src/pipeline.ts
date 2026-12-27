@@ -318,8 +318,8 @@ export function detectSchema(
     const current = parseSchemaVersion(
         opts.currentVersion ?? CURRENT_SCHEMA_VERSION,
     ) ?? {
-        major: 0,
-        minor: 1,
+        major: 1,
+        minor: 0,
         raw: CURRENT_SCHEMA_VERSION,
     };
 
@@ -447,9 +447,8 @@ export function detectSchema(
 }
 
 /**
- * Runs steps 1–4 and 6 of the schema load pipeline (`01 §7.1`):
- * detect → migrate → validate-input → normalize → validate-core.
- * (Step 5 `expand` lands with macros in Phase 11.)
+ * Runs steps 1–6 of the schema load pipeline (`01 §7.1`):
+ * detect → migrate → validate-input → normalize → expand → validate-core.
  */
 export async function runSchemaPipeline(
     input: unknown,
@@ -459,8 +458,8 @@ export async function runSchemaPipeline(
     const current = parseSchemaVersion(
         opts.currentVersion ?? CURRENT_SCHEMA_VERSION,
     ) ?? {
-        major: 0,
-        minor: 1,
+        major: 1,
+        minor: 0,
         raw: CURRENT_SCHEMA_VERSION,
     };
     const diagnostics: Diagnostic[] = [];

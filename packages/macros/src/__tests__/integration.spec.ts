@@ -21,7 +21,7 @@ describe("@formgraph/macros end-to-end engine integration", () => {
         const registry = makeRegistry();
         const loaded = await loadSchema(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "e2e-macros",
                 structure: [
                     {
@@ -117,7 +117,7 @@ describe("@formgraph/macros end-to-end engine integration", () => {
         const registry = makeRegistry();
         const loaded = await loadSchema(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "e2e-cascading",
                 structure: [
                     {

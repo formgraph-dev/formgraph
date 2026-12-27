@@ -4,6 +4,8 @@
 import {
     asDataPath,
     asRowKeyPath,
+    checkCompiledAllow,
+    checkCompiledLimits,
     collectSchemaMessages,
     compileSchema,
     createDiagnostic,
@@ -15,6 +17,7 @@ import {
     resolveLimits,
     resolvePathRef,
     ROOT_DATA_PATH,
+    type AllowList,
     type CompiledExpr,
     type CompiledNode,
     type CompiledSchema,
@@ -356,6 +359,7 @@ export interface CreateFormEngineOptions<
     readonly plugins?: O;
     readonly i18n?: I18nOptions;
     readonly limits?: Limits;
+    readonly allow?: AllowList;
     readonly strict?: boolean;
     readonly server?: boolean;
     readonly resume?: EngineState;
@@ -674,6 +678,7 @@ export class FormEngine<
     private readonly _schemaHash: string;
     private readonly _diagnosticsMut: Diagnostic[];
     private readonly _compileRegistry: ReturnType<typeof buildCompileRegistry>;
+    private readonly _allow: AllowList | undefined;
     private readonly _serverMode: boolean;
     private readonly _params: Record<string, Json>;
     private readonly _onSubmitFailed:
@@ -1134,6 +1139,7 @@ export class FormEngine<
         }
 
         this._serverMode = options.server === true;
+        this._allow = options.allow;
         this._params = { ...(options.params ?? {}) };
         this._onSubmitFailed = options.onSubmitFailed;
         const compileRegistry = buildCompileRegistry(
@@ -1148,49 +1154,34 @@ export class FormEngine<
         const diags: Diagnostic[] = [];
         const wasRawSchema = !isCompiledSchema(options.schema);
         if (isCompiledSchema(options.schema)) {
-            const stats = options.schema.stats;
-            if (stats.nodes > resolvedLimits.nodes) {
+            const limitDiags = checkCompiledLimits(
+                options.schema.stats,
+                resolvedLimits,
+                "call",
+            );
+            const firstLimitErr = limitDiags.find((d) =>
+                d.code.startsWith("E_"),
+            );
+            if (firstLimitErr) {
                 throw new EngineDiagnosticError(
-                    "E_LIMIT_EXCEEDED",
-                    `Precompiled schema node count (${String(stats.nodes)}) exceeds limits.nodes (${String(resolvedLimits.nodes)}).`,
-                    {
-                        limit: "nodes",
-                        max: resolvedLimits.nodes,
-                        actual: stats.nodes,
-                    },
+                    firstLimitErr.code,
+                    firstLimitErr.message,
+                    firstLimitErr.detail,
                 );
             }
-            if (stats.exprDepth > resolvedLimits.exprDepth) {
+            const allowDiags = checkCompiledAllow(
+                options.schema.refs,
+                options.allow,
+                "call",
+            );
+            const firstAllowErr = allowDiags.find((d) =>
+                d.code.startsWith("E_"),
+            );
+            if (firstAllowErr) {
                 throw new EngineDiagnosticError(
-                    "E_LIMIT_EXCEEDED",
-                    `Precompiled schema expression depth (${String(stats.exprDepth)}) exceeds limits.exprDepth (${String(resolvedLimits.exprDepth)}).`,
-                    {
-                        limit: "exprDepth",
-                        max: resolvedLimits.exprDepth,
-                        actual: stats.exprDepth,
-                    },
-                );
-            }
-            if (stats.exprSize > resolvedLimits.exprSize) {
-                throw new EngineDiagnosticError(
-                    "E_LIMIT_EXCEEDED",
-                    `Precompiled schema expression size (${String(stats.exprSize)}) exceeds limits.exprSize (${String(resolvedLimits.exprSize)}).`,
-                    {
-                        limit: "exprSize",
-                        max: resolvedLimits.exprSize,
-                        actual: stats.exprSize,
-                    },
-                );
-            }
-            if (stats.regexLength > resolvedLimits.regexLength) {
-                throw new EngineDiagnosticError(
-                    "E_LIMIT_EXCEEDED",
-                    `Precompiled schema regex length (${String(stats.regexLength)}) exceeds limits.regexLength (${String(resolvedLimits.regexLength)}).`,
-                    {
-                        limit: "regexLength",
-                        max: resolvedLimits.regexLength,
-                        actual: stats.regexLength,
-                    },
+                    firstAllowErr.code,
+                    firstAllowErr.message,
+                    firstAllowErr.detail,
                 );
             }
             this.schema = options.schema;
@@ -1209,6 +1200,7 @@ export class FormEngine<
             const compiled = compileSchema(options.schema as FormSchema, {
                 registry: compileRegistry,
                 limits: resolvedLimits,
+                ...(options.allow ? { allow: options.allow } : {}),
                 textFormat: loadTextFormat,
                 ...(loadTextFormat !== coreTextFormat
                     ? {
@@ -1368,6 +1360,7 @@ export class FormEngine<
             getCompiledSchema: () => this.schema,
             getCompileRegistry: () => this._compileRegistry,
             getLimits: () => this.limits,
+            getAllow: () => this._allow,
             getContext: () => this._context,
             getLocale: () => this._locale,
             getTextFormatChecker: () => {

@@ -12,7 +12,7 @@ import {
 } from "./core.js";
 
 const BASIC_SCHEMA: FormSchema = {
-    schemaVersion: "0.1",
+    schemaVersion: "1.0",
     formId: "plugin-test",
     structure: [
         {
@@ -394,7 +394,7 @@ describe("Plugin host API & FormEngineWith (Phase 6)", () => {
         });
         const reg = createRegistry().plugin(valPlugin);
         const schemaWithValidator: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "disabled-val",
             structure: [
                 {
@@ -454,7 +454,7 @@ describe("Plugin host API & FormEngineWith (Phase 6)", () => {
             .evaluator("x-eq", eqEvaluator)
             .plugin(writer);
         const schema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "plugin-sched",
             structure: [
                 { kind: "field", id: "name", fieldType: "text" },
@@ -623,7 +623,7 @@ describe("Plugin host API & FormEngineWith (Phase 6)", () => {
             },
         });
         const arrSchema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "ext-arr",
             structure: [
                 {

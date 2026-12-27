@@ -220,7 +220,7 @@ Every phase PR must follow these repository rules:
         - Implement read-only inspector UI consuming only the versioned `debug` plugin DTO protocol (state layers, DAG/causes, timeline, notices, redaction indicators; D30) with zero imports from core internals.
     - **Check:** Unit + browser component tests + prototyping size ceiling + lint rule blocking core-internal imports.
 
-- [ ] **Phase 19 — Hardening, fuzzing/property suite, security review & 1.0 readiness (M5a)**
+- [x] **Phase 19 — Hardening, fuzzing/property suite, security review & 1.0 readiness (M5a)**
     - **Est. size:** ~20–35 files | **Depends on:** Phases 14–18
     - **Deliverables:**
         - Expand contract fuzzing and property tests across all subsystems; verify perf (< 1 ms p95, disabled-probe overhead).
