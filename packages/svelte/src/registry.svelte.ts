@@ -69,7 +69,12 @@ export type DynamicGroupRendererProps<N extends DynamicGroup = DynamicGroup> =
 export type ContentRendererProps<N extends Content = Content> =
     BaseContentRendererProps<N>;
 
-export type FallbackRendererProps = BaseFallbackRendererProps<Snippet>;
+export type FallbackRendererProps = Omit<
+    BaseFallbackRendererProps<Snippet>,
+    "renderRow"
+> & {
+    readonly renderRow?: Snippet<[number]>;
+};
 
 export type AnyRendererComponent = Component<any, any, any>;
 

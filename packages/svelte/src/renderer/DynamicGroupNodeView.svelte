@@ -73,25 +73,33 @@
     {/each}
 {/snippet}
 
+{#snippet renderedBody()}
+    {#if resolved.component}
+        <resolved.component
+            controller={rendererController}
+            node={compiled.node}
+            {compiled}
+            children={dynamicChildren}
+        />
+    {:else if ctx.fallback}
+        <ctx.fallback
+            controller={dyn.controller()}
+            node={compiled.node}
+            {compiled}
+            dev={ctx.dev}
+            children={dynamicChildren}
+        />
+    {:else}
+        {@render dynamicChildren()}
+    {/if}
+{/snippet}
+
 {#if shouldRender}
-    <ScopeProvider controller={scope.controller()}>
-        {#if resolved.component}
-            <resolved.component
-                controller={rendererController}
-                node={compiled.node}
-                {compiled}
-                children={dynamicChildren}
-            />
-        {:else if ctx.fallback}
-            <ctx.fallback
-                controller={dyn.controller()}
-                node={compiled.node}
-                {compiled}
-                dev={ctx.dev}
-                children={dynamicChildren}
-            />
-        {:else}
-            {@render dynamicChildren()}
-        {/if}
-    </ScopeProvider>
+    {#if compiled.isDataNode}
+        <ScopeProvider controller={scope.controller()}>
+            {@render renderedBody()}
+        </ScopeProvider>
+    {:else}
+        {@render renderedBody()}
+    {/if}
 {/if}

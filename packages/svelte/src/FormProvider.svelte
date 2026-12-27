@@ -14,12 +14,21 @@
         readonly children?: Snippet;
     } = $props();
 
+    const parentEngine: (() => FormEngine) | null = hasContext(FORM_ENGINE_KEY)
+        ? getContext<() => FormEngine>(FORM_ENGINE_KEY)
+        : null;
     const parentScope: () => ScopeController | null = hasContext(SCOPE_KEY)
         ? getContext<() => ScopeController | null>(SCOPE_KEY)
         : () => null;
 
     setContext(FORM_ENGINE_KEY, () => engine);
-    setContext(SCOPE_KEY, () => (scope === undefined ? parentScope() : scope));
+    setContext(SCOPE_KEY, () => {
+        if (scope !== undefined) return scope;
+        if (parentEngine && parentEngine() !== engine) {
+            return null;
+        }
+        return parentScope();
+    });
 </script>
 
 {@render children?.()}

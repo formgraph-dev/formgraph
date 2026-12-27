@@ -20,7 +20,7 @@
 
     const resolved = $derived.by<ScopeController>(() => {
         if (controller) return controller;
-        if (!path) {
+        if (path === undefined) {
             throw new Error(
                 "@formgraph/svelte: <ScopeProvider> requires either `controller` or `path`.",
             );

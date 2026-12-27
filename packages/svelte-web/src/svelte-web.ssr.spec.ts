@@ -189,4 +189,36 @@ describe("@formgraph/svelte-web Node SSR (svelte/server)", () => {
         expect(body).toContain('value="Defaulted"');
         expect(body).not.toContain("data-formgraph-fallback");
     });
+
+    it("localizes ReadOnlyFallback unsupported message via host textResolver", () => {
+        const engine = createSvelteWebFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "localized-fallback-ssr",
+                structure: [
+                    {
+                        id: "mystery",
+                        kind: "field",
+                        fieldType: "x-unknown",
+                        label: "Mystery",
+                    },
+                ],
+            },
+            server: true,
+            values: { mystery: { nested: true } },
+            i18n: {
+                resolve: (ref) =>
+                    ref.key === "formgraph.unsupported"
+                        ? "Nicht verfuegbar"
+                        : ref.default,
+            },
+        });
+
+        const { body } = render(FormRenderer, {
+            props: { engine, renderers: defineRenderers({}), dev: false },
+        });
+
+        expect(body).toContain("Nicht verfuegbar");
+        expect(body).not.toContain("Not available on this device");
+    });
 });

@@ -92,14 +92,15 @@ export function toStore<T>(readable: Readable<T>): SvelteReadable<T> {
         },
         subscribe(run: (value: T) => void): () => void {
             let last = readable.get();
-            run(last);
-            return subscribeShared(readable, () => {
+            const unsub = subscribeShared(readable, () => {
                 const next = readable.get();
                 if (!Object.is(last, next)) {
                     last = next;
                     run(next);
                 }
             });
+            run(last);
+            return unsub;
         },
     };
 }
@@ -112,7 +113,6 @@ function subscribeDerived<S, T>(
 ): () => void {
     let currentTarget = untrack(readTarget);
     let last = untrack(() => readValue(currentTarget));
-    run(last);
 
     const emit = (): void => {
         const next = untrack(() => readValue(currentTarget));
@@ -140,6 +140,8 @@ function subscribeDerived<S, T>(
             }
         });
     });
+
+    run(last);
 
     return () => {
         stopRoot();
@@ -700,7 +702,6 @@ export function useTracked<T>(
             };
             const initial = evaluate();
             let last = initial.value;
-            run(last);
             const syncSubs = (
                 reads: Set<Readable<unknown>>,
                 onNotify: () => void,
@@ -726,6 +727,7 @@ export function useTracked<T>(
                 }
             };
             syncSubs(initial.reads, onNotify);
+            run(last);
             return () => {
                 for (const unsub of subs.values()) {
                     unsub();

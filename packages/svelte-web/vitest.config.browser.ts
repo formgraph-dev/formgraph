@@ -66,6 +66,7 @@ export default {
                             html: result.body,
                             exported: engine.exportState(),
                             emailIds: engine.field("email").ids,
+                            rowIds: engine.field("items[0].name").ids,
                         };
                     } finally {
                         engine.dispose();

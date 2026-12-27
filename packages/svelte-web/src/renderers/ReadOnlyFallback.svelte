@@ -8,6 +8,7 @@
     import {
         registerElement,
         useField,
+        useFormEngineGetter,
         type FieldRendererProps,
     } from "@formgraph/svelte";
 
@@ -21,12 +22,25 @@
         readonly compiled: FieldRendererProps["compiled"];
     } = $props();
 
+    const engine = useFormEngineGetter();
     const field = useField(() => controller);
     const state = $derived(field.state.current);
     const ids = $derived(field.ids());
     const hasFeedback = $derived(state.feedback.length > 0);
     const describedBy = $derived(
         describeBy(Boolean(state.description), hasFeedback, ids),
+    );
+    const unsupportedText = $derived(
+        engine().resolveText(
+            {
+                key: "formgraph.unsupported",
+                default: "Not available on this device",
+            },
+            state.path,
+        ),
+    );
+    const formattedValue = $derived(
+        formatReadOnlyFallbackValue(state, unsupportedText),
     );
 </script>
 
@@ -53,7 +67,7 @@
         onfocus={field.onFocus}
         onblur={field.onBlur}
     >
-        {formatReadOnlyFallbackValue(state)}
+        {formattedValue}
     </div>
     {#if hasFeedback}
         <div id={ids.feedback} role="alert">

@@ -218,4 +218,18 @@ describe("@formgraph/svelte reactive primitives", () => {
         unsub();
         engine.dispose();
     });
+
+    it("observes synchronous source mutations made inside initial subscribe() callback", () => {
+        const src = createTestReadable(0);
+        const seen: number[] = [];
+        const store = toStore(src.readable);
+        const unsub = store.subscribe((v) => {
+            seen.push(v);
+            if (v === 0) {
+                src.set(1);
+            }
+        });
+        expect(seen).toEqual([0, 1]);
+        unsub();
+    });
 });

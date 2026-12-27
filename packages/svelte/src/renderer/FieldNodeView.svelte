@@ -19,12 +19,26 @@
 
     const field = useField(() => ctx.engine.field(dataPath), "visible");
 
-    const resolved = $derived.by(() => {
-        const res = ctx.renderers.resolve(compiled, {
+    const resolved = $derived(
+        ctx.renderers.resolve(compiled, {
             platform: ctx.platform,
             parent,
-        });
-        if (res.isFallback) {
+        }),
+    );
+
+    // Emit missing-renderer warnings outside `$derived` so host callbacks that
+    // mutate Svelte `$state` are never invoked during derived evaluation.
+    if (typeof document === "undefined" && resolved.isFallback) {
+        emitMissingRendererWarning(
+            compiled,
+            dataPath,
+            ctx.warnedFieldTypes,
+            ctx.onWarning,
+        );
+    }
+
+    $effect(() => {
+        if (resolved.isFallback) {
             emitMissingRendererWarning(
                 compiled,
                 dataPath,
@@ -32,7 +46,6 @@
                 ctx.onWarning,
             );
         }
-        return res;
     });
 
     const shouldRender = $derived(

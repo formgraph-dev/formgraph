@@ -40,6 +40,9 @@
     const selectedToken = $derived(
         encodeSelectOptionToken(state.value, options),
     );
+    const selectDomValue = $derived(
+        selectedToken === CLEAR_OPTION_TOKEN ? "" : selectedToken,
+    );
 
     function handleRadioClick(e: Event) {
         if (state.readOnly) {
@@ -59,10 +62,11 @@
     function handleSelectChange(e: Event) {
         const target = e.currentTarget as HTMLSelectElement;
         if (state.readOnly) {
-            target.value = selectedToken;
+            target.value = selectDomValue;
             return;
         }
-        const decoded = decodeSelectOptionToken(target.value, options);
+        const token = target.value === "" ? CLEAR_OPTION_TOKEN : target.value;
+        const decoded = decodeSelectOptionToken(token, options);
         if (decoded.matched) {
             field.setValue(decoded.value);
         }
@@ -96,6 +100,7 @@
                     value={String(opt.value)}
                     checked={Object.is(state.value, opt.value)}
                     disabled={state.disabled || Boolean(opt.disabled)}
+                    required={state.required}
                     aria-readonly={state.readOnly ? "true" : undefined}
                     onclick={handleRadioClick}
                     onchange={(e) =>
@@ -124,7 +129,7 @@
             id={ids.input}
             use:registerElement={controller}
             data-testid={state.testId || undefined}
-            value={selectedToken}
+            value={selectDomValue}
             disabled={state.disabled}
             aria-readonly={state.readOnly ? "true" : undefined}
             required={state.required}
@@ -135,7 +140,7 @@
             onfocus={field.onFocus}
             onblur={field.onBlur}
         >
-            <option value={CLEAR_OPTION_TOKEN}>
+            <option value="">
                 {state.placeholder || ""}
             </option>
             {#each options as opt, idx (idx)}

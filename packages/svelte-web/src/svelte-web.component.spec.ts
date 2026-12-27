@@ -339,7 +339,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
         }
     });
 
-    test("matches Node SSR HTML & field IDs when resuming state in Chromium", async () => {
+    test("matches Node SSR HTML & field/row IDs when resuming state in Chromium", async () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "svelte-ssr-parity",
@@ -351,6 +351,24 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
                     label: "Email",
                     description: "Work email",
                     conditions: { required: true },
+                },
+                {
+                    id: "items",
+                    kind: "array",
+                    label: "Items",
+                    item: {
+                        id: "row",
+                        kind: "group",
+                        dataScope: true,
+                        children: [
+                            {
+                                id: "name",
+                                kind: "field",
+                                fieldType: "text",
+                                label: "Item Name",
+                            },
+                        ],
+                    },
                 },
             ],
         };
@@ -364,9 +382,14 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
                     html: string;
                     exported: unknown;
                     emailIds: { input: string; label: string };
+                    rowIds: { input: string; label: string };
                 }>;
             }
-        ).renderSvelteWebSsr(schema, { email: "ada@example.com" }, "ssr-sv");
+        ).renderSvelteWebSsr(
+            schema,
+            { email: "ada@example.com", items: [{ name: "Widget" }] },
+            "ssr-sv",
+        );
 
         const clientEngine = createSvelteWebFormEngine({
             schema,
@@ -374,6 +397,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
             resume: ssr.exported as never,
         });
         expect(clientEngine.field("email").ids).toEqual(ssr.emailIds);
+        expect(clientEngine.field("items[0].name").ids).toEqual(ssr.rowIds);
 
         const host = document.createElement("div");
         document.body.append(host);
@@ -387,17 +411,42 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
         });
         flushSync();
 
+        const normalize = (container: HTMLElement): string => {
+            const clone = container.cloneNode(true) as HTMLElement;
+            // Sync live input `.value` properties to `value` attributes so
+            // client DOM serialization matches SSR HTML attribute serialization,
+            // and sort attributes so attribute insertion order doesn't differ.
+            const origInputs = container.querySelectorAll("input");
+            const cloneInputs = clone.querySelectorAll("input");
+            origInputs.forEach((orig, idx) => {
+                cloneInputs[idx]?.setAttribute("value", orig.value);
+            });
+            for (const el of clone.querySelectorAll("*")) {
+                const attrs = [...el.attributes].sort((a, b) =>
+                    a.name.localeCompare(b.name),
+                );
+                for (const attr of attrs) {
+                    el.removeAttribute(attr.name);
+                }
+                for (const attr of attrs) {
+                    el.setAttribute(attr.name, attr.value);
+                }
+            }
+            return clone.innerHTML
+                .replace(/<!--[\s\S]*?-->/g, "")
+                .replace(/\s+/g, " ")
+                .trim();
+        };
+
         try {
             const ssrContainer = document.createElement("div");
             ssrContainer.innerHTML = ssr.html;
-            const ssrInput = ssrContainer.querySelector("input");
-            const clientInput = host.querySelector("input");
-            expect(ssrInput?.id).toBe(clientInput?.id);
-            expect(ssrInput?.getAttribute("aria-describedby")).toBe(
-                clientInput?.getAttribute("aria-describedby"),
+            expect(normalize(host)).toBe(normalize(ssrContainer));
+
+            const clientRowInput = host.querySelector<HTMLInputElement>(
+                `#${CSS.escape(ssr.rowIds.input)}`,
             );
-            expect(ssrInput?.getAttribute("value")).toBe("ada@example.com");
-            expect(clientInput?.value).toBe("ada@example.com");
+            expect(clientRowInput?.value).toBe("Widget");
         } finally {
             await unmount(app);
             host.remove();
