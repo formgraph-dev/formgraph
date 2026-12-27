@@ -1,4 +1,4 @@
-import { css, cva } from "$css";
+import { css } from "$css";
 import type { Node } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Button } from "@pureform/solid-web/button";
@@ -30,6 +30,7 @@ import {
     Type,
 } from "lucide";
 import {
+    createEffect,
     createMemo,
     createSignal,
     For,
@@ -41,13 +42,12 @@ import {
     createNewNode,
     duplicateNode,
     parseSchemaForBuilder,
-    updateSchemaJsonWithNodes,
     type BuilderAddKind,
 } from "../builderModel";
 import { ActionTooltip } from "./ActionTooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { createFlipAnimator } from "./flip";
-import { InspectorSection } from "./InspectorSection";
+import { Collapsible, InspectorSection } from "./InspectorSection";
 import {
     ArrayInspector,
     ContentInspector,
@@ -98,30 +98,6 @@ const nestedListStyles = css({
 const nodeCardStyles = css({
     display: "flex",
     flexDirection: "column",
-});
-
-const collapsibleStyles = cva({
-    base: {
-        transition:
-            "height 240ms cubic-bezier(0.2, 0, 0, 1), opacity 200ms cubic-bezier(0.2, 0, 0, 1), overflow 240ms allow-discrete",
-        "@media (prefers-reduced-motion: reduce)": {
-            transitionDuration: "0ms",
-        },
-    },
-    variants: {
-        open: {
-            true: {
-                height: "auto",
-                opacity: 1,
-                overflow: "visible",
-            },
-            false: {
-                height: "0",
-                opacity: 0,
-                overflow: "hidden",
-            },
-        },
-    },
 });
 
 const collapsibleInnerStyles = css({
@@ -739,19 +715,7 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                                 </div>
                                             </div>
 
-                                            <div
-                                                class={collapsibleStyles({
-                                                    open: isExpanded(),
-                                                })}
-                                                inert={
-                                                    !isExpanded() || undefined
-                                                }
-                                                aria-hidden={
-                                                    !isExpanded()
-                                                        ? "true"
-                                                        : undefined
-                                                }
-                                            >
+                                            <Collapsible open={isExpanded()}>
                                                 <div
                                                     class={
                                                         collapsibleInnerStyles
@@ -903,7 +867,7 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                                         )}
                                                     </Show>
                                                 </div>
-                                            </div>
+                                            </Collapsible>
                                         </div>
                                     </Card.Root>
                                 </div>
@@ -931,17 +895,74 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
 
 export interface VisualBuilderProps {
     readonly schemaText: string;
+    readonly active?: boolean;
     readonly onChangeSchemaText: (nextText: string) => void;
 }
 
+interface InternalBuilderState {
+    readonly raw: Record<string, unknown>;
+    readonly formId: string;
+    readonly title: string;
+    readonly nodes: readonly Node[];
+}
+
+function parseInternalBuilderState(
+    schemaText: string,
+): InternalBuilderState | null {
+    const summary = parseSchemaForBuilder(schemaText);
+    if (!summary) return null;
+    try {
+        const raw = JSON.parse(schemaText) as Record<string, unknown>;
+        return {
+            raw,
+            formId: summary.formId,
+            title: summary.title,
+            nodes: Array.isArray(raw["structure"])
+                ? (raw["structure"] as readonly Node[])
+                : summary.nodes,
+        };
+    } catch {
+        return null;
+    }
+}
+
 export function VisualBuilder(props: VisualBuilderProps): SolidElement {
-    const parsed = createMemo(() => parseSchemaForBuilder(props.schemaText));
+    let lastSyncedText: string | null = props.schemaText;
+    const [parsed, setParsed] = createSignal<InternalBuilderState | null>(
+        parseInternalBuilderState(props.schemaText),
+    );
+
+    createEffect(
+        () => [props.active ?? true, props.schemaText] as const,
+        ([isActive, nextText]) => {
+            if (!isActive || nextText === lastSyncedText) return;
+            lastSyncedText = nextText;
+            setParsed(parseInternalBuilderState(nextText));
+        },
+    );
 
     const updateSchema = (
         updater: (schema: Record<string, unknown>, structure: Node[]) => void,
     ) => {
-        const next = updateSchemaJsonWithNodes(props.schemaText, updater);
-        if (next) props.onChangeSchemaText(next);
+        const current = parsed();
+        if (!current) return;
+        const nextRaw: Record<string, unknown> = { ...current.raw };
+        const nextStructure: Node[] = [...current.nodes];
+        updater(nextRaw, nextStructure);
+        nextRaw["structure"] = nextStructure;
+        const nextState: InternalBuilderState = {
+            raw: nextRaw,
+            formId:
+                typeof nextRaw["formId"] === "string"
+                    ? nextRaw["formId"]
+                    : "custom-form",
+            title: typeof nextRaw["title"] === "string" ? nextRaw["title"] : "",
+            nodes: nextStructure,
+        };
+        const nextText = `${JSON.stringify(nextRaw, null, 2)}\n`;
+        lastSyncedText = nextText;
+        setParsed(nextState);
+        props.onChangeSchemaText(nextText);
     };
 
     return (

@@ -14,6 +14,7 @@ import {
     createEffect,
     createMemo,
     createSignal,
+    Show,
     type Element as SolidElement,
 } from "solid-js";
 
@@ -105,7 +106,38 @@ function PlaygroundPage(): SolidElement {
     const [debouncedSchemaText, setDebouncedSchemaText] =
         createSignal(initialSchemaText);
     const [leftTab, setLeftTab] = createSignal("json");
+    const [builderMounted, setBuilderMounted] = createSignal(false);
     const [rightTab, setRightTab] = createSignal("preview");
+
+    createEffect(
+        () => undefined,
+        () => {
+            if (typeof window === "undefined") return;
+            const ric = (
+                window as unknown as {
+                    requestIdleCallback?: (
+                        cb: () => void,
+                        opts?: { timeout: number },
+                    ) => number;
+                    cancelIdleCallback?: (id: number) => void;
+                }
+            ).requestIdleCallback;
+            if (typeof ric === "function") {
+                const id = ric(() => setBuilderMounted(true), {
+                    timeout: 1200,
+                });
+                return () => {
+                    (
+                        window as unknown as {
+                            cancelIdleCallback?: (id: number) => void;
+                        }
+                    ).cancelIdleCallback?.(id);
+                };
+            }
+            const timer = setTimeout(() => setBuilderMounted(true), 300);
+            return () => clearTimeout(timer);
+        },
+    );
 
     createEffect(
         () => schemaText(),
@@ -255,7 +287,12 @@ function PlaygroundPage(): SolidElement {
                         <Tabs.Root
                             value={leftTab()}
                             onValueChange={(d) => {
-                                if (d.value) setLeftTab(d.value);
+                                if (d.value) {
+                                    setLeftTab(d.value);
+                                    if (d.value === "builder") {
+                                        setBuilderMounted(true);
+                                    }
+                                }
                             }}
                         >
                             <Tabs.List aria-label="Schema authoring mode">
@@ -282,12 +319,19 @@ function PlaygroundPage(): SolidElement {
                                 </div>
                             </Tabs.Content>
                             <Tabs.Content value="builder">
-                                <div class={tabBodyStyles}>
-                                    <VisualBuilder
-                                        schemaText={schemaText()}
-                                        onChangeSchemaText={setSchemaText}
-                                    />
-                                </div>
+                                <Show when={builderMounted()}>
+                                    {(_mounted) => (
+                                        <div class={tabBodyStyles}>
+                                            <VisualBuilder
+                                                schemaText={schemaText()}
+                                                active={leftTab() === "builder"}
+                                                onChangeSchemaText={
+                                                    setSchemaText
+                                                }
+                                            />
+                                        </div>
+                                    )}
+                                </Show>
                             </Tabs.Content>
                         </Tabs.Root>
                     </section>

@@ -17,6 +17,7 @@ import {
     X,
 } from "lucide";
 import {
+    createEffect,
     createMemo,
     createSignal,
     For,
@@ -174,6 +175,72 @@ const mutedLabelStyles = css({
     color: "onSurfaceVariant",
 });
 
+const DEFAULT_COLLAPSE_MS = 240;
+
+function prefersReducedMotion(): boolean {
+    return (
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+}
+
+export interface CollapsibleProps {
+    readonly open: boolean;
+    readonly durationMs?: number;
+    readonly children: SolidElement;
+}
+
+export function Collapsible(props: CollapsibleProps): SolidElement {
+    const [mounted, setMounted] = createSignal(props.open);
+    const [visible, setVisible] = createSignal(props.open);
+
+    createEffect(
+        () => props.open,
+        (isOpen) => {
+            if (isOpen) {
+                setMounted(true);
+                if (prefersReducedMotion()) {
+                    setVisible(true);
+                    return;
+                }
+                let innerRaf = 0;
+                const outerRaf = requestAnimationFrame(() => {
+                    innerRaf = requestAnimationFrame(() => {
+                        setVisible(true);
+                    });
+                });
+                return () => {
+                    cancelAnimationFrame(outerRaf);
+                    if (innerRaf) cancelAnimationFrame(innerRaf);
+                };
+            }
+
+            setVisible(false);
+            if (!mounted()) return;
+            const delay = prefersReducedMotion()
+                ? 0
+                : (props.durationMs ?? DEFAULT_COLLAPSE_MS) + 40;
+            const timer = setTimeout(() => {
+                setMounted(false);
+            }, delay);
+            return () => {
+                clearTimeout(timer);
+            };
+        },
+    );
+
+    return (
+        <div
+            class={disclosureStyles({ open: visible() })}
+            inert={!visible() || undefined}
+            aria-hidden={!visible() ? "true" : undefined}
+        >
+            <Show when={mounted()}>{(_isMounted) => props.children}</Show>
+        </div>
+    );
+}
+
 export interface InspectorSectionProps {
     readonly title: string;
     readonly icon?: IconNode;
@@ -240,13 +307,9 @@ export function InspectorSection(props: InspectorSectionProps): SolidElement {
                     )}
                 </Show>
             </div>
-            <div
-                class={disclosureStyles({ open: open() })}
-                inert={!open() || undefined}
-                aria-hidden={!open() ? "true" : undefined}
-            >
+            <Collapsible open={open()}>
                 <div class={disclosureBodyStyles}>{props.children}</div>
-            </div>
+            </Collapsible>
         </div>
     );
 }

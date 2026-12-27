@@ -113,11 +113,10 @@ export function SchemaEditor(props: SchemaEditorProps): SolidElement {
     const presetItems = createMemo(() =>
         PLAYGROUND_PRESETS.map((p) => ({ value: p.id, label: p.title })),
     );
-    const canReset = createMemo(
-        () =>
-            props.schemaText !==
-            formatPresetSchema(getPresetById(props.presetId).schema),
+    const presetSchemaText = createMemo(() =>
+        formatPresetSchema(getPresetById(props.presetId).schema),
     );
+    const canReset = createMemo(() => props.schemaText !== presetSchemaText());
 
     const errorCount = createMemo(
         () =>
