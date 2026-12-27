@@ -4,7 +4,7 @@ import {
     type SchemaPath,
 } from "@formgraph/schema";
 import { describe, expect, test } from "vitest";
-import { defineComponent, h } from "vue";
+import { computed, defineComponent, h } from "vue";
 
 import {
     and,
@@ -146,5 +146,31 @@ describe("@formgraph/vue renderer registry", () => {
 
         const missing = reg.missing(compiled, "web");
         expect(missing).toEqual([{ fieldType: "x-signature", paths: ["b"] }]);
+    });
+
+    test("invalidates Vue computed resolve() when register() mutates the registry in place", () => {
+        const compiled = compile({
+            schemaVersion: "1.0",
+            formId: "reactive-reg-test",
+            structure: [{ kind: "field", id: "a", fieldType: "text" }],
+        });
+        const node = compiled.nodes.get("a" as SchemaPath)!;
+        const reg = defineRenderers({ field: { text: DummyA } });
+        const resolved = computed(() => reg.resolve(node, { platform: "web" }));
+
+        expect(resolved.value.component).toBe(DummyA);
+
+        reg.register(DummyB, rankWith(50, isFieldType("text")));
+        expect(resolved.value.component).toBe(DummyB);
+
+        const extended = reg.extend({});
+        const extendedResolved = computed(() =>
+            extended.resolve(node, { platform: "web" }),
+        );
+        expect(extendedResolved.value.component).toBe(DummyB);
+
+        extended.register(DummyC, rankWith(100, isFieldType("text")));
+        expect(extendedResolved.value.component).toBe(DummyC);
+        expect(resolved.value.component).toBe(DummyB);
     });
 });
