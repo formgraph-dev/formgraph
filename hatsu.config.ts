@@ -36,6 +36,12 @@ const FOLLOWER_NPM_GROUPS: ReadonlyArray<{
         group: "@formgraph/solid-web",
         dir: "packages/solid-web",
     },
+    { id: "npm-svelte", group: "@formgraph/svelte", dir: "packages/svelte" },
+    {
+        id: "npm-svelte-web",
+        group: "@formgraph/svelte-web",
+        dir: "packages/svelte-web",
+    },
     // @anchor:new-follower-npm-package
 ];
 
@@ -108,6 +114,8 @@ export default defineConfig(githubActions(), {
                         "packages/vue-web/**",
                         "packages/solid/**",
                         "packages/solid-web/**",
+                        "packages/svelte/**",
+                        "packages/svelte-web/**",
                         "packages/binding-core/**",
                         "packages/binding-web/**",
                         // @anchor:new-core-trigger
@@ -253,6 +261,35 @@ export default defineConfig(githubActions(), {
                 changelog: {
                     path: "packages/solid-web/CHANGELOG.md",
                     scope: ["packages/solid-web/**"],
+                    rollup: true,
+                },
+            },
+            "@formgraph/svelte": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    { path: "packages/svelte/package.json", kind: "manifest" },
+                ],
+                changelog: {
+                    path: "packages/svelte/CHANGELOG.md",
+                    scope: ["packages/svelte/**"],
+                    rollup: true,
+                },
+            },
+            "@formgraph/svelte-web": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    {
+                        path: "packages/svelte-web/package.json",
+                        kind: "manifest",
+                    },
+                ],
+                changelog: {
+                    path: "packages/svelte-web/CHANGELOG.md",
+                    scope: ["packages/svelte-web/**"],
                     rollup: true,
                 },
             },

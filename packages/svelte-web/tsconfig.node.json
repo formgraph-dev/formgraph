@@ -1,0 +1,7 @@
+{
+    "extends": ["@formgraph/tsconfig/node.json"],
+    "compilerOptions": {
+        "noEmit": true
+    },
+    "include": ["vite.config.ts", "vitest.config.*.ts"]
+}

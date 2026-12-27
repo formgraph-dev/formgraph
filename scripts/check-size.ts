@@ -86,6 +86,11 @@ const BUDGETS: readonly SizeBudget[] = [
         maxBytes: 30 * KB,
     },
     {
+        name: "@formgraph/svelte-web",
+        file: "packages/svelte-web/dist/index.mjs",
+        maxBytes: 30 * KB,
+    },
+    {
         name: "@formgraph/devtools",
         file: "packages/devtools/dist/index.mjs",
         maxBytes: 150 * KB,

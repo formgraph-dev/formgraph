@@ -1,0 +1,68 @@
+{
+    "name": "@formgraph/svelte-web",
+    "version": "0.0.0",
+    "description": "Web/DOM reference renderers, fallbacks, and FormRenderer for @formgraph/svelte",
+    "homepage": "https://github.com/formgraph-dev/formgraph#readme",
+    "bugs": {
+        "url": "https://github.com/formgraph-dev/formgraph/issues"
+    },
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/formgraph-dev/formgraph.git",
+        "directory": "packages/svelte-web"
+    },
+    "files": [
+        "dist"
+    ],
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "worker": "./dist/server/index.js",
+            "browser": "./dist/index.mjs",
+            "node": "./dist/server/index.js",
+            "default": "./dist/index.mjs"
+        },
+        "./renderers": {
+            "types": "./dist/renderers/index.d.ts",
+            "worker": "./dist/server/renderers.js",
+            "browser": "./dist/renderers.mjs",
+            "node": "./dist/server/renderers.js",
+            "default": "./dist/renderers.mjs"
+        }
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "scripts": {
+        "build": "vite build && SVELTE_SSR=1 vite build"
+    },
+    "dependencies": {
+        "@formgraph/binding-web": "workspace:^",
+        "@formgraph/svelte": "workspace:^"
+    },
+    "devDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "@formgraph/testing": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@sveltejs/ts-content-mapper": "catalog:",
+        "@sveltejs/vite-plugin-svelte": "catalog:",
+        "@types/node": "catalog:",
+        "@vitest/browser-playwright": "catalog:",
+        "playwright": "catalog:",
+        "svelte": "catalog:peers",
+        "svelte-check": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    },
+    "peerDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "svelte": "catalog:peers"
+    }
+}

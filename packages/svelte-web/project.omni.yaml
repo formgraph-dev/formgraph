@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/omni-oss/json-schemas/refs/heads/main/project.json
+name: "@formgraph/svelte-web"
+
+extends:
+  - "@workspace/omni/presets/ts-vite-ui-lib.omni.yaml"
+
+dependencies:
+  append:
+    - "@formgraph/binding-core"
+    - "@formgraph/binding-web"
+    - "@formgraph/svelte"
+    - "@formgraph/schema"
+    - "@formgraph/engine"
+    - "@formgraph/testing"
+    - "@formgraph/tsconfig"
+    - "@formgraph/vite-config"
+    - "@formgraph/vitest-config"
+
+cache:
+  key:
+    files:
+      append:
+        - "./src/**/*.svelte"
+
+tasks:
+  check:types:
+    exec: >-
+      sh -c 'bun x svelte-check --tsconfig ./tsconfig.svelte.json --threshold error && if [ -f tsconfig.node.json ]; then bun x tsc -p tsconfig.node.json; fi'
+
+  test:unit:
+    enabled: true
+
+  test:integration:
+    enabled: false
+
+  test:component:
+    enabled: true
+    dependencies:
+      append:
+        - build
+    cache:
+      key:
+        files:
+          append:
+            - "./vitest.config.browser.ts"
+
+  test:
+    enabled: true
+
+  build:
+    enabled: true
+    exec: bun run build
+
+  publish:
+    enabled: true
+
+meta:
+  publish: true

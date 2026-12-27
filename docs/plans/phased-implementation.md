@@ -207,7 +207,7 @@ Every phase PR must follow these repository rules:
         - Scaffold `packages/solid` (platform-agnostic Solid signal bridge, primitives, registry, headless `FormRenderer` — reusable for Solid native runtimes) and `packages/solid-web` (web `FormRenderer`, unstyled HTML reference & fallback renderers on `@formgraph/binding-web`) + Hatsu sync.
     - **Check:** Unit + integration + browser component tests + adapter conformance suite + prototyping size ceiling.
 
-- [ ] **Phase 17 — `@formgraph/svelte` & `@formgraph/svelte-web` adapters & conformance (M4f)**
+- [x] **Phase 17 — `@formgraph/svelte` & `@formgraph/svelte-web` adapters & conformance (M4f)**
     - **Est. size:** ~45–65 files | **Depends on:** Phase 13 _(parallelizable with Phases 14, 15, 16)_
     - **Deliverables:**
         - Scaffold `packages/svelte` (platform-agnostic Svelte reactivity bridge, runes/stores, registry, headless `FormRenderer`) and `packages/svelte-web` (web `FormRenderer`, unstyled HTML reference & fallback renderers on `@formgraph/binding-web`) + Hatsu sync.

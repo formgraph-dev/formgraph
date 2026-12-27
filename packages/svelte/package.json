@@ -1,0 +1,58 @@
+{
+    "name": "@formgraph/svelte",
+    "version": "0.0.0",
+    "description": "Platform-agnostic Svelte 5 adapter, runes/stores reactivity bridge, ranked renderer registry, and headless FormRenderer for FormGraph",
+    "homepage": "https://github.com/formgraph-dev/formgraph#readme",
+    "bugs": {
+        "url": "https://github.com/formgraph-dev/formgraph/issues"
+    },
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/formgraph-dev/formgraph.git",
+        "directory": "packages/svelte"
+    },
+    "files": [
+        "dist"
+    ],
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "worker": "./dist/server/index.js",
+            "browser": "./dist/index.mjs",
+            "node": "./dist/server/index.js",
+            "default": "./dist/index.mjs"
+        }
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "scripts": {
+        "build": "vite build && SVELTE_SSR=1 vite build"
+    },
+    "dependencies": {
+        "@formgraph/binding-core": "workspace:^"
+    },
+    "devDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "@formgraph/testing": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@sveltejs/ts-content-mapper": "catalog:",
+        "@sveltejs/vite-plugin-svelte": "catalog:",
+        "@types/node": "catalog:",
+        "svelte": "catalog:peers",
+        "svelte-check": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    },
+    "peerDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "svelte": "catalog:peers"
+    }
+}

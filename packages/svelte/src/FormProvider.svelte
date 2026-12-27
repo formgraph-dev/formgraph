@@ -1,0 +1,25 @@
+<script lang="ts">
+    import type { FormEngine, ScopeController } from "@formgraph/engine/core";
+    import { getContext, hasContext, setContext, type Snippet } from "svelte";
+
+    import { FORM_ENGINE_KEY, SCOPE_KEY } from "./context.js";
+
+    let {
+        engine,
+        scope = undefined,
+        children,
+    }: {
+        readonly engine: FormEngine;
+        readonly scope?: ScopeController | null | undefined;
+        readonly children?: Snippet;
+    } = $props();
+
+    const parentScope: () => ScopeController | null = hasContext(SCOPE_KEY)
+        ? getContext<() => ScopeController | null>(SCOPE_KEY)
+        : () => null;
+
+    setContext(FORM_ENGINE_KEY, () => engine);
+    setContext(SCOPE_KEY, () => (scope === undefined ? parentScope() : scope));
+</script>
+
+{@render children?.()}
