@@ -6,6 +6,8 @@ const CORE_NPM_PACKAGES: ReadonlyArray<{ name: string; dir: string }> = [
     { name: "@formgraph/expr-jsonlogic", dir: "packages/expr-jsonlogic" },
     { name: "@formgraph/expr-fn", dir: "packages/expr-fn" },
     { name: "@formgraph/engine", dir: "packages/engine" },
+    { name: "@formgraph/binding-core", dir: "packages/binding-core" },
+    { name: "@formgraph/binding-web", dir: "packages/binding-web" },
     // @anchor:new-core-npm-package
 ];
 
@@ -15,7 +17,13 @@ const FOLLOWER_NPM_GROUPS: ReadonlyArray<{
     dir: string;
 }> = [
     { id: "npm-macros", group: "@formgraph/macros", dir: "packages/macros" },
-  { id: "npm-testing", group: "@formgraph/testing", dir: "packages/testing" },
+    { id: "npm-testing", group: "@formgraph/testing", dir: "packages/testing" },
+    { id: "npm-react", group: "@formgraph/react", dir: "packages/react" },
+    {
+        id: "npm-react-web",
+        group: "@formgraph/react-web",
+        dir: "packages/react-web",
+    },
     // @anchor:new-follower-npm-package
 ];
 
@@ -81,7 +89,11 @@ export default defineConfig(githubActions(), {
                         "packages/expr-fn/**",
                         "packages/engine/**",
                         "packages/macros/**",
-              "packages/testing/**",
+                        "packages/testing/**",
+                        "packages/react/**",
+                        "packages/react-web/**",
+                        "packages/binding-core/**",
+                        "packages/binding-web/**",
                         // @anchor:new-core-trigger
                     ],
                 },
@@ -98,6 +110,14 @@ export default defineConfig(githubActions(), {
                     },
                     { path: "packages/expr-fn/package.json", kind: "manifest" },
                     { path: "packages/engine/package.json", kind: "manifest" },
+                    {
+                        path: "packages/binding-core/package.json",
+                        kind: "manifest",
+                    },
+                    {
+                        path: "packages/binding-web/package.json",
+                        kind: "manifest",
+                    },
                     // @anchor:new-core-manifest
                     {
                         path: "bun.lock",
@@ -120,17 +140,48 @@ export default defineConfig(githubActions(), {
                     rollup: true,
                 },
             },
-  "@formgraph/testing": {
-      role: "follower",
-      follows: "core",
-      tag: "{{groupBaseName}}-v{{version}}",
-      files: [{ path: "packages/testing/package.json", kind: "manifest" }],
-      changelog: {
-          path: "packages/testing/CHANGELOG.md",
-          scope: ["packages/testing/**"],
-          rollup: true,
-      },
-  },
+            "@formgraph/testing": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    { path: "packages/testing/package.json", kind: "manifest" },
+                ],
+                changelog: {
+                    path: "packages/testing/CHANGELOG.md",
+                    scope: ["packages/testing/**"],
+                    rollup: true,
+                },
+            },
+            "@formgraph/react": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    { path: "packages/react/package.json", kind: "manifest" },
+                ],
+                changelog: {
+                    path: "packages/react/CHANGELOG.md",
+                    scope: ["packages/react/**"],
+                    rollup: true,
+                },
+            },
+            "@formgraph/react-web": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    {
+                        path: "packages/react-web/package.json",
+                        kind: "manifest",
+                    },
+                ],
+                changelog: {
+                    path: "packages/react-web/CHANGELOG.md",
+                    scope: ["packages/react-web/**"],
+                    rollup: true,
+                },
+            },
             // @anchor:new-follower-package
             // @anchor:new-binding-package
             // @anchor:new-tooling-package

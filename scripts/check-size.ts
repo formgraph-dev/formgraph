@@ -56,6 +56,11 @@ const BUDGETS: readonly SizeBudget[] = [
         maxBytes: 30 * KB,
     },
     {
+        name: "@formgraph/react-web",
+        file: "packages/react-web/dist/index.mjs",
+        maxBytes: 30 * KB,
+    },
+    {
         name: "@formgraph/vue",
         file: "packages/vue/dist/index.mjs",
         maxBytes: 30 * KB,

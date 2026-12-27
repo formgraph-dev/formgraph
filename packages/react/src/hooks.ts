@@ -1,0 +1,612 @@
+import {
+    resolveRelativeDataPath,
+    shallowEqual,
+    subscribeShared,
+} from "@formgraph/binding-core";
+import type {
+    WizardController,
+    WizardNextResult,
+    StepInfo,
+} from "@formgraph/engine";
+import {
+    observeReads,
+    type ArrayController,
+    type ArrayMutationOptions,
+    type ArrayState,
+    type ContentController,
+    type ContentState,
+    type DynamicGroupController,
+    type DynamicGroupState,
+    type FieldController,
+    type FieldIds,
+    type FieldState,
+    type FormState,
+    type Readable,
+    type ScopeController,
+    type ScopeState,
+} from "@formgraph/engine/core";
+import type { DataPath, Json } from "@formgraph/schema";
+import {
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useSyncExternalStore,
+} from "react";
+
+import { useFormEngine, useScope } from "./context.js";
+
+export { shallowEqual };
+
+/**
+ * Subscribes a React component to any `Readable<T>` handle with SSR support.
+ */
+export function useReadable<T>(readable: Readable<T>): T {
+    const subscribe = useCallback(
+        (listener: () => void) => subscribeShared(readable, listener),
+        [readable],
+    );
+    const getSnapshot = useCallback(() => readable.get(), [readable]);
+    return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * Selector-aware external store subscription without external shim dependencies.
+ *
+ * Recomputes selection when the underlying snapshot changes OR when `selector`/`eq`
+ * changes, without resubscribing to `subscribe`. Preserves the previous selected
+ * reference whenever `eq(prev, next)` holds.
+ */
+function useExternalStoreWithSelector<S, T>(
+    subscribe: (listener: () => void) => () => void,
+    getSnapshot: () => S,
+    getServerSnapshot: () => S,
+    selector: (snapshot: S) => T,
+    eq: (a: T, b: T) => boolean = Object.is,
+): T {
+    const cacheRef = useRef<{
+        initialized: boolean;
+        snapshot: S;
+        selection: T;
+        selector: (snapshot: S) => T;
+        eq: (a: T, b: T) => boolean;
+    } | null>(null);
+
+    const getSelection = (): T => {
+        const nextSnapshot = getSnapshot();
+        const cache = cacheRef.current;
+        if (
+            cache !== null &&
+            cache.initialized &&
+            Object.is(cache.snapshot, nextSnapshot) &&
+            Object.is(cache.selector, selector) &&
+            Object.is(cache.eq, eq)
+        ) {
+            return cache.selection;
+        }
+
+        const nextSelection = selector(nextSnapshot);
+        if (
+            cache !== null &&
+            cache.initialized &&
+            eq(cache.selection, nextSelection)
+        ) {
+            cache.snapshot = nextSnapshot;
+            cache.selector = selector;
+            cache.eq = eq;
+            return cache.selection;
+        }
+
+        cacheRef.current = {
+            initialized: true,
+            snapshot: nextSnapshot,
+            selection: nextSelection,
+            selector,
+            eq,
+        };
+        return nextSelection;
+    };
+
+    const getServerSelection = (): T => selector(getServerSnapshot());
+
+    return useSyncExternalStore(subscribe, getSelection, getServerSelection);
+}
+
+function isRelativePath(path: string): boolean {
+    return (
+        path.startsWith("./") ||
+        path.startsWith("../") ||
+        path === "." ||
+        path === ".."
+    );
+}
+
+function resolveFieldController<V>(
+    target: string | FieldController<V>,
+    engine: ReturnType<typeof useFormEngine>,
+    scope: ScopeController | null,
+): FieldController<V> {
+    if (typeof target !== "string") return target;
+    if (scope && isRelativePath(target)) {
+        return engine.field(
+            resolveRelativeDataPath(scope.path, target),
+        ) as unknown as FieldController<V>;
+    }
+    return engine.field(target) as unknown as FieldController<V>;
+}
+
+function resolveArrayController(
+    target: string | ArrayController,
+    engine: ReturnType<typeof useFormEngine>,
+    scope: ScopeController | null,
+): ArrayController {
+    if (typeof target !== "string") return target;
+    if (scope && isRelativePath(target)) {
+        return engine.array(resolveRelativeDataPath(scope.path, target));
+    }
+    return engine.array(target);
+}
+
+const IDENTITY = <T>(x: T): T => x;
+
+// ─── useField ────────────────────────────────────────────────────────────────
+
+export interface UseFieldResult<V = Json, T = FieldState<V>> {
+    readonly state: T;
+    readonly setValue: (value: V) => void;
+    readonly onChange: (value: V) => void;
+    readonly onFocus: () => void;
+    readonly onBlur: () => void;
+    readonly ids: FieldIds;
+    readonly controller: FieldController<V>;
+}
+
+export function useField<V = Json>(
+    target: string | FieldController<V>,
+): UseFieldResult<V, FieldState<V>>;
+export function useField<
+    V = Json,
+    K extends keyof FieldState<V> = keyof FieldState<V>,
+>(
+    target: string | FieldController<V>,
+    key: K,
+    eq?: (a: FieldState<V>[K], b: FieldState<V>[K]) => boolean,
+): UseFieldResult<V, FieldState<V>[K]>;
+export function useField<V = Json, T = FieldState<V>>(
+    target: string | FieldController<V>,
+    pick: (state: FieldState<V>) => T,
+    eq?: (a: T, b: T) => boolean,
+): UseFieldResult<V, T>;
+export function useField<V = Json, T = FieldState<V>>(
+    target: string | FieldController<V>,
+    pick?: keyof FieldState<V> | ((state: FieldState<V>) => T),
+    eq?: (a: T, b: T) => boolean,
+): UseFieldResult<V, T> {
+    const engine = useFormEngine();
+    const scope = useScope();
+    const controller = resolveFieldController(target, engine, scope);
+
+    const selector = useMemo<(s: FieldState<V>) => T>(() => {
+        if (typeof pick === "string") {
+            return (s: FieldState<V>) => s[pick] as unknown as T;
+        }
+        if (typeof pick === "function") {
+            return pick;
+        }
+        return IDENTITY as (s: FieldState<V>) => T;
+    }, [pick]);
+
+    const subscribe = useCallback(
+        (listener: () => void) => subscribeShared(controller, listener),
+        [controller],
+    );
+    const getSnapshot = useCallback(() => controller.get(), [controller]);
+    const setValue = useCallback(
+        (value: V | null) => controller.set(value as V),
+        [controller],
+    );
+
+    const state = useExternalStoreWithSelector(
+        subscribe,
+        getSnapshot,
+        getSnapshot,
+        selector,
+        eq ?? Object.is,
+    );
+
+    return {
+        state,
+        setValue,
+        onChange: controller.handlers.onChange,
+        onFocus: controller.handlers.onFocus,
+        onBlur: controller.handlers.onBlur,
+        ids: controller.ids,
+        controller,
+    };
+}
+
+// ─── useForm ─────────────────────────────────────────────────────────────────
+
+export function useForm(): FormState;
+export function useForm<K extends keyof FormState>(
+    key: K,
+    eq?: (a: FormState[K], b: FormState[K]) => boolean,
+): FormState[K];
+export function useForm<T>(
+    select: (state: FormState) => T,
+    eq?: (a: T, b: T) => boolean,
+): T;
+export function useForm<T = FormState>(
+    pick?: keyof FormState | ((state: FormState) => T),
+    eq?: (a: T, b: T) => boolean,
+): T {
+    const engine = useFormEngine();
+
+    const subscribe = useCallback(
+        (listener: () => void) => engine.subscribeForm(listener),
+        [engine],
+    );
+    const getSnapshot = useCallback(() => engine.getFormState(), [engine]);
+
+    const selector = useMemo<(s: FormState) => T>(() => {
+        if (typeof pick === "string") {
+            return (s: FormState) => s[pick] as unknown as T;
+        }
+        if (typeof pick === "function") {
+            return pick;
+        }
+        return IDENTITY as (s: FormState) => T;
+    }, [pick]);
+
+    return useExternalStoreWithSelector(
+        subscribe,
+        getSnapshot,
+        getSnapshot,
+        selector,
+        eq ?? Object.is,
+    );
+}
+
+// ─── useArray ────────────────────────────────────────────────────────────────
+
+export interface UseArrayResult<T = ArrayState> {
+    readonly state: T;
+    readonly controller: ArrayController;
+    readonly append: (row?: Json, opts?: ArrayMutationOptions) => void;
+    readonly insert: (
+        index: number,
+        row?: Json,
+        opts?: ArrayMutationOptions,
+    ) => void;
+    readonly remove: (index: number, opts?: ArrayMutationOptions) => void;
+    readonly move: (
+        from: number,
+        to: number,
+        opts?: ArrayMutationOptions,
+    ) => void;
+    readonly swap: (a: number, b: number, opts?: ArrayMutationOptions) => void;
+    readonly row: (index: number) => ScopeController;
+}
+
+export function useArray(
+    target: string | ArrayController,
+): UseArrayResult<ArrayState>;
+export function useArray<K extends keyof ArrayState>(
+    target: string | ArrayController,
+    key: K,
+    eq?: (a: ArrayState[K], b: ArrayState[K]) => boolean,
+): UseArrayResult<ArrayState[K]>;
+export function useArray<T>(
+    target: string | ArrayController,
+    pick: (state: ArrayState) => T,
+    eq?: (a: T, b: T) => boolean,
+): UseArrayResult<T>;
+export function useArray<T = ArrayState>(
+    target: string | ArrayController,
+    pick?: keyof ArrayState | ((state: ArrayState) => T),
+    eq?: (a: T, b: T) => boolean,
+): UseArrayResult<T> {
+    const engine = useFormEngine();
+    const scope = useScope();
+    const controller = resolveArrayController(target, engine, scope);
+
+    const selector = useMemo<(s: ArrayState) => T>(() => {
+        if (typeof pick === "string") {
+            return (s: ArrayState) => s[pick] as unknown as T;
+        }
+        if (typeof pick === "function") {
+            return pick;
+        }
+        return IDENTITY as (s: ArrayState) => T;
+    }, [pick]);
+
+    const subscribe = useCallback(
+        (listener: () => void) => subscribeShared(controller, listener),
+        [controller],
+    );
+    const getSnapshot = useCallback(() => controller.get(), [controller]);
+    const actions = useMemo(
+        () => ({
+            append: (value?: Json, opts?: ArrayMutationOptions) =>
+                controller.append(value, opts),
+            insert: (
+                index: number,
+                value?: Json,
+                opts?: ArrayMutationOptions,
+            ) => controller.insert(index, value, opts),
+            remove: (index: number, opts?: ArrayMutationOptions) =>
+                controller.remove(index, opts),
+            move: (from: number, to: number, opts?: ArrayMutationOptions) =>
+                controller.move(from, to, opts),
+            swap: (a: number, b: number, opts?: ArrayMutationOptions) =>
+                controller.swap(a, b, opts),
+            row: (index: number) => controller.row(index),
+        }),
+        [controller],
+    );
+
+    const state = useExternalStoreWithSelector(
+        subscribe,
+        getSnapshot,
+        getSnapshot,
+        selector,
+        eq ?? Object.is,
+    );
+
+    return {
+        state,
+        controller,
+        ...actions,
+    };
+}
+
+// ─── useScopeController / useContent / useDynamicGroup ───────────────────────
+
+export function useScopeController(target?: string | ScopeController): {
+    readonly state: ScopeState;
+    readonly controller: ScopeController;
+} {
+    const engine = useFormEngine();
+    const currentScope = useScope();
+    const controller = useMemo<ScopeController>(() => {
+        if (target && typeof target !== "string") return target;
+        if (typeof target === "string") {
+            return currentScope && isRelativePath(target)
+                ? engine.scope(
+                      resolveRelativeDataPath(currentScope.path, target),
+                  )
+                : engine.scope(target);
+        }
+        if (currentScope) return currentScope;
+        throw new Error(
+            "@formgraph/react: useScopeController() requires a target path/controller or an enclosing <ScopeProvider>.",
+        );
+    }, [currentScope, engine, target]);
+
+    const state = useReadable(controller);
+    return { state, controller };
+}
+
+export function useContent(target: string | ContentController): {
+    readonly state: ContentState;
+    readonly controller: ContentController;
+} {
+    const engine = useFormEngine();
+    const controller =
+        typeof target === "string" ? engine.content(target) : target;
+    const state = useReadable(controller);
+    return { state, controller };
+}
+
+export function useDynamicGroup(target: string | DynamicGroupController): {
+    readonly state: DynamicGroupState;
+    readonly controller: DynamicGroupController;
+} {
+    const engine = useFormEngine();
+    const controller =
+        typeof target === "string" ? engine.dynamicGroup(target) : target;
+    const state = useReadable(controller.state);
+    return { state, controller };
+}
+
+// ─── useWizard ───────────────────────────────────────────────────────────────
+
+export interface UseWizardResult {
+    readonly steps: readonly StepInfo[];
+    readonly current: number;
+    readonly canNext: boolean;
+    readonly canPrev: boolean;
+    readonly next: (opts?: {
+        readonly confirm?: boolean;
+    }) => Promise<WizardNextResult>;
+    readonly prev: () => boolean;
+    readonly goTo: (step: number | DataPath) => boolean;
+    readonly controller: WizardController;
+}
+
+export function useWizard(): UseWizardResult {
+    const engine = useFormEngine();
+    const controller = useMemo<WizardController>(() => {
+        const candidate = engine as { wizard?: () => WizardController };
+        if (typeof candidate.wizard !== "function") {
+            throw new Error(
+                "@formgraph/react: useWizard() requires the wizard plugin to be installed on the FormEngine.",
+            );
+        }
+        return candidate.wizard();
+    }, [engine]);
+
+    const steps = useReadable(controller.steps);
+    const current = useReadable(controller.current);
+    const canNext = useReadable(controller.canNext);
+    const canPrev = useReadable(controller.canPrev);
+    const actions = useMemo(
+        () => ({
+            next: (opts?: { readonly confirm?: boolean }) =>
+                controller.next(opts),
+            prev: () => controller.prev(),
+            goTo: (step: number | DataPath) => controller.goTo(step),
+        }),
+        [controller],
+    );
+
+    return {
+        steps,
+        current,
+        canNext,
+        canPrev,
+        ...actions,
+        controller,
+    };
+}
+
+// ─── useTracked (03 §2.6 read observer) ──────────────────────────────────────
+
+/**
+ * Evaluates `fn` inside `observeReads(fn)`, subscribes dynamically to every
+ * `Readable` read during evaluation, and re-renders only when the computed
+ * result changes according to `eq` (default `Object.is`).
+ */
+export function useTracked<T>(
+    fn: () => T,
+    eq: (a: T, b: T) => boolean = Object.is,
+): T {
+    const stateRef = useRef<{
+        initialized: boolean;
+        dirty: boolean;
+        value: T;
+        fn: () => T;
+        eq: (a: T, b: T) => boolean;
+        reads: Set<Readable<unknown>>;
+        subs: Map<Readable<unknown>, () => void>;
+        onStoreChange: (() => void) | null;
+    }>({
+        initialized: false,
+        dirty: true,
+        value: undefined as unknown as T,
+        fn,
+        eq,
+        reads: new Set(),
+        subs: new Map(),
+        onStoreChange: null,
+    });
+
+    const syncSubscriptions = (nextReads: Set<Readable<unknown>>) => {
+        const st = stateRef.current;
+        st.reads = nextReads;
+        if (!st.onStoreChange) return;
+
+        // Unsubscribe handles no longer read.
+        for (const [readable, unsub] of st.subs) {
+            if (!nextReads.has(readable)) {
+                unsub();
+                st.subs.delete(readable);
+            }
+        }
+        // Subscribe newly read handles.
+        const notify = () => {
+            st.dirty = true;
+            st.onStoreChange?.();
+        };
+        for (const readable of nextReads) {
+            if (!st.subs.has(readable)) {
+                st.subs.set(readable, readable.subscribe(notify));
+            }
+        }
+    };
+
+    const subscribe = useCallback((onStoreChange: () => void) => {
+        const st = stateRef.current;
+        st.onStoreChange = onStoreChange;
+        // Mark dirty so React's post-subscribe consistency check re-verifies
+        // against any mutation that occurred between render and subscribe.
+        st.dirty = true;
+        const notify = () => {
+            st.dirty = true;
+            st.onStoreChange?.();
+        };
+        for (const readable of st.reads) {
+            if (!st.subs.has(readable)) {
+                st.subs.set(readable, readable.subscribe(notify));
+            }
+        }
+        return () => {
+            for (const unsub of st.subs.values()) {
+                unsub();
+            }
+            st.subs.clear();
+            if (st.onStoreChange === onStoreChange) {
+                st.onStoreChange = null;
+            }
+        };
+    }, []);
+
+    const getSnapshot = (): T => {
+        const st = stateRef.current;
+        const callbacksChanged = !Object.is(st.fn, fn) || !Object.is(st.eq, eq);
+        if (st.initialized && !st.dirty && !callbacksChanged) {
+            return st.value;
+        }
+
+        const reads = new Set<Readable<unknown>>();
+        const nextValue = observeReads(fn, (readable) => {
+            reads.add(readable);
+        });
+        syncSubscriptions(reads);
+        st.dirty = false;
+        st.fn = fn;
+        st.eq = eq;
+
+        if (st.initialized && eq(st.value, nextValue)) {
+            return st.value;
+        }
+        st.initialized = true;
+        st.value = nextValue;
+        return nextValue;
+    };
+
+    const getServerSnapshot = (): T =>
+        observeReads(fn, () => {
+            // Server snapshots do not attach subscriptions.
+        });
+
+    return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+}
+
+// ─── useRegisterElement (§8 focus targets) ───────────────────────────────────
+
+/**
+ * Returns a stable React ref callback that registers the mounted element with
+ * `controller.registerElement(el)` and unregisters on unmount or ref change.
+ */
+export function useRegisterElement(controller: {
+    registerElement(el: unknown): () => void;
+}): (el: unknown) => void {
+    const unregRef = useRef<(() => void) | null>(null);
+    const elRef = useRef<unknown>(null);
+
+    useEffect(() => {
+        // Re-register if controller identity changed while element stayed mounted.
+        if (elRef.current !== null) {
+            unregRef.current?.();
+            unregRef.current = controller.registerElement(elRef.current);
+        }
+        return () => {
+            unregRef.current?.();
+            unregRef.current = null;
+        };
+    }, [controller]);
+
+    return useCallback(
+        (el: unknown) => {
+            if (Object.is(elRef.current, el)) return;
+            unregRef.current?.();
+            unregRef.current = null;
+            elRef.current = el;
+            if (el !== null && el !== undefined) {
+                unregRef.current = controller.registerElement(el);
+            }
+        },
+        [controller],
+    );
+}

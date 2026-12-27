@@ -150,7 +150,7 @@ import {
     type SubmitHookPayload,
     type SubmitHookResult,
 } from "./plugins.js";
-import type { Readable } from "./readable.js";
+import { trackRead, type Readable } from "./readable.js";
 import { createDefaultRegexEngine, type CompiledRegex } from "./regex.js";
 import {
     isRegistry,
@@ -889,6 +889,7 @@ export class FormEngine<
     private readonly _formSubs = new Set<EngineListener>();
     private readonly _fieldSnapshots = new Map<DataPath, FieldState>();
     private readonly _contentSnapshots = new Map<string, ContentState>();
+    private readonly _pendingContentSubKeys = new Set<string>();
     private readonly _scopeSnapshots = new Map<DataPath, ScopeState>();
     private readonly _arraySnapshots = new Map<DataPath, ArrayState>();
     private _formSnapshot: FormState | null = null;
@@ -2950,6 +2951,30 @@ export class FormEngine<
 
     // ─── Controllers & Subscriptions ──────────────────────────────────
 
+    resolveNode(
+        path: DataPath | SchemaPath | string,
+    ): CompiledNode | undefined {
+        const dp = asDataPath(path);
+        return (
+            this._getEffectiveNodeForDataPath(dp) ??
+            this.graph.getNode(dataPathToSchemaPath(dp)) ??
+            this.graph.getNode(path as SchemaPath)
+        );
+    }
+
+    resolveText(text: Text | undefined, path?: DataPath | string): string {
+        if (text === undefined) return "";
+        let scope: EvalScope | undefined;
+        if (path !== undefined) {
+            const dp = asDataPath(path);
+            const node = this.resolveNode(dp);
+            if (node) {
+                scope = this._buildEvalScope(dp, node);
+            }
+        }
+        return this._resolveText(text, scope);
+    }
+
     getFormState(): FormState {
         if (this._formSnapshot !== null) {
             return this._formSnapshot;
@@ -3009,7 +3034,7 @@ export class FormEngine<
         let cachedIdsRk: RowKeyPath | null = null;
         let cachedIds: FieldIds | null = null;
 
-        return {
+        const ctrl: FieldController<any> = {
             get path(): DataPath {
                 return resolveDp();
             },
@@ -3021,7 +3046,10 @@ export class FormEngine<
                 }
                 return cachedIds;
             },
-            get: () => this._getFieldState(resolveDp()),
+            get: () => {
+                trackRead(ctrl);
+                return this._getFieldState(resolveDp());
+            },
             subscribe: (listener) => {
                 const dp = resolveDp();
                 let set = this._fieldSubs.get(dp);
@@ -3183,6 +3211,7 @@ export class FormEngine<
                 onFocus: () => this.focus(resolveDp()),
             },
         };
+        return ctrl;
     }
 
     field<P extends Paths>(path: P): FieldController<ValueAt<V, P>>;
@@ -3300,8 +3329,12 @@ export class FormEngine<
         return ctrl;
     }
 
-    content(idOrSchemaPath: string): ContentController {
-        let ctrl = this._contentControllers.get(idOrSchemaPath);
+    content(idOrSchemaPath: string, scopePath?: string): ContentController {
+        const cacheKey =
+            scopePath !== undefined && scopePath.length > 0
+                ? `${scopePath}::${idOrSchemaPath}`
+                : idOrSchemaPath;
+        let ctrl = this._contentControllers.get(cacheKey);
         if (ctrl) return ctrl;
         const compiled = this._contentById.get(idOrSchemaPath);
         if (!compiled) {
@@ -3311,25 +3344,53 @@ export class FormEngine<
             );
         }
         const key = compiled.node.id;
+        const subKey = cacheKey;
+        let hiddenState: ContentState | null = null;
         ctrl = {
             id: key,
             schemaPath: compiled.schemaPath,
-            get: () => this._getContentState(compiled),
+            get: () => {
+                trackRead(ctrl!);
+                const live = this._contentById.get(idOrSchemaPath);
+                if (!live) {
+                    if (hiddenState === null) {
+                        hiddenState = {
+                            id: compiled.node.id,
+                            schemaPath: compiled.schemaPath,
+                            kind: "content",
+                            visible: false,
+                            label: "",
+                            description: "",
+                            ...(compiled.node.ui !== undefined
+                                ? { ui: compiled.node.ui }
+                                : {}),
+                        };
+                    }
+                    return hiddenState;
+                }
+                const evalPath =
+                    scopePath !== undefined && scopePath.length > 0
+                        ? asDataPath(`${scopePath}::${live.schemaPath}`)
+                        : asDataPath(live.schemaPath);
+                return this._getContentState(live, evalPath);
+            },
             subscribe: (listener) => {
-                let set = this._contentSubs.get(key);
+                let set = this._contentSubs.get(subKey);
                 if (!set) {
                     set = new Set();
-                    this._contentSubs.set(key, set);
+                    this._contentSubs.set(subKey, set);
                 }
                 set.add(listener);
                 return () => {
                     set!.delete(listener);
-                    if (set!.size === 0) this._contentSubs.delete(key);
+                    if (set!.size === 0) this._contentSubs.delete(subKey);
                 };
             },
         };
-        this._contentControllers.set(idOrSchemaPath, ctrl);
-        this._contentControllers.set(key, ctrl);
+        this._contentControllers.set(cacheKey, ctrl);
+        if (cacheKey === key) {
+            this._contentControllers.set(key, ctrl);
+        }
         return ctrl;
     }
 
@@ -3343,7 +3404,10 @@ export class FormEngine<
 
         ctrl = {
             path: dp,
-            get: () => this._getScopeState(dp),
+            get: () => {
+                trackRead(ctrl!);
+                return this._getScopeState(dp);
+            },
             subscribe: (listener) => {
                 let set = this._scopeSubs.get(dp);
                 if (!set) {
@@ -3373,7 +3437,10 @@ export class FormEngine<
 
         ctrl = {
             path: dp,
-            get: () => this._getArrayState(dp),
+            get: () => {
+                trackRead(ctrl!);
+                return this._getArrayState(dp);
+            },
             subscribe: (listener) => {
                 let set = this._arraySubs.get(dp);
                 if (!set) {
@@ -3675,6 +3742,16 @@ export class FormEngine<
                 this._arraySnapshots.delete(key);
             }
         }
+        for (const key of Array.from(this._contentSnapshots.keys())) {
+            if (key.startsWith(prefix)) {
+                this._contentSnapshots.delete(key);
+            }
+        }
+        for (const key of this._contentSubs.keys()) {
+            if (key.startsWith(prefix)) {
+                this._pendingContentSubKeys.add(key);
+            }
+        }
         for (const key of this._fieldSubs.keys()) {
             if (key.startsWith(prefix)) {
                 onStalePath(key);
@@ -3932,7 +4009,10 @@ export class FormEngine<
             let steps = 0;
             const maxSteps = this.limits.tickSteps ?? DEFAULT_LIMITS.tickSteps;
             const touchedFields = new Set<DataPath>(changedPaths);
-            const touchedContent = new Set<string>();
+            const touchedContent = new Map<
+                DataPath,
+                { readonly schemaPath: SchemaPath; readonly id: string }
+            >();
             const touchedArrays = new Set<DataPath>();
             const touchedScopes = new Set<DataPath>();
             const depValidate = new Set<DataPath>();
@@ -3976,7 +4056,10 @@ export class FormEngine<
                     if (node.kind === "content") {
                         const cNode = node as CompiledNode<Content>;
                         this._evaluateNodeFlags(cNode, target.dataPath);
-                        touchedContent.add(cNode.node.id);
+                        touchedContent.set(target.dataPath, {
+                            schemaPath: cNode.schemaPath,
+                            id: cNode.node.id,
+                        });
                         this._emitProbe({
                             type: "facet:eval",
                             tickId,
@@ -4337,8 +4420,20 @@ export class FormEngine<
             for (const dp of touchedScopes) {
                 this._invalidateScope(dp);
             }
-            for (const id of touchedContent) {
-                this._contentSnapshots.delete(id);
+            for (const [dp, info] of touchedContent) {
+                const suffix = `::${info.schemaPath}`;
+                this._contentSnapshots.delete(dp);
+                this._contentSnapshots.delete(info.schemaPath);
+                for (const key of Array.from(this._contentSnapshots.keys())) {
+                    if (key.endsWith(suffix)) {
+                        this._contentSnapshots.delete(key);
+                    }
+                }
+                for (const key of Array.from(this._flags.keys())) {
+                    if (key.endsWith(suffix)) {
+                        this._flags.delete(key);
+                    }
+                }
             }
             this._formSnapshot = null;
 
@@ -4355,10 +4450,38 @@ export class FormEngine<
             for (const dp of touchedScopes) {
                 this._notifyScope(dp);
             }
-            for (const id of touchedContent) {
-                const subs = this._contentSubs.get(id);
-                if (subs) {
-                    for (const fn of Array.from(subs)) fn();
+            const notifiedContentListeners = new Set<EngineListener>();
+            for (const [dp, info] of touchedContent) {
+                const suffix = `::${info.schemaPath}`;
+                const idSuffix = `::${info.id}`;
+                for (const [subKey, subs] of this._contentSubs) {
+                    if (
+                        subKey !== dp &&
+                        subKey !== info.schemaPath &&
+                        subKey !== info.id &&
+                        !subKey.endsWith(suffix) &&
+                        !subKey.endsWith(idSuffix)
+                    ) {
+                        continue;
+                    }
+                    for (const fn of Array.from(subs)) {
+                        if (notifiedContentListeners.has(fn)) continue;
+                        notifiedContentListeners.add(fn);
+                        fn();
+                    }
+                }
+            }
+            if (this._pendingContentSubKeys.size > 0) {
+                const pendingKeys = Array.from(this._pendingContentSubKeys);
+                this._pendingContentSubKeys.clear();
+                for (const subKey of pendingKeys) {
+                    const subs = this._contentSubs.get(subKey);
+                    if (!subs) continue;
+                    for (const fn of Array.from(subs)) {
+                        if (notifiedContentListeners.has(fn)) continue;
+                        notifiedContentListeners.add(fn);
+                        fn();
+                    }
                 }
             }
             this._notifyForm();
@@ -5549,7 +5672,8 @@ export class FormEngine<
                 required: false,
             };
         }
-        const indices = extractArrayIndices(dp);
+        const evalDp = this._resolveEvalDataPath(dp);
+        const indices = extractArrayIndices(evalDp);
         let idx = 0;
         const parentDp = asDataPath(
             node.parent.replace(/\[\*\]/g, () => {
@@ -5562,25 +5686,35 @@ export class FormEngine<
 
     // ─── EvalScope & Path Helpers ─────────────────────────────────────
 
+    private _resolveEvalDataPath(dp: DataPath): DataPath {
+        const sep = dp.indexOf("::");
+        if (sep === -1) return dp;
+        const rkPrefix = dp.slice(0, sep) as RowKeyPath;
+        return this._fromRowKeyPath(rkPrefix) ?? dp;
+    }
+
     private _buildEvalScope(dp: DataPath, node: CompiledNode): EvalScope {
         const values = this.store.getValue(ROOT_DATA_PATH) as Json;
-        const indices = extractArrayIndices(dp);
+        const evalDp = this._resolveEvalDataPath(dp);
+        const indices = extractArrayIndices(evalDp);
         let row: Json | undefined;
         let index: number | undefined;
         if (indices.length > 0) {
-            const lastBracket = dp.lastIndexOf("[");
-            const closeBracket = dp.indexOf("]", lastBracket);
+            const lastBracket = evalDp.lastIndexOf("[");
+            const closeBracket = evalDp.indexOf("]", lastBracket);
             if (lastBracket !== -1 && closeBracket !== -1) {
-                const rowPath = asDataPath(dp.slice(0, closeBracket + 1));
+                const rowPath = asDataPath(evalDp.slice(0, closeBracket + 1));
                 row = readPathFromObject(values, rowPath);
                 index = indices[indices.length - 1];
             }
         }
         let scopePath: DataPath;
         if (node.kind === "field") {
-            const dotIdx = dp.lastIndexOf(".");
+            const dotIdx = evalDp.lastIndexOf(".");
             scopePath =
-                dotIdx > 0 ? asDataPath(dp.slice(0, dotIdx)) : asDataPath("");
+                dotIdx > 0
+                    ? asDataPath(evalDp.slice(0, dotIdx))
+                    : asDataPath("");
         } else if (!node.isDataNode) {
             const nearestScope =
                 node.scopeAncestors[node.scopeAncestors.length - 1] ?? "";
@@ -5595,7 +5729,7 @@ export class FormEngine<
                 scopePath = asDataPath(concrete);
             }
         } else {
-            scopePath = dp;
+            scopePath = evalDp;
         }
         return {
             values,
@@ -5824,18 +5958,18 @@ export class FormEngine<
         return state;
     }
 
-    private _getContentState(compiled: CompiledNode<Content>): ContentState {
-        const key = compiled.node.id;
+    private _getContentState(
+        compiled: CompiledNode<Content>,
+        evalPath: DataPath = asDataPath(compiled.schemaPath),
+    ): ContentState {
+        const key = evalPath;
         const cached = this._contentSnapshots.get(key);
         if (cached) return cached;
 
-        const flags = this._getFlags(asDataPath(compiled.schemaPath), compiled);
-        const scope = this._buildEvalScope(
-            asDataPath(compiled.schemaPath),
-            compiled,
-        );
+        const flags = this._getFlags(evalPath, compiled);
+        const scope = this._buildEvalScope(evalPath, compiled);
         const state: ContentState = {
-            id: key,
+            id: compiled.node.id,
             schemaPath: compiled.schemaPath,
             kind: "content",
             visible: flags.visible,
@@ -8212,6 +8346,47 @@ export class FormEngine<
             topoOrder: mergedTopo as CompiledSchema["topoOrder"],
         };
         this.graph = new RuntimeGraph(this.schema);
+
+        // Re-index content nodes so dynamically grafted content nodes are
+        // reachable via engine.content(...) and removed/replaced ones are pruned.
+        const prevContentById = new Map(this._contentById);
+        this._contentById.clear();
+        // Index static base-schema content nodes first so grafted content with
+        // a colliding bare authored ID can never hijack static ID lookups.
+        for (const [sp, compiledNode] of this._baseSchema.nodes) {
+            if (compiledNode.kind === "content") {
+                const cNode = compiledNode as CompiledNode<Content>;
+                this._contentById.set(cNode.node.id, cNode);
+                this._contentById.set(sp, cNode);
+            }
+        }
+        for (const [sp, compiledNode] of this.schema.nodes) {
+            if (
+                compiledNode.kind === "content" &&
+                !this._baseSchema.nodes.has(sp)
+            ) {
+                const cNode = compiledNode as CompiledNode<Content>;
+                this._contentById.set(sp, cNode);
+                if (!this._contentById.has(cNode.node.id)) {
+                    this._contentById.set(cNode.node.id, cNode);
+                }
+            }
+        }
+        for (const [cacheKey] of Array.from(
+            this._contentControllers.entries(),
+        )) {
+            const isDirectKey =
+                this._contentById.has(cacheKey) ||
+                prevContentById.has(cacheKey);
+            const sepIdx = isDirectKey ? -1 : cacheKey.indexOf("::");
+            const lookupKey =
+                sepIdx === -1 ? cacheKey : cacheKey.slice(sepIdx + 2);
+            const nextNode = this._contentById.get(lookupKey);
+            if (!nextNode || nextNode !== prevContentById.get(lookupKey)) {
+                this._contentControllers.delete(cacheKey);
+                this._contentSnapshots.delete(cacheKey);
+            }
+        }
 
         // Seed defaults BEFORE condition evaluation and subscriber notifications
         // so sibling conditions and observers see the initialized defaults.
