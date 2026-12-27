@@ -711,7 +711,7 @@ describe("validate & normalize", () => {
             },
         ]) {
             const pipeRes = await runSchemaPipeline({
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "bad-fb-pipe",
                 structure: [
                     {
@@ -753,7 +753,7 @@ describe("validate & normalize", () => {
             },
         ]) {
             const resPipe = await runSchemaPipeline({
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "reserved-fb-pipe",
                 structure: [
                     {
@@ -960,7 +960,7 @@ describe("validate & normalize", () => {
 
         // 12. Custom-field fallback tracks fallback.options translation keys, strips newer-minor keys (incl. onSelect[].when), and emits W_UNKNOWN_UI_PROPERTY on unknown fallback.ui keys
         const fbOptPipe = await runSchemaPipeline({
-            schemaVersion: "0.2",
+            schemaVersion: "1.1",
             formId: "fb-opt-minor",
             locales: { en: { translations: { "opt.a": "Option A" } } },
             structure: [
@@ -1140,7 +1140,7 @@ describe("validate & normalize", () => {
 
         // Fallback text syntax (ui.prefix) still validated end-to-end
         const badFbPrefix = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "fb-prefix",
             structure: [
                 {

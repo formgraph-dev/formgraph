@@ -16,18 +16,7 @@ import type {
     Text,
     ValidationRule,
 } from "./types.js";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function escapePointer(segment: string): string {
-    return segment.replace(/~/g, "~0").replace(/\//g, "~1");
-}
-
-function joinPointer(base: string, segment: string | number): string {
-    return `${base}/${escapePointer(String(segment))}`;
-}
+import { isRecord, joinPointer } from "./utils.js";
 
 function isMacroNode(node: InputNode): node is MacroNode {
     return "macro" in node && typeof node.macro === "string";

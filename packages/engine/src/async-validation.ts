@@ -29,6 +29,7 @@ import {
     type TextFormat,
     type TextResolver,
 } from "./text.js";
+import { createAbortController, type AbortControllerLike } from "./utils.js";
 import { ruleAppliesToPass } from "./validation.js";
 
 // ---------------------------------------------------------------------------
@@ -56,13 +57,7 @@ const DEFAULT_DEBOUNCE_MS = 300;
 
 type TimerHandle = unknown;
 
-interface AbortControllerLike {
-    readonly signal: AbortSignalLike;
-    abort(): void;
-}
-
 const runtimeGlobals = globalThis as {
-    AbortController?: new () => AbortControllerLike;
     setTimeout?: (cb: () => void, delay: number) => TimerHandle;
     clearTimeout?: (id: TimerHandle) => void;
 };
@@ -114,39 +109,6 @@ export interface AsyncValidationHost {
         noticeCount?: number,
     ): void;
     normalizeSeverity(sev: string | undefined): Severity;
-}
-
-// ---------------------------------------------------------------------------
-// Portable AbortController & timer helpers (ESNext / platform-agnostic)
-// ---------------------------------------------------------------------------
-
-function createAbortController(): AbortControllerLike {
-    if (typeof runtimeGlobals.AbortController === "function") {
-        return new runtimeGlobals.AbortController();
-    }
-    let aborted = false;
-    const listeners = new Set<() => void>();
-    const signal: AbortSignalLike = {
-        get aborted() {
-            return aborted;
-        },
-        addEventListener(_type: "abort", fn: () => void) {
-            listeners.add(fn);
-        },
-        removeEventListener(_type: "abort", fn: () => void) {
-            listeners.delete(fn);
-        },
-    };
-    return {
-        signal,
-        abort() {
-            if (aborted) return;
-            aborted = true;
-            for (const fn of Array.from(listeners)) {
-                fn();
-            }
-        },
-    };
 }
 
 // ---------------------------------------------------------------------------

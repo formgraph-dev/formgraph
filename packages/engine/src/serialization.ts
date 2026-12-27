@@ -11,6 +11,7 @@ import {
 import { formatDataPath, parseDataPath, type DataSegment } from "./layers.js";
 import type { AbortSignalLike, Severity } from "./notices.js";
 import type { AsyncSource, SourceCtx } from "./options.js";
+import { cloneJson, isReservedProtoKey } from "./utils.js";
 
 // ---------------------------------------------------------------------------
 // Load, Submit, Conflict & Serialization types (docs/design/09-loading-and-submission.md)
@@ -92,20 +93,8 @@ function isRecord(v: unknown): v is Record<string, Json> {
     return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
-function cloneJson(v: Json): Json {
-    if (v === null || typeof v !== "object") return v;
-    if (Array.isArray(v)) return v.map(cloneJson);
-    const out: Record<string, Json> = {};
-    for (const k of Object.keys(v)) {
-        out[k] = cloneJson(v[k]!);
-    }
-    return out;
-}
-
-const FORBIDDEN_WIRE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
 function isSafeWireSegment(seg: DataSegment): boolean {
-    return typeof seg === "number" || !FORBIDDEN_WIRE_KEYS.has(seg);
+    return typeof seg === "number" || !isReservedProtoKey(seg);
 }
 
 export function setNestedValue(

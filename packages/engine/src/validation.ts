@@ -31,6 +31,7 @@ import {
     type TextFormat,
     type TextResolver,
 } from "./text.js";
+import { escapePointerSegment } from "./utils.js";
 
 export interface ValidatorContext {
     readonly dataPath: DataPath;
@@ -81,10 +82,6 @@ export interface StandardSchemaV1<T = unknown> {
             value: unknown,
         ) => StandardSchemaResult<T> | Promise<StandardSchemaResult<T>>;
     };
-}
-
-function escapePointerSegment(seg: string): string {
-    return seg.replace(/~/g, "~0").replace(/\//g, "~1");
 }
 
 function formatStandardPath(
@@ -249,20 +246,13 @@ function isEmptyValue(value: Json): boolean {
 }
 
 function isUrl(value: string): boolean {
-    try {
-        // Basic RFC-style scheme check without relying on host-specific URL quirks.
-        const colon = value.indexOf(":");
-        if (colon <= 0) return false;
-        const scheme = value.slice(0, colon);
-        if (!/^[A-Za-z][A-Za-z0-9+.-]*$/.test(scheme)) return false;
-        const rest = value.slice(colon + 1);
-        if (scheme === "http" || scheme === "https") {
-            return rest.startsWith("//") && rest.length > 2 && !/\s/.test(rest);
-        }
-        return rest.length > 0 && !/\s/.test(rest);
-    } catch {
-        return false;
-    }
+    const colon = value.indexOf(":");
+    if (colon <= 0) return false;
+    const scheme = value.slice(0, colon).toLowerCase();
+    // Restrict built-in url validator to safe web schemes (rejects javascript:, data:, vbscript:, file:, etc.).
+    if (scheme !== "http" && scheme !== "https") return false;
+    const rest = value.slice(colon + 1);
+    return rest.startsWith("//") && rest.length > 2 && !/\s/.test(rest);
 }
 
 const HAS_TZ_OFFSET_RE = /(?:[Zz]|[+-]\d{2}:?\d{2})$/;

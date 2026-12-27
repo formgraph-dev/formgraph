@@ -32,34 +32,16 @@ import {
     type TextFormat,
     type TextResolver,
 } from "./text.js";
+import { createAbortController, type AbortControllerLike } from "./utils.js";
 
-// ─── ESNext / Platform-Portable Timer & Abort Helpers ────────────────────────
+// ─── ESNext / Platform-Portable Timer Helpers ────────────────────────────────
 
 type TimerHandle = unknown;
 
-interface AbortControllerLike {
-    readonly signal: AbortSignalLike;
-    abort(): void;
-}
-
 const runtimeGlobals = globalThis as {
-    AbortController?: new () => AbortControllerLike;
     setTimeout?: (cb: () => void, delay: number) => TimerHandle;
     clearTimeout?: (id: TimerHandle) => void;
 };
-
-function createAbortController(): AbortControllerLike {
-    if (typeof runtimeGlobals.AbortController === "function") {
-        return new runtimeGlobals.AbortController();
-    }
-    const signal = { aborted: false };
-    return {
-        signal,
-        abort(): void {
-            signal.aborted = true;
-        },
-    };
-}
 
 // ─── Shared Function Shapes (08 §1.1, §2) ────────────────────────────────────
 

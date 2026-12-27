@@ -1,7 +1,7 @@
 import { createDiagnostic, type Diagnostic, type Json } from "./diagnostics.js";
 import type { Migration } from "./types.js";
 
-export const CURRENT_SCHEMA_VERSION = "0.1" as const;
+export const CURRENT_SCHEMA_VERSION = "1.0" as const;
 
 export interface ParsedSchemaVersion {
     readonly major: number;

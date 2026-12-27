@@ -13,6 +13,7 @@ import type {
     SelectOption,
     ValidationRule,
 } from "./types.js";
+import { isRecord, joinPointer as joinPtr } from "./utils.js";
 
 // ---------------------------------------------------------------------------
 // Public Types (docs/design/01-schema-contract.md §8)
@@ -53,20 +54,8 @@ export interface FromJsonSchemaResult {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function unescapePtr(token: string): string {
     return token.replace(/~1/g, "/").replace(/~0/g, "~");
-}
-
-function escapePtr(token: string): string {
-    return token.replace(/~/g, "~0").replace(/\//g, "~1");
-}
-
-function joinPtr(base: string, seg: string): string {
-    return `${base}/${escapePtr(seg)}`;
 }
 
 function resolveLocalRef(

@@ -25,6 +25,7 @@ import type {
     MacroNode,
     Node,
 } from "./types.js";
+import { isRecord, joinPointer as joinPtr } from "./utils.js";
 
 // ---------------------------------------------------------------------------
 // Public Macro Types (docs/design/15-macros.md)
@@ -201,20 +202,8 @@ export function createMacroRegistry(initial?: Iterable<Macro>): MacroRegistry {
 // Internal helpers
 // ---------------------------------------------------------------------------
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isMacroNode(node: unknown): node is MacroNode {
     return isRecord(node) && typeof node["macro"] === "string";
-}
-
-function escapePtr(segment: string): string {
-    return segment.replace(/~/g, "~0").replace(/\//g, "~1");
-}
-
-function joinPtr(base: string, segment: string | number): string {
-    return `${base}/${escapePtr(String(segment))}`;
 }
 
 function resolveMacroMap(

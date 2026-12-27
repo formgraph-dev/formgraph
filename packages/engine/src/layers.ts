@@ -1,20 +1,25 @@
 import { asDataPath, type DataPath, ROOT_DATA_PATH } from "@formgraph/schema";
 
 import { EngineDiagnosticError } from "./origins.js";
+import {
+    deepEqual,
+    isPlainObject,
+    isReservedProtoKey,
+    toNullProtoRecord,
+    toNullProtoValue,
+} from "./utils.js";
+
+export {
+    deepEqual,
+    isPlainObject,
+    isReservedProtoKey,
+    toNullProtoRecord,
+    toNullProtoValue,
+};
 
 export type DataSegment = string | number;
 
 const DIGITS_REGEX = /^(?:0|[1-9]\d*)$/;
-
-export function isPlainObject(
-    value: unknown,
-): value is Record<string, unknown> {
-    if (value === null || typeof value !== "object" || Array.isArray(value)) {
-        return false;
-    }
-    const proto = Object.getPrototypeOf(value) as unknown;
-    return proto === Object.prototype || proto === null;
-}
 
 /**
  * Parses a concrete DataPath (e.g. `addresses[2].city`, `matrix[0][1]`, `""`)
@@ -157,49 +162,6 @@ export function assertNoUndefined(value: unknown, path: DataPath): void {
     }
 }
 
-/**
- * Structural equality for JSON-like values (`Object.is` for primitives).
- */
-export function deepEqual(a: unknown, b: unknown): boolean {
-    if (Object.is(a, b)) {
-        return true;
-    }
-    if (
-        a === null ||
-        b === null ||
-        typeof a !== "object" ||
-        typeof b !== "object"
-    ) {
-        return false;
-    }
-    if (Array.isArray(a) || Array.isArray(b)) {
-        if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-            return false;
-        }
-        for (let i = 0; i < a.length; i++) {
-            if (!deepEqual(a[i], b[i])) {
-                return false;
-            }
-        }
-        return true;
-    }
-    if (isPlainObject(a) && isPlainObject(b)) {
-        const keysA = Object.keys(a);
-        const keysB = Object.keys(b);
-        if (keysA.length !== keysB.length) {
-            return false;
-        }
-        for (let i = 0; i < keysA.length; i++) {
-            const key = keysA[i]!;
-            if (!Object.hasOwn(b, key) || !deepEqual(a[key], b[key])) {
-                return false;
-            }
-        }
-        return true;
-    }
-    return false;
-}
-
 export function hasAtPath(
     root: unknown,
     segments: readonly DataSegment[],
@@ -244,6 +206,19 @@ export function getAtPath(
     return cur;
 }
 
+function cloneNullProtoShallow(
+    root: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+    const obj = Object.assign(
+        Object.create(null) as Record<string, unknown>,
+        root,
+    );
+    if (Object.hasOwn(obj, "__proto__")) delete obj["__proto__"];
+    if (Object.hasOwn(obj, "constructor")) delete obj["constructor"];
+    if (Object.hasOwn(obj, "prototype")) delete obj["prototype"];
+    return obj;
+}
+
 /**
  * Structural-sharing immutable set at `segments`.
  */
@@ -253,7 +228,7 @@ export function setAtPath(
     value: unknown,
 ): unknown {
     if (segments.length === 0) {
-        return value;
+        return toNullProtoValue(value);
     }
     const [head, ...rest] = segments;
     if (typeof head === "number") {
@@ -261,8 +236,13 @@ export function setAtPath(
         arr[head] = setAtPath(arr[head], rest, value);
         return arr;
     }
-    const obj: Record<string, unknown> = isPlainObject(root) ? { ...root } : {};
     const key = head!;
+    if (isReservedProtoKey(key)) {
+        return isPlainObject(root) ? root : Object.create(null);
+    }
+    const obj = isPlainObject(root)
+        ? cloneNullProtoShallow(root)
+        : (Object.create(null) as Record<string, unknown>);
     obj[key] = setAtPath(
         Object.hasOwn(obj, key) ? obj[key] : undefined,
         rest,
@@ -280,7 +260,7 @@ export function deleteAtPath(
     segments: readonly DataSegment[],
 ): { readonly root: unknown; readonly deleted: boolean } {
     if (segments.length === 0) {
-        return { root: {}, deleted: true };
+        return { root: Object.create(null), deleted: true };
     }
     const [head, ...rest] = segments;
     if (typeof head === "number") {
@@ -301,23 +281,23 @@ export function deleteAtPath(
         return { root: next, deleted: true };
     }
     const key = head!;
-    if (!isPlainObject(root) || !Object.hasOwn(root, key)) {
+    if (
+        isReservedProtoKey(key) ||
+        !isPlainObject(root) ||
+        !Object.hasOwn(root, key)
+    ) {
         return { root, deleted: false };
     }
     if (rest.length === 0) {
-        const next: Record<string, unknown> = {};
-        for (const k of Object.keys(root)) {
-            if (k !== key) {
-                next[k] = root[k];
-            }
-        }
+        const next = cloneNullProtoShallow(root);
+        delete next[key];
         return { root: next, deleted: true };
     }
     const child = deleteAtPath(root[key], rest);
     if (!child.deleted) {
         return { root, deleted: false };
     }
-    const next: Record<string, unknown> = { ...root };
+    const next = cloneNullProtoShallow(root);
     if (isPlainObject(child.root) && Object.keys(child.root).length === 0) {
         delete next[key];
     } else {
@@ -383,10 +363,12 @@ function mergePlainObjects(
     for (let i = objects.length - 1; i >= 0; i--) {
         const obj = objects[i]!;
         for (const k of Object.keys(obj)) {
-            keys.add(k);
+            if (!isReservedProtoKey(k)) {
+                keys.add(k);
+            }
         }
     }
-    const result: Record<string, unknown> = {};
+    const result = Object.create(null) as Record<string, unknown>;
     for (const key of keys) {
         let firstPlain = false;
         const nested: Record<string, unknown>[] = [];

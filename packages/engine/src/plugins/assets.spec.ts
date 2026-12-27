@@ -36,7 +36,7 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 const singleAssetSchema: FormSchema = {
-    schemaVersion: "0.1",
+    schemaVersion: "1.0",
     formId: "asset-form",
     structure: [
         {
@@ -399,7 +399,7 @@ describe("assets plugin", () => {
             .submitTarget("save", () => targetDeferred.promise);
 
         const schema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "assets-retry-hidden",
             structure: [
                 {
@@ -543,7 +543,7 @@ describe("assets plugin", () => {
 
     it("preserves ref-only saved assets, populates top-level file metadata, and avoids ID collisions after restore", async () => {
         const gallerySchema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "gallery-form",
             structure: [
                 {
@@ -616,7 +616,7 @@ describe("assets plugin", () => {
 
     it("releases queue capacity when a cancelled upload never settles", async () => {
         const gallerySchema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "gallery-cancel-form",
             structure: [
                 {
@@ -774,7 +774,7 @@ describe("assets plugin", () => {
         let avatarCheckCalls = 0;
 
         const schema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "submit-race-form",
             validation: { mode: "change" },
             submission: { targetId: "save" },
@@ -873,7 +873,7 @@ describe("assets plugin", () => {
         let avatarCheckCalls = 0;
 
         const schema: FormSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "submit-after-initial-wait-form",
             validation: { mode: "change" },
             submission: { targetId: "save" },
@@ -965,7 +965,7 @@ describe("assets plugin", () => {
             let validatorCalls = 0;
 
             const schema: FormSchema = {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: `submit-comp-validator-race-${mode}`,
                 submission: { targetId: "save" },
                 structure: [

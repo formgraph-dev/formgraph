@@ -10,7 +10,7 @@ import {
 describe("schema load pipeline (steps 1-4 & 6)", () => {
     test("loads and normalizes a realistic multi-section order schema", async () => {
         const orderSchema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "order-form",
             title: { key: "order.title", default: "Order {id}" },
             locales: {
@@ -86,7 +86,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
     test("enforces schemaBytes, jsonDepth, and nodes limits in detect", async () => {
         const bigStr = JSON.stringify({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "big",
             structure: [],
         });
@@ -99,7 +99,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
         const nodeRes = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "many",
                 structure: [
                     { kind: "field", id: "a", fieldType: "text" },
@@ -149,7 +149,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
         const bad = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "sig-test",
                 structure: [
                     {
@@ -177,7 +177,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
     test("escalates strict warnings when strict: true", async () => {
         const schema = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "strict-test",
             structure: [
                 {
@@ -200,7 +200,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
     test("flags ICU syntax with E_PLUGIN_MISSING when no custom textFormat is provided", async () => {
         const res = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "icu-check",
             title: "{count, plural, one {# item} other {# items}}",
             structure: [],
@@ -212,7 +212,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
     test("enforces allow.evaluators on root title.params without false-matching plain meta", async () => {
         const blockedTitle = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "title-allow",
                 title: {
                     default: "Hi {x}",
@@ -226,7 +226,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(blockedTitle.diagnostics[0]?.code).toBe("E_NOT_ALLOWED");
 
         const plainMeta = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "plain-meta",
             structure: [
                 {
@@ -248,7 +248,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
     test("validates fallback target config and resolves nested pointers on bare options", async () => {
         const badFb = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "bad-fb",
             structure: [
                 {
@@ -274,7 +274,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         ).toBe(true);
 
         const badOptExpr = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "opt-ptr",
             structure: [
                 {
@@ -311,7 +311,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         };
 
         const noStruct = await runSchemaPipeline(
-            { schemaVersion: "0.1", formId: "x" },
+            { schemaVersion: "1.0", formId: "x" },
             { inputValidator: passThrough as StandardSchemaV1<never> },
         );
         expect(noStruct.ok).toBe(false);
@@ -319,7 +319,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
         const protoId = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "x",
                 structure: [
                     { kind: "field", id: "__proto__", fieldType: "text" },
@@ -356,7 +356,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
     test("enforces schemaBytes limit on pre-parsed object inputs", async () => {
         const res = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "big",
                 structure: [
                     {
@@ -376,7 +376,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
     test("enforces evaluator allow list in Json|Expression slots and fallback, while ignoring 3-key literals", async () => {
         const res = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "evals",
                 title: {
                     default: "Hello {meta}",
@@ -449,7 +449,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
     test("normalizes fallback options/ui and forwards textFormat to fallback validation", async () => {
         const res = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "fb",
                 structure: [
                     {
@@ -494,7 +494,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
     test("rejects non-plain objects, counts JSON escapes in schemaBytes, and catches second-read getters in detectSchema", async () => {
         const nonPlain = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "non-plain",
             submission: { gates: new Date() },
             structure: [],
@@ -503,7 +503,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(nonPlain.diagnostics[0]?.code).toBe("E_SCHEMA");
 
         const escaped = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "esc",
             title: "\u0000".repeat(20),
             structure: [],
@@ -517,7 +517,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
         // Unpaired UTF-16 surrogates (high and low) serialize as 6-byte \uXXXX in values and keys
         const surrogateVal = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "surr-val",
             meta: {
                 s:
@@ -539,7 +539,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(surrValExact.ok).toBe(true);
 
         const surrogateKey = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "surr-key",
             meta: { ["\ud800".repeat(20) + "\udc00".repeat(20)]: 1 },
             structure: [],
@@ -564,7 +564,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
                 if (reads > 1) {
                     throw new Error("second read exploded");
                 }
-                return "0.1";
+                return "1.0";
             },
         });
         const getterRes = await runSchemaPipeline(tricky);
@@ -588,7 +588,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             },
         };
         const badMajor = await runSchemaPipeline(
-            { schemaVersion: "0.1", formId: "x", structure: [] },
+            { schemaVersion: "1.0", formId: "x", structure: [] },
             { inputValidator: bumpMajor as StandardSchemaV1<never> },
         );
         expect(badMajor.ok).toBe(false);
@@ -602,7 +602,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
                     return {
                         value: {
                             ...(value as Record<string, unknown>),
-                            schemaVersion: "0.9",
+                            schemaVersion: "1.9",
                             futureField: true,
                         },
                     };
@@ -610,7 +610,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             },
         };
         const newerRes = await runSchemaPipeline(
-            { schemaVersion: "0.1", formId: "x", structure: [] },
+            { schemaVersion: "1.0", formId: "x", structure: [] },
             { inputValidator: bumpMinor as StandardSchemaV1<never> },
         );
         expect(newerRes.ok).toBe(true);
@@ -624,7 +624,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
     test("blocks x-* keys on Expression-only slots and allow.fieldTypes on fallback.fieldType", async () => {
         const xExpr = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "x-expr",
                 structure: [
                     {
@@ -646,7 +646,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
         const fbAllow = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "fb-allow",
                 structure: [
                     {
@@ -670,7 +670,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
     test("handles malformed fallback.options, {toString:1}, BigInt, and throwing getters without crashing", async () => {
         const badFbOpt = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "f",
             structure: [
                 {
@@ -690,7 +690,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         ).toBe(true);
 
         const badToString = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "f",
             structure: [
                 { id: "a", kind: { toString: 1 } },
@@ -709,7 +709,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
         const bigIntLimit = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "x",
                 structure: [],
                 meta: { big: 1n },
@@ -720,7 +720,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(bigIntLimit.diagnostics[0]?.code).toBe("E_LIMIT_EXCEEDED");
 
         const bigIntSchema = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "x",
             structure: [],
             meta: { big: 1n },
@@ -729,7 +729,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(bigIntSchema.diagnostics[0]?.code).toBe("E_SCHEMA");
 
         const nanDetect = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "x",
             structure: [
                 {
@@ -745,7 +745,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(nanDetect.diagnostics[0]?.code).toBe("E_SCHEMA");
 
         const undefArr = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "x",
             structure: [undefined],
         });
@@ -754,7 +754,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(undefArr.diagnostics[0]?.code).toBe("E_SCHEMA");
 
         const getterBoom: Record<string, unknown> = {
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "x",
             structure: [],
         };
@@ -769,7 +769,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(boomRes.diagnostics[0]?.code).toBe("E_SCHEMA");
 
         const throwingInputValidatorRes = await runSchemaPipeline(
-            { schemaVersion: "0.1", formId: "x", structure: [] },
+            { schemaVersion: "1.0", formId: "x", structure: [] },
             {
                 inputValidator: {
                     "~standard": {
@@ -789,7 +789,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(throwingInputValidatorRes.diagnostics[0]?.code).toBe("E_SCHEMA");
 
         const getterSchemaRes = await runSchemaPipeline(
-            { schemaVersion: "0.1", formId: "x", structure: [] },
+            { schemaVersion: "1.0", formId: "x", structure: [] },
             {
                 inputValidator: {
                     "~standard": {
@@ -810,7 +810,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
         const throwingFieldSchemaRes = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "x",
                 structure: [
                     {
@@ -855,7 +855,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
     test("drops nested newer-minor keys in fallback and tracks fallback text keys for locales", async () => {
         const res = await runSchemaPipeline({
-            schemaVersion: "0.2",
+            schemaVersion: "1.1",
             formId: "fb-nm",
             locales: { en: { translations: { k: "Prefix" } } },
             structure: [
@@ -891,7 +891,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
     test("forwards E_RESERVED_KEY in fallback, rejects reserved keys in JSON literals, handles revoked proxy", async () => {
         const fbReserved = await runSchemaPipeline(
-            '{"schemaVersion":"0.1","formId":"f","structure":[{"kind":"field","id":"a","fieldType":"x-foo","fallback":{"fieldType":"choice","options":{"source":"map","key":"/b","map":{"constructor":[{"label":"L","value":1}],"ok":[]}}}}]}',
+            '{"schemaVersion":"1.0","formId":"f","structure":[{"kind":"field","id":"a","fieldType":"x-foo","fallback":{"fieldType":"choice","options":{"source":"map","key":"/b","map":{"constructor":[{"label":"L","value":1}],"ok":[]}}}}]}',
         );
         expect(fbReserved.ok).toBe(false);
         expect(
@@ -899,7 +899,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         ).toBe(true);
 
         const jsonReserved = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "f",
             structure: [
                 {
@@ -927,7 +927,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
     test("respects BCP-47 locale fallback for W_MISSING_TRANSLATION and ignores opaque x-* / custom-field data", async () => {
         const fallbackOk = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "loc",
                 locales: {
                     de: { translations: { k: "Hallo" } },
@@ -948,7 +948,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
         const emptyLocale = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "loc2",
                 locales: { de: {} },
                 structure: [
@@ -970,7 +970,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         ).toBe(true);
 
         const opaque = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "opaque",
             structure: [
                 {
@@ -1001,7 +1001,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
         const condAllow = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "conds",
                 structure: [
                     {
@@ -1038,7 +1038,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         });
         const res = await runSchemaPipeline(
             {
-                schemaVersion: "0.1",
+                schemaVersion: "1.0",
                 formId: "frozen",
                 locales: frozenLocales,
                 structure: [
@@ -1066,7 +1066,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             dag = [dag, dag];
         }
         const dagRes = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "dag",
             structure: [],
             meta: { a: dag },
@@ -1079,7 +1079,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             deep = [deep];
         }
         const deepRes = await runSchemaPipeline({
-            schemaVersion: "0.1",
+            schemaVersion: "1.0",
             formId: "deep",
             structure: [
                 {

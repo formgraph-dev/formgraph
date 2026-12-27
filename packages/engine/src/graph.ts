@@ -3,7 +3,6 @@
 
 import {
     asDataPath,
-    asSchemaPath,
     type CompiledEdge,
     type CompiledNode,
     type CompiledSchema,
@@ -12,6 +11,10 @@ import {
     type GraphNodeKey,
     type SchemaPath,
 } from "@formgraph/schema";
+
+import { dataPathToSchemaPath } from "./utils.js";
+
+export { dataPathToSchemaPath };
 
 export interface DirtyTarget {
     readonly dataPath: DataPath;
@@ -23,17 +26,6 @@ export interface DirtyTarget {
 export interface CycleReport {
     readonly nodes: readonly GraphNodeKey[];
     readonly edges: readonly CompiledEdge[];
-}
-
-/**
- * Convert a concrete DataPath (`items[2].tags[0].name`) to its wildcard
- * SchemaPath (`items[*].tags[*].name`). Fast path returns immediately when no `[`.
- */
-export function dataPathToSchemaPath(path: DataPath): SchemaPath {
-    if (path.indexOf("[") === -1) {
-        return asSchemaPath(path);
-    }
-    return asSchemaPath(path.replace(/\[\d+\]/g, "[*]"));
 }
 
 /**

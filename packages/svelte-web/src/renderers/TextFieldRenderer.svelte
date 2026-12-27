@@ -62,7 +62,7 @@
             id={ids.input}
             use:registerElement={controller}
             data-testid={state.testId || undefined}
-            value={state.value ?? ""}
+            value={typeof state.value === "string" ? state.value : ""}
             placeholder={state.placeholder || undefined}
             disabled={state.disabled}
             readonly={state.readOnly}
@@ -80,7 +80,7 @@
             use:registerElement={controller}
             type={inputType}
             data-testid={state.testId || undefined}
-            value={state.value ?? ""}
+            value={typeof state.value === "string" ? state.value : ""}
             placeholder={state.placeholder || undefined}
             disabled={state.disabled}
             readonly={state.readOnly}
