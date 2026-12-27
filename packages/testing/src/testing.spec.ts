@@ -3,6 +3,12 @@ import type { FormSchema } from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
 import {
+    ADAPTER_CONFORMANCE_CHECK_IDS,
+    createAdapterConformanceHarness,
+    formatConformanceDisplayValue,
+    runAdapterConformance,
+} from "./adapter.js";
+import {
     createFixtureLoader,
     createTestClock,
     createTestEngine,
@@ -447,5 +453,155 @@ describe("createTestEngine & fixtures", () => {
         expect(globalRe.lastIndex).toBe(0);
 
         harness.dispose();
+    });
+});
+
+describe("createAdapterConformanceHarness", () => {
+    it("runs lifecycle hooks, supports skipChecks, normalizeMarkup, and custom containers", async () => {
+        const events: string[] = [];
+        const destroyed: number[] = [];
+        let nextId = 1;
+
+        const harness = createAdapterConformanceHarness<
+            Map<string, unknown>,
+            string,
+            { readonly id: number; html: string }
+        >({
+            name: "fake-custom",
+            beforeAll() {
+                events.push("beforeAll");
+            },
+            afterAll() {
+                events.push("afterAll");
+            },
+            beforeEach({ id }) {
+                events.push(`before:${id}`);
+            },
+            afterEach({ id }) {
+                events.push(`after:${id}`);
+            },
+            createContainer() {
+                return { id: nextId++, html: "" };
+            },
+            destroyContainer(c) {
+                destroyed.push(c.id);
+            },
+            getMarkup(c) {
+                return c.html;
+            },
+            normalizeMarkup(html) {
+                return html.replace(/<!--anchor-->/g, "");
+            },
+            createRegistry: () => new Map(),
+            createRenderer(spec) {
+                return spec.id;
+            },
+            registerRenderer(registry, component, spec) {
+                registry.set(spec.id, component);
+            },
+            mountForm(container) {
+                container.html = "<div>ok</div>";
+                return () => {
+                    container.html = "";
+                };
+            },
+            renderServer() {
+                return "<!--anchor--><div>ok</div><!--anchor-->";
+            },
+            skipChecks: ADAPTER_CONFORMANCE_CHECK_IDS.filter(
+                (id) => id !== "ssr-resume-parity",
+            ),
+            throwOnFailure: false,
+        });
+
+        const report = await runAdapterConformance(harness);
+        expect(report.passed).toBe(true);
+        expect(report.checks).toHaveLength(12);
+        expect(report.checks.filter((c) => c.skipped)).toHaveLength(11);
+        expect(events).toEqual([
+            "beforeAll",
+            "before:ssr-resume-parity",
+            "after:ssr-resume-parity",
+            "afterAll",
+        ]);
+        expect(destroyed).toEqual([1]);
+        expect(formatConformanceDisplayValue("hi")).toBe("hi");
+        expect(formatConformanceDisplayValue(42)).toBe("42");
+        expect(formatConformanceDisplayValue(true)).toBe("true");
+        expect(formatConformanceDisplayValue(null)).toBe("");
+        expect(formatConformanceDisplayValue({ a: 1 })).toBe("");
+    });
+
+    it("destroys containers when mountForm throws and completes teardown if a sidecar cleanup throws", async () => {
+        const destroyed: number[] = [];
+        let nextId = 1;
+
+        const failingMount = createAdapterConformanceHarness<
+            Map<string, unknown>,
+            string,
+            { readonly id: number }
+        >({
+            name: "failing-mount",
+            createContainer: () => ({ id: nextId++ }),
+            destroyContainer: (c) => {
+                destroyed.push(c.id);
+            },
+            createRegistry: () => new Map(),
+            createRenderer: (spec) => spec.id,
+            registerRenderer: (r, c, s) => {
+                r.set(s.id, c);
+            },
+            mountForm() {
+                throw new Error("boom-mount");
+            },
+            skipChecks: ADAPTER_CONFORMANCE_CHECK_IDS.filter(
+                (id) => id !== "single-subscription",
+            ),
+            throwOnFailure: false,
+        });
+
+        const report = await runAdapterConformance(failingMount);
+        expect(report.passed).toBe(false);
+        expect(destroyed).toEqual([1]);
+
+        const destroyed2: number[] = [];
+        let formUnmounted = false;
+        let nextId2 = 1;
+        const throwingSidecar = createAdapterConformanceHarness<
+            Map<string, unknown>,
+            string,
+            { readonly id: number }
+        >({
+            name: "throwing-sidecar",
+            createContainer: () => ({ id: nextId2++ }),
+            destroyContainer: (c) => {
+                destroyed2.push(c.id);
+            },
+            createRegistry: () => new Map(),
+            createRenderer: (spec) => spec.id,
+            registerRenderer: (r, c, s) => {
+                r.set(s.id, c);
+            },
+            mountForm() {
+                return () => {
+                    formUnmounted = true;
+                };
+            },
+            mountEffect() {
+                return () => {
+                    throw new Error("boom-sidecar");
+                };
+            },
+        });
+
+        const engine = createTestEngine({
+            schema: makeOrderSchema(),
+        });
+        const mounted = throwingSidecar.mount(engine.engine, []);
+        mounted.mountEffect!(() => {});
+        expect(() => mounted.unmount()).toThrow("boom-sidecar");
+        expect(formUnmounted).toBe(true);
+        expect(destroyed2).toEqual([2, 1]);
+        engine.dispose();
     });
 });

@@ -9,6 +9,8 @@ import {
     decodeSelectOptionToken,
     describeBy,
     encodeSelectOptionToken,
+    formatDateInputValue,
+    parseDateInputValue,
     parseNumberInput,
     resolveDateInputType,
 } from "./index.js";
@@ -133,5 +135,77 @@ describe("@formgraph/binding-web", () => {
         expect(focus).toHaveBeenCalledTimes(1);
         unreg();
         engine.dispose();
+    });
+
+    it("converts date-time values to and from utc and IANA timezones", () => {
+        const utcField = {
+            kind: "field",
+            id: "atUtc",
+            fieldType: "date-time",
+            granularity: "date-time",
+            timezone: "utc",
+        } as Field;
+        expect(parseDateInputValue("2026-10-21T07:00", utcField)).toBe(
+            "2026-10-21T07:00:00Z",
+        );
+        expect(formatDateInputValue("2026-10-21T07:00:00Z", utcField)).toBe(
+            "2026-10-21T07:00",
+        );
+        expect(
+            formatDateInputValue("2026-10-21T09:00:00+02:00", utcField),
+        ).toBe("2026-10-21T07:00");
+        // Bare wall-clock strings without an offset must not shift by host TZ.
+        expect(formatDateInputValue("2026-10-21T07:00", utcField)).toBe(
+            "2026-10-21T07:00",
+        );
+
+        const berlinField = {
+            kind: "field",
+            id: "atBerlin",
+            fieldType: "date-time",
+            granularity: "date-time",
+            timezone: "Europe/Berlin",
+        } as Field;
+        // October 21 is CEST (+02:00); January 15 is CET (+01:00).
+        expect(parseDateInputValue("2026-10-21T09:00", berlinField)).toBe(
+            "2026-10-21T09:00:00+02:00",
+        );
+        expect(parseDateInputValue("2026-01-15T09:00", berlinField)).toBe(
+            "2026-01-15T09:00:00+01:00",
+        );
+        expect(formatDateInputValue("2026-10-21T07:00:00Z", berlinField)).toBe(
+            "2026-10-21T09:00",
+        );
+
+        // Fractional seconds are preserved in both directions.
+        expect(formatDateInputValue("2026-10-21T07:00:00.500Z", utcField)).toBe(
+            "2026-10-21T07:00:00.500",
+        );
+        expect(parseDateInputValue("2026-10-21T07:00:00.500", utcField)).toBe(
+            "2026-10-21T07:00:00.500Z",
+        );
+        expect(
+            formatDateInputValue("2026-10-21T07:00:00.500Z", berlinField),
+        ).toBe("2026-10-21T09:00:00.500");
+        expect(
+            parseDateInputValue("2026-10-21T09:00:00.500", berlinField),
+        ).toBe("2026-10-21T09:00:00.500+02:00");
+
+        // Nonexistent DST spring-forward wall time (Berlin 2026-03-29 skips 02:00–02:59) returns null.
+        expect(parseDateInputValue("2026-03-29T02:30", berlinField)).toBeNull();
+
+        const localField = {
+            kind: "field",
+            id: "atLocal",
+            fieldType: "date-time",
+            granularity: "date-time",
+            timezone: "local",
+        } as Field;
+        expect(parseDateInputValue("2026-10-21T07:00", localField)).toBe(
+            "2026-10-21T07:00",
+        );
+        expect(formatDateInputValue("2026-10-21T07:00", localField)).toBe(
+            "2026-10-21T07:00",
+        );
     });
 });

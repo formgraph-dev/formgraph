@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "source": "hatsu.config.ts",
     "env": {},
-    "configHash": "sha256-6de8644cc1f61fda10cc636af66aa7c888d5d39db211348ededc32222eaaed75",
+    "configHash": "sha256-cffe62854132ff8ed474209b64a980a21b7d8dc0fc37b6f9c07fd6a83d34793b",
     "config": {
         "schemaVersion": 1,
         "repository": {
@@ -47,6 +47,14 @@
                         "exact": true,
                         "tag": "next"
                     },
+                    "npm-vue": {
+                        "exact": true,
+                        "tag": "next"
+                    },
+                    "npm-vue-web": {
+                        "exact": true,
+                        "tag": "next"
+                    },
                     "github-release": {
                         "exact": true
                     }
@@ -81,6 +89,14 @@
                         "tag": "latest"
                     },
                     "npm-react-web": {
+                        "exact": true,
+                        "tag": "latest"
+                    },
+                    "npm-vue": {
+                        "exact": true,
+                        "tag": "latest"
+                    },
+                    "npm-vue-web": {
                         "exact": true,
                         "tag": "latest"
                     },
@@ -151,6 +167,8 @@
                             "packages/testing/**",
                             "packages/react/**",
                             "packages/react-web/**",
+                            "packages/vue/**",
+                            "packages/vue-web/**",
                             "packages/binding-core/**",
                             "packages/binding-web/**"
                         ]
@@ -222,6 +240,42 @@
                         "path": "packages/react-web/CHANGELOG.md",
                         "scope": [
                             "packages/react-web/**"
+                        ],
+                        "rollup": true
+                    },
+                    "role": "follower",
+                    "follows": "core",
+                    "tag": "{{groupBaseName}}-v{{version}}"
+                },
+                "@formgraph/vue": {
+                    "files": [
+                        {
+                            "path": "packages/vue/package.json",
+                            "kind": "manifest"
+                        }
+                    ],
+                    "changelog": {
+                        "path": "packages/vue/CHANGELOG.md",
+                        "scope": [
+                            "packages/vue/**"
+                        ],
+                        "rollup": true
+                    },
+                    "role": "follower",
+                    "follows": "core",
+                    "tag": "{{groupBaseName}}-v{{version}}"
+                },
+                "@formgraph/vue-web": {
+                    "files": [
+                        {
+                            "path": "packages/vue-web/package.json",
+                            "kind": "manifest"
+                        }
+                    ],
+                    "changelog": {
+                        "path": "packages/vue-web/CHANGELOG.md",
+                        "scope": [
+                            "packages/vue-web/**"
                         ],
                         "rollup": true
                     },
@@ -361,6 +415,40 @@
                             {
                                 "name": "@formgraph/react-web",
                                 "dir": "packages/react-web"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "id": "npm-vue",
+                    "adapter": "npm",
+                    "order": 6,
+                    "groups": [
+                        "core"
+                    ],
+                    "options": {
+                        "provenance": true,
+                        "packages": [
+                            {
+                                "name": "@formgraph/vue",
+                                "dir": "packages/vue"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "id": "npm-vue-web",
+                    "adapter": "npm",
+                    "order": 7,
+                    "groups": [
+                        "core"
+                    ],
+                    "options": {
+                        "provenance": true,
+                        "packages": [
+                            {
+                                "name": "@formgraph/vue-web",
+                                "dir": "packages/vue-web"
                             }
                         ]
                     }
