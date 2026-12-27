@@ -150,7 +150,7 @@ import {
     type SubmitHookPayload,
     type SubmitHookResult,
 } from "./plugins.js";
-import type { Readable } from "./readable.js";
+import { trackRead, type Readable } from "./readable.js";
 import { createDefaultRegexEngine, type CompiledRegex } from "./regex.js";
 import {
     isRegistry,
@@ -2950,6 +2950,30 @@ export class FormEngine<
 
     // ─── Controllers & Subscriptions ──────────────────────────────────
 
+    resolveNode(
+        path: DataPath | SchemaPath | string,
+    ): CompiledNode | undefined {
+        const dp = asDataPath(path);
+        return (
+            this._getEffectiveNodeForDataPath(dp) ??
+            this.graph.getNode(dataPathToSchemaPath(dp)) ??
+            this.graph.getNode(path as SchemaPath)
+        );
+    }
+
+    resolveText(text: Text | undefined, path?: DataPath | string): string {
+        if (text === undefined) return "";
+        let scope: EvalScope | undefined;
+        if (path !== undefined) {
+            const dp = asDataPath(path);
+            const node = this.resolveNode(dp);
+            if (node) {
+                scope = this._buildEvalScope(dp, node);
+            }
+        }
+        return this._resolveText(text, scope);
+    }
+
     getFormState(): FormState {
         if (this._formSnapshot !== null) {
             return this._formSnapshot;
@@ -3009,7 +3033,7 @@ export class FormEngine<
         let cachedIdsRk: RowKeyPath | null = null;
         let cachedIds: FieldIds | null = null;
 
-        return {
+        const ctrl: FieldController<any> = {
             get path(): DataPath {
                 return resolveDp();
             },
@@ -3021,7 +3045,10 @@ export class FormEngine<
                 }
                 return cachedIds;
             },
-            get: () => this._getFieldState(resolveDp()),
+            get: () => {
+                trackRead(ctrl);
+                return this._getFieldState(resolveDp());
+            },
             subscribe: (listener) => {
                 const dp = resolveDp();
                 let set = this._fieldSubs.get(dp);
@@ -3183,6 +3210,7 @@ export class FormEngine<
                 onFocus: () => this.focus(resolveDp()),
             },
         };
+        return ctrl;
     }
 
     field<P extends Paths>(path: P): FieldController<ValueAt<V, P>>;
@@ -3311,28 +3339,49 @@ export class FormEngine<
             );
         }
         const key = compiled.node.id;
+        const subKey = idOrSchemaPath;
+        let hiddenState: ContentState | null = null;
         ctrl = {
             id: key,
             schemaPath: compiled.schemaPath,
-            get: () =>
-                this._getContentState(
-                    this._contentById.get(idOrSchemaPath) ?? compiled,
-                ),
+            get: () => {
+                trackRead(ctrl!);
+                const live = this._contentById.get(idOrSchemaPath);
+                if (!live) {
+                    if (hiddenState === null) {
+                        hiddenState = {
+                            id: compiled.node.id,
+                            schemaPath: compiled.schemaPath,
+                            kind: "content",
+                            visible: false,
+                            label: "",
+                            description: "",
+                            ...(compiled.node.ui !== undefined
+                                ? { ui: compiled.node.ui }
+                                : {}),
+                        };
+                    }
+                    return hiddenState;
+                }
+                return this._getContentState(live);
+            },
             subscribe: (listener) => {
-                let set = this._contentSubs.get(key);
+                let set = this._contentSubs.get(subKey);
                 if (!set) {
                     set = new Set();
-                    this._contentSubs.set(key, set);
+                    this._contentSubs.set(subKey, set);
                 }
                 set.add(listener);
                 return () => {
                     set!.delete(listener);
-                    if (set!.size === 0) this._contentSubs.delete(key);
+                    if (set!.size === 0) this._contentSubs.delete(subKey);
                 };
             },
         };
         this._contentControllers.set(idOrSchemaPath, ctrl);
-        this._contentControllers.set(key, ctrl);
+        if (idOrSchemaPath === key) {
+            this._contentControllers.set(key, ctrl);
+        }
         return ctrl;
     }
 
@@ -3346,7 +3395,10 @@ export class FormEngine<
 
         ctrl = {
             path: dp,
-            get: () => this._getScopeState(dp),
+            get: () => {
+                trackRead(ctrl!);
+                return this._getScopeState(dp);
+            },
             subscribe: (listener) => {
                 let set = this._scopeSubs.get(dp);
                 if (!set) {
@@ -3376,7 +3428,10 @@ export class FormEngine<
 
         ctrl = {
             path: dp,
-            get: () => this._getArrayState(dp),
+            get: () => {
+                trackRead(ctrl!);
+                return this._getArrayState(dp);
+            },
             subscribe: (listener) => {
                 let set = this._arraySubs.get(dp);
                 if (!set) {
@@ -4358,13 +4413,16 @@ export class FormEngine<
             for (const dp of touchedScopes) {
                 this._notifyScope(dp);
             }
-            const notifiedContentIds = new Set<string>();
-            for (const id of touchedContent.values()) {
-                if (notifiedContentIds.has(id)) continue;
-                notifiedContentIds.add(id);
-                const subs = this._contentSubs.get(id);
-                if (subs) {
-                    for (const fn of Array.from(subs)) fn();
+            const notifiedContentListeners = new Set<EngineListener>();
+            for (const [sp, id] of touchedContent) {
+                for (const key of [sp, id]) {
+                    const subs = this._contentSubs.get(key);
+                    if (!subs) continue;
+                    for (const fn of Array.from(subs)) {
+                        if (notifiedContentListeners.has(fn)) continue;
+                        notifiedContentListeners.add(fn);
+                        fn();
+                    }
                 }
             }
             this._notifyForm();
@@ -5555,7 +5613,8 @@ export class FormEngine<
                 required: false,
             };
         }
-        const indices = extractArrayIndices(dp);
+        const evalDp = this._resolveEvalDataPath(dp);
+        const indices = extractArrayIndices(evalDp);
         let idx = 0;
         const parentDp = asDataPath(
             node.parent.replace(/\[\*\]/g, () => {
@@ -5568,25 +5627,35 @@ export class FormEngine<
 
     // ─── EvalScope & Path Helpers ─────────────────────────────────────
 
+    private _resolveEvalDataPath(dp: DataPath): DataPath {
+        const sep = dp.indexOf("::");
+        if (sep === -1) return dp;
+        const rkPrefix = dp.slice(0, sep) as RowKeyPath;
+        return this._fromRowKeyPath(rkPrefix) ?? dp;
+    }
+
     private _buildEvalScope(dp: DataPath, node: CompiledNode): EvalScope {
         const values = this.store.getValue(ROOT_DATA_PATH) as Json;
-        const indices = extractArrayIndices(dp);
+        const evalDp = this._resolveEvalDataPath(dp);
+        const indices = extractArrayIndices(evalDp);
         let row: Json | undefined;
         let index: number | undefined;
         if (indices.length > 0) {
-            const lastBracket = dp.lastIndexOf("[");
-            const closeBracket = dp.indexOf("]", lastBracket);
+            const lastBracket = evalDp.lastIndexOf("[");
+            const closeBracket = evalDp.indexOf("]", lastBracket);
             if (lastBracket !== -1 && closeBracket !== -1) {
-                const rowPath = asDataPath(dp.slice(0, closeBracket + 1));
+                const rowPath = asDataPath(evalDp.slice(0, closeBracket + 1));
                 row = readPathFromObject(values, rowPath);
                 index = indices[indices.length - 1];
             }
         }
         let scopePath: DataPath;
         if (node.kind === "field") {
-            const dotIdx = dp.lastIndexOf(".");
+            const dotIdx = evalDp.lastIndexOf(".");
             scopePath =
-                dotIdx > 0 ? asDataPath(dp.slice(0, dotIdx)) : asDataPath("");
+                dotIdx > 0
+                    ? asDataPath(evalDp.slice(0, dotIdx))
+                    : asDataPath("");
         } else if (!node.isDataNode) {
             const nearestScope =
                 node.scopeAncestors[node.scopeAncestors.length - 1] ?? "";
@@ -5601,7 +5670,7 @@ export class FormEngine<
                 scopePath = asDataPath(concrete);
             }
         } else {
-            scopePath = dp;
+            scopePath = evalDp;
         }
         return {
             values,

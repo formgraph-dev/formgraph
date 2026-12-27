@@ -3,6 +3,7 @@ import type { FieldState, Notice } from "@formgraph/engine/core";
 import type { Json } from "@formgraph/schema";
 import { useEffect, useRef, useState } from "react";
 
+import { useFormEngine } from "../context.js";
 import {
     useArray,
     useContent,
@@ -137,19 +138,40 @@ export function NumberFieldRenderer({
             : String(state.value),
     );
     const prevValueRef = useRef<number | null | undefined>(state.value);
+    const lastCommittedRef = useRef<{
+        readonly value: number | null;
+        readonly raw: string;
+    } | null>(null);
+    const hasInputError = state.feedback.some((n) => n.source === "input");
+    const prevInputErrorRef = useRef<boolean>(hasInputError);
 
-    // Sync local raw text only when the engine value changes externally,
-    // preserving invalid unparsed text across blur while inputError is active.
+    // Sync local raw text when the engine value changes externally or an active
+    // input error is cleared externally (e.g. engine.reset()), while preserving
+    // raw text for our own writes (e.g. "-0") and keeping invalid unparsed text
+    // across blur while inputError remains active.
     useEffect(() => {
-        if (!Object.is(prevValueRef.current, state.value)) {
-            prevValueRef.current = state.value;
-            setRaw(
-                state.value === null || state.value === undefined
-                    ? ""
-                    : String(state.value),
-            );
+        const valueChanged = !Object.is(prevValueRef.current, state.value);
+        const inputErrorCleared = prevInputErrorRef.current && !hasInputError;
+        prevValueRef.current = state.value;
+        prevInputErrorRef.current = hasInputError;
+
+        if (!valueChanged && !inputErrorCleared) {
+            return;
         }
-    }, [state.value]);
+
+        const committed = lastCommittedRef.current;
+        if (committed !== null && Object.is(committed.value, state.value)) {
+            lastCommittedRef.current = null;
+            return;
+        }
+
+        lastCommittedRef.current = null;
+        setRaw(
+            state.value === null || state.value === undefined
+                ? ""
+                : String(state.value),
+        );
+    }, [state.value, hasInputError]);
 
     const describedBy = getDescribedBy(state.description, state.feedback, ids);
     const variant = (node.ui as { readonly variant?: string } | undefined)
@@ -160,6 +182,7 @@ export function NumberFieldRenderer({
         setRaw(text);
         const trimmed = text.trim();
         if (trimmed === "") {
+            lastCommittedRef.current = { value: null, raw: text };
             controller.setInputError(null);
             setValue(null);
             return;
@@ -169,6 +192,7 @@ export function NumberFieldRenderer({
             !Number.isFinite(parsed) ||
             (isInteger && !Number.isInteger(parsed))
         ) {
+            lastCommittedRef.current = null;
             controller.setInputError(
                 isInteger
                     ? "Enter a valid whole number"
@@ -176,6 +200,7 @@ export function NumberFieldRenderer({
             );
             return;
         }
+        lastCommittedRef.current = { value: parsed, raw: text };
         controller.setInputError(null);
         setValue(parsed);
     };
@@ -235,10 +260,14 @@ export function BooleanFieldRenderer({
                     disabled={state.disabled}
                     readOnly={state.readOnly}
                     required={state.required}
+                    aria-readonly={state.readOnly || undefined}
                     aria-invalid={state.severity === "error" || undefined}
                     aria-required={state.required || undefined}
                     aria-describedby={describedBy}
-                    onChange={(e) => setValue(e.target.checked)}
+                    onChange={(e) => {
+                        if (state.readOnly) return;
+                        setValue(e.target.checked);
+                    }}
                     onFocus={onFocus}
                     onBlur={onBlur}
                 />
@@ -294,7 +323,11 @@ export function ChoiceFieldRenderer({
                                 value={optVal}
                                 checked={Object.is(state.value, opt.value)}
                                 disabled={state.disabled || opt.disabled}
-                                onChange={() => setValue(opt.value)}
+                                aria-readonly={state.readOnly || undefined}
+                                onChange={() => {
+                                    if (state.readOnly) return;
+                                    setValue(opt.value);
+                                }}
                                 onFocus={onFocus}
                                 onBlur={onBlur}
                             />
@@ -307,14 +340,12 @@ export function ChoiceFieldRenderer({
         );
     }
 
-    const selectedStr =
-        state.value === null || state.value === undefined
-            ? ""
-            : typeof state.value === "string" ||
-                typeof state.value === "number" ||
-                typeof state.value === "boolean"
-              ? String(state.value)
-              : JSON.stringify(state.value);
+    const CLEAR_OPTION_TOKEN = "__fg_clear__";
+    const selectedIdx = options.findIndex((opt) =>
+        Object.is(state.value, opt.value),
+    );
+    const selectedToken =
+        selectedIdx >= 0 ? String(selectedIdx) : CLEAR_OPTION_TOKEN;
 
     return (
         <div>
@@ -330,31 +361,35 @@ export function ChoiceFieldRenderer({
                 id={ids.input}
                 ref={ref}
                 data-testid={state.testId || undefined}
-                value={selectedStr}
+                value={selectedToken}
                 disabled={state.disabled}
                 required={state.required}
+                aria-readonly={state.readOnly || undefined}
                 aria-invalid={state.severity === "error" || undefined}
                 aria-required={state.required || undefined}
                 aria-describedby={describedBy}
                 onChange={(e) => {
-                    const raw = e.target.value;
-                    if (raw === "") {
+                    if (state.readOnly) return;
+                    const token = e.target.value;
+                    if (token === CLEAR_OPTION_TOKEN) {
                         setValue(null);
                         return;
                     }
-                    const found = options.find(
-                        (opt) => String(opt.value) === raw,
-                    );
-                    setValue(found ? found.value : raw);
+                    const found = options[Number(token)];
+                    if (found) {
+                        setValue(found.value);
+                    }
                 }}
                 onFocus={onFocus}
                 onBlur={onBlur}
             >
-                <option value="">{state.placeholder || "Select…"}</option>
+                <option value={CLEAR_OPTION_TOKEN}>
+                    {state.placeholder || "Select…"}
+                </option>
                 {options.map((opt, idx) => (
                     <option
-                        key={`${String(opt.value)}-${idx}`}
-                        value={String(opt.value)}
+                        key={idx}
+                        value={String(idx)}
                         disabled={opt.disabled}
                     >
                         {opt.label}
@@ -376,14 +411,21 @@ export function DateFieldRenderer({
         useField<string>(controller);
     const ref = useRegisterElement(controller);
     const describedBy = getDescribedBy(state.description, state.feedback, ids);
+    const granularity = (node as { readonly granularity?: string }).granularity;
     const variant = (node.ui as { readonly variant?: string } | undefined)
         ?.variant;
     const inputType =
-        variant === "datetime"
+        granularity === "date-time"
             ? "datetime-local"
-            : variant === "time"
+            : granularity === "time"
               ? "time"
-              : "date";
+              : granularity === "date"
+                ? "date"
+                : variant === "datetime" || variant === "date-time"
+                  ? "datetime-local"
+                  : variant === "time"
+                    ? "time"
+                    : "date";
 
     return (
         <div>
@@ -423,9 +465,12 @@ export function GroupRenderer({
     node,
     children,
 }: GroupRendererProps) {
+    const engine = useFormEngine();
     const { state } = useScopeController(controller);
     const ref = useRegisterElement(controller);
-    const label = typeof node.label === "string" ? node.label : undefined;
+    const label = node.label
+        ? engine.resolveText(node.label, state.path)
+        : undefined;
 
     return (
         <fieldset
@@ -453,9 +498,12 @@ export function ArrayRenderer({
     node,
     renderRow,
 }: ArrayRendererProps) {
+    const engine = useFormEngine();
     const { state, append, remove, move } = useArray(controller);
     const ref = useRegisterElement(controller);
-    const label = typeof node.label === "string" ? node.label : undefined;
+    const label = node.label
+        ? engine.resolveText(node.label, state.path)
+        : undefined;
 
     return (
         <fieldset
@@ -590,6 +638,7 @@ export const referenceRenderers: RendererRegistry = defineRenderers({
         boolean: BooleanFieldRenderer,
         choice: ChoiceFieldRenderer,
         date: DateFieldRenderer,
+        "date-time": DateFieldRenderer,
         datetime: DateFieldRenderer,
         time: DateFieldRenderer,
     },

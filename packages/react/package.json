@@ -23,7 +23,7 @@
             "require": "./dist/index.mjs"
         },
         "./renderers": {
-            "types": "./dist/renderers.d.ts",
+            "types": "./dist/renderers/index.d.ts",
             "import": "./dist/renderers.mjs",
             "require": "./dist/renderers.mjs"
         }

@@ -30,7 +30,15 @@ import {
     type FieldRendererProps,
     type RendererRegistry,
 } from "./registry.js";
-import { referenceRenderers } from "./renderers/reference.js";
+import {
+    BooleanFieldRenderer,
+    ChoiceFieldRenderer,
+    DateFieldRenderer,
+    GroupRenderer,
+    NumberFieldRenderer,
+    referenceRenderers,
+    TextFieldRenderer,
+} from "./renderers/reference.js";
 
 // Enable React act() environment in browser component tests.
 (
@@ -597,6 +605,300 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
                 "RowB",
             );
             expect(warnings).toEqual(["W_NO_RENDERER:mystery"]);
+        } finally {
+            flushAct(() => {
+                root.unmount();
+            });
+            container.remove();
+            engine.dispose();
+        }
+    });
+
+    test("regression suite: useTracked, NumberField -0/reset, readOnly, select tokens, date-time, localized legends, group-derived dynamic-group", async () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "regression-suite",
+            structure: [
+                {
+                    kind: "field",
+                    id: "alpha",
+                    fieldType: "text",
+                    label: "Alpha",
+                },
+                {
+                    kind: "field",
+                    id: "beta",
+                    fieldType: "text",
+                    label: "Beta",
+                },
+                {
+                    kind: "field",
+                    id: "amount",
+                    fieldType: "number",
+                    label: "Amount",
+                },
+                {
+                    kind: "field",
+                    id: "roCheck",
+                    fieldType: "boolean",
+                    label: "RO Check",
+                    conditions: { readOnly: true },
+                },
+                {
+                    kind: "field",
+                    id: "roChoice",
+                    fieldType: "choice",
+                    label: "RO Choice",
+                    conditions: { readOnly: true },
+                    options: {
+                        source: "static",
+                        items: [
+                            { value: "a", label: "A" },
+                            { value: "b", label: "B" },
+                        ],
+                    },
+                },
+                {
+                    kind: "field",
+                    id: "mixedSelect",
+                    fieldType: "choice",
+                    label: "Mixed",
+                    options: {
+                        source: "static",
+                        items: [
+                            { value: "", label: "Empty String" },
+                            { value: 1, label: "Number One" },
+                            { value: "1", label: "String One" },
+                        ],
+                    },
+                },
+                {
+                    kind: "field",
+                    id: "meeting",
+                    fieldType: "date-time",
+                    granularity: "date-time",
+                    label: "Meeting",
+                },
+                {
+                    kind: "field",
+                    id: "alarm",
+                    fieldType: "date-time",
+                    granularity: "time",
+                    label: "Alarm",
+                },
+                {
+                    kind: "field",
+                    id: "birthday",
+                    fieldType: "date-time",
+                    granularity: "date",
+                    label: "Birthday",
+                },
+                {
+                    kind: "group",
+                    id: "locGroup",
+                    label: { key: "grp.title", default: "Localized Group" },
+                    children: [
+                        {
+                            kind: "field",
+                            id: "inner",
+                            fieldType: "text",
+                            label: "Inner",
+                        },
+                    ],
+                },
+                {
+                    kind: "dynamic-group",
+                    id: "dyn",
+                    dataScope: true,
+                    schemaSourceId: "dynSrc",
+                    discriminator: "/alpha",
+                },
+            ],
+        };
+
+        const engine = createReactFormEngine({
+            schema,
+            values: {
+                alpha: "v1",
+                beta: "b1",
+                roCheck: false,
+                roChoice: "a",
+            },
+            registry: {
+                schemaSources: new Map([
+                    [
+                        "dynSrc",
+                        async () => [
+                            {
+                                kind: "field" as const,
+                                id: "d1",
+                                fieldType: "text",
+                                label: "Dyn Field",
+                            },
+                        ],
+                    ],
+                ]),
+            },
+            testIds: { prefix: "r" },
+        });
+        await engine.ready;
+
+        // Registry with only group.default (no dynamic-group entry) verifies
+        // DynamicGroupNodeView passes ScopeController to group-derived renderers.
+        const groupFallbackRegistry = defineRenderers({
+            field: {
+                text: TextFieldRenderer,
+                number: NumberFieldRenderer,
+                boolean: BooleanFieldRenderer,
+                choice: ChoiceFieldRenderer,
+                "date-time": DateFieldRenderer,
+            },
+            group: {
+                default: GroupRenderer,
+            },
+        });
+
+        let trackedRenders = 0;
+        const TrackedProbe = () => {
+            trackedRenders++;
+            const val = useTracked(
+                () => engine.field("alpha").get().value as string,
+            );
+            return <span data-tracked>{val}</span>;
+        };
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+
+        try {
+            flushAct(() => {
+                root.render(
+                    <FormProvider engine={engine}>
+                        <TrackedProbe />
+                        <FormRenderer renderers={groupFallbackRegistry} />
+                    </FormProvider>,
+                );
+            });
+
+            // 1. useTracked observes engine.field().get() and ignores unrelated fields
+            const rendersBefore = trackedRenders;
+            expect(container.querySelector("[data-tracked]")?.textContent).toBe(
+                "v1",
+            );
+            flushAct(() => {
+                engine.field("beta").set("b2");
+            });
+            expect(trackedRenders).toBe(rendersBefore);
+            flushAct(() => {
+                engine.field("alpha").set("v2");
+            });
+            expect(container.querySelector("[data-tracked]")?.textContent).toBe(
+                "v2",
+            );
+            expect(trackedRenders).toBeGreaterThan(rendersBefore);
+
+            // 2. NumberFieldRenderer preserves "-0" on own write & re-syncs on reset()
+            const amountInput = container.querySelector<HTMLInputElement>(
+                '[data-testid="r:amount"]',
+            )!;
+            const setInputVal = (el: HTMLInputElement, next: string) => {
+                Object.getOwnPropertyDescriptor(
+                    HTMLInputElement.prototype,
+                    "value",
+                )?.set?.call(el, next);
+                el.dispatchEvent(new Event("input", { bubbles: true }));
+            };
+            flushAct(() => {
+                setInputVal(amountInput, "-0");
+            });
+            expect(amountInput.value).toBe("-0");
+            expect(Object.is(engine.field("amount").get().value, -0)).toBe(
+                true,
+            );
+
+            // Invalid text stays on blur, then clears when engine.reset() clears inputError
+            flushAct(() => {
+                setInputVal(amountInput, "bad");
+            });
+            expect(amountInput.value).toBe("bad");
+            flushAct(() => {
+                engine.reset({
+                    alpha: "v2",
+                    amount: -0,
+                    roCheck: false,
+                    roChoice: "a",
+                });
+            });
+            expect(amountInput.value).toBe("0");
+
+            // 3. Read-only checkbox and select reject edits
+            const roCheck = container.querySelector<HTMLInputElement>(
+                '[data-testid="r:roCheck"]',
+            )!;
+            expect(roCheck.getAttribute("aria-readonly")).toBe("true");
+            flushAct(() => {
+                roCheck.click();
+            });
+            expect(engine.field("roCheck").get().value).toBe(false);
+
+            const roChoice = container.querySelector<HTMLSelectElement>(
+                '[data-testid="r:roChoice"]',
+            )!;
+            expect(roChoice.getAttribute("aria-readonly")).toBe("true");
+            const setSelectVal = (el: HTMLSelectElement, next: string) => {
+                Object.getOwnPropertyDescriptor(
+                    HTMLSelectElement.prototype,
+                    "value",
+                )?.set?.call(el, next);
+                el.dispatchEvent(new Event("change", { bubbles: true }));
+            };
+            flushAct(() => {
+                setSelectVal(roChoice, "1");
+            });
+            expect(engine.field("roChoice").get().value).toBe("a");
+
+            // 4. Select disambiguates "", 1 (number), and "1" (string)
+            const mixedSelect = container.querySelector<HTMLSelectElement>(
+                '[data-testid="r:mixedSelect"]',
+            )!;
+            flushAct(() => {
+                setSelectVal(mixedSelect, "0");
+            });
+            expect(engine.field("mixedSelect").get().value).toBe("");
+            flushAct(() => {
+                setSelectVal(mixedSelect, "1");
+            });
+            expect(engine.field("mixedSelect").get().value).toBe(1);
+            flushAct(() => {
+                setSelectVal(mixedSelect, "2");
+            });
+            expect(engine.field("mixedSelect").get().value).toBe("1");
+
+            // 5. Date-time granularities map to datetime-local, time, and date inputs
+            const meetingInput = container.querySelector<HTMLInputElement>(
+                '[data-testid="r:meeting"]',
+            )!;
+            expect(meetingInput.type).toBe("datetime-local");
+            const alarmInput = container.querySelector<HTMLInputElement>(
+                '[data-testid="r:alarm"]',
+            )!;
+            expect(alarmInput.type).toBe("time");
+            const birthdayInput = container.querySelector<HTMLInputElement>(
+                '[data-testid="r:birthday"]',
+            )!;
+            expect(birthdayInput.type).toBe("date");
+
+            // 6. Localized group legend resolved via engine.resolveText
+            const legends = Array.from(
+                container.querySelectorAll("legend"),
+            ).map((el) => el.textContent);
+            expect(legends).toContain("Localized Group");
+
+            // 7. Group-derived dynamic-group rendered with ScopeController & child field
+            expect(
+                container.querySelector('[data-testid="r:dyn.d1"]'),
+            ).not.toBeNull();
         } finally {
             flushAct(() => {
                 root.unmount();

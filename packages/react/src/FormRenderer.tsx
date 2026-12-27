@@ -19,6 +19,7 @@ import type {
     DynamicGroup,
     Field,
     Group,
+    SchemaPath,
 } from "@formgraph/schema";
 import { Fragment, useRef, type ReactNode } from "react";
 
@@ -238,23 +239,29 @@ function DynamicGroupNodeView({
         return null;
     }
 
-    // Re-read the live compiled node from engine.schema and render this
-    // instance's exact grafted root children (including content, group,
-    // field, array, and nested dynamic-group nodes) so heterogeneous array
-    // rows never leak children across rows.
+    // Re-read the live compiled node for this row and render this instance's
+    // exact grafted root children (including content, group, field, array, and
+    // nested dynamic-group nodes) so heterogeneous array rows resolve their
+    // own compiled nodes and never leak children across rows.
     const liveCompiled =
-        ctx.engine.schema.nodes.get(compiled.schemaPath) ?? compiled;
+        ctx.engine.resolveNode(dataPath) ??
+        ctx.engine.schema.nodes.get(compiled.schemaPath) ??
+        compiled;
     const children: ReactNode[] = [];
     for (const childSchemaPath of dynamicState.rootChildPaths) {
-        const child = ctx.engine.schema.nodes.get(childSchemaPath);
+        const child = resolveCompiledChild(childSchemaPath, rowIndices, ctx);
         if (child) {
             children.push(renderNode(child, liveCompiled, rowIndices, ctx));
         }
     }
 
+    const rendererController = resolved.usesScopeController
+        ? scopeController
+        : controller;
+
     const content = resolved.component ? (
         <resolved.component
-            controller={controller}
+            controller={rendererController}
             node={compiled.node}
             compiled={compiled}
         >
@@ -382,6 +389,18 @@ function renderNode(
     }
 }
 
+function resolveCompiledChild(
+    childSchemaPath: SchemaPath,
+    rowIndices: readonly number[],
+    ctx: WalkContext,
+): CompiledNode | undefined {
+    const dp = resolveDataPath(childSchemaPath, rowIndices);
+    return (
+        ctx.engine.resolveNode(dp) ??
+        ctx.engine.schema.nodes.get(childSchemaPath)
+    );
+}
+
 function renderChildren(
     parent: CompiledNode,
     rowIndices: readonly number[],
@@ -389,7 +408,7 @@ function renderChildren(
 ): ReactNode[] {
     const out: ReactNode[] = [];
     for (const childPath of parent.children) {
-        const child = ctx.engine.schema.nodes.get(childPath);
+        const child = resolveCompiledChild(childPath, rowIndices, ctx);
         if (child) {
             out.push(renderNode(child, parent, rowIndices, ctx));
         }

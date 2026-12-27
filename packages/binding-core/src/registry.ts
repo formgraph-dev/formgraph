@@ -176,6 +176,8 @@ export interface ResolvedRenderer<Comp = unknown> {
     readonly component: Comp | null;
     readonly isFallback: boolean;
     readonly renderHidden: boolean;
+    /** True when a `group` or `fallback.group` entry matched a `dynamic-group` node and expects a `ScopeController`. */
+    readonly usesScopeController?: boolean;
 }
 
 interface RegisteredEntry<Comp> {
@@ -183,6 +185,7 @@ interface RegisteredEntry<Comp> {
     readonly tester: Tester;
     readonly renderHidden: boolean;
     readonly isFallback: boolean;
+    readonly isGroupEntry: boolean;
     readonly order: number;
 }
 
@@ -259,12 +262,18 @@ function buildEntriesFromConfig<Comp>(
     const entries: RegisteredEntry<Comp>[] = [];
     let order = startOrder;
 
-    const push = (component: Comp, tester: Tester, isFallback = false) => {
+    const push = (
+        component: Comp,
+        tester: Tester,
+        isFallback = false,
+        isGroupEntry = false,
+    ) => {
         entries.push({
             component,
             tester,
             renderHidden: false,
             isFallback,
+            isGroupEntry,
             order: order++,
         });
     };
@@ -305,24 +314,37 @@ function buildEntriesFromConfig<Comp>(
             } else if (key === "step") {
                 push(comp, (node) => (isStepGroup(node) ? 5 : -1));
             } else if (key === "default" || key === "*") {
-                push(comp, (node) => {
-                    if (node.kind === "group") return 5;
-                    if (node.kind === "dynamic-group") return 4;
-                    return -1;
-                });
+                push(
+                    comp,
+                    (node) => {
+                        if (node.kind === "group") return 5;
+                        if (node.kind === "dynamic-group") return 4;
+                        return -1;
+                    },
+                    false,
+                    true,
+                );
             } else {
-                push(comp, (node) => {
-                    if (node.kind === "group" && getNodeVariant(node) === key) {
-                        return 10;
-                    }
-                    if (
-                        node.kind === "dynamic-group" &&
-                        getNodeVariant(node) === key
-                    ) {
-                        return 9;
-                    }
-                    return -1;
-                });
+                push(
+                    comp,
+                    (node) => {
+                        if (
+                            node.kind === "group" &&
+                            getNodeVariant(node) === key
+                        ) {
+                            return 10;
+                        }
+                        if (
+                            node.kind === "dynamic-group" &&
+                            getNodeVariant(node) === key
+                        ) {
+                            return 9;
+                        }
+                        return -1;
+                    },
+                    false,
+                    true,
+                );
             }
         }
     }
@@ -388,6 +410,7 @@ function buildEntriesFromConfig<Comp>(
                             ? 0
                             : -1,
                     true,
+                    true,
                 );
             }
             if (fb["dynamic-group"] !== undefined) {
@@ -447,6 +470,7 @@ function createRegistryFromEntries<
                 tester,
                 renderHidden: opts?.renderHidden ?? false,
                 isFallback: opts?.isFallback ?? false,
+                isGroupEntry: false,
                 order: nextOrder++,
             });
             cacheVersion++;
@@ -490,6 +514,9 @@ function createRegistryFromEntries<
                       component: best.component,
                       isFallback: best.isFallback,
                       renderHidden: best.renderHidden,
+                      ...(best.isGroupEntry && node.kind === "dynamic-group"
+                          ? { usesScopeController: true }
+                          : {}),
                   }
                 : {
                       component: null,

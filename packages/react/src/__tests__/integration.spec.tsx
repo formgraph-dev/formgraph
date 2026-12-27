@@ -1,5 +1,5 @@
 import { createFormEngine, type SchemaSource } from "@formgraph/engine";
-import type { FormSchema } from "@formgraph/schema";
+import type { Evaluator, FormSchema } from "@formgraph/schema";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 
@@ -284,5 +284,174 @@ describe("@formgraph/react SSR integration", () => {
 
         expect(swappedMarkup).toContain("Compact Heading");
         expect(swappedMarkup).not.toContain("Intro Heading");
+    });
+
+    test("resolves heterogeneous same-ID row children, evaluates [#key] synthetic visibility, and keeps retained content subscriptions live", async () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "hetero-and-content",
+            structure: [
+                {
+                    kind: "field",
+                    id: "mode",
+                    fieldType: "text",
+                },
+                {
+                    kind: "dynamic-group",
+                    id: "sec",
+                    dataScope: true,
+                    schemaSourceId: "secSrc",
+                    discriminator: "/mode",
+                },
+                {
+                    kind: "array",
+                    id: "rows",
+                    item: {
+                        kind: "group",
+                        id: "row",
+                        children: [
+                            { kind: "field", id: "kind", fieldType: "text" },
+                            {
+                                kind: "field",
+                                id: "showNote",
+                                fieldType: "boolean",
+                            },
+                            {
+                                kind: "dynamic-group",
+                                id: "details",
+                                dataScope: true,
+                                schemaSourceId: "rowSrc",
+                                discriminator: "../kind",
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+        const schemaSources = new Map<string, SchemaSource>([
+            [
+                "secSrc",
+                async ({ discriminator }) =>
+                    discriminator === "a"
+                        ? [{ kind: "content", id: "banner", label: "Banner A" }]
+                        : [
+                              {
+                                  kind: "content",
+                                  id: "bannerAlt",
+                                  label: "Banner B",
+                              },
+                          ],
+            ],
+            [
+                "rowSrc",
+                async ({ discriminator }) =>
+                    discriminator === "textRow"
+                        ? [
+                              {
+                                  kind: "field",
+                                  id: "value",
+                                  fieldType: "text",
+                                  label: "Text Value",
+                              },
+                              {
+                                  kind: "content",
+                                  id: "note",
+                                  label: "Visible Note",
+                                  conditions: {
+                                      visible: {
+                                          lang: "x-var",
+                                          expr: "value",
+                                      },
+                                  },
+                              },
+                          ]
+                        : [
+                              {
+                                  kind: "field",
+                                  id: "value",
+                                  fieldType: "number",
+                                  label: "Numeric Value",
+                              },
+                          ],
+            ],
+        ]);
+
+        const evaluators = new Map<string, Evaluator>([
+            [
+                "x-var",
+                {
+                    id: "x-var",
+                    compile: (expr) => (scope) => {
+                        const key = typeof expr === "string" ? expr : "";
+                        const row = scope.row as
+                            | { readonly details?: Record<string, unknown> }
+                            | undefined;
+                        return row?.details?.[key] === "show";
+                    },
+                    collectDeps: (expr) =>
+                        typeof expr === "string" ? [`./${expr}`] : [],
+                },
+            ],
+        ]);
+
+        const engine = createFormEngine({
+            schema,
+            registry: { schemaSources, evaluators },
+            values: {
+                mode: "a",
+                rows: [
+                    { kind: "textRow", details: { value: "show" } },
+                    { kind: "numRow" },
+                ],
+            },
+        });
+        await engine.ready;
+
+        // 1. Heterogeneous rows sharing child ID "value": row 0 is text, row 1 is number (inputMode="decimal")
+        const markup = renderToStaticMarkup(
+            <FormProvider engine={engine}>
+                <FormRenderer renderers={referenceRenderers} />
+            </FormProvider>,
+        );
+        expect(markup).toContain("Text Value");
+        expect(markup).toContain("Numeric Value");
+        expect(markup).toContain('inputMode="decimal"');
+        // 2. Per-row synthetic [#key] content node visibility evaluates against row 0's scope.row
+        expect(markup).toContain("Visible Note");
+
+        engine.setValue("rows[0].details.value", "hide");
+        const hiddenNoteMarkup = renderToStaticMarkup(
+            <FormProvider engine={engine}>
+                <FormRenderer renderers={referenceRenderers} />
+            </FormProvider>,
+        );
+        expect(hiddenNoteMarkup).not.toContain("Visible Note");
+
+        // 3. Retained ContentController subscription fires on graft replacement
+        const bannerPath = engine.dynamicGroup("sec").state.get()
+            .rootChildPaths[0]!;
+        const bannerByPath = engine.content(bannerPath);
+        const bannerById = engine.content("banner");
+        let pathNotified = 0;
+        let idNotified = 0;
+        const unsubPath = bannerByPath.subscribe(() => {
+            pathNotified++;
+        });
+        const unsubId = bannerById.subscribe(() => {
+            idNotified++;
+        });
+        engine.setValue("mode", "b");
+        await engine.ready;
+        expect(pathNotified).toBeGreaterThan(0);
+        expect(bannerByPath.get().label).toBe("Banner B");
+        expect(idNotified).toBeGreaterThan(0);
+        // Removed content ID returns referentially stable hidden snapshot without poisoning cache
+        const removedSnapshot = bannerById.get();
+        expect(removedSnapshot.visible).toBe(false);
+        expect(Object.is(bannerById.get(), removedSnapshot)).toBe(true);
+        unsubPath();
+        unsubId();
+        engine.dispose();
     });
 });
