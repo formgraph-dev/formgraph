@@ -1,7 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect width="32" height="32" rx="8" fill="#18181b" />
-  <circle cx="9" cy="10" r="3" fill="#38bdf8" />
-  <circle cx="23" cy="10" r="3" fill="#a78bfa" />
-  <circle cx="16" cy="22" r="3.5" fill="#34d399" />
-  <path d="M11.6 11.4L14.2 19.2M20.4 11.4L17.8 19.2M12 10H20" stroke="#e4e4e7" stroke-width="1.8" stroke-linecap="round" />
+  <defs>
+    <mask id="fg-mark">
+      <rect width="32" height="32" fill="white" />
+      <path d="M31 9.5H15A5 5 0 0 0 10 14.5V22.5M10 18.5H20.5" stroke="black" stroke-width="4.6" stroke-linecap="round" />
+      <circle cx="20.5" cy="18.5" r="4" fill="black" />
+    </mask>
+  </defs>
+  <rect x="2" y="2" width="28" height="28" rx="8" fill="#6750a4" mask="url(#fg-mark)" />
 </svg>

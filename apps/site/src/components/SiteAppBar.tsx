@@ -37,7 +37,6 @@ const brandStyles = css({
     color: "onSurface",
     textDecoration: "none",
     whiteSpace: "nowrap",
-    fontWeight: "600",
 });
 
 const navLinksStyles = css({

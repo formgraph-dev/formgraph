@@ -138,7 +138,7 @@ const cardInnerStyles = css({
     display: "flex",
     flexDirection: "column",
     gap: "0.75rem",
-    padding: "1.25rem",
+    padding: ".5rem",
     height: "100%",
 });
 
