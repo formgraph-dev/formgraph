@@ -6,5 +6,6 @@ export const PREFIX = "fg";
 export const codegen = {
     target: "panda",
     options: { prefix: PREFIX },
+    imports: { allow: ["@pureform-docs/preset"] },
     prune: false,
 } satisfies PureformPluginOptions<PandaCodegenOptions>;

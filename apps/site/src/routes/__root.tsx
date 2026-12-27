@@ -1,6 +1,8 @@
 import { css } from "$css";
-import { createTanStackRouterAdapter } from "@pureform-docs/solid-start/tanstack-router";
-import { DocsProvider } from "@pureform-docs/solid-web";
+import {
+    createTanStackRouterSolidAdapter,
+    DocsProvider,
+} from "@pureform-docs/tanstack-router-solid";
 import {
     createRootRoute,
     HeadContent,
@@ -10,7 +12,7 @@ import {
 
 import { docsTree, searchClient, siteUrl } from "../docs";
 
-const adapter = createTanStackRouterAdapter();
+const adapter = createTanStackRouterSolidAdapter();
 
 const notFoundStyles = css({
     maxWidth: "40rem",

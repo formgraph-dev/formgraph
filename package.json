@@ -89,10 +89,12 @@
         "@pureform/styling-web": "^0.1.0-rc.12",
         "@pureform/theme": "^0.1.0-rc.12",
         "@pureform-mdx/solid-web": "^0.1.0-rc.11",
-        "@pureform-docs/core": "^0.1.0-rc.1",
-        "@pureform-docs/solid-start": "^0.1.0-rc.1",
-        "@pureform-docs/solid-web": "^0.1.0-rc.1",
-        "@pureform-docs/vite": "^0.1.0-rc.1",
+        "@pureform-docs/core": "^0.1.0-rc.2",
+        "@pureform-docs/preset": "^0.1.0-rc.2",
+        "@pureform-docs/solid-start": "^0.1.0-rc.2",
+        "@pureform-docs/solid-web": "^0.1.0-rc.2",
+        "@pureform-docs/tanstack-router-solid": "^0.1.0-rc.2",
+        "@pureform-docs/vite": "^0.1.0-rc.2",
         "lucide": "^0.562.0"
     },
     "catalogs": {

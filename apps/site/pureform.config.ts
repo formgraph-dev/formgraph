@@ -1,9 +1,14 @@
+import { docsComponents } from "@pureform-docs/preset";
 import { materialLayout, materialTypescale } from "@pureform/material";
 import { MATERIAL_SHAPES, pureform } from "@pureform/preset";
 
 export default pureform({
     shapes: MATERIAL_SHAPES,
     layout: materialLayout(),
+    components: ({ defaults, helpers }) => ({
+        ...defaults,
+        ...docsComponents(helpers),
+    }),
     typography: materialTypescale({
         fonts: {
             mono: {

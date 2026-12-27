@@ -1,10 +1,11 @@
 import type { CommandAction, PageFeedbackPayload } from "@pureform-docs/core";
-import { createDocsHeadTags } from "@pureform-docs/solid-start";
 import {
+    createDocsHead,
+    createDocsLoader,
     DocsLayout,
     DocsPage,
     DocsPageSkeleton,
-} from "@pureform-docs/solid-web";
+} from "@pureform-docs/tanstack-router-solid";
 import type { JSX } from "@solidjs/web";
 import { createFileRoute, notFound } from "@tanstack/solid-router";
 import { createMemo, lazy, Loading, Show } from "solid-js";
@@ -16,39 +17,19 @@ interface MdxMod {
     readonly default: () => JSX.Element;
 }
 
-function parseSplat(splat: string | undefined): readonly string[] {
-    if (!splat) return [];
-    return splat.split("/").filter(Boolean);
-}
+const loadDocsPage = createDocsLoader(docsSource, {
+    onNotFound: () => {
+        throw notFound();
+    },
+});
 
 export const Route = createFileRoute("/docs/$")({
-    loader: ({ params }) => {
-        const slugs = parseSplat(params._splat);
-        const page = docsSource.getPage(slugs);
-        if (!page) {
-            throw notFound();
-        }
-        const { load: _load, ...serializablePage } = page;
-        return { slugs, page: serializablePage };
-    },
-    head: ({ loaderData }) => {
-        const page = loaderData
-            ? docsSource.getPage(loaderData.slugs)
-            : undefined;
-        const tags = createDocsHeadTags(page, {
+    loader: ({ params }) => loadDocsPage({ params }),
+    head: ({ loaderData }) =>
+        createDocsHead(loaderData?.page, {
             siteTitle: "FormGraph",
             ...(siteUrl ? { baseUrl: siteUrl } : {}),
-        });
-        const meta: Array<Record<string, string>> = [];
-        for (const tag of tags) {
-            if (tag.tag === "title" && tag.content) {
-                meta.push({ title: tag.content });
-            } else if (tag.tag === "meta" && tag.attrs) {
-                meta.push({ ...tag.attrs });
-            }
-        }
-        return { meta };
-    },
+        }),
     component: DocsCatchAllPage,
 });
 
