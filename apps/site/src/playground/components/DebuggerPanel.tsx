@@ -10,7 +10,6 @@ import { TextField } from "@pureform/solid-web/text-field";
 import {
     createEffect,
     createSignal,
-    untrack,
     type Element as SolidElement,
 } from "solid-js";
 
@@ -62,23 +61,18 @@ export function DebuggerPanel(props: DebuggerPanelProps): SolidElement {
         },
     );
 
-    const [redactDraft, setRedactDraft] = createSignal(
-        untrack(() => props.redactPaths.join(", ")),
-    );
-
-    createEffect(
-        () => props.redactPaths.join(", "),
-        (serialized) => {
-            const currentParsed = redactDraft()
+    const [redactDraft, setRedactDraft] = createSignal<string>((prev) => {
+        const serialized = props.redactPaths.join(", ");
+        if (prev !== undefined) {
+            const currentParsed = prev
                 .split(",")
                 .map((p) => p.trim())
                 .filter(Boolean)
                 .join(", ");
-            if (currentParsed !== serialized) {
-                setRedactDraft(serialized);
-            }
-        },
-    );
+            if (currentParsed === serialized) return prev;
+        }
+        return serialized;
+    });
 
     return (
         <div class={panelStyles}>

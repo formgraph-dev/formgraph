@@ -6,7 +6,6 @@ import { Text } from "@pureform/solid-web/text";
 import { TextArea } from "@pureform/solid-web/text-area";
 import { TextField } from "@pureform/solid-web/text-field";
 import {
-    createEffect,
     createSignal,
     For,
     Show,
@@ -176,22 +175,20 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
 
             <For each={props.providers} keyed={(p) => p.id}>
                 {(provider, idx) => {
-                    const [optionsDraft, setOptionsDraft] = createSignal(
-                        serializeOptions(provider().options),
-                    );
-
-                    createEffect(
-                        () => serializeOptions(provider().options),
-                        (serialized) => {
+                    const [optionsDraft, setOptionsDraft] =
+                        createSignal<string>((prev) => {
+                            const serialized = serializeOptions(
+                                provider().options,
+                            );
                             if (
-                                serializeOptions(
-                                    parseOptions(optionsDraft()),
-                                ) !== serialized
+                                prev !== undefined &&
+                                serializeOptions(parseOptions(prev)) ===
+                                    serialized
                             ) {
-                                setOptionsDraft(serialized);
+                                return prev;
                             }
-                        },
-                    );
+                            return serialized;
+                        });
 
                     return (
                         <Card.Root variant="outlined">
@@ -290,21 +287,18 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
 
             <For each={props.validationSources} keyed={(s) => s.id}>
                 {(source, idx) => {
-                    const [takenDraft, setTakenDraft] = createSignal(
-                        source().takenValues.join(", "),
-                    );
-
-                    createEffect(
-                        () => source().takenValues.join(", "),
-                        (serialized) => {
-                            const currentParsed = takenDraft()
-                                .split(",")
-                                .map((v) => v.trim())
-                                .filter(Boolean)
-                                .join(", ");
-                            if (currentParsed !== serialized) {
-                                setTakenDraft(serialized);
+                    const [takenDraft, setTakenDraft] = createSignal<string>(
+                        (prev) => {
+                            const serialized = source().takenValues.join(", ");
+                            if (prev !== undefined) {
+                                const currentParsed = prev
+                                    .split(",")
+                                    .map((v) => v.trim())
+                                    .filter(Boolean)
+                                    .join(", ");
+                                if (currentParsed === serialized) return prev;
                             }
+                            return serialized;
                         },
                     );
 

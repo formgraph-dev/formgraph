@@ -14,7 +14,6 @@ import {
     createEffect,
     createMemo,
     createSignal,
-    onCleanup,
     type Element as SolidElement,
 } from "solid-js";
 
@@ -186,15 +185,13 @@ function PlaygroundPage(): SolidElement {
                 },
             }) as unknown as PlaygroundEngine;
 
-            const prevEngine = activeEngine();
             setActiveEngine(nextEngine);
-            prevEngine?.dispose();
+
+            return () => {
+                nextEngine.dispose();
+            };
         },
     );
-
-    onCleanup(() => {
-        activeEngine()?.dispose();
-    });
 
     const handleSelectPreset = (id: string) => {
         const preset = getPresetById(id);

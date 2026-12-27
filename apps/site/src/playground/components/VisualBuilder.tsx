@@ -7,7 +7,6 @@ import { Separator } from "@pureform/solid-web/separator";
 import { Text } from "@pureform/solid-web/text";
 import { TextField } from "@pureform/solid-web/text-field";
 import {
-    createEffect,
     createMemo,
     createSignal,
     For,
@@ -209,28 +208,24 @@ export function VisualBuilder(props: VisualBuilderProps): SolidElement {
                                     () => selectedIndex() === index(),
                                 );
                                 const [optionsDraft, setOptionsDraft] =
-                                    createSignal(
-                                        (draft()?.options ?? [])
+                                    createSignal<string>((prev) => {
+                                        const serialized = (
+                                            draft()?.options ?? []
+                                        )
                                             .map((o) => o.label)
-                                            .join(", "),
-                                    );
-
-                                createEffect(
-                                    () =>
-                                        (draft()?.options ?? [])
-                                            .map((o) => o.label)
-                                            .join(", "),
-                                    (serialized) => {
-                                        const currentParsed = optionsDraft()
-                                            .split(",")
-                                            .map((part) => part.trim())
-                                            .filter(Boolean)
                                             .join(", ");
-                                        if (currentParsed !== serialized) {
-                                            setOptionsDraft(serialized);
+                                        if (prev !== undefined) {
+                                            const currentParsed = prev
+                                                .split(",")
+                                                .map((part) => part.trim())
+                                                .filter(Boolean)
+                                                .join(", ");
+                                            if (currentParsed === serialized) {
+                                                return prev;
+                                            }
                                         }
-                                    },
-                                );
+                                        return serialized;
+                                    });
 
                                 return (
                                     <Card.Root variant="outlined">
