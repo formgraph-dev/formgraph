@@ -1,9 +1,6 @@
-import {
-    createDiagnostic,
-    type Diagnostic,
-    type DiagnosticCode,
-    type Json,
-} from "@formgraph/schema";
+import { EngineDiagnosticError } from "./diagnostic-error.js";
+
+export { EngineDiagnosticError };
 
 export type CoreOrigin =
     | "user"
@@ -173,21 +170,6 @@ export interface CustomOriginConfig {
     readonly name: CustomOrigin;
     readonly extends: ExtendableCoreOrigin;
     readonly overrides?: Partial<Omit<OriginPolicy, "targetLayer">>;
-}
-
-export class EngineDiagnosticError extends Error {
-    readonly diagnostic: Diagnostic;
-
-    constructor(code: DiagnosticCode, message: string, detail?: Json) {
-        super(message);
-        this.name = "EngineDiagnosticError";
-        this.diagnostic = createDiagnostic(
-            code,
-            "call",
-            message,
-            detail !== undefined ? { detail } : undefined,
-        );
-    }
 }
 
 const CUSTOM_ORIGIN_REGEX = /^x-[A-Za-z0-9][A-Za-z0-9_-]*$/;

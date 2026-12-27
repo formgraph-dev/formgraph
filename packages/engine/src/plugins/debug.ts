@@ -1,5 +1,6 @@
 import type { DataPath, Json, SchemaPath } from "@formgraph/schema";
 
+import { EngineDiagnosticError } from "../diagnostic-error.js";
 import type { CoreProbeEvent } from "../inspection.js";
 import {
     INTERNAL_ENGINE,
@@ -7,8 +8,7 @@ import {
     type FieldDebugSnapshot,
     type FormDebugSnapshot,
 } from "../internal-bridge.js";
-import { EngineDiagnosticError } from "../origins.js";
-import { definePlugin } from "../plugins.js";
+import { definePlugin } from "../plugin-def.js";
 import { dataPathToSchemaPath, escapePointerSegment } from "../utils.js";
 
 // ---------------------------------------------------------------------------

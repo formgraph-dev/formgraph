@@ -7,7 +7,7 @@ import {
 
 import { INTERNAL_ENGINE, type EngineInternals } from "../internal-bridge.js";
 import type { Notice } from "../notices.js";
-import { definePlugin } from "../plugins.js";
+import { definePlugin } from "../plugin-def.js";
 import { trackRead, type Readable } from "../readable.js";
 
 function dataPathToSchemaPath(dp: DataPath): SchemaPath {
