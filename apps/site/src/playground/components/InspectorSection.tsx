@@ -22,6 +22,7 @@ import {
     createSignal,
     For,
     Show,
+    untrack,
     type Element as SolidElement,
 } from "solid-js";
 
@@ -192,8 +193,9 @@ export interface CollapsibleProps {
 }
 
 export function Collapsible(props: CollapsibleProps): SolidElement {
-    const [mounted, setMounted] = createSignal(props.open);
-    const [visible, setVisible] = createSignal(props.open);
+    const initialOpen = untrack(() => props.open);
+    const [mounted, setMounted] = createSignal(initialOpen);
+    const [visible, setVisible] = createSignal(initialOpen);
 
     createEffect(
         () => props.open,
@@ -217,7 +219,7 @@ export function Collapsible(props: CollapsibleProps): SolidElement {
             }
 
             setVisible(false);
-            if (!mounted()) return;
+            if (!untrack(mounted)) return;
             const delay = prefersReducedMotion()
                 ? 0
                 : (props.durationMs ?? DEFAULT_COLLAPSE_MS) + 40;
@@ -290,7 +292,10 @@ export function InspectorSection(props: InspectorSectionProps): SolidElement {
                 <Show when={Boolean(props.onReset && props.summary)}>
                     {(_canReset) => (
                         <ActionTooltip
-                            text={props.resetLabel ?? `Reset ${props.title.toLowerCase()}`}
+                            text={
+                                props.resetLabel ??
+                                `Reset ${props.title.toLowerCase()}`
+                            }
                         >
                             <IconButton
                                 type="button"
@@ -327,7 +332,10 @@ const BREAKPOINTS: readonly {
     { key: "xl", field: "spanXl" },
 ];
 
-const SPAN_PRESETS: readonly { readonly value: number | undefined; readonly label: string }[] = [
+const SPAN_PRESETS: readonly {
+    readonly value: number | undefined;
+    readonly label: string;
+}[] = [
     { value: undefined, label: "Auto" },
     { value: 12, label: "Full" },
     { value: 8, label: "⅔" },
@@ -438,11 +446,7 @@ export function LayoutSection(props: {
             </Show>
 
             <div class={rowBetweenStyles}>
-                <Text
-                    as="span"
-                    textStyle="labelSmall"
-                    class={mutedLabelStyles}
-                >
+                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
                     Breakpoint
                 </Text>
                 <div class={chipRowStyles}>
@@ -470,11 +474,7 @@ export function LayoutSection(props: {
             </div>
 
             <div class={rowBetweenStyles}>
-                <Text
-                    as="span"
-                    textStyle="labelSmall"
-                    class={mutedLabelStyles}
-                >
+                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
                     Width ({activeBp()}:{" "}
                     {currentSpan() !== undefined
                         ? `${currentSpan()}/12`
@@ -489,9 +489,7 @@ export function LayoutSection(props: {
                                 density="-2"
                                 label={preset().label}
                                 selected={currentSpan() === preset().value}
-                                onSelectedChange={() =>
-                                    setSpan(preset().value)
-                                }
+                                onSelectedChange={() => setSpan(preset().value)}
                             />
                         )}
                     </For>
@@ -517,9 +515,7 @@ export function LayoutSection(props: {
                 step={1}
                 value={effectiveSpan()}
                 onValueChange={(ev) => {
-                    const n = Array.isArray(ev.value)
-                        ? ev.value[0]
-                        : ev.value;
+                    const n = Array.isArray(ev.value) ? ev.value[0] : ev.value;
                     if (typeof n === "number" && Number.isFinite(n)) {
                         setSpan(Math.min(12, Math.max(1, Math.round(n))));
                     }
@@ -527,11 +523,7 @@ export function LayoutSection(props: {
             />
 
             <div class={rowBetweenStyles}>
-                <Text
-                    as="span"
-                    textStyle="labelSmall"
-                    class={mutedLabelStyles}
-                >
+                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
                     Order
                 </Text>
                 <div class={orderControlStyles}>

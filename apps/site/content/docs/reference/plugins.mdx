@@ -5,7 +5,7 @@ description: Reference for FormGraph built-in plugins (assets, icu, history, dra
 
 Reference for built-in plugins in `@formgraph/engine` and the custom plugin API. For practical usage guides, see [Wizard, Drafts & History](/docs/how-to/wizard-drafts-and-history), [Localization & ICU](/docs/how-to/localization-and-icu), and [Debug with Devtools](/docs/how-to/debug-with-devtools).
 
-> Hand-written reference synchronized with `packages/engine/src/plugins.ts`, `packages/engine/src/plugins/*.ts`, and `packages/engine/src/icu.ts`.
+> Hand-written reference synchronized with `packages/engine/src/plugins.ts` and `packages/engine/src/plugins/*.ts`.
 
 ## Built-In Plugins
 
@@ -16,7 +16,7 @@ Disable any auto-installed plugin per engine instance by passing `false` in `cre
 | Name | Subpath Export | Auto-Installed (`@formgraph/engine`) | Engine / Controller Surface |
 | --- | --- | --- | --- |
 | `assets` | `@formgraph/engine/plugins/assets` | Yes | Registers `asset` and `multi-asset` field types; extends field controllers with `AssetController`. |
-| `icu` | `@formgraph/engine/icu` | Yes | Installs ICU MessageFormat subset formatter and `ICU_VALIDATOR_MESSAGES`. |
+| `icu` | `@formgraph/engine/plugins/icu` | Yes | Installs ICU MessageFormat subset formatter and `ICU_VALIDATOR_MESSAGES`. |
 | `history` | `@formgraph/engine/plugins/history` | Yes | `engine.history` (`HistoryApi`). |
 | `drafts` | `@formgraph/engine/plugins/drafts` | Yes | `engine.snapshot()` and `engine.restore(snapshot, opts?)`. |
 | `wizard` | `@formgraph/engine/plugins/wizard` | Yes | `engine.wizard(): WizardController`. |
@@ -82,7 +82,7 @@ Exported as `assets` / `assetsPlugin` from `@formgraph/engine` and `@formgraph/e
 
 ### `icu`
 
-Exported as `icu`, `icuPlugin`, `icuFormat`, and `ICU_VALIDATOR_MESSAGES` from `@formgraph/engine` and `@formgraph/engine/icu`.
+Exported as `icu`, `icuPlugin`, `icuFormat`, and `ICU_VALIDATOR_MESSAGES` from `@formgraph/engine` and `@formgraph/engine/plugins/icu`.
 
 Supported ICU MessageFormat subset: literal text with apostrophe escaping, `{arg}`, `{arg, number[, integer|percent]}`, `{arg, date, short|medium|long}`, `{arg, time, short|medium}`, `{arg, plural, [offset:N] ...}` (with `#` substitution and categories `zero`, `one`, `two`, `few`, `many`, `other`, `=N`), `{arg, selectordinal, ...}`, and `{arg, select, ...}`. Rich-text HTML/XML tags are rejected (`E_INVALID_MESSAGE`).
 

@@ -48,16 +48,6 @@
                 "default": "./dist/interop.cjs"
             }
         },
-        "./icu": {
-            "import": {
-                "types": "./dist/icu.d.ts",
-                "default": "./dist/icu.mjs"
-            },
-            "require": {
-                "types": "./dist/icu.d.cts",
-                "default": "./dist/icu.cjs"
-            }
-        },
         "./plugins": {
             "import": {
                 "types": "./dist/plugins/index.d.ts",
@@ -86,6 +76,16 @@
             "require": {
                 "types": "./dist/plugins/history.d.cts",
                 "default": "./dist/plugins/history.cjs"
+            }
+        },
+        "./plugins/icu": {
+            "import": {
+                "types": "./dist/plugins/icu.d.ts",
+                "default": "./dist/plugins/icu.mjs"
+            },
+            "require": {
+                "types": "./dist/plugins/icu.d.cts",
+                "default": "./dist/plugins/icu.cjs"
             }
         },
         "./plugins/drafts": {

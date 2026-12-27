@@ -1,5 +1,4 @@
 export * from "./core.js";
-export { icu, ICU_VALIDATOR_MESSAGES, icuFormat, icuPlugin } from "./icu.js";
 export {
     assets,
     assetsPlugin,
@@ -25,6 +24,12 @@ export {
     type HistoryMembers,
     type HistoryOptions,
 } from "./plugins/history.js";
+export {
+    icu,
+    ICU_VALIDATOR_MESSAGES,
+    icuFormat,
+    icuPlugin,
+} from "./plugins/icu.js";
 export {
     wizard,
     type StepInfo,
@@ -65,11 +70,11 @@ import {
     type RegistryInit,
     type TextFormat,
 } from "./core.js";
-import { icuPlugin } from "./icu.js";
 import type { RequiredPluginNames } from "./plugins.js";
 import { assetsPlugin } from "./plugins/assets.js";
 import { drafts, type DraftsMembers } from "./plugins/drafts.js";
 import { history, type HistoryMembers } from "./plugins/history.js";
+import { icuPlugin } from "./plugins/icu.js";
 import { wizard, type WizardMembers } from "./plugins/wizard.js";
 import type { AnyRegistry, EntriesFromInit } from "./registry.js";
 

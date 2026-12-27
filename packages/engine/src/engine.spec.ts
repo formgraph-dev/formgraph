@@ -273,6 +273,18 @@ describe("FormEngine (Phase 5 core)", () => {
         engine.setValue("note", "updated");
         expect(engine.field("note").get().valid).toBe(true);
 
+        // setExternalErrors([]) clears both field-level and form-level external errors.
+        engine.setExternalErrors([
+            { path: "note", message: "Server rejected note" },
+            { message: "Server rejected form" },
+        ]);
+        expect(engine.field("note").get().valid).toBe(false);
+        expect(engine.getFormState().valid).toBe(false);
+        engine.setExternalErrors([]);
+        expect(engine.field("note").get().valid).toBe(true);
+        expect(engine.getFormState().valid).toBe(true);
+        expect(engine.getFormState().notices).toEqual([]);
+
         off();
     });
 
@@ -430,6 +442,7 @@ describe("FormEngine (Phase 5 core)", () => {
             });
             expect.unreachable("Expected E_UNSAFE_PATTERN");
         } catch (err) {
+            // oxlint-disable-next-line vitest/no-conditional-expect
             expect(
                 (err as { diagnostic?: { code?: string } }).diagnostic?.code,
             ).toBe("E_UNSAFE_PATTERN");

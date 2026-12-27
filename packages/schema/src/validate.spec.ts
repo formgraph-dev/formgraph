@@ -886,7 +886,7 @@ describe("validate & normalize", () => {
             ]),
         );
 
-        // 9. E_PLUGIN_MISSING carries detail { plugin: "icu", import: "@formgraph/engine/icu" }
+        // 9. E_PLUGIN_MISSING carries detail { plugin: "icu", import: "@formgraph/engine/plugins/icu" }
         const icuRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "icu-detail",
@@ -897,7 +897,10 @@ describe("validate & normalize", () => {
             expect.arrayContaining([
                 expect.objectContaining({
                     code: "E_PLUGIN_MISSING",
-                    detail: { plugin: "icu", import: "@formgraph/engine/icu" },
+                    detail: {
+                        plugin: "icu",
+                        import: "@formgraph/engine/plugins/icu",
+                    },
                 }),
             ]),
         );

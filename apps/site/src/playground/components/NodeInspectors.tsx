@@ -5,7 +5,6 @@ import { Button } from "@pureform/solid-web/button";
 import { Chip } from "@pureform/solid-web/chip";
 import { IconButton } from "@pureform/solid-web/icon-button";
 import { NumberField } from "@pureform/solid-web/number-field";
-import { Select } from "@pureform/solid-web/select";
 import { Text } from "@pureform/solid-web/text";
 import { TextArea } from "@pureform/solid-web/text-area";
 import { TextField } from "@pureform/solid-web/text-field";
@@ -142,6 +141,7 @@ function parseOptionalNumber(d: {
 
 export function FieldInspector(props: {
     readonly node: Node;
+    readonly idError?: string;
     readonly onUpdate: (next: Node) => void;
 }): SolidElement {
     const draft = createMemo(() => nodeToBuilderDraft(props.node));
@@ -150,13 +150,12 @@ export function FieldInspector(props: {
     const commit = (patch: Partial<BuilderFieldDraft>) => {
         const current = draft();
         if (!current) return;
-        props.onUpdate(builderDraftToNode({ ...current, ...patch }, props.node));
+        props.onUpdate(
+            builderDraftToNode({ ...current, ...patch }, props.node),
+        );
     };
 
-    const updateOption = (
-        optIndex: number,
-        patch: Partial<BuilderOption>,
-    ) => {
+    const updateOption = (optIndex: number, patch: Partial<BuilderOption>) => {
         const current = draft();
         if (!current) return;
         const next = current.options.map((opt, i) =>
@@ -191,7 +190,10 @@ export function FieldInspector(props: {
         const parts: string[] = [];
         if (current.description) parts.push("help text");
         if (current.placeholder) parts.push("placeholder");
-        if (current.minLength !== undefined || current.maxLength !== undefined) {
+        if (
+            current.minLength !== undefined ||
+            current.maxLength !== undefined
+        ) {
             parts.push("length");
         }
         if (current.min !== undefined || current.max !== undefined) {
@@ -213,6 +215,7 @@ export function FieldInspector(props: {
                             variant="outlined"
                             label="Field ID"
                             value={d().id}
+                            error={props.idError}
                             onValueChange={(ev) => commit({ id: ev.value })}
                         />
                         <TextField
@@ -223,50 +226,66 @@ export function FieldInspector(props: {
                         />
                     </div>
 
-                    <div class={gridTwoStyles}>
-                        <Select
-                            variant="outlined"
-                            label="Field type"
-                            aria-label="Field type"
-                            value={d().fieldType}
-                            items={FIELD_TYPE_ITEMS}
-                            onValueChange={(ev) => {
-                                if (ev.value) {
-                                    commit({
-                                        fieldType: ev.value as BuilderFieldType,
-                                    });
-                                }
-                            }}
-                        />
+                    <div class={rowBetweenStyles}>
+                        <Text
+                            as="span"
+                            textStyle="labelSmall"
+                            class={mutedLabelStyles}
+                        >
+                            Type
+                        </Text>
                         <div class={chipRowStyles}>
-                            <Chip
-                                type="button"
-                                density="-1"
-                                label="Required"
-                                selected={d().required}
-                                onSelectedChange={(ev) =>
-                                    commit({ required: ev.selected })
-                                }
-                            />
-                            <Chip
-                                type="button"
-                                density="-1"
-                                label="Read-only"
-                                selected={Boolean(d().readOnly)}
-                                onSelectedChange={(ev) =>
-                                    commit({ readOnly: ev.selected })
-                                }
-                            />
-                            <Chip
-                                type="button"
-                                density="-1"
-                                label="Disabled"
-                                selected={Boolean(d().disabled)}
-                                onSelectedChange={(ev) =>
-                                    commit({ disabled: ev.selected })
-                                }
-                            />
+                            <For
+                                each={FIELD_TYPE_ITEMS}
+                                keyed={(item) => item.value}
+                            >
+                                {(item) => (
+                                    <Chip
+                                        type="button"
+                                        density="-2"
+                                        label={item().label}
+                                        selected={
+                                            d().fieldType === item().value
+                                        }
+                                        onSelectedChange={() =>
+                                            commit({
+                                                fieldType: item().value,
+                                            })
+                                        }
+                                    />
+                                )}
+                            </For>
                         </div>
+                    </div>
+
+                    <div class={chipRowStyles}>
+                        <Chip
+                            type="button"
+                            density="-1"
+                            label="Required"
+                            selected={d().required}
+                            onSelectedChange={(ev) =>
+                                commit({ required: ev.selected })
+                            }
+                        />
+                        <Chip
+                            type="button"
+                            density="-1"
+                            label="Read-only"
+                            selected={Boolean(d().readOnly)}
+                            onSelectedChange={(ev) =>
+                                commit({ readOnly: ev.selected })
+                            }
+                        />
+                        <Chip
+                            type="button"
+                            density="-1"
+                            label="Disabled"
+                            selected={Boolean(d().disabled)}
+                            onSelectedChange={(ev) =>
+                                commit({ disabled: ev.selected })
+                            }
+                        />
                     </div>
 
                     <Show when={d().fieldType === "text"}>
@@ -280,7 +299,10 @@ export function FieldInspector(props: {
                                     Display
                                 </Text>
                                 <div class={chipRowStyles}>
-                                    <For each={TEXT_VARIANTS} keyed={(v) => v.label}>
+                                    <For
+                                        each={TEXT_VARIANTS}
+                                        keyed={(v) => v.label}
+                                    >
                                         {(v) => (
                                             <Chip
                                                 type="button"
@@ -664,6 +686,7 @@ export function FieldInspector(props: {
 
 export function GroupInspector(props: {
     readonly node: Node;
+    readonly idError?: string;
     readonly onUpdate: (next: Node) => void;
     readonly childrenEditor?: SolidElement;
 }): SolidElement {
@@ -684,6 +707,7 @@ export function GroupInspector(props: {
                             variant="outlined"
                             label="Group ID"
                             value={d().id}
+                            error={props.idError}
                             onValueChange={(ev) => commit({ id: ev.value })}
                         />
                         <TextField
@@ -751,6 +775,7 @@ export function GroupInspector(props: {
 
 export function ContentInspector(props: {
     readonly node: Node;
+    readonly idError?: string;
     readonly onUpdate: (next: Node) => void;
 }): SolidElement {
     const draft = createMemo(() => nodeToContentDraft(props.node));
@@ -772,6 +797,7 @@ export function ContentInspector(props: {
                             variant="outlined"
                             label="Callout ID"
                             value={d().id}
+                            error={props.idError}
                             onValueChange={(ev) => commit({ id: ev.value })}
                         />
                         <TextField
@@ -836,6 +862,7 @@ export function ContentInspector(props: {
 
 export function ArrayInspector(props: {
     readonly node: Node;
+    readonly idError?: string;
     readonly onUpdate: (next: Node) => void;
     readonly itemChildrenEditor?: SolidElement;
 }): SolidElement {
@@ -869,6 +896,7 @@ export function ArrayInspector(props: {
                             variant="outlined"
                             label="Array ID"
                             value={d().id}
+                            error={props.idError}
                             onValueChange={(ev) => commit({ id: ev.value })}
                         />
                         <TextField

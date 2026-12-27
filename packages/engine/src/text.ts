@@ -157,7 +157,7 @@ export const coreTextFormat: TextFormatFn = Object.assign(coreFormatImpl, {
                     res.reason,
                     {
                         plugin: "icu",
-                        import: "@formgraph/engine/icu",
+                        import: "@formgraph/engine/plugins/icu",
                     },
                 );
             }

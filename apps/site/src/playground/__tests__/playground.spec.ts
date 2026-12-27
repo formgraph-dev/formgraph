@@ -15,7 +15,10 @@ import {
     nodeToContentDraft,
     nodeToGroupDraft,
     parseSchemaForBuilder,
+    reorderSchemaNode,
+    resizeSchemaNodeSpan,
     updateSchemaJsonWithNodes,
+    validateBuilderId,
 } from "../builderModel";
 import {
     buildPlaygroundRegistry,
@@ -301,13 +304,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const schemaText = JSON.stringify({
             schemaVersion: "1.0",
             formId: "builder-rich-test",
-            structure: [
-                editedGroup,
-                stepNode,
-                editedArray,
-                editedContent,
-                dup,
-            ],
+            structure: [editedGroup, stepNode, editedArray, editedContent, dup],
         });
         const validated = validatePlaygroundSchema(schemaText, registry);
         expect(validated.ok).toBe(true);
@@ -526,6 +523,95 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         });
     });
 
+    it("validates builder IDs and preserves empty IDs and label spaces while editing", () => {
+        expect(validateBuilderId("")).toBe("ID is required");
+        expect(validateBuilderId("   ", { label: "Form ID" })).toBe(
+            "Form ID is required",
+        );
+        expect(validateBuilderId("bad id")).toContain("cannot contain spaces");
+        expect(validateBuilderId("a/b")).toContain("cannot contain spaces");
+        expect(validateBuilderId("foo!", { label: "ID" })).toContain(
+            "may only use",
+        );
+        expect(
+            validateBuilderId("email", { siblingIds: ["name", "email"] }),
+        ).toBe('Duplicate ID "email"');
+        expect(
+            validateBuilderId("customer_email-1", { siblingIds: ["name"] }),
+        ).toBeUndefined();
+
+        const draft = createNewFieldDraft("text", []);
+        const edited = builderDraftToNode({
+            ...draft,
+            id: "",
+            label: "First ",
+        });
+        expect(edited.id).toBe("");
+        expect((edited as { readonly label?: string }).label).toBe("First ");
+    });
+
+    it("reorders top-level and nested nodes and resizes node column spans", () => {
+        const orderJson = formatPresetSchema(
+            getPresetById("order-form").schema,
+        );
+        const reorderedTop = reorderSchemaNode(
+            orderJson,
+            [],
+            "customerEmail",
+            "customerName",
+        );
+        expect(reorderedTop).not.toBeNull();
+        const topParsed = parseSchemaForBuilder(reorderedTop!)!;
+        const nameIdx = topParsed.nodes.findIndex(
+            (n) => n.id === "customerName",
+        );
+        const emailIdx = topParsed.nodes.findIndex(
+            (n) => n.id === "customerEmail",
+        );
+        expect(emailIdx).toBe(nameIdx - 1);
+
+        const reorderedNested = reorderSchemaNode(
+            orderJson,
+            ["items"],
+            "qty",
+            "name",
+        );
+        expect(reorderedNested).not.toBeNull();
+        const nestedParsed = JSON.parse(reorderedNested!) as {
+            structure: Array<Record<string, unknown>>;
+        };
+        const itemsNode = nestedParsed.structure.find(
+            (n) => n["id"] === "items",
+        );
+        expect(itemsNode).toBeDefined();
+        const itemChildren = (
+            itemsNode!["item"] as { children: Array<{ id: string }> }
+        ).children;
+        expect(itemChildren[0]?.id).toBe("qty");
+
+        const resized = resizeSchemaNodeSpan(orderJson, ["customerName"], 6);
+        expect(resized).not.toBeNull();
+        const resizedNode = parseSchemaForBuilder(resized!)!.nodes.find(
+            (n) => n.id === "customerName",
+        ) as unknown as { layout?: { span?: { sm?: number } } };
+        expect(resizedNode.layout?.span?.sm).toBe(6);
+    });
+
+    it("strips incompatible properties when changing a field type to date-time", () => {
+        const order = parseSchemaForBuilder(
+            formatPresetSchema(getPresetById("order-form").schema),
+        )!;
+        const boolNode = order.nodes.find((n) => n.id === "needsShipping")!;
+        const draft = nodeToBuilderDraft(boolNode)!;
+        const converted = builderDraftToNode(
+            { ...draft, fieldType: "date-time" },
+            boolNode,
+        ) as unknown as Record<string, unknown>;
+        expect(converted["fieldType"]).toBe("date-time");
+        expect(converted["defaultValue"]).toBeUndefined();
+        expect(converted["granularity"]).toBe("date");
+    });
+
     it("reports unknown outbound transformer IDs during schema validation", () => {
         const registry = buildPlaygroundRegistry({
             providers: DEFAULT_PROVIDERS,
@@ -543,5 +629,65 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const res = validatePlaygroundSchema(JSON.stringify(order), registry);
         expect(res.ok).toBe(false);
         expect(res.diagnostics.length).toBeGreaterThan(0);
+    });
+
+    it("exercises map options, effects, overridable computed totals, and redaction in full-showcase preset", () => {
+        const registry = buildPlaygroundRegistry({
+            providers: DEFAULT_PROVIDERS,
+            validationSources: DEFAULT_VALIDATION_SOURCES,
+            getSubmitConfig: () => ({ ...DEFAULT_SUBMIT_CONFIG, delayMs: 0 }),
+            onSubmission: () => {},
+        });
+        const showcase = getPresetById("full-showcase");
+        const engine = createFormEngine({
+            schema: showcase.schema,
+            registry,
+            plugins: {
+                debug: {
+                    capture: {
+                        values: true,
+                        context: false,
+                        notices: true,
+                        diagnostics: true,
+                    },
+                    redact: {
+                        values: ["/ssn", "/payment/card"],
+                    },
+                },
+            },
+        });
+
+        // Initial computed totals: (3 * 250) + (1 * 600) = 1350; contingency = 135; grandTotal = 1485
+        expect(engine.getValue("subtotal" as never)).toBe(1350);
+        expect(engine.getValue("contingency" as never)).toBe(135);
+        expect(engine.getValue("grandTotal" as never)).toBe(1485);
+
+        // Overridable computed field accepts user override and propagates to grandTotal
+        engine.setValue("contingency" as never, 200);
+        expect(engine.getValue("grandTotal" as never)).toBe(1550);
+
+        // Map source + autoSelectSingle: switching department to "research" auto-selects "applied-ai"
+        engine.setValue("department" as never, "research");
+        expect(engine.getValue("grantTrack" as never)).toBe("applied-ai");
+
+        // onSelect effect: selecting "enterprise" tier enables expeditedReview
+        engine.setValue("tier" as never, "enterprise");
+        expect(engine.getValue("expeditedReview" as never)).toBe(true);
+        engine.setValue("expeditedReason" as never, "Urgent release");
+
+        // Effect on change: disabling expeditedReview clears expeditedReason
+        engine.setValue("expeditedReview" as never, false);
+        expect(engine.getValue("expeditedReason" as never)).toBe("");
+
+        // Debug redaction masks /ssn and /payment/card
+        const session = engine.debug.connect();
+        const snap = session.snapshot();
+        const ssnField = snap.fields.find((f) => f.path === "ssn");
+        const cardField = snap.fields.find((f) => f.path === "payment.card");
+        expect(ssnField?.value).toBe(REDACTED_MARKER);
+        expect(cardField?.value).toBe(REDACTED_MARKER);
+
+        session.disconnect();
+        engine.dispose();
     });
 });

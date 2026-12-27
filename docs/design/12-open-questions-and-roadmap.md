@@ -59,7 +59,7 @@
 - `toPayloadSchema` ([09 §6](./09-loading-and-submission.md#6-json-schema-export-of-the-submitted-data)).
 - `fromJsonSchema` importer ([01 §8](./01-schema-contract.md#8-json-schema-import)).
 - Inspection instrumentation for macro expansion/source maps and localization ([22 §8](./22-debugging-and-devtools.md#8-delivery-and-acceptance)).
-- Localization: resolver chain, core `{name}` formatting, `icu` plugin (`@formgraph/engine/icu`, [10 §2.1](./10-localization.md#21-formatter)), contract `locales`, `localeSources`, BCP 47 normalization, `setLocale` ([10](./10-localization.md)).
+- Localization: resolver chain, core `{name}` formatting, `icu` plugin (`@formgraph/engine/plugins/icu`, [10 §2.1](./10-localization.md#21-formatter)), contract `locales`, `localeSources`, BCP 47 normalization, `setLocale` ([10](./10-localization.md)).
 
 ### M4: Plugins and ecosystem
 - Undo/redo history ([03 §6.2](./03-state-model.md#62-undo--redo-opt-in)).

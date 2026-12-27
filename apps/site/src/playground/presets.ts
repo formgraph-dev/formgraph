@@ -474,6 +474,726 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
             ],
         },
     },
+    {
+        id: "full-showcase",
+        title: "Full Feature Showcase",
+        summary:
+            "Comprehensive 3-step wizard exercising every FormGraph feature: all field types, layouts, async & cascading providers, map options, effects, cross-field & warning validations, overridable computed totals, ICU locales, policies, and redaction.",
+        schema: {
+            schemaVersion: "1.0",
+            formId: "playground-full-showcase",
+            title: {
+                key: "form.title",
+                default: "Enterprise Grant & Event Application",
+            },
+            locales: {
+                en: {
+                    translations: {
+                        "form.title": "Enterprise Grant & Event Application",
+                        "budget.summary":
+                            "Currently tracking {count, plural, one {# budget item} other {# budget items}} totaling ${total}.",
+                    },
+                },
+            },
+            validation: {
+                mode: "touched",
+                revalidate: "change",
+                bail: false,
+            },
+            policies: {
+                whenHidden: "exclude",
+                whenDisabled: "keep",
+            },
+            submission: {
+                targetId: "playground-submit",
+                mode: "full",
+                awaitAsync: true,
+                gates: {
+                    warning: "allow",
+                },
+            },
+            structure: [
+                {
+                    kind: "group",
+                    id: "applicantStep",
+                    label: "1. Applicant & Location",
+                    step: true,
+                    ui: { columns: 2 },
+                    children: [
+                        {
+                            kind: "content",
+                            id: "showcaseIntro",
+                            label: "All-in-One FormGraph Showcase",
+                            description:
+                                "Exercises wizard steps, 12-column responsive layout, async validation ('admin' is taken), cascading Country → City providers, map-driven tracks, reactive effects, overridable computed fields, ICU localization, and debugger redaction.",
+                            ui: { variant: "callout", tone: "info" },
+                            layout: { span: { sm: 12 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "username",
+                            fieldType: "text",
+                            label: "Applicant handle",
+                            placeholder: "Try 'admin' (taken) or 'ada'",
+                            minLength: 3,
+                            maxLength: 24,
+                            conditions: { required: true },
+                            asyncValidations: [
+                                {
+                                    sourceId: "check-username",
+                                    debounceMs: 250,
+                                    pendingMessage:
+                                        "Checking handle availability...",
+                                },
+                            ],
+                            layout: { span: { sm: 6 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "contactEmail",
+                            fieldType: "text",
+                            label: "Contact email",
+                            placeholder: "ada@acme.org",
+                            serializeAs: "contact_email",
+                            conditions: { required: true },
+                            validations: [
+                                {
+                                    type: "email",
+                                    message:
+                                        "Enter a valid work email address.",
+                                },
+                            ],
+                            layout: { span: { sm: 6 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "portfolioUrl",
+                            fieldType: "text",
+                            label: "Project website",
+                            placeholder: "https://formgraph.dev",
+                            validations: [
+                                {
+                                    type: "url",
+                                    message:
+                                        "Must be a valid http(s) URL (e.g. https://example.com).",
+                                },
+                            ],
+                            layout: { span: { sm: 6 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "ssn",
+                            fieldType: "text",
+                            label: "Tax ID / SSN (redacted in debugger)",
+                            placeholder: "123-45-6789",
+                            defaultValue: "123-45-6789",
+                            description:
+                                "Open the Visual Debugger tab to verify [REDACTED] masking.",
+                            validations: [
+                                {
+                                    type: "pattern",
+                                    value: "^\\d\\d\\d-\\d\\d-\\d\\d\\d\\d$",
+                                    message: "Expected format: 123-45-6789.",
+                                },
+                            ],
+                            layout: { span: { sm: 6 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "country",
+                            fieldType: "choice",
+                            label: "Country",
+                            conditions: { required: true },
+                            options: {
+                                source: "provider",
+                                providerId: "countries",
+                                dependsOn: [],
+                                trigger: "mount",
+                            },
+                            layout: { span: { sm: 6 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "city",
+                            fieldType: "choice",
+                            label: "City",
+                            conditions: { required: true },
+                            options: {
+                                source: "provider",
+                                providerId: "cities",
+                                dependsOn: ["/country"],
+                                trigger: "mount",
+                            },
+                            resolveSelectedSourceId: "cities-selected",
+                            cascade: {
+                                dependsOn: ["/country"],
+                                whenEmpty: "disable",
+                                onChange: "clear",
+                            },
+                            layout: { span: { sm: 6 } },
+                        },
+                        {
+                            kind: "content",
+                            id: "securityDivider",
+                            ui: { variant: "divider" },
+                            layout: { span: { sm: 12 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "accessCode",
+                            fieldType: "text",
+                            label: "Portal passphrase",
+                            placeholder: "At least 6 characters",
+                            minLength: 6,
+                            conditions: { required: true },
+                            ui: { variant: "password" },
+                            layout: { span: { sm: 6 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "confirmAccessCode",
+                            fieldType: "text",
+                            label: "Confirm passphrase",
+                            placeholder: "Re-enter passphrase",
+                            conditions: { required: true },
+                            ui: { variant: "password" },
+                            validations: [
+                                {
+                                    type: "equals",
+                                    value: "/accessCode",
+                                    dependsOn: ["/accessCode"],
+                                    message: "Passphrases must match.",
+                                },
+                            ],
+                            layout: { span: { sm: 6 } },
+                        },
+                    ],
+                },
+                {
+                    kind: "group",
+                    id: "programStep",
+                    label: "2. Program & Schedule",
+                    step: true,
+                    ui: { columns: 2 },
+                    children: [
+                        {
+                            kind: "content",
+                            id: "programHeading",
+                            label: "Track Selection & Dynamic Options",
+                            description:
+                                "Department drives Grant Track via a map source, while Tier disables Enterprise-only perks and triggers reactive effects.",
+                            ui: { variant: "heading", level: 3 },
+                            layout: { span: { sm: 12 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "department",
+                            fieldType: "choice",
+                            label: "Department",
+                            defaultValue: "engineering",
+                            conditions: { required: true },
+                            options: {
+                                source: "static",
+                                items: [
+                                    {
+                                        value: "engineering",
+                                        label: "Engineering",
+                                    },
+                                    { value: "research", label: "Research" },
+                                    { value: "community", label: "Community" },
+                                ],
+                            },
+                            layout: { span: { sm: 6 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "grantTrack",
+                            fieldType: "choice",
+                            label: "Grant track (map source)",
+                            defaultValue: "oss-infra",
+                            autoSelectSingle: true,
+                            conditions: { required: true },
+                            options: {
+                                source: "map",
+                                key: "/department",
+                                map: {
+                                    engineering: [
+                                        {
+                                            value: "oss-infra",
+                                            label: "Open-Source Infrastructure",
+                                        },
+                                        {
+                                            value: "devtools",
+                                            label: "Developer Tooling",
+                                        },
+                                    ],
+                                    research: [
+                                        {
+                                            value: "applied-ai",
+                                            label: "Applied Systems Research",
+                                        },
+                                    ],
+                                    community: [
+                                        {
+                                            value: "events",
+                                            label: "Regional Conferences",
+                                        },
+                                        {
+                                            value: "education",
+                                            label: "Workshops & Education",
+                                        },
+                                    ],
+                                },
+                                fallback: [
+                                    {
+                                        value: "general",
+                                        label: "General Track",
+                                    },
+                                ],
+                            },
+                            cascade: {
+                                dependsOn: ["/department"],
+                                onChange: "clear",
+                            },
+                            layout: { span: { sm: 6 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "tier",
+                            fieldType: "choice",
+                            label: "Sponsorship tier",
+                            defaultValue: "standard",
+                            options: {
+                                source: "static",
+                                items: [
+                                    { value: "standard", label: "Standard" },
+                                    { value: "priority", label: "Priority" },
+                                    {
+                                        value: "enterprise",
+                                        label: "Enterprise",
+                                    },
+                                ],
+                            },
+                            effects: [
+                                {
+                                    on: "change",
+                                    when: {
+                                        lang: "json-logic",
+                                        expr: {
+                                            "==": [
+                                                { var: "/tier" },
+                                                "enterprise",
+                                            ],
+                                        },
+                                    },
+                                    target: "/expeditedReview",
+                                    action: "set",
+                                    value: true,
+                                },
+                            ],
+                            layout: { span: { sm: 6 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "expeditedReview",
+                            fieldType: "boolean",
+                            label: "Expedited committee review",
+                            description:
+                                "Automatically enabled when Enterprise tier is selected; turning it off clears the justification.",
+                            defaultValue: false,
+                            ui: { variant: "switch" },
+                            effects: [
+                                {
+                                    on: "change",
+                                    when: {
+                                        lang: "json-logic",
+                                        expr: {
+                                            "==": [
+                                                { var: "/expeditedReview" },
+                                                false,
+                                            ],
+                                        },
+                                    },
+                                    target: "/expeditedReason",
+                                    action: "clear",
+                                },
+                            ],
+                            layout: { span: { sm: 6 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "expeditedReason",
+                            fieldType: "text",
+                            label: "Expedited review justification",
+                            placeholder:
+                                "Why does this proposal require fast-track review?",
+                            whenHidden: "clear",
+                            conditions: {
+                                visible: {
+                                    lang: "json-logic",
+                                    expr: {
+                                        "==": [
+                                            { var: "/expeditedReview" },
+                                            true,
+                                        ],
+                                    },
+                                },
+                                required: {
+                                    lang: "json-logic",
+                                    expr: {
+                                        "==": [
+                                            { var: "/expeditedReview" },
+                                            true,
+                                        ],
+                                    },
+                                },
+                            },
+                            layout: { span: { sm: 12 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "focusAreas",
+                            fieldType: "multi-choice",
+                            label: "Focus areas (pick 1–3)",
+                            defaultValue: ["dag"],
+                            minSelected: 1,
+                            maxSelected: 3,
+                            options: {
+                                source: "static",
+                                items: [
+                                    { value: "dag", label: "Reactive DAG" },
+                                    {
+                                        value: "a11y",
+                                        label: "Accessibility",
+                                    },
+                                    {
+                                        value: "i18n",
+                                        label: "Localization & ICU",
+                                    },
+                                    {
+                                        value: "security",
+                                        label: "Enterprise Security (Enterprise tier only)",
+                                    },
+                                ],
+                                disableWhen: {
+                                    lang: "json-logic",
+                                    expr: {
+                                        and: [
+                                            {
+                                                "==": [
+                                                    { var: "$option.value" },
+                                                    "security",
+                                                ],
+                                            },
+                                            {
+                                                "!=": [
+                                                    { var: "/tier" },
+                                                    "enterprise",
+                                                ],
+                                            },
+                                        ],
+                                    },
+                                },
+                            },
+                            layout: { span: { sm: 12 } },
+                        },
+                        {
+                            kind: "group",
+                            id: "schedule",
+                            label: "Event Schedule (dataScope)",
+                            dataScope: true,
+                            ui: { columns: 3 },
+                            layout: { span: { sm: 12 } },
+                            children: [
+                                {
+                                    kind: "field",
+                                    id: "startDate",
+                                    fieldType: "date-time",
+                                    label: "Start date",
+                                    granularity: "date",
+                                    defaultValue: "2026-06-15",
+                                    conditions: { required: true },
+                                    layout: { span: { sm: 4 } },
+                                },
+                                {
+                                    kind: "field",
+                                    id: "endDate",
+                                    fieldType: "date-time",
+                                    label: "End date",
+                                    granularity: "date",
+                                    defaultValue: "2026-06-18",
+                                    min: {
+                                        lang: "json-logic",
+                                        expr: { var: "/schedule.startDate" },
+                                    },
+                                    conditions: { required: true },
+                                    layout: { span: { sm: 4 } },
+                                },
+                                {
+                                    kind: "field",
+                                    id: "kickoffTime",
+                                    fieldType: "date-time",
+                                    label: "Kickoff time",
+                                    granularity: "time",
+                                    defaultValue: "09:30",
+                                    layout: { span: { sm: 4 } },
+                                },
+                                {
+                                    kind: "field",
+                                    id: "proposalSummary",
+                                    fieldType: "text",
+                                    label: "Proposal abstract",
+                                    placeholder:
+                                        "Describe goals, deliverables, and timeline...",
+                                    ui: { variant: "textarea" },
+                                    validations: [
+                                        {
+                                            type: "min-length",
+                                            value: 20,
+                                            severity: "warning",
+                                            message:
+                                                "Tip: proposals over 20 characters receive faster review (non-blocking warning).",
+                                        },
+                                    ],
+                                    layout: { span: { sm: 12 } },
+                                },
+                            ],
+                        },
+                    ],
+                },
+                {
+                    kind: "group",
+                    id: "budgetStep",
+                    label: "3. Budget & Payment",
+                    step: true,
+                    ui: { columns: 2 },
+                    children: [
+                        {
+                            kind: "content",
+                            id: "budgetSummaryBanner",
+                            label: "Live ICU & DAG Summary",
+                            description: {
+                                key: "budget.summary",
+                                default:
+                                    "Currently tracking {count, plural, one {# budget item} other {# budget items}} totaling ${total}.",
+                                params: {
+                                    count: {
+                                        lang: "json-logic",
+                                        expr: {
+                                            count: {
+                                                var: "/budgetItems[*].lineTotal",
+                                            },
+                                        },
+                                    },
+                                    total: {
+                                        lang: "json-logic",
+                                        expr: { var: "/grandTotal" },
+                                    },
+                                },
+                            },
+                            ui: { variant: "callout", tone: "success" },
+                            layout: { span: { sm: 12 } },
+                        },
+                        {
+                            kind: "array",
+                            id: "budgetItems",
+                            label: "Budget line items",
+                            minItems: 1,
+                            maxItems: 5,
+                            ui: {
+                                addLabel: "Add budget item",
+                                removeConfirm: true,
+                                emptyText: "No budget items added yet.",
+                            },
+                            defaultValue: [
+                                {
+                                    title: "Cloud & CI Infrastructure",
+                                    qty: 3,
+                                    unitCost: 250,
+                                },
+                                {
+                                    title: "Community Workshop Venue",
+                                    qty: 1,
+                                    unitCost: 600,
+                                },
+                            ],
+                            layout: { span: { sm: 12 } },
+                            item: {
+                                kind: "group",
+                                id: "budgetRow",
+                                children: [
+                                    {
+                                        kind: "field",
+                                        id: "title",
+                                        fieldType: "text",
+                                        label: "Expense",
+                                        conditions: { required: true },
+                                        placeholder: "Expense description",
+                                        layout: { span: { sm: 5 } },
+                                    },
+                                    {
+                                        kind: "field",
+                                        id: "qty",
+                                        fieldType: "number",
+                                        label: "Qty",
+                                        defaultValue: 1,
+                                        min: 1,
+                                        max: 100,
+                                        step: 1,
+                                        precision: 0,
+                                        layout: { span: { sm: 2 } },
+                                    },
+                                    {
+                                        kind: "field",
+                                        id: "unitCost",
+                                        fieldType: "number",
+                                        label: "Unit ($)",
+                                        defaultValue: 100,
+                                        min: 0,
+                                        step: 10,
+                                        layout: { span: { sm: 2 } },
+                                    },
+                                    {
+                                        kind: "field",
+                                        id: "lineTotal",
+                                        fieldType: "number",
+                                        label: "Line total ($)",
+                                        conditions: { readOnly: true },
+                                        computed: {
+                                            expr: {
+                                                lang: "json-logic",
+                                                expr: {
+                                                    "*": [
+                                                        { var: "$row.qty" },
+                                                        {
+                                                            var: "$row.unitCost",
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                        },
+                                        layout: { span: { sm: 3 } },
+                                    },
+                                ],
+                            },
+                        },
+                        {
+                            kind: "field",
+                            id: "subtotal",
+                            fieldType: "number",
+                            label: "Subtotal ($)",
+                            conditions: { readOnly: true },
+                            computed: {
+                                expr: {
+                                    lang: "json-logic",
+                                    expr: {
+                                        sum: {
+                                            var: "/budgetItems[*].lineTotal",
+                                        },
+                                    },
+                                },
+                            },
+                            layout: { span: { sm: 4 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "contingency",
+                            fieldType: "number",
+                            label: "Contingency reserve ($)",
+                            description:
+                                "Computed at 10% of subtotal, but overridable — type any custom amount.",
+                            min: 0,
+                            computed: {
+                                overridable: true,
+                                expr: {
+                                    lang: "json-logic",
+                                    expr: {
+                                        "*": [{ var: "/subtotal" }, 0.1],
+                                    },
+                                },
+                            },
+                            layout: { span: { sm: 4 } },
+                        },
+                        {
+                            kind: "field",
+                            id: "grandTotal",
+                            fieldType: "number",
+                            label: "Grand total ($)",
+                            conditions: { readOnly: true },
+                            computed: {
+                                expr: {
+                                    lang: "json-logic",
+                                    expr: {
+                                        "+": [
+                                            { var: "/subtotal" },
+                                            { var: "/contingency" },
+                                        ],
+                                    },
+                                },
+                            },
+                            validations: [
+                                {
+                                    type: "max",
+                                    value: 25000,
+                                    severity: "warning",
+                                    message:
+                                        "Grants over $25,000 require executive sign-off (non-blocking warning).",
+                                },
+                            ],
+                            layout: { span: { sm: 4 } },
+                        },
+                        {
+                            kind: "group",
+                            id: "payment",
+                            label: "Disbursement Account (dataScope)",
+                            dataScope: true,
+                            ui: { columns: 2 },
+                            layout: { span: { sm: 12 } },
+                            children: [
+                                {
+                                    kind: "field",
+                                    id: "card",
+                                    fieldType: "text",
+                                    label: "Corporate card / account (redacted in debugger)",
+                                    placeholder: "4242-4242-4242-4242",
+                                    defaultValue: "4242-4242-4242-4242",
+                                    layout: { span: { sm: 6 } },
+                                },
+                                {
+                                    kind: "field",
+                                    id: "poNumber",
+                                    fieldType: "text",
+                                    label: "Purchase order # (Enterprise only)",
+                                    placeholder: "PO-2026-001",
+                                    whenDisabled: "exclude",
+                                    conditions: {
+                                        disabled: {
+                                            lang: "json-logic",
+                                            expr: {
+                                                "!=": [
+                                                    { var: "/tier" },
+                                                    "enterprise",
+                                                ],
+                                            },
+                                        },
+                                    },
+                                    layout: { span: { sm: 6 } },
+                                },
+                            ],
+                        },
+                        {
+                            kind: "field",
+                            id: "acceptPolicy",
+                            fieldType: "boolean",
+                            label: "I confirm the budget and grant terms are accurate",
+                            conditions: { required: true },
+                            layout: { span: { sm: 12 } },
+                        },
+                    ],
+                },
+            ],
+        },
+    },
 ];
 
 export function formatPresetSchema(schema: FormSchema): string {

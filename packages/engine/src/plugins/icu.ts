@@ -1,10 +1,10 @@
-// Built-in ICU MessageFormat subset plugin (@formgraph/engine/icu, docs/design/10 §2.1, §3.4).
+// Built-in ICU MessageFormat subset plugin (@formgraph/engine/plugins/icu, docs/design/10 §2.1, §3.4).
 
 import type { Json, LocaleTag, Text } from "@formgraph/schema";
 
-import { definePlugin } from "./plugin-def.js";
-import type { PluginFactory } from "./plugins.js";
-import type { TextFormatFn } from "./text.js";
+import { definePlugin } from "../plugin-def.js";
+import type { PluginFactory } from "../plugins.js";
+import type { TextFormatFn } from "../text.js";
 
 type AstNode =
     | { readonly kind: "lit"; readonly v: string }

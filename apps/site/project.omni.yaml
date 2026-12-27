@@ -19,7 +19,7 @@ dependencies:
 tasks:
   generate:
     description: Generate Pureform Panda adapter files
-    command: node node_modules/@pureform/cli/dist/pureform.mjs generate
+    exec: node node_modules/@pureform/cli/dist/pureform.mjs generate
     dependencies:
       - "^build"
     cache:
@@ -33,7 +33,7 @@ tasks:
           - ".pureform/**/*"
   prepare:
     description: Generate Panda CSS styled-system
-    command: bun x panda codegen
+    exec: bun x panda codegen
     dependencies:
       - generate
     cache:
@@ -72,7 +72,7 @@ tasks:
             - "pureform.codegen.ts"
   test:unit:
     enabled: true
-    command: bun x vitest run --config vitest.config.ts
+    exec: bun x vitest run --config vitest.config.ts
     dependencies:
       append:
         - prepare

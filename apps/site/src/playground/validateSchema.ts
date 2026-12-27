@@ -1,3 +1,4 @@
+import { validateIcuMessage } from "@formgraph/engine/plugins/icu";
 import {
     compileSchema,
     detectSchema,
@@ -82,7 +83,12 @@ export function validatePlaygroundSchema(
         };
     }
 
-    const validated = validateSchemaInput(parsed);
+    const validated = validateSchemaInput(
+        parsed,
+        registry.plugins.has("icu")
+            ? { textFormat: { validate: validateIcuMessage } }
+            : undefined,
+    );
     const hasInputError = validated.diagnostics.some((d) =>
         d.code.startsWith("E_"),
     );

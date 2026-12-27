@@ -8,7 +8,7 @@ Localize field labels, descriptions, placeholders, and validation messages acros
 ## Prerequisites
 
 - A FormGraph schema (`schemaVersion: "1.0"`).
-- Note that the `icu` plugin (`@formgraph/engine/icu`) is enabled by default in `@formgraph/engine`. If you use `@formgraph/engine/core`, install it via `createRegistry().plugin(icu)`.
+- Note that the `icu` plugin (`@formgraph/engine/plugins/icu`) is enabled by default in `@formgraph/engine`. If you use `@formgraph/engine/core`, install it via `createRegistry().plugin(icu)`.
 
 ## 1. Author localizable text and inline bundles in your schema
 
@@ -147,7 +147,7 @@ export function LocaleSwitcher() {
 
 ## 4. Use supported ICU MessageFormat syntax
 
-The built-in `icu` plugin (`@formgraph/engine/icu`) formats messages with `Intl.PluralRules`, `Intl.NumberFormat`, and `Intl.DateTimeFormat`, supporting:
+The built-in `icu` plugin (`@formgraph/engine/plugins/icu`) formats messages with `Intl.PluralRules`, `Intl.NumberFormat`, and `Intl.DateTimeFormat`, supporting:
 
 - Simple placeholders: `{name}`
 - Plurals and ordinals: `{count, plural, =0 {No items} one {# item} other {# items}}`, `{rank, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}`
@@ -157,7 +157,7 @@ The built-in `icu` plugin (`@formgraph/engine/icu`) formats messages with `Intl.
 To validate translation strings in CI or a CMS pipeline before shipping, call `validateIcuMessage`:
 
 ```ts
-import { validateIcuMessage } from "@formgraph/engine/icu";
+import { validateIcuMessage } from "@formgraph/engine/plugins/icu";
 
 validateIcuMessage("{count, plural, one {# item} other {# items}}");
 ```

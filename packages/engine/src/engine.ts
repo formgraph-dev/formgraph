@@ -1127,7 +1127,7 @@ export class FormEngine<
 
         this._serverMode = options.server === true;
         this._allow = options.allow;
-        this._params = { ...(options.params ?? {}) };
+        this._params = { ...options.params };
         this._onSubmitFailed = options.onSubmitFailed;
         const compileRegistry = buildCompileRegistry(
             reg,
@@ -1255,14 +1255,14 @@ export class FormEngine<
         this.diagnostics = diags;
         this.graph = new RuntimeGraph(this.schema);
         const mergedGates = {
-            ...(this.schema.schema.submission?.gates ?? {}),
-            ...(options.gates ?? {}),
+            ...this.schema.schema.submission?.gates,
+            ...options.gates,
         };
         this._notices = new NoticeStore(
             this._severities,
             Object.keys(mergedGates).length > 0 ? mergedGates : undefined,
         );
-        this._context = { ...(options.context ?? {}) };
+        this._context = { ...options.context };
 
         const vc = this.schema.schema.validation;
         this._validationConfig = {
@@ -1290,7 +1290,7 @@ export class FormEngine<
             : undefined;
 
         this.store = new FormStore({
-            ...(options.storeOptions ?? {}),
+            ...options.storeOptions,
             defaultValues,
             ...(loadedValues !== undefined ? { loadedValues } : {}),
         });
@@ -2575,10 +2575,16 @@ export class FormEngine<
             }
         }
 
-        if (formNotices.length > 0) {
-            this._externalFormNotices = formNotices;
-            this._syncFormNotices();
-        }
+        // Clear prior field-level external notices not present in the new set.
+        this._notices.clearExternalMatching((rk) => {
+            if (byKey.has(rk)) return false;
+            const candidate = this._fromRowKeyPath(rk);
+            if (candidate !== null) touchedPaths.add(candidate);
+            return true;
+        });
+
+        this._externalFormNotices = formNotices;
+        this._syncFormNotices();
         for (const [rk, list] of byKey) {
             this._notices.setSource(rk, "external", list);
         }
@@ -3010,6 +3016,7 @@ export class FormEngine<
                 ? this._options.getReadable(resolveDp, initialNode)
                 : undefined;
 
+        // oxlint-disable-next-line typescript/no-this-alias
         const self = this;
         let cachedIdsRk: RowKeyPath | null = null;
         let cachedIds: FieldIds | null = null;
@@ -3958,13 +3965,11 @@ export class FormEngine<
                     (t) => `${t.dataPath}::${t.schemaPath}::${t.facet}`,
                 ),
             );
-            if (deferred.length > 0) {
-                for (const t of deferred) {
-                    const k = `${t.dataPath}::${t.schemaPath}::${t.facet}`;
-                    if (!seen.has(k)) {
-                        seen.add(k);
-                        dirtyTargets.push(t);
-                    }
+            for (const t of deferred) {
+                const k = `${t.dataPath}::${t.schemaPath}::${t.facet}`;
+                if (!seen.has(k)) {
+                    seen.add(k);
+                    dirtyTargets.push(t);
                 }
             }
             if (contextKeys.length > 0) {
@@ -7200,6 +7205,7 @@ export class FormEngine<
         const abortCtrl = this._createAbortController();
         this._submitAbort = abortCtrl;
         this._submitAbortReason = null;
+        // oxlint-disable-next-line typescript/no-redundant-type-constituents
         let timeoutHandle: EngineTimerHandle | null = null;
         const priorPhase = this._phase;
         let readySettled = priorPhase !== "loading";
@@ -9094,6 +9100,7 @@ export class FormEngine<
     }
 
     get [INTERNAL_ENGINE](): EngineInternals {
+        // oxlint-disable-next-line typescript/no-this-alias
         const engine = this;
         return {
             store: this.store,

@@ -15,12 +15,12 @@ import {
     type LocaleSource,
     type TextFormat,
 } from "./core.js";
-import { icu } from "./icu.js";
 import {
     createFormEngine as createDefaultEngine,
     loadSchema as defaultLoadSchema,
 } from "./index.js";
 import { EngineDiagnosticError } from "./origins.js";
+import { icu } from "./plugins/icu.js";
 
 describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, LocaleSource & setLocale", () => {
     it("normalizes BCP 47 tags and rejects POSIX underscores with E_INVALID_LOCALE", async () => {
@@ -37,9 +37,11 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
         try {
             createCoreEngine({ schema, i18n: { locale: "de_DE" } });
         } catch (err) {
+            // oxlint-disable-next-line vitest/no-conditional-expect
             expect((err as EngineDiagnosticError).diagnostic.code).toBe(
                 "E_INVALID_LOCALE",
             );
+            // oxlint-disable-next-line vitest/no-conditional-expect
             expect((err as Error).message).toContain("de-DE");
         }
 
@@ -186,14 +188,16 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
             ],
         };
 
-        // Slim core loadSchema rejects ICU syntax with E_PLUGIN_MISSING naming @formgraph/engine/icu
+        // Slim core loadSchema rejects ICU syntax with E_PLUGIN_MISSING naming @formgraph/engine/plugins/icu
         const loaded = await coreLoadSchema(icuSchema);
         expect(loaded.ok).toBe(false);
         const pluginMissing = loaded.diagnostics.find(
             (d) => d.code === "E_PLUGIN_MISSING",
         );
         expect(pluginMissing).toBeDefined();
-        expect(pluginMissing?.message).toContain("@formgraph/engine/icu");
+        expect(pluginMissing?.message).toContain(
+            "@formgraph/engine/plugins/icu",
+        );
 
         // Default entry auto-installs icu plugin
         const defaultEngine = createDefaultEngine({ schema: icuSchema });

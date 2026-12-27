@@ -124,6 +124,31 @@ function isScalarVisibleOperand(
     );
 }
 
+const VALID_ID_PATTERN = /^[A-Za-z0-9_.-]+$/;
+
+export function validateBuilderId(
+    id: string,
+    options?: {
+        readonly siblingIds?: readonly string[];
+        readonly label?: string;
+    },
+): string | undefined {
+    const label = options?.label ?? "ID";
+    if (id.trim().length === 0) {
+        return `${label} is required`;
+    }
+    if (/[\s/]/.test(id)) {
+        return `${label} cannot contain spaces or "/"`;
+    }
+    if (!VALID_ID_PATTERN.test(id)) {
+        return `${label} may only use letters, numbers, "_", "-", or "."`;
+    }
+    if (options?.siblingIds?.includes(id)) {
+        return `Duplicate ID "${id}"`;
+    }
+    return undefined;
+}
+
 export function parseSchemaForBuilder(
     schemaText: string,
 ): BuilderSchemaState | null {
@@ -137,10 +162,7 @@ export function parseSchemaForBuilder(
             return null;
         }
         return {
-            formId:
-                typeof parsed.formId === "string"
-                    ? parsed.formId
-                    : "custom-form",
+            formId: typeof parsed.formId === "string" ? parsed.formId : "",
             title: typeof parsed.title === "string" ? parsed.title : "",
             nodes: parsed.structure as readonly Node[],
         };
@@ -193,9 +215,7 @@ function extractSimpleVisibleCondition(
     return null;
 }
 
-function extractLayoutDraft(
-    raw: Record<string, unknown>,
-): BuilderLayoutDraft {
+function extractLayoutDraft(raw: Record<string, unknown>): BuilderLayoutDraft {
     const layout = isPlainObject(raw["layout"]) ? raw["layout"] : undefined;
     const span =
         layout && isPlainObject(layout["span"]) ? layout["span"] : undefined;
@@ -352,9 +372,8 @@ function applyTextProperty(
     draftValue: string,
     existingRaw: Record<string, unknown> | undefined,
 ): void {
-    const trimmed = draftValue.trim();
-    if (trimmed) {
-        base[key] = trimmed;
+    if (draftValue.length > 0) {
+        base[key] = draftValue;
     } else if (existingRaw && isPlainObject(existingRaw[key])) {
         // Preserve localized text object when the user did not enter a string override.
         base[key] = existingRaw[key];
@@ -372,13 +391,23 @@ export function builderDraftToNode(
             ? (existing as unknown as Record<string, unknown>)
             : undefined;
     const prevDraft = existing ? nodeToBuilderDraft(existing) : null;
+    const fieldTypeChanged =
+        existingRaw !== undefined &&
+        existingRaw["fieldType"] !== draft.fieldType;
     const base: Record<string, unknown> = existingRaw
         ? { ...existingRaw }
         : { kind: "field" };
 
     base["kind"] = "field";
-    base["id"] = draft.id.trim() || "field";
+    base["id"] = draft.id;
     base["fieldType"] = draft.fieldType;
+
+    if (fieldTypeChanged) {
+        delete base["defaultValue"];
+        delete base["format"];
+        delete base["pattern"];
+        delete base["computed"];
+    }
 
     applyTextProperty(base, "label", draft.label, existingRaw);
     applyTextProperty(base, "description", draft.description, existingRaw);
@@ -421,8 +450,9 @@ export function builderDraftToNode(
     }
 
     const existingUi = isPlainObject(base["ui"]) ? { ...base["ui"] } : {};
-    if (draft.variant.trim()) {
-        existingUi["variant"] = draft.variant.trim();
+    const nextVariant = fieldTypeChanged ? "" : draft.variant.trim();
+    if (nextVariant) {
+        existingUi["variant"] = nextVariant;
         base["ui"] = existingUi;
     } else {
         delete existingUi["variant"];
@@ -450,10 +480,7 @@ export function builderDraftToNode(
                     draft.options.length > 0
                         ? draft.options.map((opt) => ({
                               value: opt.value.trim() || "option",
-                              label:
-                                  opt.label.trim() ||
-                                  opt.value.trim() ||
-                                  "Option",
+                              label: opt.label || opt.value.trim() || "Option",
                           }))
                         : [
                               { value: "option-1", label: "Option 1" },
@@ -480,8 +507,7 @@ export function builderDraftToNode(
 
                 // Pass 1: exact (value, label) matches.
                 draft.options.forEach((opt, idx) => {
-                    const label =
-                        opt.label.trim() || opt.value.trim() || "Option";
+                    const label = opt.label || opt.value.trim() || "Option";
                     const trimmedValue = opt.value.trim();
                     const found = existingItems.findIndex(
                         (item, eIdx) =>
@@ -497,8 +523,7 @@ export function builderDraftToNode(
                 // if another renamed item's synthesized slug collides with their value).
                 draft.options.forEach((opt, idx) => {
                     if (matchedIndices[idx] !== null) return;
-                    const label =
-                        opt.label.trim() || opt.value.trim() || "Option";
+                    const label = opt.label || opt.value.trim() || "Option";
                     const found = existingItems.findIndex(
                         (item, eIdx) =>
                             !usedExisting.has(eIdx) && item["label"] === label,
@@ -528,8 +553,7 @@ export function builderDraftToNode(
                 });
 
                 mergedItems = draft.options.map((opt, idx) => {
-                    const label =
-                        opt.label.trim() || opt.value.trim() || "Option";
+                    const label = opt.label || opt.value.trim() || "Option";
                     const matchIdx = matchedIndices[idx] ?? null;
                     if (matchIdx !== null) {
                         return { ...existingItems[matchIdx], label };
@@ -685,16 +709,17 @@ export function createNewNode(
     existingIds: readonly string[],
 ): Node {
     if (kind === "group" || kind === "step") {
-        const id = makeUniqueId(kind === "step" ? "step" : "section", existingIds);
+        const id = makeUniqueId(
+            kind === "step" ? "step" : "section",
+            existingIds,
+        );
         return {
             kind: "group",
             id,
             label: kind === "step" ? "New Step" : "New Section",
             dataScope: true,
             ...(kind === "step" ? { step: true } : {}),
-            children: [
-                builderDraftToNode(createNewFieldDraft("text", [])),
-            ],
+            children: [builderDraftToNode(createNewFieldDraft("text", []))],
         } as unknown as Node;
     }
     if (kind === "content") {
@@ -717,9 +742,7 @@ export function createNewNode(
             item: {
                 kind: "group",
                 id: "item",
-                children: [
-                    builderDraftToNode(createNewFieldDraft("text", [])),
-                ],
+                children: [builderDraftToNode(createNewFieldDraft("text", []))],
             },
         } as unknown as Node;
     }
@@ -731,7 +754,8 @@ export function duplicateNode(
     existingIds: readonly string[],
 ): Node {
     const copy = structuredClone(node) as unknown as Record<string, unknown>;
-    const baseId = typeof copy["id"] === "string" ? `${copy["id"]}Copy` : "copy";
+    const baseId =
+        typeof copy["id"] === "string" ? `${copy["id"]}Copy` : "copy";
     const used = new Set(existingIds);
     let candidate = baseId;
     let idx = 2;
@@ -751,7 +775,11 @@ function applySimpleVisibility(
 ): void {
     const prev = extractSimpleVisibleCondition(existingRaw);
     const prevPath = prev ? prev.path : "";
-    const prevVal = prev ? (prev.operand === null ? "" : String(prev.operand)) : "";
+    const prevVal = prev
+        ? prev.operand === null
+            ? ""
+            : String(prev.operand)
+        : "";
     if (visibleWhenPath === prevPath && visibleWhenValue === prevVal) return;
 
     const existingConditions = isPlainObject(base["conditions"])
@@ -789,7 +817,8 @@ export function nodeToGroupDraft(node: Node): BuilderGroupDraft | null {
         step: raw["step"] === true,
         dataScope: raw["dataScope"] === true,
         columns:
-            typeof ui?.["columns"] === "number" && Number.isFinite(ui["columns"])
+            typeof ui?.["columns"] === "number" &&
+            Number.isFinite(ui["columns"])
                 ? ui["columns"]
                 : undefined,
         visibleWhenPath: simpleVisible ? simpleVisible.path : "",
@@ -808,14 +837,18 @@ export function groupDraftToNode(
 ): Node {
     const existingRaw = existing as unknown as Record<string, unknown>;
     const base: Record<string, unknown> = { ...existingRaw };
-    base["id"] = draft.id.trim() || "group";
+    base["id"] = draft.id;
     applyTextProperty(base, "label", draft.label, existingRaw);
     if (draft.step) base["step"] = true;
     else delete base["step"];
     if (draft.dataScope) base["dataScope"] = true;
     else delete base["dataScope"];
     const existingUi = isPlainObject(base["ui"]) ? { ...base["ui"] } : {};
-    if (typeof draft.columns === "number" && Number.isFinite(draft.columns) && draft.columns >= 1) {
+    if (
+        typeof draft.columns === "number" &&
+        Number.isFinite(draft.columns) &&
+        draft.columns >= 1
+    ) {
         existingUi["columns"] = Math.round(draft.columns);
         base["ui"] = existingUi;
     } else {
@@ -870,11 +903,12 @@ export function contentDraftToNode(
 ): Node {
     const existingRaw = existing as unknown as Record<string, unknown>;
     const base: Record<string, unknown> = { ...existingRaw };
-    base["id"] = draft.id.trim() || "content";
+    base["id"] = draft.id;
     applyTextProperty(base, "label", draft.label, existingRaw);
     applyTextProperty(base, "description", draft.description, existingRaw);
     const ui = isPlainObject(base["ui"]) ? { ...base["ui"] } : {};
-    ui["variant"] = typeof ui["variant"] === "string" ? ui["variant"] : "callout";
+    ui["variant"] =
+        typeof ui["variant"] === "string" ? ui["variant"] : "callout";
     if (draft.tone === "neutral") delete ui["tone"];
     else ui["tone"] = draft.tone;
     base["ui"] = ui;
@@ -915,7 +949,7 @@ export function arrayDraftToNode(
 ): Node {
     const existingRaw = existing as unknown as Record<string, unknown>;
     const base: Record<string, unknown> = { ...existingRaw };
-    base["id"] = draft.id.trim() || "items";
+    base["id"] = draft.id;
     applyTextProperty(base, "label", draft.label, existingRaw);
     if (typeof draft.minItems === "number") base["minItems"] = draft.minItems;
     else delete base["minItems"];
@@ -935,8 +969,88 @@ export function isProviderBackedChoice(node: Node): string | null {
     if (node.kind !== "field") return null;
     const raw = node as unknown as Record<string, unknown>;
     const opts = isPlainObject(raw["options"]) ? raw["options"] : undefined;
-    if (opts?.["source"] === "provider" && typeof opts["providerId"] === "string") {
+    if (
+        opts?.["source"] === "provider" &&
+        typeof opts["providerId"] === "string"
+    ) {
         return opts["providerId"];
     }
     return null;
+}
+
+function findChildArrayAtPath(
+    structure: Node[],
+    parentPath: readonly string[],
+): Node[] | null {
+    let currentList: Node[] = structure;
+    for (const seg of parentPath) {
+        const container = currentList.find((n) => n.id === seg) as
+            | Record<string, unknown>
+            | undefined;
+        if (!container) return null;
+        if (
+            container["kind"] === "group" &&
+            Array.isArray(container["children"])
+        ) {
+            currentList = container["children"] as Node[];
+        } else if (
+            container["kind"] === "array" &&
+            isPlainObject(container["item"]) &&
+            Array.isArray(container["item"]["children"])
+        ) {
+            currentList = container["item"]["children"] as Node[];
+        } else {
+            return null;
+        }
+    }
+    return currentList;
+}
+
+export function reorderSchemaNode(
+    schemaText: string,
+    parentPath: readonly string[],
+    fromId: string,
+    toId: string,
+): string | null {
+    if (fromId === toId) return null;
+    return updateSchemaJsonWithNodes(schemaText, (_schema, structure) => {
+        const list = findChildArrayAtPath(structure, parentPath);
+        if (!list) return;
+        const fromIdx = list.findIndex((n) => n.id === fromId);
+        const toIdx = list.findIndex((n) => n.id === toId);
+        if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+        const [moved] = list.splice(fromIdx, 1);
+        if (moved) list.splice(toIdx, 0, moved);
+    });
+}
+
+export function resizeSchemaNodeSpan(
+    schemaText: string,
+    nodePath: readonly string[],
+    span: number,
+): string | null {
+    if (nodePath.length === 0) return null;
+    const clamped = Math.min(12, Math.max(1, Math.round(span)));
+    const parentPath = nodePath.slice(0, -1);
+    const targetId = nodePath[nodePath.length - 1]!;
+    return updateSchemaJsonWithNodes(schemaText, (_schema, structure) => {
+        const list = findChildArrayAtPath(structure, parentPath);
+        if (!list) return;
+        const idx = list.findIndex((n) => n.id === targetId);
+        if (idx === -1) return;
+        const raw = { ...(list[idx] as unknown as Record<string, unknown>) };
+        const prevLayout = isPlainObject(raw["layout"])
+            ? { ...raw["layout"] }
+            : {};
+        const prevSpan = isPlainObject(prevLayout["span"])
+            ? { ...prevLayout["span"] }
+            : {};
+        prevSpan["sm"] = clamped;
+        if (typeof prevSpan["md"] === "number") prevSpan["md"] = clamped;
+        if (typeof prevSpan["lg"] === "number") prevSpan["lg"] = clamped;
+        if (typeof prevSpan["xl"] === "number") prevSpan["xl"] = clamped;
+        prevLayout["span"] = prevSpan;
+        raw["layout"] = prevLayout;
+        list[idx] = raw as unknown as Node;
+    });
 }

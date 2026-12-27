@@ -39,6 +39,8 @@ tasks:
 
   check:format:
     exec: bun x oxfmt --check
+    dependencies:
+      - ^check:format
 
   check:lint:
     # From the workspace root, so its config is the root one: its `options` (type-aware rules,
@@ -48,6 +50,7 @@ tasks:
     # Type-aware rules and type checking resolve dependencies' built declarations, as
     # `check:types` does.
     dependencies:
+      - ^check:lint
       - ^build
 
   check:types:
@@ -55,6 +58,7 @@ tasks:
     exec: sh -c 'bun x tsc --noEmit -p tsconfig.json && if [ -f tsconfig.node.json ]; then bun x tsc -p tsconfig.node.json; fi'
     # Resolves dependencies' built declarations.
     dependencies:
+      - ^check:types
       - ^build
     cache:
       key:
@@ -69,9 +73,9 @@ tasks:
   check:
     exec: ""
     dependencies:
-      - ^check:fmt
-      - ^check:lint
-      - ^check:format
+      - check:format
+      - check:lint
+      - check:format
 
 meta:
   language: typescript

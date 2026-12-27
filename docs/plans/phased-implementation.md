@@ -153,7 +153,7 @@ Every phase PR must follow these repository rules:
 - [x] **Phase 10 — Localization, core `{name}` formatter & `icu` built-in plugin (M3b)**
     - **Est. size:** ~25–35 files | **Depends on:** Phase 6 _(parallelizable with Phases 7–9)_
     - **Deliverables:**
-        - In `packages/engine`: `LocalizableString`, resolver chain (host → contract `locales` → fallback → `default`, D18), BCP 47 normalization, `localeSources`, `setLocale` (no state mutation), core `{name}` formatter, `@formgraph/engine/icu` plugin (`10 §2.1`), and localization inspection probes.
+        - In `packages/engine`: `LocalizableString`, resolver chain (host → contract `locales` → fallback → `default`, D18), BCP 47 normalization, `localeSources`, `setLocale` (no state mutation), core `{name}` formatter, `@formgraph/engine/plugins/icu` plugin (`10 §2.1`), and localization inspection probes.
     - **Check:** Locale resolution, fallback, pluralization/ICU tests + ~2 kB `icu` size budget.
 
 - [x] **Phase 11 — Macro engine (`expandSchema`), JSON Schema import/export & `@formgraph/macros` (M3c)**

@@ -118,10 +118,16 @@ export function createFlipAnimator(durationMs = 240): FlipAnimator {
                 newestEl &&
                 typeof newestEl.scrollIntoView === "function"
             ) {
-                newestEl.scrollIntoView({
-                    behavior: animate ? "smooth" : "auto",
-                    block: "nearest",
-                });
+                const rect = newestEl.getBoundingClientRect();
+                const viewportH =
+                    window.innerHeight || document.documentElement.clientHeight;
+                const inView = rect.top >= 0 && rect.bottom <= viewportH;
+                if (!inView) {
+                    newestEl.scrollIntoView({
+                        behavior: animate ? "smooth" : "auto",
+                        block: "nearest",
+                    });
+                }
             }
         });
     };

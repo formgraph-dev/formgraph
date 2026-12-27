@@ -108,7 +108,7 @@ export function checkCoreMessageSyntax(message: string): MessageCheckResult {
                     return {
                         ok: false,
                         kind: "icu-required",
-                        reason: `Message uses ICU '${argType}' syntax, which requires the '@formgraph/engine/icu' plugin.`,
+                        reason: `Message uses ICU '${argType}' syntax, which requires the '@formgraph/engine/plugins/icu' plugin.`,
                     };
                 }
                 return {

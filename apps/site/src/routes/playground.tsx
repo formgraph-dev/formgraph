@@ -15,16 +15,24 @@ import {
     createMemo,
     createSignal,
     Show,
+    untrack,
     type Element as SolidElement,
 } from "solid-js";
 
 import { SiteAppBar } from "../components/SiteAppBar";
+import {
+    reorderSchemaNode,
+    resizeSchemaNodeSpan,
+} from "../playground/builderModel";
 import { DataSourcesPanel } from "../playground/components/DataSourcesPanel";
 import { DebuggerPanel } from "../playground/components/DebuggerPanel";
 import { PreviewPane } from "../playground/components/PreviewPane";
 import { SchemaEditor } from "../playground/components/SchemaEditor";
 import { SubmissionsInspector } from "../playground/components/SubmissionsInspector";
-import { VisualBuilder } from "../playground/components/VisualBuilder";
+import {
+    VisualBuilder,
+    type BuilderFocusRequest,
+} from "../playground/components/VisualBuilder";
 import {
     buildPlaygroundRegistry,
     DEFAULT_PROVIDERS,
@@ -108,6 +116,49 @@ function PlaygroundPage(): SolidElement {
     const [leftTab, setLeftTab] = createSignal("json");
     const [builderMounted, setBuilderMounted] = createSignal(false);
     const [rightTab, setRightTab] = createSignal("preview");
+    const [activeBuilderPath, setActiveBuilderPath] = createSignal<
+        readonly string[] | null
+    >(null);
+    const [builderFocusRequest, setBuilderFocusRequest] =
+        createSignal<BuilderFocusRequest | null>(null);
+    let focusRequestSeq = 0;
+
+    const handleEditNodeFromPreview = (path: readonly string[]) => {
+        setBuilderMounted(true);
+        setLeftTab("builder");
+        setActiveBuilderPath(path);
+        focusRequestSeq += 1;
+        setBuilderFocusRequest({ path, seq: focusRequestSeq });
+    };
+
+    const handleExitEditFromPreview = () => {
+        setActiveBuilderPath(null);
+        focusRequestSeq += 1;
+        setBuilderFocusRequest({ path: [], seq: focusRequestSeq });
+    };
+
+    const handleReorderNodeFromPreview = (
+        parentPath: readonly string[],
+        fromId: string,
+        toId: string,
+    ) => {
+        const next = reorderSchemaNode(schemaText(), parentPath, fromId, toId);
+        if (next) {
+            setSchemaText(next);
+            setDebouncedSchemaText(next);
+        }
+    };
+
+    const handleResizeNodeFromPreview = (
+        nodePath: readonly string[],
+        span: number,
+    ) => {
+        const next = resizeSchemaNodeSpan(schemaText(), nodePath, span);
+        if (next) {
+            setSchemaText(next);
+            setDebouncedSchemaText(next);
+        }
+    };
 
     createEffect(
         () => undefined,
@@ -142,7 +193,7 @@ function PlaygroundPage(): SolidElement {
     createEffect(
         () => schemaText(),
         (nextText) => {
-            if (nextText === debouncedSchemaText()) return;
+            if (nextText === untrack(debouncedSchemaText)) return;
             const timer = setTimeout(() => {
                 setDebouncedSchemaText(nextText);
             }, PREVIEW_DEBOUNCE_MS);
@@ -247,6 +298,8 @@ function PlaygroundPage(): SolidElement {
         setPresetId(preset.id);
         setSchemaText(formatted);
         setDebouncedSchemaText(formatted);
+        setActiveBuilderPath(null);
+        setBuilderFocusRequest(null);
     };
 
     const handleFormat = () => {
@@ -325,6 +378,11 @@ function PlaygroundPage(): SolidElement {
                                             <VisualBuilder
                                                 schemaText={schemaText()}
                                                 active={leftTab() === "builder"}
+                                                activePath={activeBuilderPath()}
+                                                focusRequest={builderFocusRequest()}
+                                                onActivePathChange={
+                                                    setActiveBuilderPath
+                                                }
                                                 onChangeSchemaText={
                                                     setSchemaText
                                                 }
@@ -371,6 +429,20 @@ function PlaygroundPage(): SolidElement {
                                     <PreviewPane
                                         engine={activeEngine()}
                                         targetId={detectedTargetId()}
+                                        presetId={presetId()}
+                                        activeNodePath={
+                                            leftTab() === "builder"
+                                                ? activeBuilderPath()
+                                                : null
+                                        }
+                                        onEditNode={handleEditNodeFromPreview}
+                                        onExitEdit={handleExitEditFromPreview}
+                                        onReorderNode={
+                                            handleReorderNodeFromPreview
+                                        }
+                                        onResizeNode={
+                                            handleResizeNodeFromPreview
+                                        }
                                     />
                                 </div>
                             </Tabs.Content>
@@ -379,7 +451,12 @@ function PlaygroundPage(): SolidElement {
                                     <SubmissionsInspector
                                         config={submitConfig()}
                                         submissions={submissions()}
-                                        onChangeConfig={setSubmitConfig}
+                                        onChangeConfig={(next) => {
+                                            setSubmitConfig(next);
+                                            activeEngine()?.setExternalErrors(
+                                                [],
+                                            );
+                                        }}
                                         onClear={() => setSubmissions([])}
                                     />
                                 </div>

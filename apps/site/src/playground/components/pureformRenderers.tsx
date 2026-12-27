@@ -48,6 +48,10 @@ import {
 
 import { ConfirmDialog } from "./ConfirmDialog";
 import { createFlipAnimator } from "./flip";
+import {
+    PreviewNodePathProvider,
+    PreviewNodeShell,
+} from "./PreviewLinkContext";
 
 const layoutItemStyles = css({
     minWidth: "0",
@@ -354,7 +358,11 @@ function PureformTextRenderer(
     const isDisabled = createMemo(() => state().disabled || form().submitting);
 
     return (
-        <div class={fieldWrapStyles} style={nodeLayoutStyle(props.node)}>
+        <PreviewNodeShell
+            nodeId={props.node.id}
+            class={fieldWrapStyles}
+            style={nodeLayoutStyle(props.node)}
+        >
             <Show
                 when={isMultiline()}
                 fallback={
@@ -409,7 +417,7 @@ function PureformTextRenderer(
                     />
                 )}
             </Show>
-        </div>
+        </PreviewNodeShell>
     );
 }
 
@@ -444,7 +452,11 @@ function PureformNumberRenderer(
     );
 
     return (
-        <div class={fieldWrapStyles} style={nodeLayoutStyle(props.node)}>
+        <PreviewNodeShell
+            nodeId={props.node.id}
+            class={fieldWrapStyles}
+            style={nodeLayoutStyle(props.node)}
+        >
             <NumberField
                 variant="outlined"
                 label={state().label}
@@ -481,7 +493,7 @@ function PureformNumberRenderer(
                     },
                 }}
             />
-        </div>
+        </PreviewNodeShell>
     );
 }
 
@@ -502,7 +514,11 @@ function PureformBooleanRenderer(
     const isDisabled = createMemo(() => state().disabled || form().submitting);
 
     return (
-        <div class={fieldWrapStyles} style={nodeLayoutStyle(props.node)}>
+        <PreviewNodeShell
+            nodeId={props.node.id}
+            class={fieldWrapStyles}
+            style={nodeLayoutStyle(props.node)}
+        >
             <div class={toggleRowStyles}>
                 <div class={toggleLeftStyles}>
                     <Show
@@ -580,8 +596,16 @@ function PureformBooleanRenderer(
                     </Text>
                 )}
             </Show>
-        </div>
+        </PreviewNodeShell>
     );
+}
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function toIsoDateOrUndefined(raw: unknown): string | undefined {
+    if (typeof raw !== "string") return undefined;
+    const candidate = raw.slice(0, 10);
+    return ISO_DATE_RE.test(candidate) ? candidate : undefined;
 }
 
 function PureformDateRenderer(
@@ -597,24 +621,29 @@ function PureformDateRenderer(
     const supporting = createMemo(() =>
         firstSupportingMessage(state().description, state().feedback),
     );
-    const formattedValue = createMemo(() =>
-        formatDateInputValue(state().value, props.node),
-    );
+    const formattedValue = createMemo(() => {
+        const val = state().value;
+        return typeof val === "string"
+            ? formatDateInputValue(val, props.node)
+            : "";
+    });
     const pickerValue = createMemo(() => {
-        const iso = formattedValue();
+        const iso = toIsoDateOrUndefined(formattedValue());
         return iso ? [iso] : [];
     });
-    const minDate = createMemo(() => {
-        const raw = (props.node as { readonly min?: unknown }).min;
-        return typeof raw === "string" ? raw.slice(0, 10) : undefined;
-    });
-    const maxDate = createMemo(() => {
-        const raw = (props.node as { readonly max?: unknown }).max;
-        return typeof raw === "string" ? raw.slice(0, 10) : undefined;
-    });
+    const minDate = createMemo(() =>
+        toIsoDateOrUndefined((props.node as { readonly min?: unknown }).min),
+    );
+    const maxDate = createMemo(() =>
+        toIsoDateOrUndefined((props.node as { readonly max?: unknown }).max),
+    );
 
     return (
-        <div class={fieldWrapStyles} style={nodeLayoutStyle(props.node)}>
+        <PreviewNodeShell
+            nodeId={props.node.id}
+            class={fieldWrapStyles}
+            style={nodeLayoutStyle(props.node)}
+        >
             <Show
                 when={inputType() === "date"}
                 fallback={
@@ -709,7 +738,7 @@ function PureformDateRenderer(
                     />
                 )}
             </Show>
-        </div>
+        </PreviewNodeShell>
     );
 }
 
@@ -748,7 +777,11 @@ function PureformChoiceRenderer(
     });
 
     return (
-        <div class={fieldWrapStyles} style={nodeLayoutStyle(props.node)}>
+        <PreviewNodeShell
+            nodeId={props.node.id}
+            class={fieldWrapStyles}
+            style={nodeLayoutStyle(props.node)}
+        >
             <Select
                 variant="outlined"
                 ids={{ input: ids().input }}
@@ -783,7 +816,7 @@ function PureformChoiceRenderer(
                     },
                 }}
             />
-        </div>
+        </PreviewNodeShell>
     );
 }
 
@@ -814,7 +847,11 @@ function PureformMultiChoiceRenderer(
     };
 
     return (
-        <div class={fieldWrapStyles} style={nodeLayoutStyle(props.node)}>
+        <PreviewNodeShell
+            nodeId={props.node.id}
+            class={fieldWrapStyles}
+            style={nodeLayoutStyle(props.node)}
+        >
             <Show when={state().label}>
                 {(label) => (
                     <Text as="span" textStyle="labelMedium">
@@ -875,7 +912,7 @@ function PureformMultiChoiceRenderer(
                     </Text>
                 )}
             </Show>
-        </div>
+        </PreviewNodeShell>
     );
 }
 
@@ -892,7 +929,11 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
     );
 
     return (
-        <div class={layoutItemStyles} style={nodeLayoutStyle(props.node)}>
+        <PreviewNodeShell
+            nodeId={props.node.id}
+            class={layoutItemStyles}
+            style={nodeLayoutStyle(props.node)}
+        >
             <Card.Root variant="outlined">
                 <div class={groupCardStyles}>
                     <Show when={label()}>
@@ -905,12 +946,14 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
                             </>
                         )}
                     </Show>
-                    <div class={groupGridStyles} style={gridStyle()}>
-                        {props.children}
-                    </div>
+                    <PreviewNodePathProvider segment={props.node.id}>
+                        <div class={groupGridStyles} style={gridStyle()}>
+                            {props.children}
+                        </div>
+                    </PreviewNodePathProvider>
                 </div>
             </Card.Root>
-        </div>
+        </PreviewNodeShell>
     );
 }
 
@@ -994,157 +1037,182 @@ function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
     );
 
     return (
-        <div class={layoutItemStyles} style={nodeLayoutStyle(props.node)}>
-            <Card.Root variant="outlined">
-                <div class={arrayCardStyles}>
-                <div class={arrayHeaderStyles}>
-                    <div class={arrayTitleGroupStyles}>
-                        <Text as="h3" textStyle="titleSmall">
-                            {label()}
-                        </Text>
-                        <span class={arrayCountPillStyles}>
-                            {state().rows.length}
-                        </span>
-                    </div>
-                    <Button
-                        variant="tonal"
-                        size="small"
-                        label="Add item"
-                        icon={<LucideIcon icon={Plus} size={16} />}
-                        disabled={!canAdd()}
-                        onClick={() =>
-                            flip.run(() => append(), { scrollToNew: true })
-                        }
-                    />
-                </div>
-                <Show
-                    when={state().rows.length > 0}
-                    fallback={
-                        <div class={arrayEmptyStyles}>
-                            <Text as="p" textStyle="bodySmall">
-                                No items yet. Click “Add item” to add one.
-                            </Text>
+        <PreviewNodeShell
+            nodeId={props.node.id}
+            class={layoutItemStyles}
+            style={nodeLayoutStyle(props.node)}
+        >
+            <PreviewNodePathProvider segment={props.node.id}>
+                <Card.Root variant="outlined">
+                    <div class={arrayCardStyles}>
+                        <div class={arrayHeaderStyles}>
+                            <div class={arrayTitleGroupStyles}>
+                                <Text as="h3" textStyle="titleSmall">
+                                    {label()}
+                                </Text>
+                                <span class={arrayCountPillStyles}>
+                                    {state().rows.length}
+                                </span>
+                            </div>
+                            <Button
+                                variant="tonal"
+                                size="small"
+                                label="Add item"
+                                icon={<LucideIcon icon={Plus} size={16} />}
+                                disabled={!canAdd()}
+                                onClick={() =>
+                                    flip.run(() => append(), {
+                                        scrollToNew: true,
+                                    })
+                                }
+                            />
                         </div>
-                    }
-                >
-                    {(_hasRows) => (
-                        <For each={state().rows} keyed={(row) => row.key}>
-                            {(row, index) => (
-                                <div
-                                    class={arrayRowStyles}
-                                    ref={(el) => flip.register(row().key, el)}
-                                >
-                                    <div class={arrayRowHeaderStyles}>
-                                        <span class={arrayRowBadgeStyles}>
-                                            <Text
-                                                as="span"
-                                                textStyle="labelMedium"
-                                            >
-                                                #{index() + 1}
-                                            </Text>
-                                        </span>
-                                        <div class={arrayRowActionsStyles}>
-                                            <IconButton
-                                                type="button"
-                                                size="small"
-                                                aria-label={`Move item ${index() + 1} up`}
-                                                disabled={
-                                                    isLocked() || index() === 0
-                                                }
-                                                icon={
-                                                    <LucideIcon
-                                                        icon={ArrowUp}
-                                                        size={16}
-                                                    />
-                                                }
-                                                onClick={() =>
-                                                    flip.run(() =>
-                                                        move(
-                                                            index(),
-                                                            index() - 1,
-                                                        ),
-                                                    )
-                                                }
-                                            />
-                                            <IconButton
-                                                type="button"
-                                                size="small"
-                                                aria-label={`Move item ${index() + 1} down`}
-                                                disabled={
-                                                    isLocked() ||
-                                                    index() >=
-                                                        state().rows.length - 1
-                                                }
-                                                icon={
-                                                    <LucideIcon
-                                                        icon={ArrowDown}
-                                                        size={16}
-                                                    />
-                                                }
-                                                onClick={() =>
-                                                    flip.run(() =>
-                                                        move(
-                                                            index(),
-                                                            index() + 1,
-                                                        ),
-                                                    )
-                                                }
-                                            />
-                                            <IconButton
-                                                type="button"
-                                                size="small"
-                                                color="error"
-                                                aria-label={`Remove item ${index() + 1}`}
-                                                disabled={!canRemove()}
-                                                icon={
-                                                    <LucideIcon
-                                                        icon={Trash2}
-                                                        size={16}
-                                                    />
-                                                }
-                                                onClick={() =>
-                                                    setPendingRemove({
-                                                        index: index(),
-                                                        key: row().key,
-                                                    })
-                                                }
-                                            />
-                                        </div>
-                                    </div>
-                                    {props.renderRow(index)}
+                        <Show
+                            when={state().rows.length > 0}
+                            fallback={
+                                <div class={arrayEmptyStyles}>
+                                    <Text as="p" textStyle="bodySmall">
+                                        No items yet. Click “Add item” to add
+                                        one.
+                                    </Text>
                                 </div>
-                            )}
-                        </For>
-                    )}
-                </Show>
-                <Show when={err()}>
-                    {(msg) => (
-                        <Text
-                            as="p"
-                            textStyle="bodySmall"
-                            class={errorTextStyles}
+                            }
                         >
-                            {msg()}
-                        </Text>
-                    )}
-                </Show>
-            </div>
-            <ConfirmDialog
-                open={pendingRemove() !== null}
-                headline="Remove item?"
-                body={`Remove item #${(pendingRemove()?.index ?? 0) + 1} from ${label()}?`}
-                confirmLabel="Remove"
-                onCancel={() => setPendingRemove(null)}
-                onConfirm={() => {
-                    const target = pendingRemove();
-                    setPendingRemove(null);
-                    if (target) {
-                        flip.remove(target.key, () => remove(target.index));
-                    }
-                }}
-            />
-            </Card.Root>
-        </div>
+                            {(_hasRows) => (
+                                <For
+                                    each={state().rows}
+                                    keyed={(row) => row.key}
+                                >
+                                    {(row, index) => (
+                                        <div
+                                            class={arrayRowStyles}
+                                            ref={(el) =>
+                                                flip.register(row().key, el)
+                                            }
+                                        >
+                                            <div class={arrayRowHeaderStyles}>
+                                                <span
+                                                    class={arrayRowBadgeStyles}
+                                                >
+                                                    <Text
+                                                        as="span"
+                                                        textStyle="labelMedium"
+                                                    >
+                                                        #{index() + 1}
+                                                    </Text>
+                                                </span>
+                                                <div
+                                                    class={
+                                                        arrayRowActionsStyles
+                                                    }
+                                                >
+                                                    <IconButton
+                                                        type="button"
+                                                        size="small"
+                                                        aria-label={`Move item ${index() + 1} up`}
+                                                        disabled={
+                                                            isLocked() ||
+                                                            index() === 0
+                                                        }
+                                                        icon={
+                                                            <LucideIcon
+                                                                icon={ArrowUp}
+                                                                size={16}
+                                                            />
+                                                        }
+                                                        onClick={() =>
+                                                            flip.run(() =>
+                                                                move(
+                                                                    index(),
+                                                                    index() - 1,
+                                                                ),
+                                                            )
+                                                        }
+                                                    />
+                                                    <IconButton
+                                                        type="button"
+                                                        size="small"
+                                                        aria-label={`Move item ${index() + 1} down`}
+                                                        disabled={
+                                                            isLocked() ||
+                                                            index() >=
+                                                                state().rows
+                                                                    .length -
+                                                                    1
+                                                        }
+                                                        icon={
+                                                            <LucideIcon
+                                                                icon={ArrowDown}
+                                                                size={16}
+                                                            />
+                                                        }
+                                                        onClick={() =>
+                                                            flip.run(() =>
+                                                                move(
+                                                                    index(),
+                                                                    index() + 1,
+                                                                ),
+                                                            )
+                                                        }
+                                                    />
+                                                    <IconButton
+                                                        type="button"
+                                                        size="small"
+                                                        color="error"
+                                                        aria-label={`Remove item ${index() + 1}`}
+                                                        disabled={!canRemove()}
+                                                        icon={
+                                                            <LucideIcon
+                                                                icon={Trash2}
+                                                                size={16}
+                                                            />
+                                                        }
+                                                        onClick={() =>
+                                                            setPendingRemove({
+                                                                index: index(),
+                                                                key: row().key,
+                                                            })
+                                                        }
+                                                    />
+                                                </div>
+                                            </div>
+                                            {props.renderRow(index)}
+                                        </div>
+                                    )}
+                                </For>
+                            )}
+                        </Show>
+                        <Show when={err()}>
+                            {(msg) => (
+                                <Text
+                                    as="p"
+                                    textStyle="bodySmall"
+                                    class={errorTextStyles}
+                                >
+                                    {msg()}
+                                </Text>
+                            )}
+                        </Show>
+                    </div>
+                    <ConfirmDialog
+                        open={pendingRemove() !== null}
+                        headline="Remove item?"
+                        body={`Remove item #${(pendingRemove()?.index ?? 0) + 1} from ${label()}?`}
+                        confirmLabel="Remove"
+                        onCancel={() => setPendingRemove(null)}
+                        onConfirm={() => {
+                            const target = pendingRemove();
+                            setPendingRemove(null);
+                            if (target) {
+                                flip.remove(target.key, () =>
+                                    remove(target.index),
+                                );
+                            }
+                        }}
+                    />
+                </Card.Root>
+            </PreviewNodePathProvider>
+        </PreviewNodeShell>
     );
 }
 
@@ -1169,7 +1237,8 @@ function PureformContentRenderer(props: ContentRendererProps): SolidElement {
     return (
         <Show when={state().visible}>
             {(_shown) => (
-                <div
+                <PreviewNodeShell
+                    nodeId={props.node.id}
                     class={cx(layoutItemStyles, bannerStyles({ tone: tone() }))}
                     style={nodeLayoutStyle(props.node)}
                 >
@@ -1195,7 +1264,7 @@ function PureformContentRenderer(props: ContentRendererProps): SolidElement {
                             </Text>
                         )}
                     </Show>
-                </div>
+                </PreviewNodeShell>
             )}
         </Show>
     );
@@ -1216,7 +1285,8 @@ export const playgroundRenderers = referenceRenderers
         PureformArrayItemGroupRenderer,
         rankWith(
             15,
-            (node, ctx) => node.kind === "group" && ctx.parent?.kind === "array",
+            (node, ctx) =>
+                node.kind === "group" && ctx.parent?.kind === "array",
         ),
     )
     .register(PureformGroupRenderer, rankWith(10, isKind("group")))

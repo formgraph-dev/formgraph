@@ -26,7 +26,7 @@ export {
     type HistoryMembers,
     type HistoryOptions,
 } from "./history.js";
-export { icu, icuPlugin } from "../icu.js";
+export { icu, icuPlugin } from "./icu.js";
 export {
     wizard,
     type StepInfo,

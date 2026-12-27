@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { createFormEngine, createRegistry } from "./core.js";
+import { createFormEngine, createRegistry } from "../core.js";
 import { icu, ICU_VALIDATOR_MESSAGES, icuFormat } from "./icu.js";
 
-describe("@formgraph/engine/icu — ICU MessageFormat subset", () => {
+describe("@formgraph/engine/plugins/icu — ICU MessageFormat subset", () => {
     it("formats simple arguments and apostrophe quoting", () => {
         expect(icuFormat("Hello, {name}!", { name: "Ada" }, "en")).toBe(
             "Hello, Ada!",

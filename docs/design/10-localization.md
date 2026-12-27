@@ -39,11 +39,11 @@ Adapters' own built-in texts use keys under `formgraph.` (for example `formgraph
 
 ### 2.1 Formatter
 
-The core keeps the resolution pipeline (resolver, bundles, fallback chain, `params`) but formats `{name}` substitution only. The ICU subset formatter (§3.4) is the `icu` plugin, `@formgraph/engine/icu`, which the default entry installs ([03 §8](./03-state-model.md#8-plugins)).
+The core keeps the resolution pipeline (resolver, bundles, fallback chain, `params`) but formats `{name}` substitution only. The ICU subset formatter (§3.4) is the `icu` plugin, `@formgraph/engine/plugins/icu`, which the default entry installs ([03 §8](./03-state-model.md#8-plugins)).
 
 ```ts
 import { createFormEngine, createRegistry } from '@formgraph/engine/core';
-import { icu } from '@formgraph/engine/icu';
+import { icu } from '@formgraph/engine/plugins/icu';
 createFormEngine({ schema, registry: createRegistry().plugin(icu) });
 
 // or reuse the host's parser, so only one ships; make its syntax checker available at load:
@@ -56,7 +56,7 @@ type TextFormat = ((message: string, params: Record<string, Json>, locale: Local
 ```
 
 - Precedence: `i18n.format` if given, else the custom `textFormat` retained by the compiled schema, else the `icu` plugin, else core `{name}`. `loadSchema` chooses its checker from `opts.textFormat`, the registry's built-in `icu` factory, or core `{name}`, in that order. The chosen checker/formatter identity is retained in `CompiledSchema`; custom syntax never has to pass the core parser first. If engine setup selects a different formatter (including a plugin's `setFormat`), `createFormEngine` revalidates all schema/default/inline-bundle messages with it before exposing a usable engine; invalid text throws `E_INVALID_MESSAGE`, missing syntax support throws `E_PLUGIN_MISSING`. Hosts should pass custom formatters to loading so failures arrive as load diagnostics instead of creation errors.
-- **Never raw syntax.** With core `{name}` only, a message using `plural`, `select`, `selectordinal`, `number`, `date` or `time` fails with `E_PLUGIN_MISSING` naming `@formgraph/engine/icu`: at compile for contract text, or when a `LocaleSource` bundle arrives (phase `runtime`; that key falls through as if missing).
+- **Never raw syntax.** With core `{name}` only, a message using `plural`, `select`, `selectordinal`, `number`, `date` or `time` fails with `E_PLUGIN_MISSING` naming `@formgraph/engine/plugins/icu`: at compile for contract text, or when a `LocaleSource` bundle arrives (phase `runtime`; that key falls through as if missing).
 - Built-in validator messages in slim core use non-plural wording (`"Minimum items: {count}"`). The `icu` plugin replaces them with pluralized versions (`"{count, plural, one {Add at least # item} other {Add at least # items}}"`).
 - The shipped i18next and FormatJS adapters export a `format` alongside the resolver.
 

@@ -1,10 +1,10 @@
-import { css } from "$css";
+import { css, cx } from "$css";
 import type { Node } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Button } from "@pureform/solid-web/button";
 import { Card } from "@pureform/solid-web/card";
 import { IconButton } from "@pureform/solid-web/icon-button";
-import { Select } from "@pureform/solid-web/select";
+import { Menu } from "@pureform/solid-web/menu";
 import { Separator } from "@pureform/solid-web/separator";
 import { Text } from "@pureform/solid-web/text";
 import { TextField } from "@pureform/solid-web/text-field";
@@ -16,7 +16,9 @@ import {
     ChevronDown,
     ChevronUp,
     Copy,
+    EllipsisVertical,
     Folder,
+    GripVertical,
     Hash,
     type IconNode,
     Layers,
@@ -35,6 +37,7 @@ import {
     createSignal,
     For,
     Show,
+    untrack,
     type Element as SolidElement,
 } from "solid-js";
 
@@ -42,6 +45,7 @@ import {
     createNewNode,
     duplicateNode,
     parseSchemaForBuilder,
+    validateBuilderId,
     type BuilderAddKind,
 } from "../builderModel";
 import { ActionTooltip } from "./ActionTooltip";
@@ -54,6 +58,7 @@ import {
     FieldInspector,
     GroupInspector,
 } from "./NodeInspectors";
+import { pathsEqual } from "./PreviewLinkContext";
 
 const wrapStyles = css({
     display: "flex",
@@ -72,11 +77,6 @@ const addRowStyles = css({
     flexWrap: "wrap",
     alignItems: "center",
     gap: "0.5rem",
-});
-
-const addSelectWrapStyles = css({
-    minWidth: "12.5rem",
-    flex: "1 1 12.5rem",
 });
 
 const nodeListStyles = css({
@@ -98,6 +98,46 @@ const nestedListStyles = css({
 const nodeCardStyles = css({
     display: "flex",
     flexDirection: "column",
+});
+
+const activeNodeRingStyles = css({
+    borderRadius: "medium",
+    outlineWidth: "2px",
+    outlineStyle: "solid",
+    outlineColor: "primary",
+    outlineOffset: "2px",
+});
+
+const draggingCardStyles = css({
+    opacity: 0.45,
+});
+
+const dropOverCardStyles = css({
+    borderRadius: "medium",
+    outlineWidth: "2px",
+    outlineStyle: "dashed",
+    outlineColor: "primary",
+    outlineOffset: "3px",
+});
+
+const dragHandleStyles = css({
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: "1.4rem",
+    height: "1.85rem",
+    borderRadius: "small",
+    color: "onSurfaceVariant",
+    cursor: "grab",
+    flexShrink: 0,
+    userSelect: "none",
+    _hover: {
+        backgroundColor: "surfaceContainerHigh",
+        color: "onSurface",
+    },
+    _active: {
+        cursor: "grabbing",
+    },
 });
 
 const collapsibleInnerStyles = css({
@@ -175,11 +215,25 @@ const requiredPillStyles = css({
     textStyle: "labelSmall",
 });
 
+const errorPillStyles = css({
+    display: "inline-flex",
+    alignItems: "center",
+    padding: "0.08rem 0.45rem",
+    borderRadius: "full",
+    backgroundColor: "errorContainer",
+    color: "onErrorContainer",
+    textStyle: "labelSmall",
+});
+
 const nodeActionsStyles = css({
     display: "flex",
     alignItems: "center",
     gap: "0.15rem",
     flexShrink: 0,
+});
+
+const dangerMenuItemStyles = css({
+    color: "error",
 });
 
 const emptyListStyles = css({
@@ -196,21 +250,158 @@ const emptyListStyles = css({
 const ADD_NODE_ITEMS: readonly {
     readonly value: BuilderAddKind;
     readonly label: string;
-    readonly group: string;
+    readonly group: "Fields" | "Structure";
+    readonly icon: IconNode;
 }[] = [
-    { value: "text", label: "Text field", group: "Fields" },
-    { value: "number", label: "Number field", group: "Fields" },
-    { value: "boolean", label: "Boolean (checkbox / switch)", group: "Fields" },
-    { value: "date-time", label: "Date / Time field", group: "Fields" },
-    { value: "choice", label: "Choice (select)", group: "Fields" },
-    { value: "multi-choice", label: "Multi-choice", group: "Fields" },
-    { value: "group", label: "Group / Section", group: "Structure" },
-    { value: "step", label: "Wizard step", group: "Structure" },
-    { value: "array", label: "Repeatable array", group: "Structure" },
-    { value: "content", label: "Callout / Banner", group: "Structure" },
+    { value: "text", label: "Text field", group: "Fields", icon: Type },
+    { value: "number", label: "Number field", group: "Fields", icon: Hash },
+    {
+        value: "boolean",
+        label: "Boolean (checkbox / switch)",
+        group: "Fields",
+        icon: ToggleLeft,
+    },
+    {
+        value: "date-time",
+        label: "Date / Time field",
+        group: "Fields",
+        icon: Calendar,
+    },
+    { value: "choice", label: "Choice (select)", group: "Fields", icon: List },
+    {
+        value: "multi-choice",
+        label: "Multi-choice",
+        group: "Fields",
+        icon: CheckSquare,
+    },
+    {
+        value: "group",
+        label: "Group / Section",
+        group: "Structure",
+        icon: Folder,
+    },
+    { value: "step", label: "Wizard step", group: "Structure", icon: Layers },
+    {
+        value: "array",
+        label: "Repeatable array",
+        group: "Structure",
+        icon: Repeat,
+    },
+    {
+        value: "content",
+        label: "Callout / Banner",
+        group: "Structure",
+        icon: MessageSquare,
+    },
 ];
 
-const NESTED_ADD_ITEMS = ADD_NODE_ITEMS.filter((item) => item.value !== "step");
+const ADD_FIELD_ITEMS = ADD_NODE_ITEMS.filter((i) => i.group === "Fields");
+const ADD_STRUCTURE_ITEMS = ADD_NODE_ITEMS.filter(
+    (i) => i.group === "Structure",
+);
+const NESTED_STRUCTURE_ITEMS = ADD_STRUCTURE_ITEMS.filter(
+    (i) => i.value !== "step",
+);
+
+function AddNodeMenu(props: {
+    readonly nested?: boolean;
+    readonly onAdd: (kind: BuilderAddKind) => void;
+}): SolidElement {
+    const [mounted, setMounted] = createSignal(false);
+    const label = () => (props.nested ? "Add child" : "Add node");
+    const structureItems = () =>
+        props.nested ? NESTED_STRUCTURE_ITEMS : ADD_STRUCTURE_ITEMS;
+
+    return (
+        <Show
+            when={mounted()}
+            fallback={
+                <Button
+                    type="button"
+                    variant={props.nested ? "tonal" : "filled"}
+                    size={props.nested ? "small" : undefined}
+                    label={label()}
+                    icon={<LucideIcon icon={Plus} size={16} />}
+                    onClick={() => setMounted(true)}
+                />
+            }
+        >
+            {(_ready) => (
+                <Menu.Root
+                    defaultOpen
+                    onSelect={(details) => {
+                        if (details.value) {
+                            props.onAdd(details.value as BuilderAddKind);
+                        }
+                    }}
+                >
+                    <Menu.Trigger
+                        as={Button}
+                        type="button"
+                        variant={props.nested ? "tonal" : "filled"}
+                        size={props.nested ? "small" : undefined}
+                        label={label()}
+                        icon={<LucideIcon icon={Plus} size={16} />}
+                    />
+                    <Menu.Positioner>
+                        <Menu.Content>
+                            <Menu.ItemGroup id="fields" first>
+                                <Menu.ItemGroupLabel htmlFor="fields">
+                                    Fields
+                                </Menu.ItemGroupLabel>
+                                <For
+                                    each={ADD_FIELD_ITEMS}
+                                    keyed={(item) => item.value}
+                                >
+                                    {(item) => (
+                                        <Menu.Item value={item().value}>
+                                            <Menu.ItemLeading>
+                                                <LucideIcon
+                                                    icon={item().icon}
+                                                    size={15}
+                                                />
+                                            </Menu.ItemLeading>
+                                            <Menu.ItemContent>
+                                                <Menu.ItemLabel>
+                                                    {item().label}
+                                                </Menu.ItemLabel>
+                                            </Menu.ItemContent>
+                                        </Menu.Item>
+                                    )}
+                                </For>
+                            </Menu.ItemGroup>
+                            <Menu.ItemGroup id="structure" last>
+                                <Menu.ItemGroupLabel htmlFor="structure">
+                                    Structure
+                                </Menu.ItemGroupLabel>
+                                <For
+                                    each={structureItems()}
+                                    keyed={(item) => item.value}
+                                >
+                                    {(item) => (
+                                        <Menu.Item value={item().value}>
+                                            <Menu.ItemLeading>
+                                                <LucideIcon
+                                                    icon={item().icon}
+                                                    size={15}
+                                                />
+                                            </Menu.ItemLeading>
+                                            <Menu.ItemContent>
+                                                <Menu.ItemLabel>
+                                                    {item().label}
+                                                </Menu.ItemLabel>
+                                            </Menu.ItemContent>
+                                        </Menu.Item>
+                                    )}
+                                </For>
+                            </Menu.ItemGroup>
+                        </Menu.Content>
+                    </Menu.Positioner>
+                </Menu.Root>
+            )}
+        </Show>
+    );
+}
 
 function iconForNode(node: Node): IconNode {
     if (node.kind === "group") {
@@ -241,7 +432,7 @@ function iconForNode(node: Node): IconNode {
 
 function labelForNode(node: Node): string {
     const raw = (node as { readonly label?: unknown }).label;
-    return typeof raw === "string" && raw.trim() ? raw : node.id;
+    return typeof raw === "string" && raw.trim() ? raw : node.id || "(unnamed)";
 }
 
 function typeSummaryForNode(node: Node): string {
@@ -282,7 +473,11 @@ function nodeBadges(node: Node): readonly {
             ? (layout["span"] as Record<string, unknown>)
             : undefined;
     const primarySpan =
-        span?.["md"] ?? span?.["sm"] ?? span?.["lg"] ?? span?.["xs"] ?? span?.["xl"];
+        span?.["md"] ??
+        span?.["sm"] ??
+        span?.["lg"] ??
+        span?.["xs"] ??
+        span?.["xl"];
     if (typeof primarySpan === "number") {
         badges.push({ text: `${primarySpan}/12` });
     }
@@ -314,32 +509,220 @@ function nodeBadges(node: Node): readonly {
     return badges;
 }
 
+const nodeKeyMap = new WeakMap<Node, string>();
+let nodeKeySeq = 0;
+
+function getNodeKey(node: Node): string {
+    let key = nodeKeyMap.get(node);
+    if (!key) {
+        key = `node-${++nodeKeySeq}`;
+        nodeKeyMap.set(node, key);
+    }
+    return key;
+}
+
+function transferNodeKey(prev: Node | undefined, next: Node): void {
+    if (!prev || prev === next) return;
+    const key = nodeKeyMap.get(prev);
+    if (key) nodeKeyMap.set(next, key);
+}
+
+export interface BuilderFocusRequest {
+    readonly path: readonly string[];
+    readonly seq: number;
+}
+
+function NodeActionMenu(props: {
+    readonly nodeId: string;
+    readonly canMoveUp: boolean;
+    readonly canMoveDown: boolean;
+    readonly onMoveUp: () => void;
+    readonly onMoveDown: () => void;
+    readonly onDuplicate: () => void;
+    readonly onRemove: () => void;
+}): SolidElement {
+    const [mounted, setMounted] = createSignal(false);
+
+    return (
+        <Show
+            when={mounted()}
+            fallback={
+                <ActionTooltip text="More actions">
+                    <IconButton
+                        type="button"
+                        size="small"
+                        aria-label={`More actions for ${props.nodeId || "node"}`}
+                        icon={<LucideIcon icon={EllipsisVertical} size={16} />}
+                        onClick={() => setMounted(true)}
+                    />
+                </ActionTooltip>
+            }
+        >
+            {(_ready) => (
+                <Menu.Root
+                    defaultOpen
+                    onSelect={(details) => {
+                        if (details.value === "move-up") {
+                            props.onMoveUp();
+                        } else if (details.value === "move-down") {
+                            props.onMoveDown();
+                        } else if (details.value === "duplicate") {
+                            props.onDuplicate();
+                        } else if (details.value === "remove") {
+                            props.onRemove();
+                        }
+                    }}
+                >
+                    <ActionTooltip text="More actions">
+                        <Menu.Trigger
+                            as={IconButton}
+                            type="button"
+                            size="small"
+                            aria-label={`More actions for ${props.nodeId || "node"}`}
+                            icon={
+                                <LucideIcon icon={EllipsisVertical} size={16} />
+                            }
+                        />
+                    </ActionTooltip>
+                    <Menu.Positioner>
+                        <Menu.Content>
+                            <Menu.Item
+                                value="move-up"
+                                disabled={!props.canMoveUp}
+                            >
+                                <Menu.ItemLeading>
+                                    <LucideIcon icon={ArrowUp} size={15} />
+                                </Menu.ItemLeading>
+                                <Menu.ItemContent>
+                                    <Menu.ItemLabel>Move up</Menu.ItemLabel>
+                                </Menu.ItemContent>
+                            </Menu.Item>
+                            <Menu.Item
+                                value="move-down"
+                                disabled={!props.canMoveDown}
+                            >
+                                <Menu.ItemLeading>
+                                    <LucideIcon icon={ArrowDown} size={15} />
+                                </Menu.ItemLeading>
+                                <Menu.ItemContent>
+                                    <Menu.ItemLabel>Move down</Menu.ItemLabel>
+                                </Menu.ItemContent>
+                            </Menu.Item>
+                            <Menu.Item value="duplicate">
+                                <Menu.ItemLeading>
+                                    <LucideIcon icon={Copy} size={15} />
+                                </Menu.ItemLeading>
+                                <Menu.ItemContent>
+                                    <Menu.ItemLabel>Duplicate</Menu.ItemLabel>
+                                </Menu.ItemContent>
+                            </Menu.Item>
+                            <Menu.Item
+                                value="remove"
+                                class={dangerMenuItemStyles}
+                            >
+                                <Menu.ItemLeading>
+                                    <LucideIcon icon={Trash2} size={15} />
+                                </Menu.ItemLeading>
+                                <Menu.ItemContent>
+                                    <Menu.ItemLabel>Remove</Menu.ItemLabel>
+                                </Menu.ItemContent>
+                            </Menu.Item>
+                        </Menu.Content>
+                    </Menu.Positioner>
+                </Menu.Root>
+            )}
+        </Show>
+    );
+}
+
 interface NodeListEditorProps {
     readonly nodes: readonly Node[];
     readonly nested?: boolean;
+    readonly parentPath?: readonly string[];
+    readonly activePath?: readonly string[] | null;
+    readonly focusRequest?: BuilderFocusRequest | null;
+    readonly onActivePathChange?: (path: readonly string[] | null) => void;
     readonly onChangeNodes: (next: readonly Node[]) => void;
 }
 
 function NodeListEditor(props: NodeListEditorProps): SolidElement {
     const flip = createFlipAnimator();
-    const [addKind, setAddKind] = createSignal<BuilderAddKind>("text");
-    const [expandedId, setExpandedId] = createSignal<string | null>(null);
+    const cardElements = new Map<string, HTMLElement>();
+    const [expandedKey, setExpandedKey] = createSignal<string | null>(null);
+    const [draggingKey, setDraggingKey] = createSignal<string | null>(null);
+    const [dropOverKey, setDropOverKey] = createSignal<string | null>(null);
     const [pendingRemove, setPendingRemove] = createSignal<{
         readonly index: number;
         readonly id: string;
+        readonly key: string;
     } | null>(null);
 
-    const addItems = () => (props.nested ? NESTED_ADD_ITEMS : ADD_NODE_ITEMS);
+    const parentPath = () => props.parentPath ?? [];
 
-    const addNode = () => {
+    createEffect(
+        () => props.focusRequest,
+        (req) => {
+            if (!req) return;
+            if (req.path.length === 0) {
+                setExpandedKey(null);
+                return;
+            }
+            const prefix = untrack(parentPath);
+            if (req.path.length <= prefix.length) return;
+            for (let i = 0; i < prefix.length; i += 1) {
+                if (req.path[i] !== prefix[i]) return;
+            }
+            const targetId = req.path[prefix.length];
+            const nodes = untrack(() => props.nodes);
+            const match = nodes.find((n) => n.id === targetId);
+            if (!match) return;
+            const key = getNodeKey(match);
+            setExpandedKey(key);
+            if (req.path.length === prefix.length + 1) {
+                let innerRaf = 0;
+                const outerRaf = requestAnimationFrame(() => {
+                    innerRaf = requestAnimationFrame(() => {
+                        const el = cardElements.get(key);
+                        if (!el) return;
+                        const rect = el.getBoundingClientRect();
+                        const viewportH =
+                            window.innerHeight ||
+                            document.documentElement.clientHeight;
+                        const inView =
+                            rect.top >= 0 && rect.bottom <= viewportH;
+                        if (inView) return;
+                        const reduced =
+                            typeof window !== "undefined" &&
+                            typeof window.matchMedia === "function" &&
+                            window.matchMedia(
+                                "(prefers-reduced-motion: reduce)",
+                            ).matches;
+                        el.scrollIntoView({
+                            behavior: reduced ? "auto" : "smooth",
+                            block: "nearest",
+                        });
+                    });
+                });
+                return () => {
+                    cancelAnimationFrame(outerRaf);
+                    if (innerRaf) cancelAnimationFrame(innerRaf);
+                };
+            }
+            return;
+        },
+    );
+
+    const addNode = (kind: BuilderAddKind) => {
         const created = createNewNode(
-            addKind(),
+            kind,
             props.nodes.map((n) => n.id),
         );
+        const key = getNodeKey(created);
         flip.run(
             () => {
                 props.onChangeNodes([...props.nodes, created]);
-                setExpandedId(created.id);
+                setExpandedKey(key);
+                props.onActivePathChange?.([...parentPath(), created.id]);
             },
             { scrollToNew: true },
         );
@@ -347,10 +730,14 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
 
     const updateNodeAt = (index: number, nextNode: Node) => {
         const prev = props.nodes[index];
+        transferNodeKey(prev, nextNode);
         const next = [...props.nodes];
         next[index] = nextNode;
-        if (prev && expandedId() === prev.id && nextNode.id !== prev.id) {
-            setExpandedId(nextNode.id);
+        if (prev && prev.id !== nextNode.id) {
+            const key = getNodeKey(nextNode);
+            if (expandedKey() === key) {
+                props.onActivePathChange?.([...parentPath(), nextNode.id]);
+            }
         }
         props.onChangeNodes(next);
     };
@@ -362,12 +749,14 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
             source,
             props.nodes.map((n) => n.id),
         );
+        const key = getNodeKey(copy);
         flip.run(
             () => {
                 const next = [...props.nodes];
                 next.splice(index + 1, 0, copy);
                 props.onChangeNodes(next);
-                setExpandedId(copy.id);
+                setExpandedKey(key);
+                props.onActivePathChange?.([...parentPath(), copy.id]);
             },
             { scrollToNew: true },
         );
@@ -385,10 +774,30 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
         });
     };
 
-    const removeAt = (index: number, id: string) => {
-        flip.remove(id, () => {
+    const reorderByKeys = (fromKey: string, toKey: string) => {
+        if (fromKey === toKey) return;
+        const fromIdx = props.nodes.findIndex((n) => getNodeKey(n) === fromKey);
+        const toIdx = props.nodes.findIndex((n) => getNodeKey(n) === toKey);
+        if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+        flip.run(() => {
+            const next = [...props.nodes];
+            const [moved] = next.splice(fromIdx, 1);
+            if (moved) {
+                next.splice(toIdx, 0, moved);
+                props.onChangeNodes(next);
+            }
+        });
+    };
+
+    const removeAt = (index: number, key: string) => {
+        flip.remove(key, () => {
             const next = props.nodes.filter((_, i) => i !== index);
-            if (expandedId() === id) setExpandedId(null);
+            if (expandedKey() === key) {
+                setExpandedKey(null);
+                const prefix = parentPath();
+                props.onActivePathChange?.(prefix.length > 0 ? prefix : null);
+            }
+            cardElements.delete(key);
             props.onChangeNodes(next);
         });
     };
@@ -396,32 +805,7 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
     return (
         <div class={props.nested ? nestedListStyles : nodeListStyles}>
             <div class={addRowStyles}>
-                <div class={addSelectWrapStyles}>
-                    <Select
-                        variant="outlined"
-                        label={props.nested ? "Add child" : "Add node"}
-                        aria-label={
-                            props.nested
-                                ? "Child node type to add"
-                                : "Node type to add"
-                        }
-                        value={addKind()}
-                        items={addItems()}
-                        onValueChange={(d) => {
-                            if (d.value) {
-                                setAddKind(d.value as BuilderAddKind);
-                            }
-                        }}
-                    />
-                </div>
-                <Button
-                    type="button"
-                    variant={props.nested ? "tonal" : "filled"}
-                    size={props.nested ? "small" : undefined}
-                    label="Add"
-                    icon={<LucideIcon icon={Plus} size={16} />}
-                    onClick={addNode}
-                />
+                <AddNodeMenu nested={props.nested} onAdd={addNode} />
             </div>
 
             <Show
@@ -429,18 +813,29 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                 fallback={
                     <div class={emptyListStyles}>
                         <Text as="p" textStyle="bodySmall">
-                            No {props.nested ? "child " : ""}nodes yet. Choose a
-                            type above and click Add.
+                            No {props.nested ? "child " : ""}nodes yet. Click{" "}
+                            {props.nested ? "Add child" : "Add node"} above to
+                            create one.
                         </Text>
                     </div>
                 }
             >
                 {(_hasNodes) => (
-                    <For each={props.nodes} keyed={(n) => n.id}>
+                    <For each={props.nodes} keyed={getNodeKey}>
                         {(node, index) => {
+                            const nodeKey = getNodeKey(untrack(node));
                             const isExpanded = createMemo(
-                                () => expandedId() === node().id,
+                                () => expandedKey() === nodeKey,
                             );
+                            const idError = createMemo(() => {
+                                const currentIdx = index();
+                                const siblingIds = props.nodes
+                                    .filter((_, i) => i !== currentIdx)
+                                    .map((n) => n.id);
+                                return validateBuilderId(node().id, {
+                                    siblingIds,
+                                });
+                            });
                             const badges = createMemo(() => nodeBadges(node()));
 
                             const groupChildren = (): readonly Node[] => {
@@ -473,9 +868,70 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                 return null;
                             };
 
+                            const nodePath = createMemo(() => [
+                                ...parentPath(),
+                                node().id,
+                            ]);
+                            const isActiveTarget = createMemo(() =>
+                                pathsEqual(props.activePath, nodePath()),
+                            );
+
                             return (
                                 <div
-                                    ref={(el) => flip.register(node().id, el)}
+                                    data-builder-node={node().id}
+                                    ref={(el) => {
+                                        flip.register(nodeKey, el);
+                                        cardElements.set(nodeKey, el);
+                                    }}
+                                    class={cx(
+                                        isActiveTarget()
+                                            ? activeNodeRingStyles
+                                            : undefined,
+                                        draggingKey() === nodeKey
+                                            ? draggingCardStyles
+                                            : undefined,
+                                        dropOverKey() === nodeKey
+                                            ? dropOverCardStyles
+                                            : undefined,
+                                    )}
+                                    onDragOver={(e) => {
+                                        const fromKey = draggingKey();
+                                        if (!fromKey || fromKey === nodeKey) {
+                                            return;
+                                        }
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        if (e.dataTransfer) {
+                                            e.dataTransfer.dropEffect = "move";
+                                        }
+                                        if (dropOverKey() !== nodeKey) {
+                                            setDropOverKey(nodeKey);
+                                        }
+                                    }}
+                                    onDragLeave={(e) => {
+                                        const host = cardElements.get(nodeKey);
+                                        if (
+                                            host &&
+                                            e.relatedTarget instanceof Node &&
+                                            host.contains(e.relatedTarget)
+                                        ) {
+                                            return;
+                                        }
+                                        if (dropOverKey() === nodeKey) {
+                                            setDropOverKey(null);
+                                        }
+                                    }}
+                                    onDrop={(e) => {
+                                        const fromKey = draggingKey();
+                                        if (!fromKey || fromKey === nodeKey) {
+                                            return;
+                                        }
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        setDropOverKey(null);
+                                        setDraggingKey(null);
+                                        reorderByKeys(fromKey, nodeKey);
+                                    }}
                                 >
                                     <Card.Root variant="outlined">
                                         <div class={nodeCardStyles}>
@@ -483,6 +939,54 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                                 <div
                                                     class={nodeTitleGroupStyles}
                                                 >
+                                                    <span
+                                                        class={dragHandleStyles}
+                                                        draggable="true"
+                                                        role="button"
+                                                        tabindex={-1}
+                                                        title="Drag to reorder"
+                                                        aria-label={`Drag ${node().id || "node"} to reorder`}
+                                                        onDragStart={(e) => {
+                                                            e.stopPropagation();
+                                                            setDraggingKey(
+                                                                nodeKey,
+                                                            );
+                                                            if (
+                                                                e.dataTransfer
+                                                            ) {
+                                                                e.dataTransfer.effectAllowed =
+                                                                    "move";
+                                                                e.dataTransfer.setData(
+                                                                    "text/plain",
+                                                                    nodeKey,
+                                                                );
+                                                                const host =
+                                                                    cardElements.get(
+                                                                        nodeKey,
+                                                                    );
+                                                                if (host) {
+                                                                    e.dataTransfer.setDragImage(
+                                                                        host,
+                                                                        24,
+                                                                        24,
+                                                                    );
+                                                                }
+                                                            }
+                                                        }}
+                                                        onDragEnd={() => {
+                                                            setDraggingKey(
+                                                                null,
+                                                            );
+                                                            setDropOverKey(
+                                                                null,
+                                                            );
+                                                        }}
+                                                    >
+                                                        <LucideIcon
+                                                            icon={GripVertical}
+                                                            size={15}
+                                                        />
+                                                    </span>
                                                     <span
                                                         class={
                                                             nodeIconWrapStyles
@@ -518,11 +1022,26 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                                                     codeIdStyles
                                                                 }
                                                             >
-                                                                {node().id} ·{" "}
+                                                                {node().id ||
+                                                                    "(no id)"}{" "}
+                                                                ·{" "}
                                                                 {typeSummaryForNode(
                                                                     node(),
                                                                 )}
                                                             </span>
+                                                            <Show
+                                                                when={idError()}
+                                                            >
+                                                                {(err) => (
+                                                                    <span
+                                                                        class={
+                                                                            errorPillStyles
+                                                                        }
+                                                                    >
+                                                                        {err()}
+                                                                    </span>
+                                                                )}
+                                                            </Show>
                                                         </div>
                                                         <Show
                                                             when={
@@ -594,124 +1113,57 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                                                     size={16}
                                                                 />
                                                             }
-                                                            onClick={() =>
-                                                                setExpandedId(
+                                                            onClick={() => {
+                                                                if (
                                                                     isExpanded()
-                                                                        ? null
-                                                                        : node()
-                                                                              .id,
-                                                                )
-                                                            }
+                                                                ) {
+                                                                    setExpandedKey(
+                                                                        null,
+                                                                    );
+                                                                    const prefix =
+                                                                        parentPath();
+                                                                    props.onActivePathChange?.(
+                                                                        prefix.length >
+                                                                            0
+                                                                            ? prefix
+                                                                            : null,
+                                                                    );
+                                                                } else {
+                                                                    setExpandedKey(
+                                                                        nodeKey,
+                                                                    );
+                                                                    props.onActivePathChange?.(
+                                                                        nodePath(),
+                                                                    );
+                                                                }
+                                                            }}
                                                         />
                                                     </ActionTooltip>
-                                                    <ActionTooltip text="Duplicate">
-                                                        <IconButton
-                                                            type="button"
-                                                            size="small"
-                                                            aria-label={`Duplicate ${node().id}`}
-                                                            icon={
-                                                                <LucideIcon
-                                                                    icon={Copy}
-                                                                    size={15}
-                                                                />
-                                                            }
-                                                            onClick={() =>
-                                                                duplicateAt(
-                                                                    index(),
-                                                                )
-                                                            }
-                                                        />
-                                                    </ActionTooltip>
-                                                    <ActionTooltip
-                                                        text={
-                                                            index() === 0
-                                                                ? "Already at top"
-                                                                : "Move up"
-                                                        }
-                                                    >
-                                                        <IconButton
-                                                            type="button"
-                                                            size="small"
-                                                            aria-label={`Move ${node().id} up`}
-                                                            disabled={
-                                                                index() === 0
-                                                            }
-                                                            icon={
-                                                                <LucideIcon
-                                                                    icon={
-                                                                        ArrowUp
-                                                                    }
-                                                                    size={16}
-                                                                />
-                                                            }
-                                                            onClick={() =>
-                                                                moveAt(
-                                                                    index(),
-                                                                    -1,
-                                                                )
-                                                            }
-                                                        />
-                                                    </ActionTooltip>
-                                                    <ActionTooltip
-                                                        text={
-                                                            index() >=
+                                                    <NodeActionMenu
+                                                        nodeId={node().id}
+                                                        canMoveUp={index() > 0}
+                                                        canMoveDown={
+                                                            index() <
                                                             props.nodes.length -
                                                                 1
-                                                                ? "Already at bottom"
-                                                                : "Move down"
                                                         }
-                                                    >
-                                                        <IconButton
-                                                            type="button"
-                                                            size="small"
-                                                            aria-label={`Move ${node().id} down`}
-                                                            disabled={
-                                                                index() >=
-                                                                props.nodes
-                                                                    .length -
-                                                                    1
-                                                            }
-                                                            icon={
-                                                                <LucideIcon
-                                                                    icon={
-                                                                        ArrowDown
-                                                                    }
-                                                                    size={16}
-                                                                />
-                                                            }
-                                                            onClick={() =>
-                                                                moveAt(
-                                                                    index(),
-                                                                    1,
-                                                                )
-                                                            }
-                                                        />
-                                                    </ActionTooltip>
-                                                    <ActionTooltip text="Remove">
-                                                        <IconButton
-                                                            type="button"
-                                                            size="small"
-                                                            color="error"
-                                                            aria-label={`Remove ${node().id}`}
-                                                            icon={
-                                                                <LucideIcon
-                                                                    icon={
-                                                                        Trash2
-                                                                    }
-                                                                    size={16}
-                                                                />
-                                                            }
-                                                            onClick={() =>
-                                                                setPendingRemove(
-                                                                    {
-                                                                        index: index(),
-                                                                        id: node()
-                                                                            .id,
-                                                                    },
-                                                                )
-                                                            }
-                                                        />
-                                                    </ActionTooltip>
+                                                        onMoveUp={() =>
+                                                            moveAt(index(), -1)
+                                                        }
+                                                        onMoveDown={() =>
+                                                            moveAt(index(), 1)
+                                                        }
+                                                        onDuplicate={() =>
+                                                            duplicateAt(index())
+                                                        }
+                                                        onRemove={() =>
+                                                            setPendingRemove({
+                                                                index: index(),
+                                                                id: node().id,
+                                                                key: nodeKey,
+                                                            })
+                                                        }
+                                                    />
                                                 </div>
                                             </div>
 
@@ -731,6 +1183,7 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                                         {(_isField) => (
                                                             <FieldInspector
                                                                 node={node()}
+                                                                idError={idError()}
                                                                 onUpdate={(
                                                                     next,
                                                                 ) =>
@@ -751,6 +1204,7 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                                         {(_isGroup) => (
                                                             <GroupInspector
                                                                 node={node()}
+                                                                idError={idError()}
                                                                 onUpdate={(
                                                                     next,
                                                                 ) =>
@@ -763,6 +1217,16 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                                                     <NodeListEditor
                                                                         nested
                                                                         nodes={groupChildren()}
+                                                                        parentPath={nodePath()}
+                                                                        activePath={
+                                                                            props.activePath
+                                                                        }
+                                                                        focusRequest={
+                                                                            props.focusRequest
+                                                                        }
+                                                                        onActivePathChange={
+                                                                            props.onActivePathChange
+                                                                        }
                                                                         onChangeNodes={(
                                                                             nextChildren,
                                                                         ) => {
@@ -794,6 +1258,7 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                                         {(_isContent) => (
                                                             <ContentInspector
                                                                 node={node()}
+                                                                idError={idError()}
                                                                 onUpdate={(
                                                                     next,
                                                                 ) =>
@@ -814,6 +1279,7 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                                         {(_isArray) => (
                                                             <ArrayInspector
                                                                 node={node()}
+                                                                idError={idError()}
                                                                 onUpdate={(
                                                                     next,
                                                                 ) =>
@@ -832,6 +1298,16 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                                                             <NodeListEditor
                                                                                 nested
                                                                                 nodes={kids()}
+                                                                                parentPath={nodePath()}
+                                                                                activePath={
+                                                                                    props.activePath
+                                                                                }
+                                                                                focusRequest={
+                                                                                    props.focusRequest
+                                                                                }
+                                                                                onActivePathChange={
+                                                                                    props.onActivePathChange
+                                                                                }
                                                                                 onChangeNodes={(
                                                                                     nextKids,
                                                                                 ) => {
@@ -886,7 +1362,7 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                 onConfirm={() => {
                     const target = pendingRemove();
                     setPendingRemove(null);
-                    if (target) removeAt(target.index, target.id);
+                    if (target) removeAt(target.index, target.key);
                 }}
             />
         </div>
@@ -896,6 +1372,9 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
 export interface VisualBuilderProps {
     readonly schemaText: string;
     readonly active?: boolean;
+    readonly activePath?: readonly string[] | null;
+    readonly focusRequest?: BuilderFocusRequest | null;
+    readonly onActivePathChange?: (path: readonly string[] | null) => void;
     readonly onChangeSchemaText: (nextText: string) => void;
 }
 
@@ -927,9 +1406,9 @@ function parseInternalBuilderState(
 }
 
 export function VisualBuilder(props: VisualBuilderProps): SolidElement {
-    let lastSyncedText: string | null = props.schemaText;
+    let lastSyncedText: string | null = untrack(() => props.schemaText);
     const [parsed, setParsed] = createSignal<InternalBuilderState | null>(
-        parseInternalBuilderState(props.schemaText),
+        parseInternalBuilderState(lastSyncedText),
     );
 
     createEffect(
@@ -953,9 +1432,7 @@ export function VisualBuilder(props: VisualBuilderProps): SolidElement {
         const nextState: InternalBuilderState = {
             raw: nextRaw,
             formId:
-                typeof nextRaw["formId"] === "string"
-                    ? nextRaw["formId"]
-                    : "custom-form",
+                typeof nextRaw["formId"] === "string" ? nextRaw["formId"] : "",
             title: typeof nextRaw["title"] === "string" ? nextRaw["title"] : "",
             nodes: nextStructure,
         };
@@ -998,9 +1475,8 @@ export function VisualBuilder(props: VisualBuilderProps): SolidElement {
                                     value={state().title}
                                     onValueChange={(ev) =>
                                         updateSchema((schema) => {
-                                            const trimmed = ev.value.trim();
-                                            if (trimmed) {
-                                                schema["title"] = trimmed;
+                                            if (ev.value.length > 0) {
+                                                schema["title"] = ev.value;
                                             } else {
                                                 delete schema["title"];
                                             }
@@ -1011,11 +1487,12 @@ export function VisualBuilder(props: VisualBuilderProps): SolidElement {
                                     variant="outlined"
                                     label="Form ID"
                                     value={state().formId}
+                                    error={validateBuilderId(state().formId, {
+                                        label: "Form ID",
+                                    })}
                                     onValueChange={(ev) =>
                                         updateSchema((schema) => {
-                                            schema["formId"] =
-                                                ev.value.trim() ||
-                                                "custom-form";
+                                            schema["formId"] = ev.value;
                                         })
                                     }
                                 />
@@ -1024,6 +1501,9 @@ export function VisualBuilder(props: VisualBuilderProps): SolidElement {
 
                         <NodeListEditor
                             nodes={state().nodes}
+                            activePath={props.activePath}
+                            focusRequest={props.focusRequest}
+                            onActivePathChange={props.onActivePathChange}
                             onChangeNodes={(nextNodes) =>
                                 updateSchema((_schema, structure) => {
                                     structure.splice(

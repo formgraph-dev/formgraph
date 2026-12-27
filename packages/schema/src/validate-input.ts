@@ -1140,7 +1140,7 @@ function checkMessage(
                         location: { pointer },
                         detail: {
                             plugin: "icu",
-                            import: "@formgraph/engine/icu",
+                            import: "@formgraph/engine/plugins/icu",
                         },
                     },
                 ),

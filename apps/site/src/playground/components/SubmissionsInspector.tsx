@@ -1,8 +1,8 @@
 import { css } from "$css";
 import { Button } from "@pureform/solid-web/button";
 import { Card } from "@pureform/solid-web/card";
+import { Chip } from "@pureform/solid-web/chip";
 import { CopyButton } from "@pureform/solid-web/copy-button";
-import { Select } from "@pureform/solid-web/select";
 import { Separator } from "@pureform/solid-web/separator";
 import { Text } from "@pureform/solid-web/text";
 import { TextField } from "@pureform/solid-web/text-field";
@@ -45,6 +45,23 @@ const headerRowStyles = css({
     gap: "0.5rem",
 });
 
+const settingGroupStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.4rem",
+});
+
+const chipRowStyles = css({
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: "0.35rem",
+});
+
+const mutedLabelStyles = css({
+    color: "onSurfaceVariant",
+});
+
 const preStyles = css({
     margin: "0",
     padding: "0.75rem",
@@ -77,10 +94,13 @@ const BEHAVIOR_ITEMS: readonly {
     { value: "network-error", label: "Network failure (503)" },
 ];
 
-const DELAY_ITEMS = [
-    { value: "0", label: "0 ms (instant)" },
-    { value: "200", label: "200 ms" },
-    { value: "800", label: "800 ms" },
+const DELAY_ITEMS: readonly {
+    readonly value: number;
+    readonly label: string;
+}[] = [
+    { value: 0, label: "0 ms (instant)" },
+    { value: 200, label: "200 ms" },
+    { value: 800, label: "800 ms" },
 ];
 
 export interface SubmissionsInspectorProps {
@@ -102,37 +122,71 @@ export function SubmissionsInspector(
                     <Text as="h3" textStyle="titleSmall">
                         Mock Submit Target Configuration
                     </Text>
-                    <div class={gridStyles}>
-                        <Select
-                            variant="outlined"
-                            label="Submit behavior"
-                            aria-label="Mock submit behavior"
-                            value={props.config.behavior}
-                            items={BEHAVIOR_ITEMS}
-                            onValueChange={(d) => {
-                                if (d.value) {
-                                    props.onChangeConfig({
-                                        ...props.config,
-                                        behavior: d.value as MockSubmitBehavior,
-                                    });
-                                }
-                            }}
-                        />
-                        <Select
-                            variant="outlined"
-                            label="Simulated latency"
-                            aria-label="Simulated submit latency"
-                            value={String(props.config.delayMs)}
-                            items={DELAY_ITEMS}
-                            onValueChange={(d) => {
-                                if (d.value) {
-                                    props.onChangeConfig({
-                                        ...props.config,
-                                        delayMs: Number(d.value),
-                                    });
-                                }
-                            }}
-                        />
+                    <div class={settingGroupStyles}>
+                        <Text
+                            as="span"
+                            textStyle="labelSmall"
+                            class={mutedLabelStyles}
+                        >
+                            Submit behavior
+                        </Text>
+                        <div class={chipRowStyles}>
+                            <For
+                                each={BEHAVIOR_ITEMS}
+                                keyed={(item) => item.value}
+                            >
+                                {(item) => (
+                                    <Chip
+                                        type="button"
+                                        density="-1"
+                                        label={item().label}
+                                        selected={
+                                            props.config.behavior ===
+                                            item().value
+                                        }
+                                        onSelectedChange={() =>
+                                            props.onChangeConfig({
+                                                ...props.config,
+                                                behavior: item().value,
+                                            })
+                                        }
+                                    />
+                                )}
+                            </For>
+                        </div>
+                    </div>
+                    <div class={settingGroupStyles}>
+                        <Text
+                            as="span"
+                            textStyle="labelSmall"
+                            class={mutedLabelStyles}
+                        >
+                            Simulated latency
+                        </Text>
+                        <div class={chipRowStyles}>
+                            <For
+                                each={DELAY_ITEMS}
+                                keyed={(item) => item.value}
+                            >
+                                {(item) => (
+                                    <Chip
+                                        type="button"
+                                        density="-1"
+                                        label={item().label}
+                                        selected={
+                                            props.config.delayMs ===
+                                            item().value
+                                        }
+                                        onSelectedChange={() =>
+                                            props.onChangeConfig({
+                                                ...props.config,
+                                                delayMs: item().value,
+                                            })
+                                        }
+                                    />
+                                )}
+                            </For>
+                        </div>
                     </div>
                     <Show when={props.config.behavior === "reject-field"}>
                         {(_shown) => (

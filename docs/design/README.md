@@ -126,7 +126,7 @@ packages/
                    #   @formgraph/engine/core   slim: core only, add plugins explicitly
                    #   @formgraph/engine/plugins   barrel; also /plugins/{history,drafts,wizard,assets}
                    #   @formgraph/engine/plugins/debug   opt-in inspection plugin (22); not in the barrel or either default entry
-                   #   @formgraph/engine/icu    ICU subset formatter (10 §2.1)
+                   #   @formgraph/engine/plugins/icu  ICU subset formatter (10 §2.1)
   expr-jsonlogic/  # default evaluator
   react/ vue/ solid/ svelte/   # thin adapters binding Readable<T> to each framework
   devtools/        # inspector UI; a client of the debug-plugin protocol (22)
@@ -138,7 +138,7 @@ packages/
 | Entry                                                                                                               | CI Budget (1.0) | Notes                                                                                                                                                   |
 | ------------------------------------------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@formgraph/engine/core` (store, DAG, scheduler, validation, options, async, load/submit, conflicts, `{name}` text) | ≤ 80 kB         | Tightened from 250 kB prototyping ceiling (~71 kB measured)                                                                                             |
-| `@formgraph/engine/icu`                                                                                             | ≤ 3 kB          | Decoupled from plugin runtime chunk (~2.4 kB measured)                                                                                                  |
+| `@formgraph/engine/plugins/icu`                                                                                     | ≤ 3 kB          | Decoupled from plugin runtime chunk (~2.4 kB measured)                                                                                                  |
 | `@formgraph/engine/plugins/assets`                                                                                  | ≤ 3 kB          | Standalone plugin entry (~2.3 kB measured)                                                                                                              |
 | `@formgraph/engine` (core + history + drafts + wizard + icu + assets)                                               | ≤ 92 kB         | Tightened from 250 kB prototyping ceiling (~81 kB measured)                                                                                             |
 | `@formgraph/engine/plugins/debug`                                                                                   | ≤ 6 kB          | Reported separately; disabled-probe code inside core counts toward the core budget ([22 §6](./22-debugging-and-devtools.md#6-lifecycle-limits-and-performance)) (~4.8 kB measured) |

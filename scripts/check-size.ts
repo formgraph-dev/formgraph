@@ -23,8 +23,8 @@ const BUDGETS: readonly SizeBudget[] = [
         maxBytes: 80 * KB,
     },
     {
-        name: "@formgraph/engine/icu",
-        file: "packages/engine/dist/icu.mjs",
+        name: "@formgraph/engine/plugins/icu",
+        file: "packages/engine/dist/plugins/icu.mjs",
         maxBytes: 3 * KB,
     },
     {

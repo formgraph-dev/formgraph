@@ -28,6 +28,7 @@ import {
 
 import { ActionTooltip } from "./ActionTooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { PreviewLinkProvider, usePreviewSnapshot } from "./PreviewLinkContext";
 import { playgroundRenderers } from "./pureformRenderers";
 
 const previewWrapStyles = css({
@@ -116,6 +117,7 @@ function PreviewInner(props: {
 }): SolidElement {
     const form = useForm();
     const wiz = useWizard();
+    const snapshotRects = usePreviewSnapshot();
     const canUndo = useReadable(() => props.engine.history.canUndo);
     const canRedo = useReadable(() => props.engine.history.canRedo);
     const hasSteps = createMemo(() => wiz.steps().length > 1);
@@ -213,6 +215,8 @@ function PreviewInner(props: {
                 <form
                     class={formCardStyles}
                     novalidate
+                    onPointerDown={snapshotRects}
+                    onKeyDown={snapshotRects}
                     onSubmit={(e) => void handleSubmit(e)}
                 >
                     <Show when={hasSteps()}>
@@ -394,28 +398,51 @@ function PreviewInner(props: {
 export interface PreviewPaneProps {
     readonly engine: PlaygroundEngine | null;
     readonly targetId: string;
+    readonly presetId?: string;
+    readonly activeNodePath?: readonly string[] | null;
+    readonly onEditNode?: (path: readonly string[]) => void;
+    readonly onExitEdit?: () => void;
+    readonly onReorderNode?: (
+        parentPath: readonly string[],
+        fromId: string,
+        toId: string,
+    ) => void;
+    readonly onResizeNode?: (nodePath: readonly string[], span: number) => void;
 }
 
 export function PreviewPane(props: PreviewPaneProps): SolidElement {
     return (
-        <Show
-            when={props.engine}
-            fallback={
-                <Card.Root variant="outlined">
-                    <div class={formCardStyles}>
-                        <Text as="p" textStyle="bodyMedium">
-                            Enter a valid FormGraph 1.0 schema in the editor to
-                            preview the live form.
-                        </Text>
-                    </div>
-                </Card.Root>
-            }
+        <PreviewLinkProvider
+            resetKey={props.presetId}
+            engineKey={props.engine}
+            activePath={() => props.activeNodePath ?? null}
+            onEditNode={(path) => props.onEditNode?.(path)}
+            onExitEdit={props.onExitEdit}
+            onReorderNode={props.onReorderNode}
+            onResizeNode={props.onResizeNode}
         >
-            {(engine) => (
-                <FormProvider engine={engine()}>
-                    <PreviewInner engine={engine()} targetId={props.targetId} />
-                </FormProvider>
-            )}
-        </Show>
+            <Show
+                when={props.engine}
+                fallback={
+                    <Card.Root variant="outlined">
+                        <div class={formCardStyles}>
+                            <Text as="p" textStyle="bodyMedium">
+                                Enter a valid FormGraph 1.0 schema in the editor
+                                to preview the live form.
+                            </Text>
+                        </div>
+                    </Card.Root>
+                }
+            >
+                {(engine) => (
+                    <FormProvider engine={engine()}>
+                        <PreviewInner
+                            engine={engine()}
+                            targetId={props.targetId}
+                        />
+                    </FormProvider>
+                )}
+            </Show>
+        </PreviewLinkProvider>
     );
 }
