@@ -292,36 +292,66 @@ export function builderDraftToNode(
             if (draft.options.length > 0) {
                 const usedExisting = new Set<number>();
                 const matchedIndices: (number | null)[] = draft.options.map(
-                    (opt) => {
-                        const label =
-                            opt.label.trim() || opt.value.trim() || "Option";
-                        const trimmedValue = opt.value.trim();
-                        const exactIdx = existingItems.findIndex(
-                            (item, idx) =>
-                                !usedExisting.has(idx) &&
-                                (stringifyOptionValue(item["value"]) ===
-                                    trimmedValue ||
-                                    item["label"] === label),
-                        );
-                        if (exactIdx !== -1) {
-                            usedExisting.add(exactIdx);
-                            return exactIdx;
-                        }
-                        return null;
-                    },
+                    () => null,
                 );
+                const claim = (draftIdx: number, existingIdx: number): void => {
+                    usedExisting.add(existingIdx);
+                    matchedIndices[draftIdx] = existingIdx;
+                };
+
+                // Pass 1: exact (value, label) matches.
+                draft.options.forEach((opt, idx) => {
+                    const label =
+                        opt.label.trim() || opt.value.trim() || "Option";
+                    const trimmedValue = opt.value.trim();
+                    const found = existingItems.findIndex(
+                        (item, eIdx) =>
+                            !usedExisting.has(eIdx) &&
+                            stringifyOptionValue(item["value"]) ===
+                                trimmedValue &&
+                            item["label"] === label,
+                    );
+                    if (found !== -1) claim(idx, found);
+                });
+
+                // Pass 2: exact label matches (preserves untouched items even
+                // if another renamed item's synthesized slug collides with their value).
+                draft.options.forEach((opt, idx) => {
+                    if (matchedIndices[idx] !== null) return;
+                    const label =
+                        opt.label.trim() || opt.value.trim() || "Option";
+                    const found = existingItems.findIndex(
+                        (item, eIdx) =>
+                            !usedExisting.has(eIdx) && item["label"] === label,
+                    );
+                    if (found !== -1) claim(idx, found);
+                });
+
+                // Pass 3: same-index positional match for in-place label renames.
+                draft.options.forEach((_opt, idx) => {
+                    if (matchedIndices[idx] !== null) return;
+                    if (idx < existingItems.length && !usedExisting.has(idx)) {
+                        claim(idx, idx);
+                    }
+                });
+
+                // Pass 4: remaining exact value matches.
+                draft.options.forEach((opt, idx) => {
+                    if (matchedIndices[idx] !== null) return;
+                    const trimmedValue = opt.value.trim();
+                    const found = existingItems.findIndex(
+                        (item, eIdx) =>
+                            !usedExisting.has(eIdx) &&
+                            stringifyOptionValue(item["value"]) ===
+                                trimmedValue,
+                    );
+                    if (found !== -1) claim(idx, found);
+                });
+
                 mergedItems = draft.options.map((opt, idx) => {
                     const label =
                         opt.label.trim() || opt.value.trim() || "Option";
-                    let matchIdx = matchedIndices[idx] ?? null;
-                    if (
-                        matchIdx === null &&
-                        idx < existingItems.length &&
-                        !usedExisting.has(idx)
-                    ) {
-                        usedExisting.add(idx);
-                        matchIdx = idx;
-                    }
+                    const matchIdx = matchedIndices[idx] ?? null;
                     if (matchIdx !== null) {
                         return { ...existingItems[matchIdx], label };
                     }

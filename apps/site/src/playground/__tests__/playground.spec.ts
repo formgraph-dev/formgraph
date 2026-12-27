@@ -367,6 +367,38 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             ],
         });
 
+        // Renaming a label to a slug that collides with another option's value preserves both items.
+        const collidingNode = {
+            kind: "field",
+            id: "tierCollision",
+            fieldType: "choice",
+            options: {
+                source: "static",
+                items: [
+                    { value: 1, label: "One", disabled: true },
+                    { value: "ones", label: "Two", meta: { badge: "new" } },
+                ],
+            },
+        } as unknown as Parameters<typeof nodeToBuilderDraft>[0];
+        const collidingDraft = nodeToBuilderDraft(collidingNode)!;
+        const renamedColliding = builderDraftToNode(
+            {
+                ...collidingDraft,
+                options: [
+                    { value: "ones", label: "Ones" },
+                    { value: "two", label: "Two" },
+                ],
+            },
+            collidingNode,
+        ) as unknown as Record<string, unknown>;
+        expect(renamedColliding["options"]).toEqual({
+            source: "static",
+            items: [
+                { value: 1, label: "Ones", disabled: true },
+                { value: "ones", label: "Two", meta: { badge: "new" } },
+            ],
+        });
+
         // Editing only the visibility path preserves string "true" and null operands.
         const stringTrueVisibleNode = {
             kind: "field",
