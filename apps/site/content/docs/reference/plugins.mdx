@@ -1,0 +1,156 @@
+---
+title: Plugins
+description: Reference for FormGraph built-in plugins (assets, icu, history, drafts, wizard, debug) and the custom plugin authoring API (definePlugin, PluginContext, PluginStore).
+---
+
+Reference for built-in plugins in `@formgraph/engine` and the custom plugin API. For practical usage guides, see [Wizard, Drafts & History](/docs/how-to/wizard-drafts-and-history), [Localization & ICU](/docs/how-to/localization-and-icu), and [Debug with Devtools](/docs/how-to/debug-with-devtools).
+
+> Hand-written reference synchronized with `packages/engine/src/plugins.ts`, `packages/engine/src/plugins/*.ts`, and `packages/engine/src/icu.ts`.
+
+## Built-In Plugins
+
+When importing from `@formgraph/engine`, five built-in plugins (`assets`, `icu`, `history`, `drafts`, `wizard`) are installed automatically. The `debug` plugin is always opt-in. When importing from `@formgraph/engine/core`, no plugins are installed automatically; register them explicitly with `registry.plugin(...)`.
+
+Disable any auto-installed plugin per engine instance by passing `false` in `createFormEngine({ plugins: { history: false } })`.
+
+| Name | Subpath Export | Auto-Installed (`@formgraph/engine`) | Engine / Controller Surface |
+| --- | --- | --- | --- |
+| `assets` | `@formgraph/engine/plugins/assets` | Yes | Registers `asset` and `multi-asset` field types; extends field controllers with `AssetController`. |
+| `icu` | `@formgraph/engine/icu` | Yes | Installs ICU MessageFormat subset formatter and `ICU_VALIDATOR_MESSAGES`. |
+| `history` | `@formgraph/engine/plugins/history` | Yes | `engine.history` (`HistoryApi`). |
+| `drafts` | `@formgraph/engine/plugins/drafts` | Yes | `engine.snapshot()` and `engine.restore(snapshot, opts?)`. |
+| `wizard` | `@formgraph/engine/plugins/wizard` | Yes | `engine.wizard(): WizardController`. |
+| `debug` | `@formgraph/engine/plugins/debug` | No (opt-in) | `engine.debug.connect(): DebugSession`. |
+
+### `history`
+
+Exported as `history` from `@formgraph/engine` and `@formgraph/engine/plugins/history`.
+
+| `HistoryOptions` | Type | Default | Description |
+| --- | --- | --- | --- |
+| `limit` | `number` | `100` | Maximum undo stack entries. |
+| `coalesceMs` | `number` | `300` | Coalesce window in ms for consecutive single-path edits from the same origin (`0` disables). |
+
+`HistoryApi` (`engine.history`):
+- `undo(): boolean`
+- `redo(): boolean`
+- `clear(): void`
+- `readonly canUndo: Readable<boolean>`
+- `readonly canRedo: Readable<boolean>`
+
+### `drafts`
+
+Exported as `drafts` from `@formgraph/engine` and `@formgraph/engine/plugins/drafts`.
+
+- `engine.snapshot(): Snapshot` — Captures `formId`, `version`, `schemaHash`, `revision`, `takenAt`, `current`, `rows`, `baselineRows`, `base`, `unsent`, `optionDeps`, `stash`, `touched`, and `overridden?`.
+- `engine.restore(snapshot: Snapshot, opts?: RestoreOptions): Promise<RestoreResult>`
+
+| `RestoreOptions` | Type | Default | Description |
+| --- | --- | --- | --- |
+| `onStale` | `"conflict" \| "keep-draft" \| "drop"` | `"conflict"` | Policy when live baseline values diverged from `snapshot.base`. |
+
+`RestoreResult`: `{ restored: boolean, stale: boolean, droppedPaths: readonly DataPath[], conflicts: readonly DataPath[] }`.
+
+### `wizard`
+
+Exported as `wizard` from `@formgraph/engine` and `@formgraph/engine/plugins/wizard`. Discovers `group` nodes with `step: true`.
+
+`WizardController` (`engine.wizard()`):
+
+| Member | Type / Signature | Description |
+| --- | --- | --- |
+| `steps` | `Readable<readonly StepInfo[]>` | Step metadata (`id`, `path`, `index`, `visible`, `visited`, `active`, `label?`). |
+| `current` | `Readable<number>` | Active visible step index. |
+| `canNext` / `canPrev` | `Readable<boolean>` | Navigation availability. |
+| `next(opts?)` | `next(opts?: { confirm?: boolean }): Promise<WizardNextResult>` | Validates current step and advances (`{ ok, reason?: "invalid" \| "pending" \| "confirm-required" \| "last-step", step, notices? }`). |
+| `prev()` | `prev(): boolean` | Moves to previous visible step. |
+| `goTo(step)` | `goTo(step: number \| DataPath): boolean` | Jumps to a step by index or `DataPath`. |
+
+### `assets`
+
+Exported as `assets` / `assetsPlugin` from `@formgraph/engine` and `@formgraph/engine/plugins/assets`.
+
+- `AssetsPluginOptions`: `{ concurrency?: number }`.
+- `AssetStore` interface (registered via `registry.assetStore(id, store)`):
+  - `upload(file: AssetFile, opts: { signal: AssetAbortSignal, onProgress: (progress: number) => void }): Promise<AssetUploadResult> | AssetUploadHandle`
+  - `remove?(ref: string): Promise<void> | void`
+- `AssetController` (attached to `asset` / `multi-asset` field controllers):
+  - `items(): readonly AssetItem[]` (`status: "queued" | "uploading" | "ready" | "error"`)
+  - `add(files: readonly AssetFile[] | AssetFile): void`
+  - `retry(id: string): void`
+  - `remove(id: string): void`
+
+### `icu`
+
+Exported as `icu`, `icuPlugin`, `icuFormat`, and `ICU_VALIDATOR_MESSAGES` from `@formgraph/engine` and `@formgraph/engine/icu`.
+
+Supported ICU MessageFormat subset: literal text with apostrophe escaping, `{arg}`, `{arg, number[, integer|percent]}`, `{arg, date, short|medium|long}`, `{arg, time, short|medium}`, `{arg, plural, [offset:N] ...}` (with `#` substitution and categories `zero`, `one`, `two`, `few`, `many`, `other`, `=N`), `{arg, selectordinal, ...}`, and `{arg, select, ...}`. Rich-text HTML/XML tags are rejected (`E_INVALID_MESSAGE`).
+
+### `debug`
+
+Exported as `debug`, `DEBUG_PROTOCOL_VERSION` (`1`), and DTO types from `@formgraph/engine/plugins/debug`.
+
+| `DebugOptions` | Type | Default | Description |
+| --- | --- | --- | --- |
+| `maxEvents` | `number` | `500` | Ring buffer capacity for probe events. |
+| `maxBytes` | `number` | `1_048_576` (1 MiB) | Maximum serialized event buffer size. |
+| `maxSessions` | `number` | `4` | Maximum concurrent `DebugSession`s (exceeding throws `E_DEBUG_SESSION_LIMIT`). |
+| `maxPageNodes` | `number` | `100` | Maximum nodes per paginated `snapshot()` or `graph()` page. |
+| `maxDepth` | `number` | `6` | Maximum JSON depth in DTO values. |
+| `maxValueBytes` | `number` | `16_384` (16 KiB) | Maximum serialized bytes per field value (`[TRUNCATED]`). |
+| `capture` | `{ values?, context?, notices?, diagnostics?: boolean }` | Values/context redacted unless enabled | Controls which payloads are captured. |
+| `redact` | `{ values?: readonly string[], context?: readonly string[] }` | `undefined` | JSON Pointer prefixes replaced with `"[REDACTED]"`. |
+
+`DebugSession` (`engine.debug.connect()`): `protocolVersion`, `connected`, `snapshot(opts?)`, `inspectField(path)`, `graph(opts?)`, `events(opts?)`, `subscribe(listener)`, `disconnect()`.
+
+## Custom Plugin Authoring
+
+### `definePlugin(name, definition)`
+
+Exported from `@formgraph/engine` and `@formgraph/engine/core`.
+
+- Third-party plugin names **must** start with `x-` (otherwise `definePlugin` throws `EngineDiagnosticError("E_PLUGIN_CONFLICT")`). Built-in names (`BUILT_IN_PLUGIN_NAMES`) are reserved.
+- `requires?: readonly string[]` — Names of plugins that must be registered before this plugin (missing dependency throws `E_PLUGIN_MISSING`).
+- `registers?: PluginRegisters` — Static registry contributions installed automatically when the plugin is registered:
+  - `fieldTypes?: Record<string, FieldTypePluginRegistration>`
+  - `validators?: Record<string, ValidatorRegistration>`
+  - `severities?: Record<string, SeverityConfig>`
+- `privileged?: boolean` — When `true`, grants `PrivilegedPluginStore` access (`CoreOrigin` writes, core meta slices, notices). Standard plugins receive `PluginStore<Name>` restricted to `x-*` origins and `${Name}-*` meta slices.
+- `setup(ctx, opts)` — Called once per `FormEngine` instance; returns `PluginInstance<Members> | void`:
+  - `methods?: Members` — Exposed at `engine.plugins[name]`.
+  - `exportState?(): Json` — Included in `engine.exportState().plugins[name]`.
+  - `resumeState?(state: Json): void` — Called during `createFormEngine({ resume })`.
+
+### `PluginContext`
+
+| Member | Signature / Type | Description |
+| --- | --- | --- |
+| `engine` | `FormEngine` | Host engine instance. |
+| `store` | `PluginStore<Name>` \| `PrivilegedPluginStore` | Read (`snapshot`, `select`, `selectForm`) and transactional `commit(origin, tx => ...)`. |
+| `origins.register` | `register(name: string, policy: OriginPolicy): void` | Registers a custom `x-*` write origin and its layer/dirty/history policy. |
+| `meta.slice` | `slice<T extends Json>(name, init: T): Slice<T>` | Allocates a reactive metadata slice (`${Name}-*` for standard plugins). |
+| `use` | `use(hooks: CommitHooks): void` | Attaches store commit lifecycle hooks. |
+| `submission.on` | `on(event: "before" \| "success" \| "failure", fn: SubmitHook): void` | Hooks submission; `"before"` may return `{ stop: true, reason: "x-*", notices? }`. |
+| `notices.set` | `set(key: string, notices: readonly NoticeInput[]): void` | Publishes plugin-scoped notices (`source: "plugin"`). |
+| `controllers.extend` | `extend(create, opts?: { fieldTypes?: readonly string[] }): void` | Attaches custom members to matching `FieldController`s. |
+| `text.setFormat` / `text.messages` | `setFormat(f: TextFormat)` / `messages(m)` | Configures text formatter or default validator messages. |
+| `onReveal` | `onReveal(fn: (path: DataPath) => void \| Promise<void>): void` | Registers a handler called by `engine.reveal(path)`. |
+| `onDispose` | `onDispose(fn: () => void): void` | Cleanup callback invoked on `engine.dispose()`. |
+
+```ts
+import { definePlugin } from "@formgraph/engine/core";
+
+export const analyticsPlugin = definePlugin("x-analytics", {
+    setup(ctx) {
+        ctx.submission.on("success", ({ mode }) => {
+            // record submission metric
+            void mode;
+        });
+        return {
+            methods: {
+                ping: () => "ok",
+            },
+        };
+    },
+});
+```

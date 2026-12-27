@@ -1,0 +1,182 @@
+---
+title: Getting Started
+description: Define your first FormGraph schema, create an engine, react to field updates, and submit validated data.
+---
+
+In this tutorial, you will build and run a contact form in TypeScript using `@formgraph/engine`. By the end, you will have a working script that validates user input, reacts to field changes, and produces a validated submission payload.
+
+## Before you start
+
+This tutorial assumes you have:
+
+- Node.js 20 or later
+- A TypeScript or ESM project directory with `"type": "module"` in `package.json`
+
+You do not need a UI framework for this lesson. FormGraph runs headlessly in Node.js or any browser.
+
+## Step 1: Install `@formgraph/engine`
+
+Install the runtime engine package in your project directory:
+
+```bash
+npm install @formgraph/engine
+```
+
+You should see `@formgraph/engine` listed under `dependencies` in `package.json`.
+
+## Step 2: Define the form schema
+
+Create a file named `contact-form.ts` and define a schema with `schemaVersion: "1.0"`, a `formId`, and three fields inside `structure`:
+
+```ts
+import {
+    createFormEngineFrom,
+    createRegistry,
+    defineSchema,
+} from "@formgraph/engine";
+
+const registry = createRegistry();
+
+const schema = defineSchema(registry, {
+    schemaVersion: "1.0",
+    formId: "contact",
+    title: "Contact Us",
+    structure: [
+        {
+            kind: "field",
+            id: "name",
+            fieldType: "text",
+            label: "Full name",
+            placeholder: "Ada Lovelace",
+            minLength: 2,
+            conditions: {
+                required: true,
+            },
+        },
+        {
+            kind: "field",
+            id: "email",
+            fieldType: "text",
+            label: "Email address",
+            placeholder: "ada@example.com",
+            conditions: {
+                required: true,
+            },
+            validations: [
+                {
+                    type: "email",
+                    message: "Enter a valid email address.",
+                },
+            ],
+        },
+        {
+            kind: "field",
+            id: "subscribe",
+            fieldType: "boolean",
+            label: "Subscribe to product updates",
+            defaultValue: false,
+        },
+    ],
+});
+```
+
+`defineSchema` binds the schema to `registry` so TypeScript checks your field types and paths in `getValue` and `setValue` calls.
+
+## Step 3: Create the engine and inspect initial state
+
+Append the following code to `contact-form.ts` to compile the schema, start the engine, and inspect its initial values and field state:
+
+```ts
+const engine = await createFormEngineFrom(schema, { registry });
+
+console.log("Initial values:", engine.getValues());
+console.log("Email required:", engine.field("email").get().required);
+```
+
+Run the script with `npx tsx contact-form.ts` (or your preferred TypeScript runner). You should see:
+
+```text
+Initial values: { name: '', email: '', subscribe: false }
+Email required: true
+```
+
+Each field starts with its `defaultValue` or its field-type empty value (`""` for text, `false` for boolean).
+
+## Step 4: Try submitting invalid data
+
+Call `engine.submit()` before filling in the required fields to verify that validation blocks submission. Append this to `contact-form.ts`:
+
+```ts
+const failed = await engine.submit();
+console.log("First submit:", failed.status);
+if (failed.status === "invalid") {
+    for (const notice of failed.notices) {
+        console.log(`- ${notice.path}: ${notice.message}`);
+    }
+}
+```
+
+Run the script again. You should see `status: "invalid"` followed by errors for both required fields:
+
+```text
+First submit: invalid
+- name: This field is required
+- email: This field is required
+```
+
+## Step 5: Subscribe to a field and update values
+
+Subscribe to the `email` field controller so your code runs whenever its value or validation state changes, then update `name` and `email` with `engine.setValue`:
+
+```ts
+const unsubscribe = engine.field("email").subscribe(() => {
+    const state = engine.field("email").get();
+    console.log("Email updated:", {
+        value: state.value,
+        valid: state.valid,
+        errors: state.errors.map((e) => e.message),
+    });
+});
+
+engine.setValue("name", "Ada Lovelace");
+engine.setValue("email", "not-an-email");
+engine.setValue("email", "ada@example.com");
+
+unsubscribe();
+```
+
+Run the script. The subscriber fires twice for the two `email` updates—first with the custom validation message, then valid:
+
+```text
+Email updated: { value: 'not-an-email', valid: false, errors: [ 'Enter a valid email address.' ] }
+Email updated: { value: 'ada@example.com', valid: true, errors: [] }
+```
+
+## Step 6: Submit the valid form and clean up
+
+Now submit the form again and dispose of the engine when you are done:
+
+```ts
+const result = await engine.submit();
+console.log("Second submit:", result);
+
+engine.dispose();
+```
+
+Run the script one more time. You should see `status: "ok"` and the serialized payload:
+
+```text
+Second submit: {
+  status: 'ok',
+  payload: { name: 'Ada Lovelace', email: 'ada@example.com', subscribe: false }
+}
+```
+
+You now have a complete schema-driven form running with validation, reactive subscriptions, and submission.
+
+## Next steps
+
+- Continue to [Dynamic Rules and Repeatable Arrays](/docs/tutorials/dynamic-rules-and-arrays) to add computed totals, conditional fields, and array rows.
+- Connect your form to a UI with [Use FormGraph with React](/docs/how-to/use-with-react), [Solid](/docs/how-to/use-with-solid), [Vue](/docs/how-to/use-with-vue), or [Svelte](/docs/how-to/use-with-svelte).
+- Look up all field types and schema properties in the [Schema Format reference](/docs/reference/schema-format) and [Engine API reference](/docs/reference/engine-api).
+- Try editing schemas live in the [Playground](/playground).

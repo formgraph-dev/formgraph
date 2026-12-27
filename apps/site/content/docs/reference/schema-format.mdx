@@ -1,0 +1,308 @@
+---
+title: Schema Format
+description: Authoritative reference for the FormGraph JSON schema structure, node kinds, field types, rules, policies, limits, and diagnostics.
+---
+
+Reference for the `@formgraph/schema` data model (`FormSchema` and `FormSchemaInput`). For conceptual background, see [Architecture](/docs/explanation/architecture) and [Security & Trust Boundaries](/docs/explanation/security-and-trust-boundaries). For step-by-step usage, see [Getting Started](/docs/tutorials/getting-started) and [Dynamic Rules & Arrays](/docs/tutorials/dynamic-rules-and-arrays).
+
+> Hand-written reference synchronized with `packages/schema/src/types.ts`, `schemas.ts`, `enums.ts`, and `limits.ts`. All extensible objects accept `x-*` custom properties containing valid JSON values (`Json`).
+
+## Top-Level `FormSchema`
+
+`FormSchema` is the normalized schema; `FormSchemaInput` additionally permits `MacroNode` entries in `structure` and bare `SelectOption[]` arrays for `choice` / `multi-choice` `options`.
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `$schema` | `string` | No | Optional JSON Schema URI. |
+| `schemaVersion` | `` `${number}.${number}` `` | Yes | Schema major.minor version string (for example `"1.0"`). |
+| `formId` | `string` | Yes | Stable form identifier used in snapshots and resume checks. |
+| `title` | `Text` | No | Form title. |
+| `meta` | `Record<string, Json>` | No | Arbitrary JSON metadata. |
+| `policies` | `FieldPolicies` | No | Form-wide defaults for hidden/disabled value and validation policies. |
+| `validation` | `ValidationConfig` | No | Default validation timing and bail behavior. |
+| `load` | `LoadConfig` | No | Remote entity loading configuration. |
+| `submission` | `SubmissionConfig` | No | Submission target, mode, gate, conflict, and timeout settings. |
+| `locales` | `Record<LocaleTag, LocaleBundle>` | No | Embedded BCP-47 locale translation bundles (`{ translations?: Record<string, string> }`). |
+| `localeSourceId` | `string` | No | Registered `localeSource` ID for dynamic locale loading. |
+| `structure` | `Node[]` (`InputNode[]` on input) | Yes | Root list of nodes. |
+
+## Node Kinds
+
+Every node has a `kind` discriminant and an `id` matching `/^[A-Za-z_][A-Za-z0-9_-]*$/` (excluding reserved keys `__proto__`, `constructor`, `prototype`).
+
+### Common `NodeBase` Properties
+
+Inherited by `field`, `group`, `array`, and `dynamic-group` (`content` supports `id`, `label`, `description`, `layout`, `conditions.visible`, and `ui`).
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | Required. Node identifier within its parent scope. |
+| `label` | `Text` | Display label. |
+| `description` | `Text` | Help or description text. |
+| `layout` | `LayoutHints` | `{ span?: { xs?, sm?, md?, lg?, xl?: 1..12 }, order?: number }`. |
+| `conditions` | `Conditions` | `{ visible?, disabled?, readOnly?, required?: Condition }`. |
+| `whenHidden` | `"keep" \| "exclude" \| "clear"` | Policy override for hidden value retention/serialization. |
+| `whenDisabled` | `"keep" \| "exclude"` | Policy override for disabled value serialization. |
+| `validateHidden` | `boolean` | Whether hidden nodes are validated. |
+| `validateDisabled` | `boolean` | Whether disabled nodes are validated. |
+
+### `field`
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `kind` | `"field"` | Required. |
+| `fieldType` | `FieldType \| "x-*"` | Required. Built-in field type or `x-*` custom type. |
+| `placeholder` | `Text` | Input placeholder text. |
+| `defaultValue` | `ValueOf<FT> \| Expression` | Static default value or expression. |
+| `validations` | `ValidationRule[]` | Synchronous validation rules. |
+| `asyncValidations` | `AsyncValidationRule[]` | Asynchronous validation rules. |
+| `effects` | `Effect[]` | Declarative side effects triggered on `change` or `blur`. |
+| `computed` | `ComputedConfig` | `{ expr: Expression, overridable?: boolean }`. |
+| `serializeAs` | `string` | Wire key override for serialization and inbound mapping. |
+| `ui` | Field-specific UI object | Open UI hints (`textFormat`, `variant`, and type-specific hints). |
+| `fallback` | `FieldFallback` | Core field type fallback (`text`, `number`, `boolean`, `date-time`, `choice`, `multi-choice`) when a custom `fieldType` is unregistered. |
+
+### `group`
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `kind` | `"group"` | Required. |
+| `children` | `Node[]` | Required. Child nodes. |
+| `step` | `boolean` | Marks the group as a wizard step (consumed by the `wizard` plugin). |
+| `dataScope` | `boolean` | When `false`, flattens child keys into the parent data scope (default `true`). |
+| `validations` | `ValidationRule[]` | Group-level validation rules. |
+| `serializeAs` | `string` | Wire key override. |
+| `ui` | `GroupUi` | `variant`: `"section" \| "card" \| "fieldset" \| "tabs" \| "none" \| "x-*"`; `collapsible?`, `defaultCollapsed?`, `columns?`. |
+
+### `array`
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `kind` | `"array"` | Required. |
+| `item` | `Node` | Required. Template node for each row. |
+| `defaultValue` | `Json[]` | Initial array rows. |
+| `newItem` | `Json \| Expression` | Default value or expression used when appending/inserting a row. |
+| `minItems` | `number` | Minimum row count (synthesizes an implied validation rule). |
+| `maxItems` | `number` | Maximum row count (synthesizes an implied validation rule). |
+| `reorderable` | `boolean` | Indicates rows may be reordered. |
+| `identityKey` | `string` | Key within row objects used to match baseline rows during reload/patch. |
+| `validations` | `ValidationRule[]` | Array-level validation rules. |
+| `serializeAs` | `string` | Wire key override. |
+| `ui` | `ArrayUi` | `variant`: `"stack" \| "table" \| "accordion" \| "carousel" \| "x-*"`; `addLabel?`, `removeConfirm?`, `emptyText?`. |
+
+### `dynamic-group`
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `kind` | `"dynamic-group"` | Required. |
+| `discriminator` | `PathRef` | Required. Path whose value selects the sub-schema. |
+| `schemaSourceId` | `string` | Required. Registered `schemaSource` ID. |
+| `dataScope` | `boolean` | Whether grafted children live under this node's data scope. |
+| `orphanPolicy` | `"discard" \| "stash"` | Handling of values from a previous discriminator branch. |
+| `loadingBehavior` | `"keep-stale" \| "empty"` | Display behavior while a new sub-schema is loading. |
+| `schemaCache` | `number` | Maximum cached sub-schemas (`>= 0`). |
+| `validations` | `ValidationRule[]` | Group-level validation rules. |
+| `serializeAs` | `string` | Wire key override. |
+| `ui` | `GroupUi` | Same UI hints as `group`. |
+
+### `content`
+
+Non-data display node (`kind: "content"`). Supports `id`, `label`, `description`, `layout`, `conditions: { visible?: Condition }`, and `ui`:
+
+| `ui.variant` | Additional `ui` properties |
+| --- | --- |
+| `"text"` (default) | `textFormat?` |
+| `"heading"` | `level?: 1 \| 2 \| 3 \| 4 \| 5 \| 6` |
+| `"callout"` | `tone?: "info" \| "warning" \| "error" \| "success"` |
+| `"divider"` | — |
+| `` `x-${string}` `` | Custom JSON properties |
+
+### `MacroNode` (Input Only)
+
+Permitted in `FormSchemaInput.structure` and expanded before compilation. See [Macros, Testing & Devtools](/docs/reference/macros-and-testing).
+
+```json
+{ "macro": "yes-no", "id": "consent", "label": "Do you agree?" }
+```
+
+## Built-In Field Types
+
+| `fieldType` | Runtime Value | Config Properties | UI Hints (`ui`) |
+| --- | --- | --- | --- |
+| `text` | `string` | `minLength?`, `maxLength?` | `variant?: "input" \| "textarea" \| "password" \| "x-*"`, `rows?`, `inputMode?: "text" \| "email" \| "tel" \| "url" \| "numeric"`, `mask?`, `autocomplete?`, `prefix?`, `suffix?` |
+| `number` | `number \| null` | `min?`, `max?`, `step?`, `precision?` | `variant?: "input" \| "slider" \| "x-*"`, `format?: "plain" \| "currency" \| "percent"`, `currency?`, `stepper?`, `prefix?`, `suffix?` |
+| `boolean` | `boolean` | — | `variant?: "checkbox" \| "switch" \| "x-*"` |
+| `date-time` | `string` | `granularity?: "date" \| "time" \| "date-time"`, `timezone?`, `min?: string \| Expression`, `max?: string \| Expression` | `variant?: "calendar" \| "input" \| "x-*"`, `displayFormat?` |
+| `choice` | `Scalar \| null` | `options?`, `cascade?`, `autoSelectSingle?`, `onSelect?`, `resolveSelectedSourceId?`, `validateInOptions?` | `variant?: "select" \| "radio" \| "buttons" \| "combobox" \| "x-*"`, `columns?`, `clearable?` |
+| `multi-choice` | `Scalar[]` | All `choice` config plus `minSelected?`, `maxSelected?` | Same as `choice` (`ChoiceUi`) |
+| `asset` | `AssetRef \| null` | `storeId` (required), `accept?: string[]`, `maxBytes?`, `concurrency?` | `variant?: "dropzone" \| "button" \| "x-*"`, `showPreview?` |
+| `multi-asset` | `AssetRef[]` | All `asset` config plus `maxFiles?` | Same as `asset` (`AssetUi`) |
+| `` `x-${string}` `` | `Json` | Custom config validated by registered Standard Schema | Open `Record<string, Json>` |
+
+`Scalar` is `string | number | boolean`. `AssetRef` is `{ status: "pending" | "processing" | "ready" | "error", ref?, name, size, mime, meta?, error?, progress? }`.
+
+## `Text` and Localization
+
+`Text` is either a plain `string` or a `LocalizableString`:
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string` | No | Translation lookup key in `locales` or `localeSource`. |
+| `default` | `string` | Yes | Fallback message template. |
+| `params` | `Record<string, Expression \| Json>` | No | Interpolation parameters. |
+
+## Conditions, Validation, Effects, and Computed
+
+### `Condition` & `Conditions`
+
+`Condition` is `boolean | Expression`. `Conditions` contains optional `visible`, `disabled`, `readOnly`, and `required` entries. See [Expressions](/docs/reference/expressions) for `Expression` and `PathRef`.
+
+### `ValidationConfig`
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `mode` | `"change" \| "blur" \| "submit" \| "touched"` | When validation runs initially. |
+| `revalidate` | `"change" \| "blur" \| "submit"` | When already-validated fields re-run. |
+| `bail` | `boolean` | Stop evaluating remaining rules on a field after the first failure. |
+
+### `ValidationRule`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `string` | Yes | Registered validator name. |
+| `value` | `Expression \| Json` | No | Rule parameter (static JSON or expression). |
+| `when` | `Condition` | No | Guard condition. |
+| `dependsOn` | `PathRef[]` | No | Additional reactive dependencies. |
+| `message` | `Text` | No | Custom failure message. |
+| `severity` | `"error" \| "warning" \| "info" \| "x-*"` | No | Notice severity (default `"error"`). |
+| `trigger` | `"change" \| "blur" \| "submit"` | No | Trigger override for this rule. |
+
+### `AsyncValidationRule`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sourceId` | `string` | Yes | Registered validation `source` ID. |
+| `include` | `PathRef[]` | No | Extra paths passed to the validation source. |
+| `debounceMs` | `number` | No | Debounce window in milliseconds (`>= 0`). |
+| `trigger` | `"change" \| "blur" \| "submit"` | No | Trigger override. |
+| `when` | `Condition` | No | Guard condition. |
+| `pendingMessage` | `Text` | No | Message shown while in flight. |
+| `severity` | `Severity` | No | Notice severity. |
+
+### `Effect`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `on` | `"change" \| "blur"` | No | Triggering event (default `"change"`). |
+| `when` | `Condition` | No | Guard condition. |
+| `target` | `PathRef` | Yes | Target field path. |
+| `action` | `"clear" \| "set" \| "reset" \| "revert" \| "validate" \| "x-*"` | Yes | Built-in action or custom `x-*` effect handler ID. |
+| `value` | `Expression \| Json` | No | Value for `"set"` or custom handler payload. |
+
+### `ComputedConfig`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `expr` | `Expression` | Yes | Pure expression computing the field's value. |
+| `overridable` | `boolean` | No | When `true`, user edits override the computed value until reverted. |
+
+## Options Sources & Cascading
+
+`OptionsSource` is a discriminated union on `source`:
+
+| `source` | Properties |
+| --- | --- |
+| `"static"` | `items: SelectOption[]`, `filter?: Expression`, `disableWhen?: Expression` |
+| `"map"` | `key: PathRef \| Expression`, `map: Record<string, SelectOption[]>`, `fallback?: SelectOption[]`, `disableWhen?: Expression`, `groupBy?: "parent"` |
+| `"provider"` | `providerId: string`, `queryTransformerId?`, `resultTransformerId?`, `initialState?: Json`, `dependsOn?: PathRef[]`, `trigger?: "mount" \| "open" \| "query"`, `queryDebounceMs?`, `cache?: { ttlMs?: number, key?: "deps" \| "deps-query" }`, `disableWhen?: Expression` |
+
+`SelectOption` has `{ label: Text, value: Scalar, disabled?: boolean, meta?: Record<string, Json>, group?: { value: Scalar, label: Text } }`.
+
+`CascadeConfig` (`cascade`) configures dependent choice fields:
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `dependsOn` | `PathRef[]` | Upstream paths watched by the cascade. |
+| `whenEmpty` | `"disable" \| "hide" \| "show-empty" \| "load"` | Behavior when upstream dependencies are empty. |
+| `onChange` | `"keep-if-valid" \| "clear" \| "reset" \| "keep"` | Behavior when upstream dependencies change. |
+
+## Loading & Submission Config
+
+### `LoadConfig`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `entitySourceId` | `string` | Yes | Registered `entitySource` ID. |
+| `paramKey` | `string` | Yes | Key read from engine `params` to fetch the entity. |
+| `transformerId` | `string` | No | Registered `inboundTransformer` ID. |
+| `reloadPolicy` | `"preserve-edits" \| "replace" \| "replace-unchanged"` | No | Policy when reloading into a dirty form. |
+| `missing` | `"default" \| "empty"` | No | Handling of fields omitted by the loaded entity. |
+
+### `SubmissionConfig`
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `targetId` | `string` | Yes | Registered `submitTarget` ID. |
+| `transformerId` | `string` | No | Registered `outboundTransformer` ID. |
+| `mode` | `"full" \| "patch"` | No | Full payload or diff-only patch submission. |
+| `awaitAsync` | `boolean` | No | Wait for in-flight async validations before submitting. |
+| `gates` | `Record<string, "allow" \| "confirm" \| "block">` | No | Policy per severity gate. |
+| `conflicts` | `"block" \| "allow"` | No | Whether unresolved external conflicts block submission. |
+| `timeoutMs` | `number` | No | Submission timeout in milliseconds (`>= 0`). |
+
+## Limits & Allow-Lists
+
+### `Limits` (`DEFAULT_LIMITS`)
+
+All properties on `Limits` are optional; omitted entries fall back to `DEFAULT_LIMITS` via `resolveLimits()`. Exceeding any limit produces `E_LIMIT_EXCEEDED` (or `W_EVAL_BUDGET` / `W_TICK_BUDGET` / `E_EFFECT_DEPTH` at runtime).
+
+| Limit | Default | Scope |
+| --- | --- | --- |
+| `schemaBytes` | `5_000_000` | Raw schema input size in bytes. |
+| `nodes` | `10_000` | Total compiled nodes after macro expansion. |
+| `exprDepth` | `32` | Maximum expression nesting depth. |
+| `exprSize` | `1_000` | Maximum operators/operands per expression. |
+| `macroOutputNodes` | `2_000` | Maximum nodes emitted by a single macro expansion. |
+| `regexLength` | `1_000` | Maximum regex pattern length. |
+| `regexInputLength` | `10_000` | Maximum string length tested against regexes. |
+| `evalSteps` | `10_000` | Step budget per expression evaluation (for `@formgraph/expr-jsonlogic`, also pass `evalSteps` to `createJsonLogicEvaluator({ evalSteps })` because the evaluator captures its own budget at construction time). |
+| `effectDepth` | `8` | Maximum chained effect depth per tick. |
+| `macroCallDepth` | `8` | Maximum nested macro expansion depth. |
+| `tickSteps` | `1_000_000` | Maximum DAG propagation steps per tick. |
+| `jsonDepth` | `64` | Maximum JSON nesting depth. |
+
+### `AllowList`
+
+`AllowList` is `Partial<Record<AllowableRegistry, readonly string[]>>`. When a registry kind is present in `allow`, referencing any ID not in the list emits `E_NOT_ALLOWED`.
+
+Valid `AllowableRegistry` keys: `fieldTypes`, `macros`, `evaluators`, `functions`, `validators`, `validationSources`, `providers`, `queryTransformers`, `resultTransformers`, `selectedResolvers`, `schemaSources`, `entitySources`, `inboundTransformers`, `outboundTransformers`, `submitTargets`, `assetStores`, `localeSources`, `textFormatters`, `effectHandlers`.
+
+## Diagnostics
+
+Every pipeline, compiler, and runtime check reports structured `Diagnostic` records:
+
+```ts
+interface Diagnostic {
+    readonly code: DiagnosticCode; // E_* / W_* / E_X_* / W_X_*
+    readonly phase:
+        | "detect"
+        | "migrate"
+        | "validate-input"
+        | "normalize"
+        | "expand"
+        | "validate-core"
+        | "compile"
+        | "runtime"
+        | "call";
+    readonly message: string;
+    readonly location?: {
+        readonly pointer: string;
+        readonly schemaPath?: string;
+        readonly source?: { readonly pointer: string; readonly chain: readonly string[] };
+        readonly subSchema?: { readonly groupPath: string; readonly discriminator: Json; readonly pointer: string };
+    };
+    readonly related?: ReadonlyArray<{ readonly pointer: string; readonly note: string }>;
+    readonly hint?: string;
+    readonly detail?: Json;
+}
+```

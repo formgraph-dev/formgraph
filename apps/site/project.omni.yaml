@@ -1,0 +1,84 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/omni-oss/json-schemas/refs/heads/main/project.json
+name: "@formgraph/site"
+
+extends:
+  - "@workspace/omni/presets/ts-vite-app.omni.yaml"
+
+dependencies:
+  append:
+    - "@formgraph/schema"
+    - "@formgraph/expr-jsonlogic"
+    - "@formgraph/expr-fn"
+    - "@formgraph/engine"
+    - "@formgraph/solid"
+    - "@formgraph/solid-web"
+    - "@formgraph/devtools"
+    - "@formgraph/tsconfig"
+
+tasks:
+  generate:
+    description: Generate Pureform Panda adapter files
+    command: node node_modules/@pureform/cli/dist/pureform.mjs generate
+    dependencies:
+      - "^build"
+    cache:
+      key:
+        defaults: true
+        files:
+          - "pureform.config.ts"
+          - "pureform.codegen.ts"
+      output:
+        files:
+          - ".pureform/**/*"
+  prepare:
+    description: Generate Panda CSS styled-system
+    command: bun x panda codegen
+    dependencies:
+      - generate
+    cache:
+      key:
+        defaults: true
+        files:
+          - "panda.config.ts"
+          - "pureform.config.ts"
+          - "pureform.codegen.ts"
+      output:
+        files:
+          - "styled-system/**/*"
+  check:types:
+    dependencies:
+      append:
+        - prepare
+  check:lint:
+    dependencies:
+      append:
+        - prepare
+  build:
+    enabled: true
+    dependencies:
+      append:
+        - prepare
+    cache:
+      key:
+        env:
+          - "VITE_SITE_URL"
+        files:
+          append:
+            - "content/**/*"
+            - "public/**/*"
+            - "panda.config.ts"
+            - "pureform.config.ts"
+            - "pureform.codegen.ts"
+  test:unit:
+    enabled: false
+  test:integration:
+    enabled: false
+  test:e2e:
+    enabled: false
+  test:
+    enabled: false
+  publish:
+    enabled: false
+
+meta:
+  publish: false

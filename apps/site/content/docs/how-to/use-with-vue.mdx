@@ -1,0 +1,216 @@
+---
+title: Use FormGraph with Vue
+description: Connect a FormGraph engine to Vue 3 with FormProvider, FormRenderer, and Composition API composables.
+---
+
+Render a FormGraph schema in a Vue 3 application and bind custom inputs, form controls, and repeatable arrays to the reactive engine.
+
+## Prerequisites
+
+- Vue 3.4+
+- A FormGraph schema (`schemaVersion: "1.0"`). If you have not created one yet, complete [Getting Started](/docs/tutorials/getting-started) first.
+
+## 1. Install the packages
+
+Install the engine and the Vue web adapter:
+
+```bash
+npm install @formgraph/engine @formgraph/vue-web
+```
+
+`@formgraph/vue-web` re-exports all composables and providers from `@formgraph/vue` along with `createVueWebFormEngine`, unstyled HTML `referenceRenderers`, `BuiltInFallback`, and a pre-wired `<FormRenderer />`.
+
+## 2. Create and dispose the engine
+
+Create the engine with `createVueWebFormEngine` in `<script setup>` so FormGraph wires the DOM focus driver and focuses the first invalid field when submission fails. Dispose the engine in `onUnmounted`.
+
+```vue
+<script setup lang="ts">
+import { onUnmounted } from "vue";
+import { createRegistry, defineSchema } from "@formgraph/engine";
+import {
+    createVueWebFormEngine,
+    FormProvider,
+    FormRenderer,
+} from "@formgraph/vue-web";
+
+const registry = createRegistry();
+
+const signupSchema = defineSchema(registry, {
+    schemaVersion: "1.0",
+    formId: "signup",
+    structure: [
+        {
+            kind: "field",
+            id: "email",
+            fieldType: "text",
+            label: "Email",
+            validations: [{ type: "required" }, { type: "email" }],
+        },
+        {
+            kind: "field",
+            id: "newsletter",
+            fieldType: "boolean",
+            label: "Subscribe to release notes",
+            defaultValue: false,
+        },
+    ],
+});
+
+const engine = createVueWebFormEngine({ schema: signupSchema, registry });
+onUnmounted(() => engine.dispose());
+
+async function handleSubmit() {
+    const result = await engine.submit();
+    if (result.status === "ok") {
+        console.log("Submitted:", result.payload);
+    }
+}
+</script>
+
+<template>
+    <FormProvider :engine="engine">
+        <form novalidate @submit.prevent="handleSubmit">
+            <FormRenderer />
+            <button type="submit">Create account</button>
+        </form>
+    </FormProvider>
+</template>
+```
+
+> **Likely failure:** Omitting `onUnmounted(() => engine.dispose())` leaks active timers, async validations, and plugin subscriptions when the component unmounts.
+
+## 3. Bind custom inputs with `useField`
+
+When you want custom markup instead of `<FormRenderer />`, call `useField` inside any component rendered under `<FormProvider>`. `useField` returns a read-only `ShallowRef` for `state`, `ComputedRef` handles for `ids` and `controller`, a `registerElement` template ref callback, and mutation helpers (`setValue`, `onChange`, `onFocus`, `onBlur`).
+
+```vue
+<script setup lang="ts">
+import { useField } from "@formgraph/vue-web";
+
+const { state, setValue, onFocus, onBlur, ids, registerElement } =
+    useField<string>("email");
+
+function handleInput(e: Event) {
+    setValue((e.target as HTMLInputElement).value);
+}
+</script>
+
+<template>
+    <div v-if="state.visible">
+        <label :id="ids.label" :for="ids.input">{{ state.label }}</label>
+        <input
+            :id="ids.input"
+            :ref="registerElement"
+            type="email"
+            :value="state.value ?? ''"
+            :disabled="state.disabled"
+            :readonly="state.readOnly"
+            :required="state.required"
+            :aria-invalid="state.severity === 'error' || undefined"
+            :aria-describedby="state.feedback.length ? ids.feedback : undefined"
+            @input="handleInput"
+            @focus="onFocus"
+            @blur="onBlur"
+        />
+        <div v-if="state.feedback.length" :id="ids.feedback" role="alert">
+            <p
+                v-for="(notice, i) in state.feedback"
+                :key="`${notice.code}-${i}`"
+            >
+                {{ notice.message }}
+            </p>
+        </div>
+    </div>
+</template>
+```
+
+> **Likely failure:** Mutating `state.value.value = "..."` directly does not update the engine because `state` is a read-only snapshot ref. Always write through `setValue(...)` or `onChange(...)`. Calling `useField`, `useForm`, or `useArray` outside `<FormProvider>` throws a missing-context error.
+
+## 4. Subscribe selectively with `useForm` and `shallowEqual`
+
+Pass a property key or selector to `useForm` so submit bars only update when the selected flags change. Pass `shallowEqual` whenever a selector returns a new object or array.
+
+```vue
+<script setup lang="ts">
+import { shallowEqual, useForm, useFormEngine } from "@formgraph/vue-web";
+
+const engine = useFormEngine();
+const formFlags = useForm(
+    (s) => ({ dirty: s.dirty, submitting: s.submitting }),
+    shallowEqual,
+);
+</script>
+
+<template>
+    <div>
+        <button type="submit" :disabled="formFlags.submitting">
+            {{ formFlags.submitting ? "Saving..." : "Save" }}
+        </button>
+        <button
+            type="button"
+            :disabled="!formFlags.dirty || formFlags.submitting"
+            @click="engine.reset()"
+        >
+            Reset
+        </button>
+    </div>
+</template>
+```
+
+## 5. Render repeatable arrays with `useArray`
+
+Use `useArray` together with `<ScopeProvider>` and key each row by its stable `row.key` (never the numeric index). Inside `<ScopeProvider>`, pass relative paths such as `"./label"` to `useField`.
+
+```vue
+<!-- TagRow.vue -->
+<script setup lang="ts">
+import { useField } from "@formgraph/vue-web";
+
+const { state, setValue, onBlur } = useField<string>("./label");
+</script>
+
+<template>
+    <input
+        :value="state.value ?? ''"
+        @input="setValue(($event.target as HTMLInputElement).value)"
+        @blur="onBlur"
+    />
+</template>
+```
+
+```vue
+<!-- TagList.vue -->
+<script setup lang="ts">
+import { ScopeProvider, useArray } from "@formgraph/vue-web";
+import TagRow from "./TagRow.vue";
+
+const { state, append, remove } = useArray("tags");
+</script>
+
+<template>
+    <div>
+        <ScopeProvider
+            v-for="(row, index) in state.rows"
+            :key="row.key"
+            :path="row.path"
+        >
+            <TagRow />
+            <button type="button" @click="remove(index)">Remove</button>
+        </ScopeProvider>
+        <button type="button" @click="append({ label: '' })">Add tag</button>
+    </div>
+</template>
+```
+
+## Verify it works
+
+1. Submit the empty form and confirm the `email` input receives browser focus and displays the required validation notice.
+2. Enter a valid email address, submit again, and verify `result.status === "ok"` with `{ email, newsletter }` in `result.payload`.
+
+## Related docs
+
+- [Build Custom Renderers](/docs/how-to/custom-renderers) to override the HTML widgets used by `<FormRenderer />`.
+- [Adapters and Bindings Reference](/docs/reference/adapters-and-bindings) for the complete `@formgraph/vue` and `@formgraph/vue-web` API.
+- [Engine API Reference](/docs/reference/engine-api) for `submit`, `reset`, and controller methods.
+- [Package Matrix](/docs/reference/packages) for `@formgraph/vue` vs `@formgraph/vue-web`.

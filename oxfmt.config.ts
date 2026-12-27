@@ -6,6 +6,10 @@ export default defineConfig({
     ignorePatterns: [
         "./**/__generated__/**/*",
         "./**/gen/**/*",
+        "**/routeTree.gen.ts",
+        "./**/styled-system/**/*",
+        "**/.pureform/**",
+        "**/.tanstack/**",
         "./**/.cache/**/*",
         "./**/.git/**/*",
         "./**/.svn/**/*",
@@ -41,6 +45,7 @@ export default defineConfig({
         ".omni/**/*.*",
         "**/CHANGELOG.md",
         "CHANGELOG.root.md",
+        "**/*.mdx",
     ],
     overrides: [
         {

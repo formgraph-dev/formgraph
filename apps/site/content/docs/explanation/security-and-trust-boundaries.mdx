@@ -1,0 +1,84 @@
+---
+title: Security and Trust Boundaries
+description: Why FormGraph treats schemas as untrusted data and how allow-lists, resource limits, bounded regexes, null-prototype hardening, and debug redaction enforce trust boundaries.
+---
+
+This page is for security reviewers and platform engineers evaluating how FormGraph handles schemas from backends, CMS tools, or multi-tenant editors. After reading it, you should understand which threats FormGraph mitigates by design, where each trust boundary sits, and which responsibilities remain with the host application.
+
+## Threat model: schemas are untrusted data
+
+In a contract-driven form system, the JSON schema often travels across a trust boundary: it may be authored by non-developers in a CMS, edited by a tenant administrator, or cached from an upstream service. Treating that payload as trusted code turns any schema editor into a remote code execution surface.
+
+FormGraph is designed around three security principles:
+
+1. **No arbitrary code execution.** Contracts never contain executable JavaScript and the engine never calls `eval` or `new Function`.
+2. **Explicit host allow-lists for shared registries.** When a host omits a registry kind from `allow`, all registered IDs of that kind are permitted. Hosts sharing a registry across privilege levels must pass an explicit `allow` policy (`[]` denies a kind completely) for every sensitive capability.
+3. **Bounded work and safe defaults.** Parsing, compilation, expression evaluation, regex matching, and debugging all enforce hard limits so malformed or adversarial inputs fail fast instead of exhausting CPU or memory.
+
+## Expressions without `eval` and the host `allow` policy
+
+All dynamic behavior in a contract uses explicit `{ lang, expr }` objects evaluated by a registered evaluator—by default `json-logic` (a pure JSON AST interpreter) and `fn` (which calls named, host-registered functions). See [Expression Evaluators](/docs/reference/expressions) for the supported syntax.
+
+Even with named registries, multi-tenant apps often share one application-wide registry across forms with different privilege levels. A tenant-authored survey should not be able to invoke an internal `submitTarget`, `entitySource`, or `effectHandler` registered for an admin workflow.
+
+FormGraph enforces this through the host **`allow` policy** (`AllowList`), which can restrict any of the 19 allowable registry kinds (`fieldTypes`, `macros`, `evaluators`, `functions`, `validators`, `validationSources`, `providers`, transformers, sources, `submitTargets`, `assetStores`, `localeSources`, `textFormatters`, and `effectHandlers`). Omitting a kind permits every registered ID of that kind; passing an empty array (`[]`) denies all IDs of that kind. Always list every sensitive registry kind explicitly when loading untrusted or tenant-authored schemas against a shared registry.
+
+Crucially, `CompiledSchema` records every registry ID referenced by the contract in `refs`. When `createFormEngine` receives a precompiled schema, it runs `checkCompiledAllow` against its own `allow` policy and rejects unauthorized IDs with `E_NOT_ALLOWED`—without needing to recompile the schema.
+
+## Resource bounds and denial-of-service defense
+
+Adversarial JSON payloads can stall a browser tab or Node worker long before a form renders. FormGraph applies layered limits across the entire lifecycle, using conservative defaults in `DEFAULT_LIMITS`:
+
+- **Early detection (`detectSchema`).** Before full schema validation runs, the pipeline checks UTF-8 byte size (`schemaBytes`, default 5 MB), JSON nesting depth (`jsonDepth`, default 64), node count (`nodes`, default 10,000), circular object references, non-finite numbers, and non-JSON types.
+- **Compilation and precompiled rechecks.** The compiler measures and caps expression nesting depth (`exprDepth`, default 32), expression operator/operand count (`exprSize`, default 1,000), macro recursion depth (`macroCallDepth`, default 8), macro output size (`macroOutputNodes`, default 2,000), and pattern length (`regexLength`, default 1,000). Recorded `CompiledStats` are rechecked at `createFormEngine` (`E_LIMIT_EXCEEDED`), so a stricter host cannot be bypassed by passing a precompiled artifact.
+- **Runtime execution caps.** During live interaction, expression evaluation is bounded by `evalSteps` (default 10,000), regex matching checks `regexInputLength` (default 10,000), effect cascades stop at `effectDepth` (default 8), and scheduler ticks stop at `tickSteps` (default 1,000,000).
+
+## ReDoS defense and the bounded default regex grammar
+
+JavaScript's built-in `RegExp` uses a backtracking engine. A seemingly short pattern with nested quantifiers or overlapping alternation can exhibit catastrophic exponential backtracking (ReDoS) on crafted user input.
+
+FormGraph defends against ReDoS in two layers:
+
+1. **Length caps before execution.** Patterns longer than `limits.regexLength` (default 1,000) fail compilation with `E_LIMIT_EXCEEDED`. At validation time, inputs longer than `limits.regexInputLength` (default 10,000) are rejected before `test()` is ever called.
+2. **A bounded default regex grammar.** Unless the host explicitly registers a linear-time `RegexEngine` (`linear: true`, such as an RE2 wrapper), `compileSafeRegex` validates every pattern with `isSafeRegexPattern`. The default grammar permits only optional leading `^`, optional trailing `$`, and concatenated single-character atoms (literals, safe fixed-width escapes, `.`, and `[...]` character classes). Groups, alternation (`|`), quantifiers (`*`, `+`, `?`, `{m,n}`), lookarounds, and backreferences are rejected with `E_UNSAFE_PATTERN`.
+
+This trade-off is intentional: the default engine sacrifices expressive regex syntax in exchange for guaranteed linear-time safety with zero native dependencies. Hosts that control their schemas or need full regex syntax can opt into a linear-time engine explicitly.
+
+## Prototype pollution hardening
+
+Untrusted JSON data and dynamic field paths can attempt prototype pollution via keys such as `__proto__`, `constructor`, or `prototype`.
+
+FormGraph hardens its data structures at every entry point:
+
+- All plain objects stored in value layers (`default`, `loaded`, `current`) and internal store dictionaries (`stash`, `conflict`) are cloned into **null-prototype objects** (`Object.create(null)`) via `toNullProtoValue` and `toNullProtoRecord`.
+- Reserved prototype keys (`__proto__`, `constructor`, `prototype`) are stripped on write (`setAtPath`, `cloneNullProtoShallow`, `mergePlainObjects`) and ignored during path deletion.
+- Every property check uses `Object.hasOwn`, never `in` or unchecked property access.
+
+## Plugin isolation and trust levels
+
+Installed JavaScript plugins run in-process with host code and must be trusted—the plugin API provides a scoped facade for discipline and modularity, not a security sandbox (plugins receive `ctx.engine`, including its public `store`). Within that facade:
+
+- **Built-in core plugins** (`history`, `drafts`, `wizard`, `assets`) declare `privileged: true` so their `PluginStore` can coordinate undo/redo and draft restoration across core origins.
+- **Third-party plugins** receive a narrowed `PluginStore` facade restricted to their own `x-` origins and `x-` state slices, preventing accidental writes to core origins or another plugin's slice.
+- **The `debug` plugin** declares `privileged: true` to attach read-only probes through `CoreInspectionHost`, and by implementation performs no store writes.
+
+## Privacy, disabled-probe overhead, and debug redaction
+
+Developer tools are a common source of accidental PII leaks and production performance regressions. `@formgraph/engine/plugins/debug` is designed so neither happens by accident:
+
+- **Strictly opt-in and zero-overhead when idle.** Neither `@formgraph/engine` nor `@formgraph/engine/core` installs `debug`. When no debug session is connected, `CoreInspectionHost.active` is `false`: hot paths evaluate a single boolean and allocate no event objects, copy no values, and read no clocks. Disconnecting the last session detaches the probe and clears the retained ring buffer.
+- **Metadata-only by default.** Capture options (`values`, `context`, `notices`, `diagnostics`) all default to `false`. Unless a host explicitly enables them, debug snapshots and event streams omit field values, context objects, notice messages, and diagnostic text.
+- **RFC 6901 JSON Pointer redaction with derived taint propagation.** When value or context capture is enabled, hosts can pass pointer prefixes in `redact.values` and `redact.context` (for example `"/ssn"` or `"/payment/card"`). Redacted paths are replaced with `"[REDACTED]"`. Crucially, the debug plugin walks the compiled dependency graph (`isDerivedRedacted`) so any computed field or validation notice derived from a redacted value—or from an uncaptured or redacted `$context` path—is **also** redacted automatically.
+- **Detached, bounded DTOs.** Every snapshot and event is serialized into a detached JSON DTO bounded by `maxEvents` (500), `maxBytes` (1 MiB), `maxSessions` (4), `maxPageNodes` (100), `maxDepth` (6), and `maxValueBytes` (16 KiB), emitting `"[TRUNCATED]"` when budgets are exceeded so devtools can never pin live store references or leak memory.
+
+For setup guidance, see [Debug Forms with Devtools](/docs/how-to/debug-with-devtools).
+
+## What FormGraph does not protect against
+
+Being explicit about boundaries is as important as enforcing them:
+
+- **Client validation is not server authorization.** FormGraph validates user input for usability and contract conformance, but a hostile client can always bypass browser state. Servers must re-validate submitted payloads and enforce authorization independently.
+- **Host-registered code is trusted.** Registered functions, async validators, option providers, transformers, and `linear: true` regex engines execute with full host privileges. Validate their inputs and enforce server-side access controls on any backing endpoints.
+- **Renderers own output encoding.** Because the core is headless, preventing XSS in labels, descriptions, or `content` nodes is the renderer's responsibility. Avoid injecting raw HTML from untrusted schemas in custom renderers (see [Build Custom Renderers](/docs/how-to/custom-renderers)).
+
+For how these boundaries fit into the broader system, see [Architecture Overview](/docs/explanation/architecture) and [State Layers and the Reactive DAG](/docs/explanation/state-layers-and-dag).

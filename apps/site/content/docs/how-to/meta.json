@@ -1,0 +1,20 @@
+{
+    "title": "How-to Guides",
+    "pages": [
+        "use-with-react",
+        "use-with-solid",
+        "use-with-vue",
+        "use-with-svelte",
+        "custom-renderers",
+        "async-validation-and-options",
+        "loading-submission-and-conflicts",
+        "file-uploads-and-assets",
+        "wizard-drafts-and-history",
+        "localization-and-icu",
+        "custom-field-types-and-plugins",
+        "json-schema-and-standard-schema",
+        "author-schema-macros",
+        "test-forms-and-adapters",
+        "debug-with-devtools"
+    ]
+}

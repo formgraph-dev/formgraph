@@ -1,0 +1,176 @@
+---
+title: Expressions & Path References
+description: Reference for FormGraph expressions, PathRef syntax, the Evaluator contract, @formgraph/expr-jsonlogic, @formgraph/expr-fn, and FunctionRegistry.
+---
+
+Reference for expressions, `PathRef` resolution, and the built-in evaluators (`@formgraph/expr-jsonlogic` and `@formgraph/expr-fn`). For security invariants, see [Security & Trust Boundaries](/docs/explanation/security-and-trust-boundaries). For worked examples, see [Dynamic Rules & Arrays](/docs/tutorials/dynamic-rules-and-arrays).
+
+> Hand-written reference synchronized with `packages/schema/src/paths.ts`, `packages/schema/src/compile.ts`, `packages/expr-jsonlogic/src/`, and `packages/expr-fn/src/`.
+
+## `Expression` Shape
+
+Every expression in a FormGraph schema is a strict two-key JSON object:
+
+```ts
+interface Expression {
+    readonly lang: string; // Registered evaluator ID (for example "json-logic" or "fn")
+    readonly expr: Json;   // Evaluator-specific JSON AST
+}
+```
+
+Expressions are always synchronous and pure. Every expression is checked against `limits.exprDepth` (default `32`) and `limits.exprSize` (default `1_000`) during compilation. For `@formgraph/expr-jsonlogic`, the runtime step budget is captured when `createJsonLogicEvaluator({ evalSteps })` is constructed (default `10_000`) rather than read from the engine's `limits.evalSteps`, so pass your desired `evalSteps` directly to `createJsonLogicEvaluator`.
+
+## `PathRef` Syntax
+
+All path references in conditions, expressions, effects, validations, and cascades must be explicit. Unprefixed relative paths emit `E_IMPLICIT_PATH`; fixed numeric indices (such as `/items[0].qty`) emit `E_FIXED_INDEX`.
+
+| Prefix / Form | Kind | Meaning | Read-Only |
+| --- | --- | --- | --- |
+| `.` | `self` | Current node's own value. | No |
+| `/a.b` | `absolute` | Path from the form root. | No |
+| `./a.b` | `relative` | Path relative to the current data scope. | No |
+| `../a.b` | `relative` | Path traversing up one or more parent data scopes (`../` repeatable). | No |
+| `$row` / `$row.field` | `row` | Current array row value (valid inside array items). | Yes |
+| `$index` | `index` | Current 0-based array row index (valid inside array items). | Yes |
+| `$context.key` | `context` | Entry from engine `context` (`setContext`). | Yes |
+| `$option` / `$option.value` | `option` | Candidate `SelectOption` (valid in `filter` and `disableWhen`). | Yes |
+| `$selected` / `$selected.meta.x` | `selected` | Selected `SelectOption` (valid in `onSelect` effects). | Yes |
+
+### Wildcards
+
+`[*]` addresses all elements of an array (for example `/items[*].price`). Wildcard paths expand to aggregate values and produce aggregate dependency edges in the DAG.
+
+### Compile-Time Path Diagnostics
+
+| Code | Cause |
+| --- | --- |
+| `E_IMPLICIT_PATH` | Path lacks a valid prefix (`.`, `/`, `./`, `../`, `$`). |
+| `E_FIXED_INDEX` | Numeric index literal used in a schema `PathRef`. |
+| `E_UNKNOWN_PATH` | Referenced path does not match any compiled node. |
+| `E_PATH_OUT_OF_SCOPE` | Relative `../` traversal escapes the root scope. |
+| `E_ROOT_UNAVAILABLE` | `$row`, `$index`, `$option`, or `$selected` used outside its allowed context. |
+| `E_READ_ONLY_PATH` | Write target (such as `effect.target`) points to a read-only root. |
+| `E_DYNAMIC_PATH` | Non-literal or computed path passed to `var` or `missing`. |
+| `E_RESERVED_KEY` | Path segment uses `__proto__`, `constructor`, or `prototype`. |
+
+## `Evaluator` Contract
+
+Custom expression languages implement `Evaluator` from `@formgraph/schema` and register via `registry.evaluator(lang, evaluator)`:
+
+```ts
+interface EvalScopeMeta {
+    dirty(path: DataPath): boolean;
+    touched(path: DataPath): boolean;
+    visible(path: DataPath): boolean;
+}
+
+interface EvalScope {
+    readonly values: Json;
+    readonly scopePath: DataPath;
+    readonly row?: Json;
+    readonly index?: number;
+    readonly option?: SelectOption;
+    readonly selected?: SelectOption;
+    readonly context: Readonly<Record<string, Json>>;
+    readonly meta: EvalScopeMeta;
+}
+
+type CompiledExpr = (scope: EvalScope) => Json;
+
+interface Evaluator {
+    readonly id: string;
+    compile(expr: Json): CompiledExpr;
+    collectDeps(expr: Json): string[];
+}
+```
+
+`collectDeps(expr)` must return every static `PathRef` read by `expr` so the compiler can build an exact DAG and detect cycles (`E_CYCLE`).
+
+## `@formgraph/expr-jsonlogic`
+
+Synchronous JSON Logic interpreter built on `json-logic-engine` with `disableInline: true` and `disableInterpretedOptimization: true` (zero `new Function` / `eval`, CSP-safe).
+
+### `createJsonLogicEvaluator(options?)`
+
+Returns an `Evaluator` with `id: "json-logic"`.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `functions` | `FunctionRegistry` | `undefined` | Registered synchronous functions exposed as custom operators. |
+| `evalSteps` | `number` | `DEFAULT_LIMITS.evalSteps` (`10_000`) | Deterministic step budget per evaluation. |
+
+### Operators & Semantics
+
+Supports standard JSON Logic operators (`==`, `===`, `!=`, `!==`, `<`, `<=`, `>`, `>=`, `!`, `!!`, `and`, `or`, `if`, `?:`, `+`, `-`, `*`, `/`, `%`, `cat`, `substr`, `in`, `merge`, `map`, `filter`, `reduce`, `all`, `some`, `none`, `missing`, `missing_some`) with FormGraph-specific rules:
+
+| Operator | Behavior |
+| --- | --- |
+| `var` | Accepts a static `PathRef` string or `[PathRef, defaultExpr]`. Dynamic paths throw `DynamicPathError` (`E_DYNAMIC_PATH`). Missing values return `null` unless a default is given. |
+| `missing` / `missing_some` | Checks static `PathRef`s for `undefined`, `null`, or `""`. |
+| `sum` | Sums numeric elements of an array (ignores non-numbers/`NaN`). Charges `items.length` steps. |
+| `count` | Returns array length. Charges `items.length` steps. |
+| `min` / `max` | Returns minimum/maximum finite number in an array, or `null` when empty. Charges `items.length` steps. |
+| `preserve` | Returns its argument unevaluated. |
+| `try` | Evaluates branches in order, returning the first non-throwing result. **Fail-closed:** never swallows `EvalBudgetError` or `FunctionRuntimeError`. |
+| Iterators (`map`, `filter`, `reduce`, `all`, `some`, `none`, `every`) | Full-traversal iterators charge `arr.length` steps; short-circuit predicates charge only executed iterations. |
+
+## `@formgraph/expr-fn`
+
+Synchronous named-function evaluator for `{ lang: "fn", expr: { name, args? } }`. Re-exports `createFunctionRegistry`, `RESERVED_OPERATOR_NAMES`, and all expression error classes from `@formgraph/expr-jsonlogic`.
+
+### `createFnEvaluator(options)`
+
+Returns an `Evaluator` with `id: "fn"`.
+
+| Option | Type | Required | Description |
+| --- | --- | --- | --- |
+| `functions` | `FunctionRegistry` | Yes | Registry resolving `expr.name`. Unknown names throw `FunctionRegistryError` (`E_UNKNOWN_REGISTRY_ID`). |
+| `argEvaluator` | `Evaluator` | No | Evaluator for each item in `expr.args`. Defaults to `createJsonLogicEvaluator({ functions, evalSteps })`. |
+| `evalSteps` | `number` | No | Step budget for the default JSON Logic argument evaluator (default `10_000`). |
+
+```json
+{
+    "lang": "fn",
+    "expr": {
+        "name": "formatCurrency",
+        "args": [{ "var": "/total" }, { "var": "$context.currency" }]
+    }
+}
+```
+
+## `FunctionRegistry`
+
+Exported by both `@formgraph/expr-jsonlogic` and `@formgraph/expr-fn`.
+
+### `createFunctionRegistry()`
+
+Returns a `FunctionRegistry`:
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `register` | `register(name: string, fn: RegisteredFn, opts?: FunctionOptions): this` | Registers a synchronous function `(...args: Json[]) => Json`. |
+| `get` | `get(name: string): RegisteredFunctionEntry \| undefined` | Looks up a registered entry (walking parent chain). |
+| `has` | `has(name: string): boolean` | Returns `true` if registered in this registry or an ancestor. |
+| `names` | `names(): ReadonlySet<string>` | Returns all visible function names. |
+| `extend` | `extend(): FunctionRegistry` | Creates a child registry inheriting parent functions. |
+
+`FunctionOptions`:
+- `pure?: boolean` — Marks the function as pure for argument-based memoization (default `false`).
+- `deps?: readonly string[]` — Additional static `PathRef` dependencies (for example `["$context.locale"]`).
+
+### Registration & Runtime Guards
+
+- **Reserved names**: Registering any name in `RESERVED_OPERATOR_NAMES` (all built-in JSON Logic operators plus `var`, `val`, `preserve`, `sum`, `count`, `min`, `max`) throws `FunctionRegistryError("E_RESERVED_FUNCTION_NAME")`.
+- **No async functions**: Registering an `async` function throws `FunctionRegistryError("E_ASYNC_FUNCTION")`. Returning a thenable at runtime throws `FunctionRuntimeError("W_FUNCTION_THREW")`.
+- **No duplicates**: Registering the same name twice in one registry throws `FunctionRegistryError("E_REGISTRY_DUPLICATE")`.
+- **Deep-frozen invocation**: `invokeRegisteredFunction(entry, args, scope)` passes deep-frozen arguments and a read-only scope copy. Synchronous exceptions are wrapped in `FunctionRuntimeError("W_FUNCTION_THREW")`.
+
+## Error Classes
+
+| Class | Diagnostic Code | Thrown When |
+| --- | --- | --- |
+| `ExpressionError` | `DiagnosticCode` | Base class for all expression errors. |
+| `DynamicPathError` | `E_DYNAMIC_PATH` | Non-literal path passed to `var` or `missing`. |
+| `EvalBudgetError` | `W_EVAL_BUDGET` | Evaluation exceeds `evalSteps` (exposes `.limit`). |
+| `FunctionRegistryError` | `E_RESERVED_FUNCTION_NAME` \| `E_ASYNC_FUNCTION` \| `E_REGISTRY_DUPLICATE` \| `E_UNKNOWN_REGISTRY_ID` | Invalid function registration or unknown function name (exposes `.functionName`). |
+| `FunctionRuntimeError` | `W_FUNCTION_THREW` | Registered function throws synchronously or returns a thenable (exposes `.functionName`). |

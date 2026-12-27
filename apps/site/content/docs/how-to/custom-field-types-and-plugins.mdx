@@ -1,0 +1,222 @@
+---
+title: Register Custom Field Types and Author Plugins
+description: Define custom "x-*" opaque field types with Standard Schema validation and author runtime plugins using definePlugin.
+---
+
+Extend FormGraph with domain-specific `"x-*"` field types (such as currency amounts or geo-coordinates) and reusable runtime plugins that own state slices, hook into commits and submission, and attach typed methods to the engine and field controllers.
+
+## Prerequisites
+
+- Familiarity with FormGraph registries and `defineSchema`. See [Getting Started](/docs/tutorials/getting-started) if needed.
+- Background on FormGraph's extension architecture. See [Architecture](/docs/explanation/architecture).
+
+## 1. Register a custom `"x-*"` field type
+
+Use `registry.fieldType(id, def)` to register a custom field type. Provide a Standard Schema v1 (`StandardSchemaV1`) validator for `value` (and optionally `config` and `ui`), an `empty` sentinel, and optional `equals`, `isEmpty`, `pending`, and `toSnapshot` hooks.
+
+You can pass any Standard Schema v1 library (such as Zod, Valibot, or ArkType) or a minimal inline `"~standard"` object:
+
+```ts
+import { createRegistry } from "@formgraph/engine";
+import type { Json, StandardSchemaV1 } from "@formgraph/schema";
+
+export interface Money {
+    readonly amount: number;
+    readonly currency: "USD" | "EUR" | "GBP";
+}
+
+const moneySchema: StandardSchemaV1<Money | null, Money | null> = {
+    "~standard": {
+        version: 1,
+        vendor: "acme",
+        validate(input) {
+            if (input === null) return { value: null };
+            if (
+                typeof input === "object" &&
+                input !== null &&
+                typeof (input as Money).amount === "number" &&
+                Number.isFinite((input as Money).amount) &&
+                ["USD", "EUR", "GBP"].includes((input as Money).currency)
+            ) {
+                return { value: input as Money };
+            }
+            return { issues: [{ message: "Expected a Money object or null" }] };
+        },
+    },
+};
+
+export const registry = createRegistry()
+    .fieldType("x-money", {
+        value: moneySchema,
+        empty: null,
+        isEmpty: (v) => v === null || v.amount === 0,
+        equals: (a, b) =>
+            a === b ||
+            (a !== null &&
+                b !== null &&
+                a.amount === b.amount &&
+                a.currency === b.currency),
+        toSnapshot: (v): Json | undefined =>
+            v ? { amount: v.amount, currency: v.currency } : undefined,
+    })
+    .validator("x-min-money", {
+        validate(value, param) {
+            if (value == null || typeof param !== "number") return true;
+            const money = value as Money;
+            return money.amount >= param
+                ? true
+                : {
+                      code: "x-min-money",
+                      message: `Amount must be at least ${param}.`,
+                  };
+        },
+    });
+```
+
+> **Likely failure:** Omitting `equals` on an object-valued field type causes FormGraph to fall back to default equality checks, which can mark unchanged edits dirty if your UI recreates object instances with different key shapes. Always provide `empty`, `isEmpty`, and `equals` for structured value types.
+
+## 2. Use the custom field type in `defineSchema`
+
+Pass the typed registry to `defineSchema` so TypeScript infers `Money | null` for `engine.getValue("price")` and `engine.setValue("price", ...)`. If you need custom wire serialization (for example converting dollars to integer cents), pair it with an `outboundTransformer`.
+
+```ts
+import { createFormEngine, defineSchema } from "@formgraph/engine";
+import { registry, type Money } from "./registry";
+
+const invoiceRegistry = registry
+    .submitTarget("create-invoice", async ({ payload }) => ({
+        ok: true,
+        entity: payload,
+    }))
+    .outboundTransformer("money-to-cents", ({ payload }) => {
+        const record = payload as { price?: Money | null };
+        return {
+            ...record,
+            priceCents: record.price ? Math.round(record.price.amount * 100) : null,
+        };
+    });
+
+const invoiceSchema = defineSchema(invoiceRegistry, {
+    schemaVersion: "1.0",
+    formId: "invoice",
+    submission: {
+        targetId: "create-invoice",
+        transformerId: "money-to-cents",
+    },
+    structure: [
+        {
+            kind: "field",
+            id: "price",
+            fieldType: "x-money",
+            label: "Invoice total",
+            conditions: { required: true },
+            validations: [{ type: "x-min-money", value: 1 }],
+        },
+    ],
+});
+```
+
+## 3. Author a runtime plugin with `definePlugin`
+
+Use `definePlugin(name, def)` to package cross-cutting runtime behavior. Third-party plugin names must start with `"x-"` (built-in names like `"history"`, `"drafts"`, `"wizard"`, `"assets"`, `"icu"`, and `"debug"` are reserved).
+
+Inside `setup(ctx, opts)` you can:
+- Register a custom write origin (`ctx.origins.register`) starting with `"x-"`.
+- Allocate plugin-owned meta slices (`ctx.meta.slice`) prefixed with your plugin name and a hyphen (for example `"x-audit-count"`).
+- Hook into commits (`ctx.use`), submission lifecycle (`ctx.submission.on`), and field controllers (`ctx.controllers.extend`).
+- Return `{ methods, exportState?, resumeState? }` to expose typed methods at `engine.plugins["x-audit"]` and participate in `exportState()` / `resume`.
+
+```ts
+import { definePlugin, ORIGIN_POLICY } from "@formgraph/engine";
+
+export interface AuditPluginOptions {
+    readonly prefix?: string;
+}
+
+export const auditPlugin = definePlugin("x-audit", {
+    setup(ctx, opts: AuditPluginOptions | undefined) {
+        const prefix = opts?.prefix ?? "[audit] ";
+        const entries: string[] = [];
+
+        ctx.origins.register("x-audit", { ...ORIGIN_POLICY.host });
+        const countSlice = ctx.meta.slice("x-audit-count", 0);
+
+        ctx.submission.on("before", ({ mode }) => {
+            entries.push(`${prefix}submit:before (${mode})`);
+            ctx.store.commit("x-audit", (tx) => {
+                tx.slice(countSlice, countSlice.get() + 1);
+            });
+        });
+
+        ctx.controllers.extend(
+            (controller) => ({
+                members: {
+                    formatSummary: () =>
+                        `${controller.get().path}: ${JSON.stringify(controller.get().value)}`,
+                },
+            }),
+            { fieldTypes: ["x-money"] },
+        );
+
+        ctx.onDispose(() => {
+            entries.length = 0;
+        });
+
+        return {
+            methods: {
+                entries: (): readonly string[] => entries.slice(),
+                submitAttempts: (): number => countSlice.get(),
+            },
+            exportState: () => ({ count: countSlice.get() }),
+            resumeState(saved) {
+                const count =
+                    typeof saved === "object" &&
+                    saved !== null &&
+                    typeof (saved as { count?: unknown }).count === "number"
+                        ? (saved as { count: number }).count
+                        : 0;
+                ctx.store.commit("x-audit", (tx) => {
+                    tx.slice(countSlice, count);
+                });
+            },
+        };
+    },
+});
+```
+
+> **Likely failure:** Naming a third-party plugin without the `"x-"` prefix throws `E_PLUGIN_CONFLICT`. Registering a core origin name (such as `"user"`) or naming a meta slice without your plugin's `"x-<name>-"` prefix throws a diagnostic error during engine setup.
+
+## 4. Register, configure, or disable the plugin
+
+Attach the plugin to your registry with `.plugin(auditPlugin)`. If another plugin depends on it, declare `requires: ["x-audit"]` in `definePlugin`. Pass options (or `false` to disable a non-required plugin) via `createFormEngine({ plugins })`.
+
+```ts
+import { createFormEngine } from "@formgraph/engine";
+import { auditPlugin } from "./audit-plugin";
+
+const fullRegistry = invoiceRegistry.plugin(auditPlugin);
+
+export const engine = createFormEngine({
+    schema: invoiceSchema,
+    registry: fullRegistry,
+    plugins: {
+        "x-audit": { prefix: "[invoice] " },
+    },
+});
+```
+
+> **Likely failure:** Registering the same plugin twice on one registry throws `E_PLUGIN_DUPLICATE`. Disabling a plugin with `plugins: { "x-audit": false }` when another enabled plugin lists it in `requires` throws `E_PLUGIN_MISSING`.
+
+## Verify it works
+
+1. Call `engine.setValue("price", { amount: 25, currency: "USD" })` and confirm `engine.getValue("price")` returns `{ amount: 25, currency: "USD" }` with full TypeScript inference.
+2. Call `engine.setValue("price", { amount: 0, currency: "USD" })`, run `engine.validate()`, and confirm the `"x-min-money"` validator reports an error notice.
+3. Call `await engine.submit()`, then check `engine.plugins["x-audit"].submitAttempts()` returns `1` and `engine.plugins["x-audit"].entries()` contains `"[invoice] submit:before (full)"`.
+4. Read `(engine.field("price").plugins?.["x-audit"] as { formatSummary: () => string }).formatSummary()` and confirm the controller extension is attached to `"x-money"` fields.
+
+## Related docs
+
+- [Custom Renderers](/docs/how-to/custom-renderers) for rendering `"x-*"` field types in React, Solid, Vue, or Svelte.
+- [Plugins Reference](/docs/reference/plugins) for the full `PluginContext`, `PluginRegisters`, and `definePlugin` API.
+- [Engine API Reference](/docs/reference/engine-api) for `createRegistry`, `FieldTypeDef`, and `defineSchema`.
+- [Security and Trust Boundaries](/docs/explanation/security-and-trust-boundaries) for allow-listing custom `fieldTypes` and `validators`.

@@ -1,0 +1,269 @@
+---
+title: Dynamic Rules and Repeatable Arrays
+description: Build an expense report with repeatable line items, computed totals, and a conditional approval field using JSON Logic.
+---
+
+In this tutorial, you will build an expense report form that calculates line-item totals, sums them into a report total, and requires a justification whenever the total exceeds 500.
+
+## Before you start
+
+This tutorial builds on [Getting Started](/docs/tutorials/getting-started). Make sure you have:
+
+- Node.js 20 or later
+- A TypeScript or ESM project with `@formgraph/engine` already installed
+
+## Step 1: Install `@formgraph/expr-jsonlogic` and create a registry
+
+FormGraph evaluates dynamic expressions through a registered evaluator. Install the built-in JSON Logic evaluator package:
+
+```bash
+npm install @formgraph/expr-jsonlogic
+```
+
+Create a new file named `expense-report.ts` and register the `json-logic` evaluator on a registry:
+
+```ts
+import {
+    createFormEngineFrom,
+    createRegistry,
+    defineSchema,
+} from "@formgraph/engine";
+import { createJsonLogicEvaluator } from "@formgraph/expr-jsonlogic";
+
+const registry = createRegistry().evaluator(
+    "json-logic",
+    createJsonLogicEvaluator(),
+);
+```
+
+Your registry is now ready to compile and evaluate `{ lang: "json-logic", expr: ... }` expressions.
+
+## Step 2: Define the repeatable `items` array
+
+Add a schema to `expense-report.ts` with an `array` node named `items`. Each row is a `group` containing `description`, `qty`, `unitPrice`, and a computed `lineTotal` that multiplies its sibling fields using relative paths (`./qty` and `./unitPrice`):
+
+```ts
+const schema = defineSchema(registry, {
+    schemaVersion: "1.0",
+    formId: "expense-report",
+    title: "Expense Report",
+    structure: [
+        {
+            kind: "array",
+            id: "items",
+            label: "Line items",
+            minItems: 1,
+            defaultValue: [{ description: "Flight", qty: 1, unitPrice: 320 }],
+            newItem: { description: "", qty: 1, unitPrice: 0 },
+            item: {
+                kind: "group",
+                id: "lineItem",
+                children: [
+                    {
+                        kind: "field",
+                        id: "description",
+                        fieldType: "text",
+                        label: "Description",
+                        conditions: { required: true },
+                    },
+                    {
+                        kind: "field",
+                        id: "qty",
+                        fieldType: "number",
+                        label: "Quantity",
+                        min: 1,
+                        conditions: { required: true },
+                    },
+                    {
+                        kind: "field",
+                        id: "unitPrice",
+                        fieldType: "number",
+                        label: "Unit price",
+                        min: 0,
+                        conditions: { required: true },
+                    },
+                    {
+                        kind: "field",
+                        id: "lineTotal",
+                        fieldType: "number",
+                        label: "Line total",
+                        computed: {
+                            expr: {
+                                lang: "json-logic",
+                                expr: {
+                                    "*": [
+                                        { var: "./qty" },
+                                        { var: "./unitPrice" },
+                                    ],
+                                },
+                            },
+                        },
+                    },
+                ],
+            },
+        },
+        // Step 3 adds `total` and `justification` here.
+    ],
+});
+```
+
+Passing `registry` as the first argument to `defineSchema` tells TypeScript which evaluators and extensions are registered.
+
+## Step 3: Add a computed grand total and a conditional field
+
+Replace the comment inside `structure` with two more fields:
+
+- `total`, which sums every row's `lineTotal` using the wildcard path `/items[*].lineTotal`
+- `justification`, which becomes visible and required only when `/total` is greater than `500`
+
+```ts
+        {
+            kind: "field",
+            id: "total",
+            fieldType: "number",
+            label: "Total",
+            computed: {
+                expr: {
+                    lang: "json-logic",
+                    expr: { sum: { var: "/items[*].lineTotal" } },
+                },
+            },
+        },
+        {
+            kind: "field",
+            id: "justification",
+            fieldType: "text",
+            label: "Manager justification",
+            conditions: {
+                visible: {
+                    lang: "json-logic",
+                    expr: { ">": [{ var: "/total" }, 500] },
+                },
+                required: {
+                    lang: "json-logic",
+                    expr: { ">": [{ var: "/total" }, 500] },
+                },
+            },
+        },
+```
+
+## Step 4: Create the engine and inspect initial computed values
+
+Append the following code to `expense-report.ts` to create the engine and log the computed values and visibility of `justification`:
+
+```ts
+const engine = await createFormEngineFrom(schema, { registry });
+
+console.log("Row 0 lineTotal:", engine.getValue("items[0].lineTotal"));
+console.log("Report total:", engine.getValue("total"));
+console.log("Total readOnly:", engine.field("total").get().readOnly);
+console.log("Justification visible:", engine.field("justification").get().visible);
+```
+
+Run `npx tsx expense-report.ts`. You should see:
+
+```text
+Row 0 lineTotal: 320
+Report total: 320
+Total readOnly: true
+Justification visible: false
+```
+
+Because `total` is `320` (not greater than `500`), `justification` starts hidden. Non-overridable computed fields are automatically marked `readOnly: true`.
+
+## Step 5: Append a row and watch the graph recompute
+
+Use `engine.array("items").append(...)` to add a second expense row, then inspect the updated row count, totals, and conditional field:
+
+```ts
+const items = engine.array("items");
+items.append({ description: "Hotel", qty: 2, unitPrice: 150 });
+
+console.log("Row count:", items.get().length);
+console.log("Row 1 lineTotal:", engine.getValue("items[1].lineTotal"));
+console.log("Report total:", engine.getValue("total"));
+console.log("Justification state:", {
+    visible: engine.field("justification").get().visible,
+    required: engine.field("justification").get().required,
+});
+```
+
+Run the script again. You should see the new row push the total over `500` and turn `justification` visible and required:
+
+```text
+Row count: 2
+Row 1 lineTotal: 300
+Report total: 620
+Justification state: { visible: true, required: true }
+```
+
+## Step 6: Validate, fill the conditional field, and submit
+
+Submit once without a justification to confirm the conditional `required` rule blocks submission, then fill `justification` and submit again:
+
+```ts
+const blocked = await engine.submit();
+console.log("Blocked submit:", blocked.status);
+if (blocked.status === "invalid") {
+    console.log(
+        "Errors:",
+        blocked.notices.map((n) => `${n.path}: ${n.message}`),
+    );
+}
+
+engine.setValue("justification", "Annual customer conference");
+
+const submitted = await engine.submit();
+console.log("Final submit:", submitted.status);
+if (submitted.status === "ok") {
+    console.log("Payload:", submitted.payload);
+}
+```
+
+Run the script. You should see the first submit fail on `justification` and the second succeed with the computed totals included in `payload`:
+
+```text
+Blocked submit: invalid
+Errors: [ 'justification: This field is required' ]
+Final submit: ok
+Payload: {
+  items: [
+    { description: 'Flight', qty: 1, unitPrice: 320, lineTotal: 320 },
+    { description: 'Hotel', qty: 2, unitPrice: 150, lineTotal: 300 }
+  ],
+  total: 620,
+  justification: 'Annual customer conference'
+}
+```
+
+## Step 7: Remove a row and clean up
+
+Remove the second row with `items.remove(1)` to verify that the total drops back below `500` and hides `justification` again, then dispose of the engine:
+
+```ts
+items.remove(1);
+
+console.log("Total after remove:", engine.getValue("total"));
+console.log(
+    "Justification visible after remove:",
+    engine.field("justification").get().visible,
+);
+
+engine.dispose();
+```
+
+Run the script one last time. You should see:
+
+```text
+Total after remove: 320
+Justification visible after remove: false
+```
+
+You now have a reactive form with repeatable array rows, cross-row aggregates, and conditional validation.
+
+## Next steps
+
+- Learn all path syntax, operators, and custom functions in the [Expression Evaluators reference](/docs/reference/expressions).
+- Understand how FormGraph schedules updates and stores values in [State Layers and the Reactive DAG](/docs/explanation/state-layers-and-dag).
+- Explore every array and condition option in the [Schema Format reference](/docs/reference/schema-format).
+- Experiment with computed rules interactively in the [Playground](/playground).

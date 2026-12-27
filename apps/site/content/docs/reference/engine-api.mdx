@@ -1,0 +1,258 @@
+---
+title: Engine API
+description: "Complete reference for @formgraph/engine and @formgraph/engine/core: loading schemas, registries, FormEngine methods, controllers, state shapes, and submission results."
+---
+
+Reference for `@formgraph/engine` and `@formgraph/engine/core`. For how state layers and the reactive DAG work internally, see [State Layers & DAG](/docs/explanation/state-layers-and-dag). For framework adapter usage, see [React](/docs/how-to/use-with-react), [Solid](/docs/how-to/use-with-solid), [Vue](/docs/how-to/use-with-vue), and [Svelte](/docs/how-to/use-with-svelte).
+
+> Hand-written reference synchronized with `packages/engine/src/index.ts`, `core.ts`, `engine.ts`, `load.ts`, and `registry.ts`.
+
+## Entry Points
+
+| Import Path | Behavior |
+| --- | --- |
+| `@formgraph/engine` | Re-exports everything from `@formgraph/engine/core` plus built-in plugins (`assets`, `icu`, `history`, `drafts`, `wizard`), auto-installed on `createRegistry`, `loadSchema`, `createFormEngine`, and `createFormEngineFrom` unless disabled via `plugins: { <name>: false }`. |
+| `@formgraph/engine/core` | Minimal core runtime with no built-in plugins auto-installed. |
+
+## Schema Loading & Engine Construction
+
+### `loadSchema(input, opts?)`
+
+Runs the full schema pipeline (detect, migrate, validate-input, normalize, expand macros, validate-core, compile) and returns `Promise<LoadResult<C>>`.
+
+```ts
+type LoadResult<C = unknown> =
+    | { readonly ok: true; readonly schema: CompiledSchema<C>; readonly diagnostics: readonly Diagnostic[] }
+    | { readonly ok: false; readonly diagnostics: readonly Diagnostic[] };
+```
+
+| `LoadOptions` Property | Type | Description |
+| --- | --- | --- |
+| `registry` | `Registry \| EngineRegistry` | Registry used to resolve evaluators, validators, field types, macros, and sources. |
+| `strict` | `boolean` | Escalates strict-eligible warnings to errors. |
+| `limits` | `Limits` | Override `DEFAULT_LIMITS`. See [Schema Format](/docs/reference/schema-format). |
+| `allow` | `AllowList` | Restrict allowed registry IDs. |
+| `inputValidator` | `StandardSchemaV1<unknown, FormSchemaInput>` | Custom input validator. |
+| `textFormat` | `TextFormat` | Text formatter used to validate message templates. |
+| `macroCache` | `Map<string, CachedMacroExpansion>` | Optional cache for macro expansion results. |
+| `onMacroProbe` | `(event: MacroExpansionProbeEvent) => void` | Callback invoked on each macro expansion. |
+
+### `createFormEngine(options)`
+
+Synchronously creates a `FormEngine` from a `CompiledSchema` (or raw `FormSchema` / `FormSchemaInput`, which compiles inline).
+
+| `CreateFormEngineOptions` Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `schema` | `FormSchema \| FormSchemaInput \| CompiledSchema<C>` | Yes | Form schema to run. |
+| `values` | `Readonly<Record<string, Json>>` | No | Initial loaded/baseline values. |
+| `context` | `Readonly<Record<string, Json>>` | No | Initial `$context` object for expressions. |
+| `params` | `Readonly<Record<string, Json>>` | No | Parameters passed to `load.entitySourceId`. |
+| `registry` | `Registry \| EngineRegistry` | No | Runtime registry. |
+| `plugins` | `PluginOptionsOf<R>` | Conditional | Per-plugin options or `false` to disable. Required when a registered plugin has required options. |
+| `i18n` | `I18nOptions` | No | Initial locale, fallback chain, and text formatting options. |
+| `limits` | `Limits` | No | Runtime and compiled-schema limit checks. |
+| `allow` | `AllowList` | No | Runtime allow-list recheck against `CompiledSchema.refs`. |
+| `strict` | `boolean` | No | Strict diagnostic mode. |
+| `server` | `boolean` | No | Server-side mode (disables browser-only side effects). |
+| `resume` | `EngineState` | No | Serialized state from `exportState()` to hydrate/resume. |
+| `gates` | `Readonly<Record<string, GatePolicy>>` | No | Override submission gate policies (`"allow" \| "confirm" \| "block"`). |
+| `onSubmitFailed` | `(result: SubmitResult) => void` | No | Callback when `submit()` fails validation or gates. |
+| `platform` | `Partial<Platform>` | No | Clock, timer, and frame hooks (`now`, `setTimeout`, `clearTimeout`, `nextFrame`, `dev`). |
+| `focusDriver` | `FocusDriver` | No | Custom element focus implementation. |
+| `idPrefix` | `string` | No | Prefix for generated DOM `FieldIds`. |
+| `testIds` | `TestIdsOptions \| false` | No | Configure or disable generated `testId` strings. |
+| `storeOptions` | `Omit<FormStoreOptions, "limits" \| "inspection">` | No | Low-level `FormStore` options. |
+
+### `createFormEngineFrom(input, options?)`
+
+Async helper that calls `loadSchema(input, options)` and returns `Promise<FormEngine>`. Throws `SchemaLoadError` (exposing `err.diagnostics: readonly Diagnostic[]`) when loading fails. If `input` is already a `CompiledSchema`, it resolves immediately with `createFormEngine`.
+
+## `Registry` and `createRegistry`
+
+`createRegistry(init?)` creates a typed, append-only `Registry<E>`. Registering a duplicate ID in the same registry throws `EngineDiagnosticError` with code `E_REGISTRY_DUPLICATE`. Calling `registry.extend(init?)` creates a child registry that inherits parent entries and may shadow them.
+
+### Chainable `Registry` Methods
+
+| Method | Signature |
+| --- | --- |
+| `fieldType` | `.fieldType(id, def: FieldTypeDef)` |
+| `validator` | `.validator(id, reg: ValidatorRegistration)` |
+| `severity` | `.severity(name, cfg: SeverityConfig)` |
+| `evaluator` | `.evaluator(lang, evaluator: Evaluator)` |
+| `macro` | `.macro(id, macro: Macro)` |
+| `function` | `.function(name, fn: (...args: Json[]) => Json)` |
+| `provider` | `.provider(id, fnOrReg, opts?)` |
+| `queryTransformer` | `.queryTransformer(id, fn: QueryTransformer)` |
+| `resultTransformer` | `.resultTransformer(id, fn: ResultTransformer)` |
+| `selectedResolver` | `.selectedResolver(id, fnOrReg, opts?)` |
+| `source` | `.source(id, fnOrReg, opts?)` (async validation source) |
+| `schemaSource` | `.schemaSource(id, fn: SchemaSource)` |
+| `entitySource` | `.entitySource(id, fn: EntitySource)` |
+| `inboundTransformer` | `.inboundTransformer(id, fn: InboundTransformer)` |
+| `outboundTransformer` | `.outboundTransformer(id, fn: OutboundTransformerFn)` |
+| `submitTarget` | `.submitTarget(id, fn: SubmitTarget)` |
+| `localeSource` | `.localeSource(id, src: LocaleSource)` |
+| `assetStore` | `.assetStore(id, store: AssetStore)` |
+| `effectHandler` | `.effectHandler(id: "x-*", fn: EffectHandler)` |
+| `regex` | `.regex(engine: RegexEngine)` |
+| `plugin` | `.plugin(factory: PluginFactory)` |
+| `extend` | `.extend(init?: RegistryInit)` |
+
+`createRegistry(init?)` and `registry.extend(init)` accept declarative collection keys in `RegistryInit`: `fieldTypes`, `validators`, `severities`, `evaluators`, `macros`, `functions`, `providers`, `queryTransformers`, `resultTransformers`, `selectedResolvers`, `sources` (for `validationSource`), `schemaSources`, `entitySources`, `inboundTransformers`, `outboundTransformers`, `submitTargets`, `localeSources`, `assetStores`, `effectHandlers`, `regex`, and `plugins`.
+
+## `FormEngine` API
+
+### Properties
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `schema` | `CompiledSchema` | Compiled schema graph and metadata. |
+| `graph` | `RuntimeGraph` | Active runtime dependency graph. |
+| `store` | `FormStore` | Underlying layered state store. |
+| `limits` | `Required<Limits>` | Resolved effective limits. |
+| `diagnostics` | `readonly Diagnostic[]` | Diagnostics collected during initialization and runtime. |
+| `ready` | `Promise<void>` | Resolves once the initial entity load, dynamic-group loads, and initial locale bundle load settle. Options provider loads are not included. |
+| `locale` | `LocaleTag` | Active BCP-47 locale tag (getter). |
+| `plugins` | `Record<string, Record<string, unknown>>` | Mounted plugin method namespaces (plus top-level built-in plugin members). |
+
+### Values, Context, and Transactions
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `getValues` | `getValues(): V` | Returns resolved current form values across all layers. |
+| `getValue` | `getValue(path): ValueAt<V, P> \| undefined` | Reads resolved value at a `DataPath`. |
+| `setValue` | `setValue(path, value, opts?)` | Writes a value at `path`, propagates DAG updates, and runs effects/validation. |
+| `batch` | `batch(fn: () => void): void` | Coalesces multiple mutations into one DAG propagation tick. |
+| `touch` | `touch(path, touched?: boolean): void` | Marks a path touched (or untouched). |
+| `focus` | `focus(path: DataPath \| string \| null): void` | Updates focused field path. |
+| `reset` | `reset(nextValues?): void` | Resets current layer (optionally replacing baseline values). |
+| `revert` | `revert(path?): void` | Reverts a field or the whole form back to baseline/computed values. |
+| `isOverridden` | `isOverridden(path): boolean` | Returns `true` if an overridable computed field was manually edited. |
+| `getContext` | `getContext(): Readonly<Record<string, Json>>` | Returns current `$context` map. |
+| `setContext` | `setContext(patch): void` | Shallow-merges keys into `$context` and re-evaluates dependent expressions. |
+
+### Array Mutations
+
+| Method | Signature |
+| --- | --- |
+| `appendRow` | `appendRow(path, row?, opts?: ArrayMutationOptions): void` |
+| `insertRow` | `insertRow(path, index, row?, opts?: ArrayMutationOptions): void` |
+| `removeRow` | `removeRow(path, index, opts?: ArrayMutationOptions): void` |
+| `moveRow` | `moveRow(path, from, to, opts?: ArrayMutationOptions): void` |
+| `swapRows` | `swapRows(path, a, b, opts?: ArrayMutationOptions): void` |
+
+`ArrayMutationOptions` is `{ readonly runEffects?: boolean }`.
+
+### Validation, Notices, and Gates
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `validate` | `validate(path?): ValidateResult` | Runs synchronous validation on the whole form or a subtree. |
+| `awaitAsyncValidation` | `awaitAsyncValidation(signal?): Promise<void>` | Waits for all in-flight async validations. |
+| `awaitPendingValidity` | `awaitPendingValidity(): Promise<void>` | Waits for pending component/plugin validity checks. |
+| `firstInvalid` | `firstInvalid(): DataPath \| null` | Returns the first invalid visible field path in structure order, or `null`. |
+| `summary` | `summary(): ReadonlyArray<Notice & { readonly path: DataPath }>` | Flat list of active notices across the form. |
+| `setExternalErrors` | `setExternalErrors(errors): void` | Attaches external errors keyed by `DataPath`. |
+| `mapExternalErrors` | `mapExternalErrors(errors: ExternalErrors): void` | Maps wire-format external errors (respecting `serializeAs`) to `DataPath`s. |
+| `confirmGate` | `confirmGate(gate: string): void` | Marks a confirmation gate as confirmed. |
+| `unconfirmGate` | `unconfirmGate(gate: string): void` | Clears confirmation for a gate. |
+
+```ts
+interface ValidateResult {
+    readonly valid: boolean;
+    readonly counts: NoticeCounts;
+    readonly notices: ReadonlyArray<Notice & { readonly path: DataPath }>;
+}
+```
+
+### Form State, Controllers, and Text
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `getFormState` | `getFormState(): FormState` | Returns current form-level state snapshot. |
+| `subscribeForm` | `subscribeForm(listener): EngineUnsubscribe` | Subscribes to `FormState` changes. |
+| `field` | `field(path): FieldController` | Returns (cached) controller for a field `DataPath`. |
+| `content` | `content(idOrSchemaPath, scopePath?): ContentController` | Returns controller for a `content` node. |
+| `scope` | `scope(path): ScopeController` | Returns controller for a `group` or array row scope. |
+| `array` | `array(path): ArrayController` | Returns controller for an `array` node. |
+| `dynamicGroup` | `dynamicGroup(path): DynamicGroupController` | Returns controller for a `dynamic-group` node. |
+| `resolveNode` | `resolveNode(path)` | Resolves the `CompiledNode` for a `DataPath`. |
+| `resolveText` | `resolveText(text, path?): string` | Resolves a `Text` value using the active locale and formatter. |
+| `setLocale` | `setLocale(locale: LocaleTag): Promise<void>` | Switches locale (loading from `localeSource` if configured). |
+| `reveal` | `reveal(path): Promise<void>` | Invokes registered reveal hooks (for example switching wizard step) to make `path` visible. |
+
+### Loading, External Changes, Submission, and Lifecycle
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `reload` | `reload(opts?: ReloadOptions): Promise<void>` | Re-fetches the entity from `load.entitySourceId`. |
+| `applyExternal` | `applyExternal(changes, opts?: ApplyExternalOptions): void` | Applies external server updates and records conflicts on dirty fields. |
+| `resolveConflict` | `resolveConflict(path, choice: "local" \| "external"): void` | Resolves a conflict on a field. |
+| `serialize` | `serialize(opts?: SerializeOptions): Payload` | Builds full or patch wire payload applying `whenHidden`, `whenDisabled`, and `serializeAs`. |
+| `submit` | `submit(opts?: SubmitOptions): Promise<SubmitResult<Payload>>` | Validates, checks gates/conflicts, runs submit hooks, transforms payload, and invokes `submitTarget`. |
+| `cancelSubmit` | `cancelSubmit(): void` | Aborts an in-flight submission. |
+| `reconcileSubmit` | `reconcileSubmit(id, opts?: ReconcileSubmitOptions): Promise<SubmitReconciliation>` | Reconciles an uncertain submission outcome by `reconciliationId`. |
+| `exportState` | `exportState(opts?: ExportStateOptions): EngineState` | Exports serializable SSR/resume state (`subSchemas?: "inline" \| "ref"`). |
+| `use` | `use(hooks: CommitHooks): EngineUnsubscribe` | Registers low-level commit hooks. |
+| `attachProbe` | `attachProbe(listener: (event: CoreProbeEvent) => void): EngineUnsubscribe` | Subscribes to low-level engine probe events. |
+| `getAssetStore` | `getAssetStore(id: string): unknown` | Looks up a registered asset store by ID. |
+| `dispose` | `dispose(): void` | Cancels async work, tears down plugins, and clears listeners. |
+
+## State Shapes & Controllers
+
+### `FormState`
+
+`phase` is `"loading" | "ready" | "error" | "submitting" | "submitted"`.
+
+| Property | Type |
+| --- | --- |
+| `phase` | `FormPhase` |
+| `locale` | `LocaleTag` |
+| `localeStatus` | `LocaleStatus` |
+| `dirty` / `valid` / `validating` | `boolean` |
+| `submitting` / `submitted` | `boolean` |
+| `submitCount` / `conflictCount` | `number` |
+| `lastSubmitError` | `unknown` |
+| `counts` | `NoticeCounts` |
+| `severity` | `Severity \| null` |
+| `gates` | `Readonly<Record<string, GateState>>` |
+| `notices` | `readonly Notice[]` |
+
+### `FieldController<V>` & `FieldState<V>`
+
+| Controller Member | Type / Signature |
+| --- | --- |
+| `path` | `DataPath` |
+| `ids` | `FieldIds` (deterministic DOM IDs for `input`, `label`, `description`, `feedback`) |
+| `get()` / `subscribe(fn)` | `Readable<FieldState<V>>` |
+| `options?` | `Readable<OptionsState>` (present on `choice` / `multi-choice`) |
+| `set(value)` | Writes value as user edit |
+| `setInputError(message, opts?)` | Sets or clears an input-parse notice (`source: "input"`) |
+| `report(reporter, notices)` | Sets or clears component notices (`source: "component"`) |
+| `onValidate(reporter, fn)` | Registers synchronous/async component validator |
+| `setBusy(reporter, busy)` | Marks field pending while component work runs |
+| `resolveConflict(choice)` | Resolves `"local" \| "external"` conflict |
+| `registerElement(el)` / `focus()` | Registers focusable element and focuses it |
+| `handlers` | `{ onChange(value), onBlur(), onFocus() }` |
+| `plugins?` | Controller extensions attached by plugins (for example `assets`) |
+
+`FieldState<V>` exposes: `path`, `schemaPath`, `testId`, `value`, `visible`, `disabled`, `readOnly`, `required`, `overridden`, `dirty`, `touched`, `focused`, `validating`, `valid`, `errors`, `feedback`, `notices`, `severity`, `label`, `description`, `placeholder`, `options?`, `conflict`.
+
+### `ArrayController`, `ScopeController`, `ContentController`
+
+- **`ArrayController`**: `path`, `get(): ArrayState` (`rows: readonly ArrayRowInfo[]`, `length`, flags, notices), `subscribe`, `append`, `insert`, `remove`, `move`, `swap`, `row(index): ScopeController`, `registerElement`, `focus`.
+- **`ScopeController`**: `path`, `get(): ScopeState`, `subscribe`, `field(rel)`, `array(rel)`, `scope(rel)`, `registerElement`, `focus`.
+- **`ContentController`**: `id`, `schemaPath`, `get(): ContentState` (`id`, `schemaPath`, `kind: "content"`, `visible`, `label`, `description`, `ui`), `subscribe`.
+
+## `SubmitResult<Payload>`
+
+`submit(opts?: { mode?: "full" | "patch"; confirmed?: readonly string[]; signal?: AbortSignalLike })` returns a discriminated union on `status`:
+
+| `status` | Additional Properties |
+| --- | --- |
+| `"ok"` | `payload: Payload`, `response?: SubmitTargetResult` |
+| `"invalid"` | `notices: ReadonlyArray<Notice & { path: DataPath }>` |
+| `"confirm"` | `gates: readonly string[]`, `notices: ReadonlyArray<Notice & { path: DataPath }>` |
+| `"error"` | `error: unknown`, `reconciliationId?: string`, `notices?` |
+| `"aborted"` | `reason: "cancelled" \| "timeout" \| "disposed"`, `reconciliationId?: string` |
+| `"skipped"` | `reason: "clean" \| "already-submitting" \| "validating" \| "pending"` |

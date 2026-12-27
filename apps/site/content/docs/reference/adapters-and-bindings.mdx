@@ -1,0 +1,144 @@
+---
+title: Adapters and Bindings
+description: "Reference for @formgraph/binding-core, @formgraph/binding-web, @formgraph/engine/interop, and all framework adapter and web renderer packages."
+---
+
+Lookup reference for FormGraph's reactive interop primitives, shared binding libraries, framework adapters, and web renderer kits. For task-oriented integration steps, see [Use FormGraph with React](/docs/how-to/use-with-react), [Use FormGraph with Solid](/docs/how-to/use-with-solid), [Use FormGraph with Vue](/docs/how-to/use-with-vue), [Use FormGraph with Svelte](/docs/how-to/use-with-svelte), and [Custom Renderers](/docs/how-to/custom-renderers).
+
+> Hand-written reference synchronized with package source exports.
+
+## `@formgraph/engine/interop`
+
+Low-level reactive observation primitives used by framework adapters and custom bindings (`packages/engine/src/interop.ts`).
+
+| Export | Kind | Signature / Type | Description |
+| --- | --- | --- | --- |
+| `Readable<T>` | interface | `{ get(): T; subscribe(fn: () => void): () => void }` | Minimal reactive read contract implemented by all engine controllers and selectors. |
+| `ReadObserver` | type | `(readable: Readable<unknown>) => void` | Callback invoked for each `Readable.get()` call inside `observeReads`. |
+| `WarningHandler` | type | `(diagnostic: Diagnostic) => void` | Callback invoked when `observeReads` emits a diagnostic. |
+| `observeReads` | function | `observeReads<T>(fn: () => T, onRead: ReadObserver, onWarning?: WarningHandler): T` | Runs `fn` synchronously and calls `onRead` for every `Readable.get()` invoked during its dynamic extent. Emits `W_ASYNC_TRACKED` via `onWarning` if `fn` returns a thenable. |
+| `untracked` | function | `untracked<T>(fn: () => T): T` | Runs `fn` without reporting `Readable.get()` calls to enclosing `observeReads` observers. |
+
+## `@formgraph/binding-core`
+
+Platform-agnostic adapter helpers, renderer registry, path resolution, and fallback utilities (`packages/binding-core/src/index.ts`).
+
+### Engine & Submission Helpers
+
+| Export | Signature | Description |
+| --- | --- | --- |
+| `createAdapterFormEngine` | `(options: CreateFormEngineOptions) => FormEngine` | Wraps `createFormEngine`, installing `createDefaultOnSubmitFailed` as `options.onSubmitFailed` unless overridden. |
+| `createDefaultOnSubmitFailed` | `(getEngine: () => FormEngine \| null) => (result: SubmitResult) => void` | Focuses `engine.firstInvalid()` on validation, external, conflict, or schema submit failures (descending into groups/arrays before falling back to the container element). No-op for gated, validating, timeout, cancelled, or target failures. |
+
+### Subscription & Equality
+
+| Export | Signature | Description |
+| --- | --- | --- |
+| `shallowEqual` | `<T>(a: T, b: T) => boolean` | Shallow equality check using `Object.is` for primitives, arrays, and plain object own keys. |
+| `subscribeShared` | `(source: { subscribe(listener: () => void): () => void }, listener: () => void) => () => void` | Multiplexes multiple listeners onto one underlying `source.subscribe()` call per source instance; unsubscribes when the last listener detaches. |
+
+### Path Resolution
+
+| Export | Signature | Description |
+| --- | --- | --- |
+| `resolveRelativeDataPath` | `(basePath: string, rel: string) => string` | Resolves `.`, `./child`, `../sibling`, or child segments against `basePath`. |
+| `resolveScopedPath` | `(scope: ScopeController \| null \| undefined, path: string) => string` | Resolves `path` against `scope.path` when `scope` is present; returns `path` unchanged otherwise. |
+| `resolveDataPath` | `(schemaPath: SchemaPath, rowIndices: readonly number[]) => DataPath` | Replaces `[*]` or `[]` wildcards in `schemaPath` with concrete `rowIndices` (defaulting missing indices to `0`). |
+
+### Input & Fallback Helpers
+
+| Export | Signature / Type | Defaults / Behavior |
+| --- | --- | --- |
+| `parseNumberInput` | `(text: string, isInteger?: boolean) => ParsedNumberInput` | `isInteger` defaults to `false`. Returns `{ kind: "empty" }`, `{ kind: "valid", value: number }`, or `{ kind: "invalid", message: string }`. |
+| `ParsedNumberInput` | union type | `{ kind: "empty" } \| { kind: "valid"; value: number } \| { kind: "invalid"; message: string }` |
+| `truncateJson` | `(value: unknown, maxLen?: number) => string` | `maxLen` defaults to `200`. Serializes `value` via `JSON.stringify` and appends `…` when truncated. |
+| `formatReadOnlyFallbackValue` | `(state: FieldState, unsupportedText?: string) => string` | `unsupportedText` defaults to `"Not available on this device"`. Formats primitives or matching option labels; returns `unsupportedText` for empty or non-primitive values. |
+| `isDevRuntime` | `() => boolean` | Returns `true` when `globalThis.__DEV__ === true` or `process.env.NODE_ENV === "development"`; defaults to `false`. |
+| `emitMissingRendererWarning` | `(compiled: CompiledNode<Field>, dataPath: DataPath, warnedFieldTypes: Set<string>, onWarning?: (code: string, path: string) => void) => void` | Emits `"W_NO_RENDERER"` once per `fieldType` in `warnedFieldTypes`. |
+
+### Ranked Renderer Registry & Testers
+
+| Export | Kind | Signature / Description |
+| --- | --- | --- |
+| `defineRenderers` | function | `defineRenderers<Comp, Config>(config: Config): RendererRegistry<Comp, Config>` |
+| `rankWith` | function | `(rank: number, predicate: NodePredicate) => Tester` — returns `rank` when `predicate` matches, `-1` otherwise. |
+| `and` / `or` / `not` | functions | Boolean combinators over `NodePredicate`. |
+| `isField` | function | `(node: CompiledNode, fieldType?: string) => node is CompiledNode<Field>` |
+| `isFieldType` | function | `(fieldType: string) => NodePredicate` |
+| `isKind` | function | `(kind: Node["kind"]) => NodePredicate` |
+| `getNodeVariant` | function | `(node: CompiledNode) => string \| undefined` — reads `node.ui.variant`. |
+| `hasVariant` | function | `(variant: string) => NodePredicate` |
+| `hasExt` | function | `(key: string, value?: unknown) => NodePredicate` — checks extension key presence (and `Object.is` equality when `value` is given). |
+
+Default ranks assigned by `defineRenderers(config)`:
+
+| Config Section | Key Pattern | Default Rank | Notes |
+| --- | --- | --- | --- |
+| `field` | `"<fieldType>:<variant>"` | `10` | Matches `fieldType` and `ui.variant`. |
+| `field` | `"<fieldType>"` | `5` (direct) / `2` (schema fallback) | Rank `2` when matched via `node.fallback`. |
+| `group` | `"step:<variant>"` / `"step"` | `12` / `11` | Matches `step: true` groups. |
+| `group` | `"<variant>"` / `"default"` or `"*"` | `10` / `5` (group), `9` / `4` (dynamic-group) | Sets `usesScopeController: true` when matching `dynamic-group`. |
+| `dynamic-group`, `array`, `content` | `"<variant>"` / `"default"` or `"*"` | `10` / `5` | Exact kind match. |
+| `fallback` | component or `PerKindFallbackConfig` | `0` | Marked `isFallback: true`. |
+
+`RendererRegistry` methods: `register(component, tester, opts?)`, `resolve(node, ctx?)`, `missing(schema, platform?)`, `extend(overrides)`. Ties in rank break by later registration order.
+
+Exported prop and registry types: `BaseFieldRendererProps`, `BaseGroupRendererProps`, `BaseArrayRendererProps`, `BaseDynamicGroupRendererProps`, `BaseContentRendererProps`, `BaseFallbackRendererProps`, `BaseFormRendererProps`, `TesterContext`, `Tester`, `NodePredicate`, `PerKindFallbackConfig`, `RendererRegistryConfig`, `RegisterRendererOptions`, `ResolvedRenderer`, `MissingRendererEntry`, `RendererRegistry`.
+
+## `@formgraph/binding-web`
+
+DOM and web input utilities (`packages/binding-web/src/index.ts`). Re-exports all symbols from `@formgraph/binding-core`, aliasing `createWebFormEngine` as `createAdapterFormEngine`.
+
+| Export | Signature / Value | Description |
+| --- | --- | --- |
+| `createWebFormEngine` | `(options: CreateFormEngineOptions) => FormEngine` | Wraps `createAdapterFormEngine` with `createWebFocusDriver()` as the default `focusDriver`. |
+| `createWebFocusDriver` | `() => FocusDriver` | Calls `el.focus()` on any object exposing a `focus` method and returns `true`; returns `false` otherwise. |
+| `describeBy` | `(hasDescription: boolean, hasFeedback: boolean, ids: { description: string; feedback: string }) => string \| undefined` | Joins active IDs with a space for `aria-describedby`, or returns `undefined`. |
+| `resolveDateInputType` | `(node: Field) => DateInputType` | Maps `node.granularity` (then `node.ui.variant`) to `"date" \| "time" \| "datetime-local"`. Defaults to `"date"`. |
+| `formatDateInputValue` | `(value: string \| null \| undefined, node: Field) => string` | Converts stored temporal values (including UTC/IANA offset strings for `datetime-local`) into HTML `<input>` wall-clock strings. |
+| `parseDateInputValue` | `(raw: string, node: Field) => string \| null` | Converts raw HTML `<input>` strings to canonical stored strings, attaching `Z` or `±HH:MM` for configured zones. Returns `null` for nonexistent wall-clock times (such as DST spring-forward gaps). |
+| `CLEAR_OPTION_TOKEN` | `"__fg_clear__"` | Sentinel `<option value>` preventing collision with an option whose real value is `""`. |
+| `encodeSelectOptionToken` | `(value: Json \| undefined, options: readonly { value: Json }[]) => string` | Encodes selected value to its option index string or `CLEAR_OPTION_TOKEN`. |
+| `decodeSelectOptionToken` | `(token: string, options: readonly { value: Json }[]) => { matched: true; value: Json \| null } \| { matched: false }` | Decodes a `<select>` option token back to its typed `Json` value or `null`. |
+
+## Framework Adapters & Web Renderer Kits
+
+Every framework ships a headless adapter (`@formgraph/<fw>`) and a DOM renderer kit (`@formgraph/<fw>-web`). Each `-web` package re-exports all symbols from its headless counterpart, overrides `FormRenderer` to default `renderers` to `referenceRenderers`, aliases `create<Fw>WebFormEngine` as `create<Fw>FormEngine`, and exports `createWebFocusDriver` plus the `./renderers` subpath.
+
+### Shared Adapter Surface
+
+All four headless adapters (`@formgraph/react`, `@formgraph/solid`, `@formgraph/vue`, `@formgraph/svelte`) export:
+
+- **Providers & context**: `FormProvider`, `ScopeProvider`, `useFormEngine`, `useScope`, `FormRenderer` (and `FormProviderProps`, `ScopeProviderProps`, `FormRendererProps`). Calling `useFormEngine` (or any hook that reads engine context) outside `<FormProvider>` throws an `Error`. Calling `useWizard` without the wizard plugin installed throws an `Error`.
+- **Reactive hooks / primitives / composables**: `useReadable`, `useField`, `useForm`, `useScopeController`, `useArray`, `useDynamicGroup`, `useContent`, `useWizard`, `useTracked`, `useRegisterElement`, `shallowEqual`.
+- **Engine factory**: `createReactFormEngine` / `createSolidFormEngine` / `createVueFormEngine` / `createSvelteFormEngine` and `createDefaultOnSubmitFailed`.
+- **Renderer registry**: `defineRenderers`, `rankWith`, `and`, `or`, `not`, `isField`, `isFieldType`, `isKind`, `getNodeVariant`, `hasVariant`, `hasExt`, and framework-typed prop interfaces (`FieldRendererProps`, `GroupRendererProps`, `ArrayRendererProps`, `DynamicGroupRendererProps`, `ContentRendererProps`, `FallbackRendererProps`, `AnyRendererComponent`, `RendererRegistry`, `RendererRegistryConfig`, `PerKindFallbackConfig`).
+
+### Framework-Specific Differences
+
+| Package | Reactive Return Type | Extra / Framework-Specific Exports |
+| --- | --- | --- |
+| `@formgraph/react` | Plain snapshot values (`T`) via `useSyncExternalStore` | `useRegisterElement(controller)` returns a React ref callback `(el: T \| null) => void` (not included on `UseFieldResult`). |
+| `@formgraph/solid` | Solid `Accessor<T>` | `useFormEngineAccessor()`, `MaybeAccessor<T>`, `UseContentScopeOptions`. `useField` and `useArray` include `registerElement` directly. |
+| `@formgraph/vue` | `Readonly<ShallowRef<T>>` (`ids` and `controller` are `ComputedRef`) | `useFormEngineRef()`, `UseContentScopeOptions`. Targets accept `MaybeRefOrGetter<T>`. `useField` and `useArray` include `registerElement`. |
+| `@formgraph/svelte` | `SvelteReadable<T>` (`.current` for Svelte 5 runes and `.subscribe` for `$store` syntax) | `useFormEngineGetter()`, `toStore(readable)`, `registerElement` (Svelte action `use:registerElement={controller}`), `useRegisterElement` (Svelte 5 attachment), `ElementRegistrable`, `MaybeGetter<T>`, `SvelteReadable<T>`, `UseContentScopeOptions`. `ids` and `controller` are getters (`() => FieldIds`, `() => FieldController`). |
+
+### Web Renderer Kit Exports (`@formgraph/*-web` and `./renderers`)
+
+Each `-web` package (`@formgraph/react-web`, `@formgraph/solid-web`, `@formgraph/vue-web`, `@formgraph/svelte-web`) exports the following from its **root entry point only**:
+
+- **Engine & focus**: `createReactWebFormEngine` / `createSolidWebFormEngine` / `createVueWebFormEngine` / `createSvelteWebFormEngine` (also aliased as `create<Fw>FormEngine`), `createWebFocusDriver`.
+- **Pre-wired component**: `FormRenderer` (uses `referenceRenderers` when `renderers` is omitted).
+
+Each `-web` package exports the following from **both** its root entry point and its `./renderers` subpath:
+
+- **Default registry**: `referenceRenderers`.
+- **Field renderers**: `TextFieldRenderer`, `NumberFieldRenderer`, `BooleanFieldRenderer`, `DateFieldRenderer`, `ChoiceFieldRenderer`.
+- **Structural renderers**: `GroupRenderer`, `ArrayRenderer`, `DynamicGroupRenderer`, `ContentRenderer`.
+- **Fallback renderers**: `BuiltInFallback`, `DiagnosticFallback`, `ReadOnlyFallback`.
+
+## Related Docs
+
+- [Engine API](/docs/reference/engine-api)
+- [Packages](/docs/reference/packages)
+- [Custom Renderers](/docs/how-to/custom-renderers)

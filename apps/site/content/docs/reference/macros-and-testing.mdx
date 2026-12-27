@@ -1,0 +1,118 @@
+---
+title: Macros, Testing & Devtools
+description: Reference for @formgraph/macros, the schema macro expansion API, @formgraph/testing harness/fakes/conformance suite, and @formgraph/devtools.
+---
+
+Reference for `@formgraph/macros`, macro authoring in `@formgraph/schema`, `@formgraph/testing`, and `@formgraph/devtools`. For interactive debugging instructions, see [Debug with Devtools](/docs/how-to/debug-with-devtools).
+
+> Hand-written reference synchronized with `packages/schema/src/macros.ts`, `packages/macros/src/`, `packages/testing/src/`, and `packages/devtools/src/`.
+
+## Macro Expansion API (`@formgraph/schema`)
+
+Macros expand `MacroNode` entries (`{ macro: string, id: string, ...args }`) into standard `Node` trees during the `expand` phase of `loadSchema` (or directly via `expandSchema`).
+
+- Third-party macro IDs must start with `x-` (checked by `assertValidMacroId`; violations emit `E_MACRO_PREFIX`).
+- Expansion is bounded by `limits.macroOutputNodes` (default `2_000`) and `limits.macroCallDepth` (default `8`, emits `E_MACRO_CALL_DEPTH`).
+
+| Symbol | Signature / Shape |
+| --- | --- |
+| `Macro` | `{ readonly id: string; readonly version?: string; readonly args: StandardSchemaV1; expand(node: MacroNode, ctx: MacroContext): MacroOutputNode \| MacroOutputNode[] }` |
+| `MacroContext` | `{ readonly pointer: string; uniqueId(hint: string): string; expand(node: MacroNode): Node[] }` |
+| `MacroRegistry` | `{ register(macro: Macro): void; get(id): Macro \| undefined; has(id): boolean; keys(): string[]; entries(): IterableIterator<[string, Macro]> }` |
+| `createMacroRegistry` | `createMacroRegistry(initial?: Iterable<Macro>): MacroRegistry` |
+| `expandSchema` | `expandSchema(input: FormSchemaInput, opts?: ExpandSchemaOptions): ExpandResult` |
+| `MacroExpansionError` | `new MacroExpansionError(code: DiagnosticCode, message: string, detail?)` — thrown inside `expand()` to emit a specific diagnostic code at the macro pointer. |
+
+## Standard Macros (`@formgraph/macros`)
+
+- `standardMacros: readonly Macro[]` — Array of all 8 standard macros.
+- `registerStandardMacros<R extends MacroRegistrar>(registry: R): R` — Registers all 8 standard macros onto either a `@formgraph/schema` `MacroRegistry` or a `@formgraph/engine` `Registry`.
+
+| Macro ID | Export | Key Arguments (beyond `macro` and `id`) | Expansion |
+| --- | --- | --- | --- |
+| `choice-with-other` | `choiceWithOther` (`ChoiceWithOtherArgs`) | `options`, `otherValue?`, `otherLabel?`, `otherId?`, `otherFieldLabel?`, `label?`, `description?` | Choice field with an "Other" option plus a conditional companion text field. |
+| `multi-choice-with-none` | `multiChoiceWithNone` (`MultiChoiceWithNoneArgs`) | `options`, `noneValue?`, `noneLabel?`, `required?`, `minSelected?`, `label?`, `description?` | Multi-choice field with a mutually exclusive "None" option enforced via effects. |
+| `carry-forward` | `carryForward` (`CarryForwardArgs`) | `from` (`PathRef`), `options`, `fieldType?: "choice" \| "multi-choice"`, `required?`, `minSelected?`, `maxSelected?` | Choice/multi-choice field whose options are filtered to selections made in `from`. |
+| `variable` | `variable` (`VariableArgs`) | `expr: Expression`, `fieldType?: "number" \| "text" \| "boolean"`, `label?`, `serialize?: boolean` | Hidden computed field for reusable intermediate calculations. |
+| `yes-no` | `yesNo` (`YesNoArgs`) | `yesLabel?`, `noLabel?`, `yesValue?`, `noValue?`, `asBoolean?`, `required?`, `defaultValue?`, `conditions?`, `whenHidden?`, `ui?` | Binary choice (or boolean when `asBoolean: true`) field with localized yes/no labels. |
+| `list` | `list` (`ListArgs`) | `itemId?`, `itemLabel?`, `itemFieldType?: "text" \| "number" \| "boolean" \| "date-time" \| "choice"`, `itemConfig?`, `label?`, `description?` | Scalar `array` node wrapping a single item field. |
+| `reset-when` | `resetWhen` (`ResetWhenArgs`) | `sources: Field[]` (1–32), `target: Field`, `when?: Condition`, `action?: "reset" \| "clear" \| "revert"` | Attaches reset/clear/revert effects from `sources` to `target`. |
+| `hierarchy` | `hierarchy` (`HierarchyArgs`) | `levels` (up to 10), `tree: HierarchyTreeNode[]` (up to 5,000 nodes), `keySeparator?` | Cascading `map`-sourced choice fields derived from a nested tree. Emits `E_MACRO_TREE_DEPTH`, `E_MACRO_SEPARATOR`, or `E_MACRO_DUPLICATE_VALUE` on invalid input. |
+
+## Testing Utilities (`@formgraph/testing`)
+
+### Engine Harness & Fixtures
+
+| Export | Signature | Description |
+| --- | --- | --- |
+| `createTestEngine` | `createTestEngine(options: CreateTestEngineOptions): TestEngineHarness` | Creates a `FormEngine` wired to a deterministic `TestClock` and an auto-recording `fakeSubmitTarget` (unless overridden). Accepts a `Registry`, `EngineRegistry`, or plain `TestRegistryRecord`. |
+| `createFixtureLoader` | `createFixtureLoader(initial?): FixtureLoader` | Registers and validates named schema fixtures via `validateSchemaInput`. |
+| `normalizeTestPath` | `normalizeTestPath(path: string): DataPath` | Converts slash-style (`"/items/0/qty"`) or dot-bracket paths into canonical `DataPath`. |
+
+`TestEngineHarness` members:
+
+| Member | Type / Signature | Description |
+| --- | --- | --- |
+| `engine` | `FormEngine<V, Paths>` | Underlying engine instance. |
+| `clock` | `TestClock` | Controllable virtual clock. |
+| `ready` | `Promise<void>` | Engine readiness promise. |
+| `submitted` | `readonly SubmitTargetInput[]` | Recorded submissions captured by the default/registered fake submit target. |
+| `defaultSubmitTarget` | `FakeSource & SubmitTarget \| null` | Auto-registered fake submit target, or `null` if user provided one. |
+| `fill(values)` | Chainable | Drives `onFocus` -> `onChange` -> `onBlur` for each leaf path. |
+| `settle(opts?)` | `Promise<void>` | Flushes ticks, timers, frames, and attached fake calls until idle (`maxRounds` default `200`). |
+| `expectFeedback(path, expected)` | Chainable | Asserts field `feedback` matches `ExpectedFeedbackItem[]` (`code?`, `rule?`, `severity?`, `message?: string \| RegExp`, `source?`). |
+| `expectValue(path, expected)` | Chainable | Asserts field value deep-equals `expected`. |
+| `snapshot()` | `V` | Returns deep copy of `engine.getValues()`. |
+| `exportState(opts?)` | `EngineState` | Exports serializable engine state. |
+| `dispose()` | `void` | Disposes engine and clears pending clock timers. |
+
+### `TestClock`
+
+`createTestClock(options?: { startTime?: number; frameMs?: number })` returns a `TestClock` implementing `Platform` (`now`, `setTimeout`, `clearTimeout`, `nextFrame`, `dev: true`) with:
+- `advance(ms: number): Promise<void>` — Advances virtual time, firing due timers/frames and flushing microtasks.
+- `pendingCount()`, `pendingTimers()`, `pendingFrames()` — Inspect pending work.
+
+### Controllable Async Fakes
+
+All fakes record calls in `.calls: readonly FakeCallRecord[]` and support immediate responses, deferred manual resolution (`pending`), and abort simulation (`createAbortError()`):
+
+- `fakeSource` (generic)
+- `fakeProvider` (`OptionsProvider`)
+- `fakeSelectedResolver` (`SelectedResolver`)
+- `fakeValidationSource` (`ValidationSource`)
+- `fakeSchemaSource` (`SchemaSource`)
+- `fakeEntitySource` (`EntitySource`)
+- `fakeLocaleSource` (`LocaleSource`)
+- `fakeSubmitTarget` (`SubmitTarget`)
+- `fakeAssetStore` (`AssetStore`, records uploads in `FakeAssetUploadRecord[]`)
+
+### E2E Selectors (`@formgraph/testing/e2e`)
+
+Also re-exported from `@formgraph/testing`.
+
+| Export | Signature | Example |
+| --- | --- | --- |
+| `formatFieldTestId` | `formatFieldTestId(path: string, options?: TestIdsOptions): string` | `formatFieldTestId("items[0].qty", { prefix: "cart" })` -> `"cart:items.0.qty"` |
+| `fieldSelector` | `fieldSelector(path: string, options?: FieldSelectorOptions): string` | `fieldSelector("items[0].qty")` -> `'[data-testid="items.0.qty"]'` (`attribute` defaults to `"data-testid"`) |
+
+### Adapter Conformance Suite (`@formgraph/testing/adapter`)
+
+Also re-exported from `@formgraph/testing`.
+
+`runAdapterConformance(options: AdapterConformanceOptions): Promise<AdapterConformanceReport>` verifies a framework adapter against 12 contract checks:
+
+`single-subscription`, `no-unrelated-rerender`, `selector-isolation`, `unsubscribe-cleanup`, `row-reorder-preserves-state`, `ssr-resume-parity`, `submit-failed-focuses-first-invalid`, `register-element-stack`, `renderer-ranking`, `fallback-and-warning`, `testid-row-moves`, `read-observer-tracking`.
+
+## Devtools (`@formgraph/devtools`)
+
+Read-only inspector UI consuming the versioned `debug` plugin protocol (`DEBUG_PROTOCOL_VERSION = 1`).
+
+| Export | Signature / Value | Description |
+| --- | --- | --- |
+| `mountDevtools` | `mountDevtools(target: HTMLElement, options: MountDevtoolsOptions): DevtoolsHandle` | Mounts the inspector panel into `target`; returns `{ controller, root, setTheme, dispose }`. |
+| `defineDevtoolsElement` | `defineDevtoolsElement(tagName?: string): void` | Registers the `<formgraph-devtools>` custom element (`DEFAULT_DEVTOOLS_TAG = "formgraph-devtools"`). Use `customElements.get(tagName)` after registration if you need the constructor. |
+| `createDevtoolsController` | `createDevtoolsController(options: DevtoolsControllerOptions): DevtoolsController` | Headless state controller managing connection, tabs, field filters, graph relations, and event pagination. |
+| `isDebugApi` / `isProtocolVersionSupported` | Type guard / version check | Runtime protocol validation helpers. |
+| `REDACTED_MARKER` / `TRUNCATED_MARKER` / `UNAVAILABLE_MARKER` | `"[REDACTED]"` / `"[TRUNCATED]"` / `"[UNAVAILABLE]"` | Privacy and truncation sentinel strings. |
+| `classifyDebugValue` / `containsPrivacyMarker` / `formatJsonCompact` | Helper functions | Value inspection and compact JSON formatting utilities. |
+| `DEVTOOLS_STYLES` | `string` | Default stylesheet string for custom hosting. |

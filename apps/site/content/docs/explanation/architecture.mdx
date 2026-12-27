@@ -1,0 +1,76 @@
+---
+title: Architecture Overview
+description: Why FormGraph is headless, contract-driven, and built on a compiled pipeline, owned transactional store, and thin framework adapters.
+---
+
+This page is for application architects and library integrators who want to understand why FormGraph is structured the way it is. After reading it, you should be able to reason about where responsibilities sit across schemas, the core engine, plugins, and framework adapters—and decide when FormGraph fits your problem.
+
+## Why headless and contract-driven
+
+Most form libraries assume that the form's structure, validation rules, and UI live together in application code. That model works well for static screens, but it breaks down when forms are authored in a CMS, returned by a backend service, or shared across web and native clients.
+
+FormGraph separates **what a form means** from **how it is drawn**:
+
+- **The contract is data.** A JSON schema (`schemaVersion: "1.0"`) describes structure, conditions, validations, computed values, and effects. A form that uses registered built-ins can ship without a client release.
+- **The core is headless and platform-agnostic.** `@formgraph/schema` and `@formgraph/engine` target pure ESNext without DOM, Node, or Web-only globals. Utilities such as UTF-8 byte measurement and `AbortController` fallbacks avoid runtime-specific APIs so the same engine runs in browsers, Node, Deno, Bun, web workers, and React Native.
+- **The engine does no I/O.** Async option providers, entity loaders, submission targets, asset stores, and locale sources are host-registered functions that accept opaque queries. The engine manages cancellation, generation checks, and caching without assuming HTTP, GraphQL, or local storage.
+
+The alternative—embedding UI components or transport calls directly in the core—would lock contracts to one framework and make server-side validation or cross-platform reuse difficult.
+
+## Why a seven-stage schema pipeline
+
+A raw schema does not go straight into the runtime engine. Before an engine can execute a form, the schema passes through seven stages:
+
+1. `detect` — enforces raw size, JSON nesting depth, and node bounds, checks `schemaVersion`, and rejects circular or non-JSON values early.
+2. `migrate` — upgrades older major contract versions through registered migrations.
+3. `validate-input` — validates the input shape (including optional Standard Schema validators) before normalization.
+4. `normalize` — canonicalizes shorthand forms into a uniform internal representation.
+5. `expand` — runs load-time macros into core node primitives.
+6. `validate-core` — verifies the expanded schema against core invariants and host allow-lists.
+7. `compile` — builds the static dependency graph, detects cycles, computes topological order, and records compilation statistics and registry references.
+
+Keeping compilation separate from runtime execution gives FormGraph three properties:
+
+- **Fail before rendering.** Broken paths, unsupported versions, disallowed registry IDs, and dependency cycles surface as structured diagnostics at load time rather than crashing mid-keystroke.
+- **Keep the runtime small.** Convenience patterns live in load-time macros (`@formgraph/macros`) that expand into core primitives. The runtime engine never has to know about macro syntax; see [Macros and Testing](/docs/reference/macros-and-testing).
+- **Precompile safely.** A `CompiledSchema` records its maximum node count, expression depth/size, regex length, and referenced registry IDs. `createFormEngine` rechecks those recorded bounds against its own limits and `allow` policy in constant time without recompiling.
+
+## Why the engine owns its store
+
+FormGraph owns `FormStore` instead of wrapping an external state library such as TanStack Store or a third-party signal runtime.
+
+External general-purpose stores typically notify subscribers by re-running selectors on every write—an `O(all subscribers)` scan per keystroke—and have no built-in concept of stacked value layers, write origins, or row-keyed array metadata. Because `FormStore` already produces per-commit path entries inside each transaction, it maintains a path-indexed subscriber map and notifies only affected paths, their ancestors, and replaced subtrees. A keystroke costs `O(path depth + affected dependents)` rather than scaling with total form size.
+
+Owning the store also keeps the core dependency-free and lets transactions, atomic rollback, and commit hooks share one implementation. For the mechanics of layers and the dependency graph, see [State Layers and the Reactive DAG](/docs/explanation/state-layers-and-dag).
+
+## Why adapters own reactivity
+
+Fine-grained frameworks such as Solid, Vue, and Svelte already have their own signal graphs, computed values, and effect schedulers. Shipping a second reactive system inside `@formgraph/engine` would force application code to bridge two tracking models.
+
+Instead, the core exposes a minimal `Readable<T>` handle (`get` and `subscribe`). Internally, `get()` reports each read to an optional stack-based read observer (`observeReads` in `@formgraph/engine/interop`). `<FormProvider>` only supplies engine context; adapters connect `Readable<T>` explicitly through their field/form helpers (`useField`, `useForm`, `useReadable`) and `useTracked`, which installs `observeReads` around the tracked computation:
+
+- React binds `Readable<T>` directly to `useSyncExternalStore` via `useReadable`, `useField`, `useForm`, and `useTracked` (see [Use FormGraph with React](/docs/how-to/use-with-react)).
+- Solid, Vue, and Svelte bridge `Readable<T>` to their native reactive primitives through those adapter helpers and `useTracked`, rather than automatically tracking raw `readable.get()` calls inside an unwrapped native memo (see [Use FormGraph with Solid](/docs/how-to/use-with-solid), [Use FormGraph with Vue](/docs/how-to/use-with-vue), and [Use FormGraph with Svelte](/docs/how-to/use-with-svelte)).
+
+## Registries, opaque custom fields, and the plugin boundary
+
+FormGraph avoids closed enums for extensibility. Field types, expression evaluators, custom functions, validators, option providers, transformers, and renderers are all string IDs resolved against host-registered implementations. Third-party extensions use an `x-` kebab-case prefix so they never collide with future built-ins.
+
+Two deliberate boundaries keep that extensibility predictable:
+
+- **Custom fields are opaque units.** A custom field type—even one wrapping a nested form—presents a single atomic value to the engine. The engine creates no internal paths, conditions, or effects inside it; deep cross-field integration uses groups, arrays, or dynamic sub-forms instead. See [Build Custom Renderers](/docs/how-to/custom-renderers).
+- **Plugins only own opt-in capabilities.** A feature belongs in a plugin only when the host invokes it explicitly and its absence does not alter core validation, conflict blocking, or submission semantics. The default `@formgraph/engine` entry installs five built-in plugins (`history`, `drafts`, `wizard`, `icu`, `assets`), while `@formgraph/engine/core` provides the slim core. Contracts that require a missing plugin such as `icu` or `assets` fail at load time rather than running degraded. See [Built-in Plugins](/docs/reference/plugins) and [Package Matrix](/docs/reference/packages).
+
+## Zero-overhead observability
+
+Inspection is built into the core as a read-only observation boundary (`CoreInspectionHost`), while session management, redaction, ring buffers, and the versioned DTO protocol live in the strictly opt-in `@formgraph/engine/plugins/debug` plugin. Neither `@formgraph/engine` nor `@formgraph/engine/core` installs it by default.
+
+When no debug probe is attached, hot paths check a single boolean flag (`host.active`) and skip event object construction, value copying, and clock reads completely. Attached probes run inside isolated error boundaries so a failing inspector cannot break a form commit. For usage, see [Debug Forms with Devtools](/docs/how-to/debug-with-devtools); for privacy guarantees, see [Security and Trust Boundaries](/docs/explanation/security-and-trust-boundaries).
+
+## Trade-offs and when FormGraph is a poor fit
+
+- **Upfront ceremony for simple forms.** If you are building a small, static login or contact form whose fields live in one React component, FormGraph's schema pipeline and registry setup add unnecessary indirection.
+- **No inline code in contracts.** Because contracts must remain serializable and safe to accept from untrusted sources, you cannot attach anonymous JavaScript callbacks inside a schema JSON document. Custom behavior must be registered by name on the host.
+- **Parsed values only in core.** The engine stores parsed domain values, not raw keystroke strings. Renderers own transient text state (such as a partially typed number or date) and report parse failures through input errors.
+
+To see the architecture in action, try the [Getting Started](/docs/tutorials/getting-started) tutorial, explore the [Playground](/playground), or look up concrete signatures in [Engine API](/docs/reference/engine-api) and [Schema Format](/docs/reference/schema-format).

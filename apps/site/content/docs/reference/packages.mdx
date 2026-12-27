@@ -1,0 +1,54 @@
+---
+title: Packages
+description: Complete catalog of FormGraph published packages, subpath exports, peer dependencies, and responsibilities.
+---
+
+Catalog of all published `@formgraph/*` packages in the FormGraph workspace. For architectural layering, see [Architecture](/docs/explanation/architecture).
+
+> Hand-written reference synchronized with `packages/*/package.json`.
+
+## Core Runtime & Schema
+
+| Package | Exports | Peer Dependencies | Purpose |
+| --- | --- | --- | --- |
+| `@formgraph/schema` | `.`, `./json-schema` | — | Schema TypeScript types, Zod v4 validation, JSON Schema Draft 2020-12 export, migrations, normalizer, macro expansion engine, compiler, path utilities, limits, and diagnostic catalog. |
+| `@formgraph/engine` | `.`, `./core`, `./interop`, `./icu`, `./plugins`, `./plugins/assets`, `./plugins/history`, `./plugins/drafts`, `./plugins/wizard`, `./plugins/debug` | — | Platform-agnostic reactive runtime engine, layered state store, DAG scheduler, sync/async validation, options/cascade manager, serialization, and built-in plugins. |
+
+## Expression Evaluators
+
+| Package | Exports | Peer Dependencies | Purpose |
+| --- | --- | --- | --- |
+| `@formgraph/expr-jsonlogic` | `.` | — | CSP-safe synchronous JSON Logic evaluator (`createJsonLogicEvaluator`), custom aggregates, step budgeting, and `FunctionRegistry`. |
+| `@formgraph/expr-fn` | `.` | — | Synchronous named-function evaluator (`createFnEvaluator`) for `{ lang: "fn", expr: { name, args } }` expressions. |
+
+## Macros, Testing & Devtools
+
+| Package | Exports | Peer Dependencies | Purpose |
+| --- | --- | --- | --- |
+| `@formgraph/macros` | `.` | — | The 8 standard FormGraph schema macros (`standardMacros`, `registerStandardMacros`). |
+| `@formgraph/testing` | `.`, `./adapter`, `./e2e` | — | Deterministic `TestClock`, `createTestEngine` harness, controllable async fakes, fixture loader, E2E test-ID selectors, and the 12-check adapter conformance suite. |
+| `@formgraph/devtools` | `.` | `@formgraph/engine`, `@formgraph/schema` | Read-only inspector UI (`mountDevtools`, `<formgraph-devtools>` custom element, `createDevtoolsController`) consuming the versioned `debug` plugin DTO protocol. |
+
+## Shared Binding Primitives
+
+| Package | Exports | Peer Dependencies | Purpose |
+| --- | --- | --- | --- |
+| `@formgraph/binding-core` | `.` | `@formgraph/engine`, `@formgraph/schema` | Framework-agnostic adapter binding primitives, ranked renderer registry, path helpers, and fallback utilities. |
+| `@formgraph/binding-web` | `.` | `@formgraph/engine`, `@formgraph/schema` | Shared web/DOM helpers for FormGraph web adapter packages. |
+
+## Framework Adapters & Web Renderers
+
+Each framework ships as a pair: a platform-agnostic headless adapter (`@formgraph/<framework>`) and a DOM reference renderer kit (`@formgraph/<framework>-web`).
+
+| Package | Exports | Peer Dependencies | Guide |
+| --- | --- | --- | --- |
+| `@formgraph/react` | `.` | `@formgraph/engine`, `@formgraph/schema`, `react` | [Use with React](/docs/how-to/use-with-react) |
+| `@formgraph/react-web` | `.`, `./renderers` | `@formgraph/engine`, `@formgraph/schema`, `react`, `react-dom` | [Use with React](/docs/how-to/use-with-react) |
+| `@formgraph/solid` | `.` | `@formgraph/engine`, `@formgraph/schema`, `solid-js` | [Use with Solid](/docs/how-to/use-with-solid) |
+| `@formgraph/solid-web` | `.`, `./renderers` | `@formgraph/engine`, `@formgraph/schema`, `@solidjs/web`, `solid-js` | [Use with Solid](/docs/how-to/use-with-solid) |
+| `@formgraph/vue` | `.` | `@formgraph/engine`, `@formgraph/schema`, `vue` | [Use with Vue](/docs/how-to/use-with-vue) |
+| `@formgraph/vue-web` | `.`, `./renderers` | `@formgraph/engine`, `@formgraph/schema`, `vue` | [Use with Vue](/docs/how-to/use-with-vue) |
+| `@formgraph/svelte` | `.` | `@formgraph/engine`, `@formgraph/schema`, `svelte` | [Use with Svelte](/docs/how-to/use-with-svelte) |
+| `@formgraph/svelte-web` | `.`, `./renderers` | `@formgraph/engine`, `@formgraph/schema`, `svelte` | [Use with Svelte](/docs/how-to/use-with-svelte) |
+
+For writing custom renderers on top of any adapter, see [Custom Renderers](/docs/how-to/custom-renderers) and the [Adapters and Bindings Reference](/docs/reference/adapters-and-bindings).

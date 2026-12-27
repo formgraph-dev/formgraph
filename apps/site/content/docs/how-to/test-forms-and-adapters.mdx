@@ -1,0 +1,193 @@
+---
+title: Test Forms, Async Sources, and UI Adapters
+description: Write deterministic headless form tests with createTestEngine, TestClock, and async fakes, target fields in E2E tests, and run the adapter conformance suite.
+---
+
+Test FormGraph forms without real timers or network calls using `@formgraph/testing`, generate stable E2E selectors with `@formgraph/testing/e2e`, and verify custom framework bindings with `@formgraph/testing/adapter`.
+
+## Prerequisites
+
+- `@formgraph/testing`, `@formgraph/engine`, and `@formgraph/schema` installed in your test environment (for example, Vitest).
+- Familiarity with FormGraph registries and schemas. See [Getting Started](/docs/tutorials/getting-started) if needed.
+
+## 1. Create a deterministic headless test harness
+
+Wrap your schema in `createTestEngine` from `@formgraph/testing`. It installs a virtual `TestClock`, attaches that clock to any fakes in your registry, and auto-registers a recording `fakeSubmitTarget` under the schema's `submission.targetId` if you did not register one.
+
+```ts
+import { afterEach, describe, expect, it } from "vitest";
+import { createTestEngine, type TestEngineHarness } from "@formgraph/testing";
+
+describe("signup form", () => {
+    let harness: TestEngineHarness;
+
+    afterEach(() => {
+        harness?.dispose();
+    });
+
+    it("validates and submits values", async () => {
+        harness = createTestEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "signup",
+                submission: { targetId: "save-signup" },
+                structure: [
+                    {
+                        kind: "field",
+                        id: "email",
+                        fieldType: "text",
+                        label: "Email",
+                        validations: [{ type: "required" }, { type: "email" }],
+                    },
+                ],
+            },
+        });
+
+        await harness.ready;
+
+        harness.fill({ email: "not-an-email" });
+        await harness.settle();
+        harness.expectFeedback("email", [{ rule: "email", severity: "error" }]);
+
+        harness.fill({ email: "ada@example.com" });
+        await harness.settle();
+        await harness.engine.submit();
+        await harness.settle();
+
+        harness.expectValue("email", "ada@example.com");
+        expect(harness.submitted).toHaveLength(1);
+    });
+});
+```
+
+**Common failures:**
+- **Writing to a missing array row:** `fill()` throws with a hint if a path targets an array row that does not exist yet. Call `harness.engine.array("items").append()` or `.insert()` before filling `"items[0].name"`.
+- **Targeting a container node:** `fill()` writes leaf fields only and throws on `group` or `array` paths.
+
+## 2. Control virtual time and async fakes
+
+Use `fakeValidationSource`, `fakeProvider`, `fakeSubmitTarget`, or `fakeAssetStore` from `@formgraph/testing` to test debouncing, cancellation, retries, and loading states deterministically. Chain `.delay(ms)`, `.fail(err)`, `.failOnce(err)`, or `.pending()` on any `FakeSource`, and advance virtual time with `harness.clock.advance(ms)`.
+
+```ts
+import { expect, it } from "vitest";
+import { createTestEngine, fakeValidationSource } from "@formgraph/testing";
+
+it("cancels superseded async validation requests", async () => {
+    const checkUsername = fakeValidationSource(async ({ value }) =>
+        value === "taken"
+            ? { code: "taken", message: "Already taken", severity: "error" }
+            : true,
+    ).pending();
+
+    const harness = createTestEngine({
+        registry: { validationSources: { "check-username": checkUsername } },
+        schema: {
+            schemaVersion: "1.0",
+            formId: "account",
+            structure: [
+                {
+                    kind: "field",
+                    id: "username",
+                    fieldType: "text",
+                    asyncValidations: [
+                        {
+                            sourceId: "check-username",
+                            debounceMs: 200,
+                            trigger: "change",
+                        },
+                    ],
+                },
+            ],
+        },
+    });
+
+    await harness.ready;
+
+    harness.fill({ username: "taken" });
+    await harness.clock.advance(200);
+    expect(checkUsername.calls).toHaveLength(1);
+
+    // Typing a new value aborts the held first request
+    harness.fill({ username: "available" });
+    await harness.clock.advance(200);
+    expect(checkUsername.calls[0]?.aborted).toBe(true);
+
+    // Resolve the second held request and settle
+    checkUsername.resolveNext(true);
+    await harness.settle();
+    harness.expectFeedback("username", []);
+
+    harness.dispose();
+});
+```
+
+**Common failures:**
+- **`settle()` cannot finish while a fake is held with `.pending()`:** Resolve or reject all held calls via `fake.resolveNext(...)` / `fake.rejectNext(...)` (or disable holding with `fake.pending(false)`) before calling `harness.settle()`.
+
+## 3. Target fields reliably in E2E tests
+
+Import `fieldSelector` and `formatFieldTestId` from `@formgraph/testing/e2e` to match the engine's `testIds` convention across nested groups and array rows.
+
+```ts
+import { fieldSelector, formatFieldTestId } from "@formgraph/testing/e2e";
+
+// Raw test ID string: "checkout:addresses.0.city"
+const testId = formatFieldTestId("addresses[0].city", { prefix: "checkout" });
+
+// CSS selector: '[data-testid="checkout:addresses.0.city"]'
+const selector = fieldSelector("addresses[0].city", {
+    prefix: "checkout",
+    attribute: "data-testid",
+});
+
+// Example with Playwright:
+// await page.locator(selector).fill("Berlin");
+```
+
+**Common failures:**
+- **Selector mismatch in browser tests:** Ensure the `prefix` and `attribute` passed to `fieldSelector` match the `testIds` option configured on your engine and UI adapter.
+
+## 4. Verify a custom UI adapter with the conformance suite
+
+Run `runAdapterConformance` from `@formgraph/testing/adapter` against any custom framework binding. It executes 12 checks covering single-subscription discipline, render isolation, unsubscribe cleanup, array row reordering, focus management, renderer ranking, fallback warnings, test IDs, SSR resume parity, and reactive read-observer tracking.
+
+```ts
+import { expect, it } from "vitest";
+import { runAdapterConformance } from "@formgraph/testing/adapter";
+
+it("passes the FormGraph adapter conformance suite", async () => {
+    const report = await runAdapterConformance({
+        name: "my-adapter",
+        mount(engine, renderers, opts) {
+            // Mount your adapter with the provided test renderers and return a MountedAdapter
+            const root = mountMyAdapter(engine, renderers, opts?.onWarning);
+            return {
+                unmount: () => root.unmount(),
+                flush: () => root.flush(),
+                getElement: (path) => root.getElement(path),
+                getMarkup: () => root.getMarkup(),
+            };
+        },
+        // Skip checks only for capabilities your platform intentionally omits
+        skipChecks: ["ssr-resume-parity", "read-observer-tracking"],
+    });
+
+    expect(report.passed).toBe(true);
+});
+```
+
+**Common failures:**
+- **SSR markup diff from framework comments:** If `ssr-resume-parity` fails on framework hydration anchor comments, pass `normalizeMarkup(html)` to strip them before comparison.
+- **Unhandled rejection on failure:** `runAdapterConformance` throws by default (`throwOnFailure: true`). Set `throwOnFailure: false` if you prefer to inspect `report.checks` manually.
+
+## Verify it works
+
+1. Run your test runner (for example `pnpm vitest run`) and confirm all headless tests pass without real-time waits.
+2. Confirm `harness.submitted` records the expected submission payload and `harness.dispose()` runs cleanly in `afterEach`.
+3. Confirm `runAdapterConformance` resolves with `report.passed === true` for all non-skipped checks.
+
+## Related docs
+
+- [Macros and Testing Reference](/docs/reference/macros-and-testing)
+- [Engine API Reference](/docs/reference/engine-api)
+- [Adapters and Bindings Reference](/docs/reference/adapters-and-bindings)

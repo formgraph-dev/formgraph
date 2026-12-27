@@ -1,0 +1,199 @@
+---
+title: Use and Author Reusable Schema Macros
+description: Register the standard FormGraph schema macros from @formgraph/macros and author custom reusable macros with validated arguments.
+---
+
+Replace repetitive schema patterns with declarative macro nodes that expand into standard FormGraph nodes before compilation.
+
+## Prerequisites
+
+- `@formgraph/schema` and `@formgraph/macros` installed (plus `@formgraph/engine` if registering macros on an engine registry).
+- A Standard Schema v1 library such as `zod` for validating custom macro arguments.
+- Familiarity with FormGraph schemas. See [Getting Started](/docs/tutorials/getting-started) if needed.
+
+## 1. Register the standard macros
+
+Use `registerStandardMacros` from `@formgraph/macros` to register all 8 built-in macros (`choice-with-other`, `multi-choice-with-none`, `carry-forward`, `variable`, `yes-no`, `list`, `reset-when`, and `hierarchy`). It accepts either a `@formgraph/schema` `MacroRegistry` or a `@formgraph/engine` `Registry`.
+
+```ts
+import { createRegistry } from "@formgraph/engine";
+import { registerStandardMacros } from "@formgraph/macros";
+import { createMacroRegistry } from "@formgraph/schema";
+
+// For standalone schema expansion
+const macroRegistry = registerStandardMacros(createMacroRegistry());
+
+// Or directly on an engine Registry
+const engineRegistry = registerStandardMacros(createRegistry());
+```
+
+## 2. Use standard macros in a schema
+
+Place macro nodes anywhere a regular node is allowed inside `structure` (or `children`). Each macro node specifies `"macro"` plus its validated arguments.
+
+```ts
+import { expandSchema, type FormSchemaInput } from "@formgraph/schema";
+
+const surveySchema: FormSchemaInput = {
+    schemaVersion: "1.0",
+    formId: "feedback-survey",
+    structure: [
+        {
+            macro: "yes-no",
+            id: "recommend",
+            label: "Would you recommend us?",
+            required: true,
+        },
+        {
+            macro: "choice-with-other",
+            id: "channel",
+            label: "How did you find us?",
+            options: [
+                { value: "search", label: "Search" },
+                { value: "friend", label: "Friend" },
+            ],
+            otherLabel: "Something else",
+            otherFieldLabel: "Tell us where",
+        },
+    ],
+};
+
+const expanded = expandSchema(surveySchema, { macros: macroRegistry });
+```
+
+**Common failures:**
+- **Unknown macro or invalid arguments:** `expandSchema` collects diagnostics in `expanded.diagnostics` rather than throwing. Check for codes starting with `"E_"` (such as `E_MACRO_UNKNOWN` or argument validation errors) before compiling.
+
+## 3. Author a custom macro
+
+Implement the `Macro` interface from `@formgraph/schema` with an `id`, optional `version`, a Standard Schema v1 `args` validator, and a pure `expand(node, ctx)` function returning one or more `MacroOutputNode`s. Use `ctx.uniqueId(hint)` to avoid sibling ID collisions and throw `MacroExpansionError` when you need to emit a structured diagnostic.
+
+```ts
+import {
+    MacroExpansionError,
+    type Macro,
+    type MacroOutputNode,
+} from "@formgraph/schema";
+import { z } from "zod";
+
+const AddressBlockArgs = z.object({
+    macro: z.literal("x-address-block"),
+    id: z.string().min(1),
+    label: z.string().optional(),
+    required: z.boolean().optional(),
+});
+
+export const addressBlockMacro: Macro = {
+    id: "x-address-block",
+    version: "1.0.0",
+    args: AddressBlockArgs,
+    expand(node): MacroOutputNode {
+        const args = node as unknown as z.infer<typeof AddressBlockArgs>;
+        if (args.id.startsWith("_")) {
+            throw new MacroExpansionError(
+                "E_SCHEMA",
+                "Address block id cannot start with '_'.",
+            );
+        }
+
+        const requiredCond = args.required ? { required: true } : undefined;
+        return {
+            kind: "group",
+            id: args.id,
+            ...(args.label !== undefined ? { label: args.label } : {}),
+            children: [
+                {
+                    kind: "field",
+                    id: "street",
+                    fieldType: "text",
+                    label: "Street",
+                    ...(requiredCond ? { conditions: requiredCond } : {}),
+                },
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "text",
+                    label: "City",
+                    ...(requiredCond ? { conditions: requiredCond } : {}),
+                },
+                {
+                    kind: "field",
+                    id: "postalCode",
+                    fieldType: "text",
+                    label: "Postal code",
+                    ...(requiredCond ? { conditions: requiredCond } : {}),
+                },
+            ],
+        };
+    },
+};
+```
+
+**Common failures:**
+- **Missing `"x-"` prefix (`E_MACRO_PREFIX`):** Custom macro IDs must be kebab-case with an optional `@MAJOR` suffix and must start with `"x-"`. Only built-in macros from `@formgraph/macros` may use unprefixed IDs.
+
+## 4. Register, cache, and allow-list your custom macro
+
+Register the macro on your `MacroRegistry` or engine `Registry`. When loading untrusted schemas, pass `allow: { macros: [...] }` to restrict which macros may expand, and pass a `cache` (`Map<string, CachedMacroExpansion>`) to reuse expansions across repeated loads.
+
+```ts
+import {
+    createFormEngine,
+    createRegistry,
+    loadSchema,
+} from "@formgraph/engine";
+import { registerStandardMacros } from "@formgraph/macros";
+import type { CachedMacroExpansion } from "@formgraph/schema";
+import { addressBlockMacro } from "./address-block-macro";
+
+const registry = registerStandardMacros(createRegistry()).macro(
+    addressBlockMacro.id,
+    addressBlockMacro,
+);
+
+const macroCache = new Map<string, CachedMacroExpansion>();
+
+const loaded = await loadSchema(
+    {
+        schemaVersion: "1.0",
+        formId: "shipping",
+        structure: [
+            {
+                macro: "x-address-block",
+                id: "shippingAddress",
+                label: "Shipping address",
+                required: true,
+            },
+        ],
+    },
+    {
+        registry,
+        macroCache,
+        allow: { macros: ["yes-no", "x-address-block"] },
+    },
+);
+
+if (!loaded.ok) {
+    throw new Error(loaded.diagnostics.map((d) => d.message).join("; "));
+}
+
+const engine = createFormEngine({
+    registry,
+    schema: loaded.schema,
+});
+```
+
+**Common failures:**
+- **Macro blocked by `allow.macros`:** If a schema references a macro not included in `allow.macros`, expansion fails with a diagnostic. Add every required macro ID (including any nested macros called via `ctx.expand`) to the allow-list.
+
+## Verify it works
+
+1. Run `expandSchema(schema, { macros: macroRegistry })` and confirm `expanded.diagnostics.filter((d) => d.code.startsWith("E_"))` is empty.
+2. Inspect `expanded.schema.structure` to confirm macro nodes expanded into plain `field` / `group` / `array` nodes.
+3. Inspect `expanded.sources` to confirm each expanded node path maps back to its originating macro ID and input pointer.
+
+## Related docs
+
+- [Macros and Testing Reference](/docs/reference/macros-and-testing)
+- [Schema Format Reference](/docs/reference/schema-format)
+- [Security and Trust Boundaries](/docs/explanation/security-and-trust-boundaries)
