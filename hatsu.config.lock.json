@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "source": "hatsu.config.ts",
     "env": {},
-    "configHash": "sha256-8449802b1c72f034411c062f0be90dded4591f26cd687afdf72fc59b24c1c31e",
+    "configHash": "sha256-62d5d5f6a56bd39df719b99c62c79fae77c033ca1eac661d5585a184565afc96",
     "config": {
         "schemaVersion": 1,
         "repository": {
@@ -71,6 +71,10 @@
                         "exact": true,
                         "tag": "next"
                     },
+                    "npm-devtools": {
+                        "exact": true,
+                        "tag": "next"
+                    },
                     "github-release": {
                         "exact": true
                     }
@@ -129,6 +133,10 @@
                         "tag": "latest"
                     },
                     "npm-svelte-web": {
+                        "exact": true,
+                        "tag": "latest"
+                    },
+                    "npm-devtools": {
                         "exact": true,
                         "tag": "latest"
                     },
@@ -205,6 +213,7 @@
                             "packages/solid-web/**",
                             "packages/svelte/**",
                             "packages/svelte-web/**",
+                            "packages/devtools/**",
                             "packages/binding-core/**",
                             "packages/binding-web/**"
                         ]
@@ -384,6 +393,24 @@
                         "path": "packages/svelte-web/CHANGELOG.md",
                         "scope": [
                             "packages/svelte-web/**"
+                        ],
+                        "rollup": true
+                    },
+                    "role": "follower",
+                    "follows": "core",
+                    "tag": "{{groupBaseName}}-v{{version}}"
+                },
+                "@formgraph/devtools": {
+                    "files": [
+                        {
+                            "path": "packages/devtools/package.json",
+                            "kind": "manifest"
+                        }
+                    ],
+                    "changelog": {
+                        "path": "packages/devtools/CHANGELOG.md",
+                        "scope": [
+                            "packages/devtools/**"
                         ],
                         "rollup": true
                     },
@@ -625,6 +652,23 @@
                             {
                                 "name": "@formgraph/svelte-web",
                                 "dir": "packages/svelte-web"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "id": "npm-devtools",
+                    "adapter": "npm",
+                    "order": 12,
+                    "groups": [
+                        "core"
+                    ],
+                    "options": {
+                        "provenance": true,
+                        "packages": [
+                            {
+                                "name": "@formgraph/devtools",
+                                "dir": "packages/devtools"
                             }
                         ]
                     }

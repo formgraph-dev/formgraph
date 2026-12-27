@@ -1,0 +1,6 @@
+src
+vitest.config.*
+tsconfig*.json
+vite.config.ts
+oxlint.config.ts
+project.omni.yaml
