@@ -25,6 +25,7 @@
       "name": "@formgraph/site",
       "version": "0.0.0",
       "dependencies": {
+        "@formgraph/binding-web": "workspace:*",
         "@formgraph/devtools": "workspace:*",
         "@formgraph/engine": "workspace:*",
         "@formgraph/expr-fn": "workspace:*",
@@ -69,6 +70,7 @@
         "prerender-crawler": "catalog:",
         "typescript": "catalog:",
         "vite": "catalog:",
+        "vitest": "catalog:",
       },
     },
     "packages/binding-core": {
