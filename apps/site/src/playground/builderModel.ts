@@ -112,6 +112,30 @@ export function isEditableFieldNode(node: Node): boolean {
     );
 }
 
+function extractSimpleVisibleCondition(
+    raw: Record<string, unknown> | undefined,
+): { path: string; operand: string | number | boolean | null } | null {
+    const conds =
+        raw && isPlainObject(raw["conditions"]) ? raw["conditions"] : undefined;
+    const visible =
+        conds && isPlainObject(conds["visible"]) ? conds["visible"] : undefined;
+    if (visible?.["lang"] === "json-logic" && isPlainObject(visible["expr"])) {
+        const eq = visible["expr"]["=="];
+        if (Array.isArray(eq) && eq.length === 2) {
+            const left = eq[0];
+            const right = eq[1];
+            if (
+                isPlainObject(left) &&
+                typeof left["var"] === "string" &&
+                isScalarVisibleOperand(right)
+            ) {
+                return { path: left["var"], operand: right };
+            }
+        }
+    }
+    return null;
+}
+
 export function nodeToBuilderDraft(node: Node): BuilderFieldDraft | null {
     if (!isEditableFieldNode(node) || node.kind !== "field") return null;
     const raw = node as Record<string, unknown>;
@@ -131,28 +155,16 @@ export function nodeToBuilderDraft(node: Node): BuilderFieldDraft | null {
               }))
             : [];
 
-    let visibleWhenPath = "";
-    let visibleWhenValue = "";
     const conds = isPlainObject(raw["conditions"])
         ? raw["conditions"]
         : undefined;
-    const visible =
-        conds && isPlainObject(conds["visible"]) ? conds["visible"] : undefined;
-    if (visible?.["lang"] === "json-logic" && isPlainObject(visible["expr"])) {
-        const eq = visible["expr"]["=="];
-        if (Array.isArray(eq) && eq.length === 2) {
-            const left = eq[0];
-            const right = eq[1];
-            if (
-                isPlainObject(left) &&
-                typeof left["var"] === "string" &&
-                isScalarVisibleOperand(right)
-            ) {
-                visibleWhenPath = left["var"];
-                visibleWhenValue = right === null ? "" : String(right);
-            }
-        }
-    }
+    const simpleVisible = extractSimpleVisibleCondition(raw);
+    const visibleWhenPath = simpleVisible ? simpleVisible.path : "";
+    const visibleWhenValue = simpleVisible
+        ? simpleVisible.operand === null
+            ? ""
+            : String(simpleVisible.operand)
+        : "";
 
     return {
         id: node.id,
@@ -276,29 +288,54 @@ export function builderDraftToNode(
             const existingItems = Array.isArray(existingOptions["items"])
                 ? existingOptions["items"].filter(isPlainObject)
                 : [];
-            const mergedItems =
-                draft.options.length > 0
-                    ? draft.options.map((opt) => {
-                          const label =
-                              opt.label.trim() || opt.value.trim() || "Option";
-                          const match = existingItems.find(
-                              (item) =>
-                                  item["label"] === label ||
-                                  stringifyOptionValue(item["value"]) ===
-                                      opt.value.trim(),
-                          );
-                          if (match) {
-                              return { ...match, label };
-                          }
-                          return {
-                              value: opt.value.trim() || "option",
-                              label,
-                          };
-                      })
-                    : [
-                          { value: "option-1", label: "Option 1" },
-                          { value: "option-2", label: "Option 2" },
-                      ];
+            let mergedItems: Record<string, unknown>[];
+            if (draft.options.length > 0) {
+                const usedExisting = new Set<number>();
+                const matchedIndices: (number | null)[] = draft.options.map(
+                    (opt) => {
+                        const label =
+                            opt.label.trim() || opt.value.trim() || "Option";
+                        const trimmedValue = opt.value.trim();
+                        const exactIdx = existingItems.findIndex(
+                            (item, idx) =>
+                                !usedExisting.has(idx) &&
+                                (stringifyOptionValue(item["value"]) ===
+                                    trimmedValue ||
+                                    item["label"] === label),
+                        );
+                        if (exactIdx !== -1) {
+                            usedExisting.add(exactIdx);
+                            return exactIdx;
+                        }
+                        return null;
+                    },
+                );
+                mergedItems = draft.options.map((opt, idx) => {
+                    const label =
+                        opt.label.trim() || opt.value.trim() || "Option";
+                    let matchIdx = matchedIndices[idx] ?? null;
+                    if (
+                        matchIdx === null &&
+                        idx < existingItems.length &&
+                        !usedExisting.has(idx)
+                    ) {
+                        usedExisting.add(idx);
+                        matchIdx = idx;
+                    }
+                    if (matchIdx !== null) {
+                        return { ...existingItems[matchIdx], label };
+                    }
+                    return {
+                        value: opt.value.trim() || "option",
+                        label,
+                    };
+                });
+            } else {
+                mergedItems = [
+                    { value: "option-1", label: "Option 1" },
+                    { value: "option-2", label: "Option 2" },
+                ];
+            }
             base["options"] = {
                 ...existingOptions,
                 source: "static",
@@ -322,19 +359,23 @@ export function builderDraftToNode(
         delete existingConditions["required"];
     }
 
+    const prevVisible = extractSimpleVisibleCondition(existingRaw);
     const visibleUnchanged =
         prevDraft !== null &&
         draft.visibleWhenPath === prevDraft.visibleWhenPath &&
         draft.visibleWhenValue === prevDraft.visibleWhenValue;
     if (!visibleUnchanged) {
         if (draft.visibleWhenPath.trim()) {
+            const operand =
+                prevDraft !== null &&
+                prevVisible !== null &&
+                draft.visibleWhenValue === prevDraft.visibleWhenValue
+                    ? prevVisible.operand
+                    : parseConditionValue(draft.visibleWhenValue.trim());
             existingConditions["visible"] = {
                 lang: "json-logic",
                 expr: {
-                    "==": [
-                        { var: draft.visibleWhenPath.trim() },
-                        parseConditionValue(draft.visibleWhenValue.trim()),
-                    ],
+                    "==": [{ var: draft.visibleWhenPath.trim() }, operand],
                 },
             };
         } else if (prevDraft !== null && prevDraft.visibleWhenPath !== "") {

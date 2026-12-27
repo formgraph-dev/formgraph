@@ -346,6 +346,73 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         expect(mergedRich["options"]).toEqual(
             (richNode as unknown as Record<string, unknown>)["options"],
         );
+
+        // Renaming a static option label preserves typed values and item metadata.
+        const renamedOption = builderDraftToNode(
+            {
+                ...richDraft,
+                options: [
+                    { value: "ones", label: "Ones" },
+                    { value: "two", label: "Two" },
+                ],
+            },
+            richNode,
+        ) as unknown as Record<string, unknown>;
+        expect(renamedOption["options"]).toEqual({
+            source: "static",
+            filter: { lang: "json-logic", expr: true },
+            items: [
+                { value: 1, label: "Ones", disabled: true, group: "G1" },
+                { value: 2, label: "Two", meta: { badge: "new" } },
+            ],
+        });
+
+        // Editing only the visibility path preserves string "true" and null operands.
+        const stringTrueVisibleNode = {
+            kind: "field",
+            id: "flagNote",
+            fieldType: "text",
+            conditions: {
+                visible: {
+                    lang: "json-logic",
+                    expr: { "==": [{ var: "/flag" }, "true"] },
+                },
+            },
+        } as unknown as Parameters<typeof nodeToBuilderDraft>[0];
+        const stringTrueDraft = nodeToBuilderDraft(stringTrueVisibleNode)!;
+        const pathEditedString = builderDraftToNode(
+            { ...stringTrueDraft, visibleWhenPath: "/otherFlag" },
+            stringTrueVisibleNode,
+        ) as unknown as Record<string, unknown>;
+        expect(pathEditedString["conditions"]).toEqual({
+            visible: {
+                lang: "json-logic",
+                expr: { "==": [{ var: "/otherFlag" }, "true"] },
+            },
+        });
+
+        const nullVisibleNode = {
+            kind: "field",
+            id: "emptyNote",
+            fieldType: "text",
+            conditions: {
+                visible: {
+                    lang: "json-logic",
+                    expr: { "==": [{ var: "/choice" }, null] },
+                },
+            },
+        } as unknown as Parameters<typeof nodeToBuilderDraft>[0];
+        const nullDraft = nodeToBuilderDraft(nullVisibleNode)!;
+        const pathEditedNull = builderDraftToNode(
+            { ...nullDraft, visibleWhenPath: "/otherChoice" },
+            nullVisibleNode,
+        ) as unknown as Record<string, unknown>;
+        expect(pathEditedNull["conditions"]).toEqual({
+            visible: {
+                lang: "json-logic",
+                expr: { "==": [{ var: "/otherChoice" }, null] },
+            },
+        });
     });
 
     it("reports unknown outbound transformer IDs during schema validation", () => {
