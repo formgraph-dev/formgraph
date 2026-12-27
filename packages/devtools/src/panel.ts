@@ -177,8 +177,9 @@ function acquireStyles(
     target: HTMLElement | ShadowRoot,
     doc: Document,
 ): () => void {
+    const rootNode = target.getRootNode();
     const styleRoot: Node =
-        target instanceof ShadowRoot ? target : (doc.head ?? target);
+        rootNode instanceof ShadowRoot ? rootNode : (doc.head ?? target);
     const existing = styleRefs.get(styleRoot);
     if (existing) {
         existing.count += 1;
@@ -223,6 +224,7 @@ export function mountDevtools(
             : target.ownerDocument;
     const ownsController = !options.controller;
     const controller = options.controller ?? createDevtoolsController(options);
+    const expandedEventSeqs = new Set<number>();
 
     const releaseStyles =
         options.injectStyles !== false ? acquireStyles(target, doc) : null;
@@ -833,6 +835,12 @@ export function mountDevtools(
         pane.append(toolbar);
 
         const events = controller.getFilteredEvents();
+        const activeSeqs = new Set(state.events.map((e) => e.seq));
+        for (const seq of expandedEventSeqs) {
+            if (!activeSeqs.has(seq)) {
+                expandedEventSeqs.delete(seq);
+            }
+        }
         if (events.length === 0) {
             pane.append(
                 el(
@@ -853,6 +861,14 @@ export function mountDevtools(
                 const li = el(doc, "li");
                 const details = el(doc, "details", "fg-dt-event");
                 details.dataset.testid = `fg-dt-event-${String(ev.seq)}`;
+                details.open = expandedEventSeqs.has(ev.seq);
+                details.addEventListener("toggle", () => {
+                    if (details.open) {
+                        expandedEventSeqs.add(ev.seq);
+                    } else {
+                        expandedEventSeqs.delete(ev.seq);
+                    }
+                });
                 const summary = el(doc, "summary");
                 const leftSpan = el(
                     doc,
@@ -926,12 +942,19 @@ export function mountDevtools(
             (f) => f.noticeCount > 0 || f.hasConflict,
         );
         const listSec = el(doc, "div", "fg-dt-section");
+        const hasMoreFields = state.nextFieldCursor !== null;
+        const unloadedCount = Math.max(
+            0,
+            state.totalFields - state.fields.length,
+        );
         listSec.append(
             el(
                 doc,
                 "h4",
                 "fg-dt-section-title",
-                `Affected Fields (${String(affected.length)})`,
+                hasMoreFields
+                    ? `Affected Fields (${String(affected.length)} in ${String(state.fields.length)}/${String(state.totalFields)} loaded)`
+                    : `Affected Fields (${String(affected.length)})`,
             ),
         );
         if (affected.length === 0) {
@@ -940,7 +963,9 @@ export function mountDevtools(
                     doc,
                     "div",
                     "fg-dt-empty",
-                    "No fields with notices or conflicts.",
+                    hasMoreFields
+                        ? `No notices or conflicts in the ${String(state.fields.length)} loaded field(s) (${String(unloadedCount)} unloaded).`
+                        : "No fields with notices or conflicts.",
                 ),
             );
         } else {
@@ -973,6 +998,20 @@ export function mountDevtools(
                 list.append(li);
             }
             listSec.append(list);
+        }
+        if (hasMoreFields) {
+            const moreBtn = el(
+                doc,
+                "button",
+                "fg-dt-btn fg-dt-load-more",
+                `Load more fields (${String(state.fields.length)} / ${String(state.totalFields)})`,
+            );
+            moreBtn.type = "button";
+            moreBtn.dataset.testid = "fg-dt-notices-load-more";
+            moreBtn.addEventListener("click", () => {
+                controller.loadMoreFields();
+            });
+            listSec.append(moreBtn);
         }
         pane.append(listSec);
 

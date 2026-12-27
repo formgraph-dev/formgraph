@@ -360,8 +360,9 @@ describe("@formgraph/devtools controller", () => {
         expect(ctrl.getState().fields.length).toBe(3);
         expect(ctrl.getState().selectedFieldPath).toBe("ssn");
 
-        // getEventsForPath must find commit/dataPath events for `country`
+        // getEventsForPath must find commit/dataPath events for `country` (case-sensitive)
         expect(ctrl.getEventsForPath("country").length).toBeGreaterThan(0);
+        expect(ctrl.getEventsForPath("Country").length).toBe(0);
 
         // Stale cursor while paused: advance revision, then call loadMoreFields()
         const ctrl2 = createDevtoolsController({
@@ -378,6 +379,82 @@ describe("@formgraph/devtools controller", () => {
 
         ctrl2.dispose();
         ctrl.dispose();
+        engine.dispose();
+    });
+
+    it("drains remaining event pages on resume without skipping newer sequences", async () => {
+        const engine = makeEngine({ maxEvents: 50 });
+        const ctrl = createDevtoolsController({
+            source: engine.debug,
+            maxClientEvents: 2,
+        });
+
+        ctrl.setPaused(true);
+        engine.field("country").set("CA");
+        engine.field("state").set("ON");
+        engine.field("country").set("MX");
+        await Promise.resolve();
+
+        ctrl.setPaused(false);
+        const state = ctrl.getState();
+        // Must have drained all pages and retained the newest 2 events (including latestSeq).
+        expect(state.events.length).toBe(2);
+        expect(state.events[state.events.length - 1]?.seq).toBe(
+            state.latestSeq,
+        );
+
+        ctrl.dispose();
+        engine.dispose();
+    });
+
+    it("establishes subscription on recovery and clears transient live snapshot errors", async () => {
+        const engine = makeEngine({ maxEvents: 3 });
+        const raw = engine.debug.connect();
+        let failSnapshotCount = 1;
+        const flakySession: DebugSession = {
+            get protocolVersion() {
+                return raw.protocolVersion;
+            },
+            get connected() {
+                return raw.connected;
+            },
+            snapshot(opts) {
+                if (failSnapshotCount > 0) {
+                    failSnapshotCount -= 1;
+                    throw new Error("Transient snapshot failure");
+                }
+                return raw.snapshot(opts);
+            },
+            graph: (opts) => raw.graph(opts),
+            events: (opts) => raw.events(opts),
+            inspectField: (path) => raw.inspectField(path),
+            subscribe: (fn) => raw.subscribe(fn),
+            disconnect: () => raw.disconnect(),
+        };
+
+        const ctrl = createDevtoolsController({ source: flakySession });
+        expect(ctrl.getState().status).toBe("error");
+
+        // Manual refresh recovers and establishes live subscription.
+        ctrl.refresh();
+        expect(ctrl.getState().status).toBe("connected");
+
+        // Transient failure during live update sets error, next live update clears it & refreshes droppedEvents.
+        failSnapshotCount = 1;
+        engine.field("country").set("CA");
+        await Promise.resolve();
+        expect(ctrl.getState().status).toBe("error");
+
+        engine.field("country").set("US");
+        engine.field("country").set("MX");
+        engine.field("country").set("UK");
+        await Promise.resolve();
+        expect(ctrl.getState().status).toBe("connected");
+        expect(ctrl.getState().errorMessage).toBeNull();
+        expect(ctrl.getState().droppedEvents).toBeGreaterThan(0);
+
+        ctrl.dispose();
+        raw.disconnect();
         engine.dispose();
     });
 });

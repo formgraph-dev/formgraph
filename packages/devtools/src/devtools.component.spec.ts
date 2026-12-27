@@ -125,13 +125,17 @@ describe("@formgraph/devtools browser inspector UI", () => {
             host.querySelector<HTMLButtonElement>(
                 '[data-testid="fg-dt-tab-timeline"]',
             )?.click();
+            const beforeEventCount = host.querySelectorAll(
+                'details[data-testid^="fg-dt-event-"]',
+            ).length;
             engine.field("country").set("");
             engine.validate();
             await Promise.resolve();
 
-            expect(
-                host.querySelectorAll('[data-testid^="fg-dt-event-"]').length,
-            ).toBeGreaterThan(0);
+            const afterEventCount = host.querySelectorAll(
+                'details[data-testid^="fg-dt-event-"]',
+            ).length;
+            expect(afterEventCount).toBeGreaterThan(beforeEventCount);
 
             // Notices tab shows validation error for required empty country
             host.querySelector<HTMLButtonElement>(
@@ -226,6 +230,77 @@ describe("@formgraph/devtools browser inspector UI", () => {
             hostB.remove();
             engineA.dispose();
             engineB.dispose();
+        }
+    });
+
+    test("injects styles into an ancestor ShadowRoot, preserves expanded timeline details, and shows unloaded notices", async () => {
+        const engine = createBrowserEngine();
+        const shadowHost = document.createElement("div");
+        const shadowRoot = shadowHost.attachShadow({ mode: "open" });
+        const innerTarget = document.createElement("div");
+        shadowRoot.append(innerTarget);
+        document.body.append(shadowHost);
+
+        const handle = mountDevtools(innerTarget, {
+            source: engine.debug,
+            pageSize: 1,
+        });
+
+        try {
+            // Styles must be injected into the ancestor ShadowRoot, not document.head.
+            expect(
+                shadowRoot.querySelectorAll(
+                    "style[data-formgraph-devtools-styles]",
+                ).length,
+            ).toBe(1);
+            expect(
+                document.head.querySelectorAll(
+                    "style[data-formgraph-devtools-styles]",
+                ).length,
+            ).toBe(0);
+
+            // Notices tab must indicate unloaded fields and allow loading more.
+            innerTarget
+                .querySelector<HTMLButtonElement>(
+                    '[data-testid="fg-dt-tab-notices"]',
+                )
+                ?.click();
+            expect(
+                innerTarget.querySelector(
+                    '[data-testid="fg-dt-notices-load-more"]',
+                ),
+            ).not.toBeNull();
+
+            // Timeline preserves expanded <details> across live renders.
+            innerTarget
+                .querySelector<HTMLButtonElement>(
+                    '[data-testid="fg-dt-tab-timeline"]',
+                )
+                ?.click();
+            engine.field("country").set("CA");
+            await Promise.resolve();
+
+            const firstDetails = innerTarget.querySelector<HTMLDetailsElement>(
+                'details[data-testid^="fg-dt-event-"]',
+            );
+            expect(firstDetails).not.toBeNull();
+            const openTestId = firstDetails?.dataset.testid;
+            if (firstDetails) {
+                firstDetails.open = true;
+                firstDetails.dispatchEvent(new Event("toggle"));
+            }
+
+            engine.field("country").set("MX");
+            await Promise.resolve();
+
+            const sameDetails = innerTarget.querySelector<HTMLDetailsElement>(
+                `details[data-testid="${openTestId}"]`,
+            );
+            expect(sameDetails?.open).toBe(true);
+        } finally {
+            handle.dispose();
+            shadowHost.remove();
+            engine.dispose();
         }
     });
 });

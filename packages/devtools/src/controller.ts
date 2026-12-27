@@ -103,7 +103,6 @@ export interface DevtoolsController {
 
 const DEFAULT_MAX_CLIENT_EVENTS = 500;
 const DEFAULT_PAGE_SIZE = 100;
-const MAX_GRAPH_PAGES = 100;
 
 function matchesFieldFilter(
     field: DebugFieldDto,
@@ -204,10 +203,12 @@ export function createDevtoolsController(
         const nodes: DebugGraphNodeDto[] = [];
         const edges: DebugGraphEdgeDto[] = [];
         const seenEdgeKeys = new Set<string>();
-        let cursor: number | undefined = 0;
+        const seenCursors = new Set<number>();
+        let cursor = 0;
         let totalNodes = 0;
 
-        for (let page = 0; page < MAX_GRAPH_PAGES; page++) {
+        while (!seenCursors.has(cursor)) {
+            seenCursors.add(cursor);
             const dto = activeSession.graph({ cursor, limit: pageSize });
             if (!checkProtocol(dto.protocolVersion)) return false;
             totalNodes = dto.totalNodes;
@@ -341,16 +342,69 @@ export function createDevtoolsController(
     };
 
     const loadInitialEvents = (activeSession: DebugSession): boolean => {
-        const page = activeSession.events({
-            sinceSeq: state.latestSeq,
-            limit: maxClientEvents,
-        });
-        if (!checkProtocol(page.protocolVersion)) return false;
-        if (!appendEvents(page.events, page.droppedCount)) return false;
-        if (page.latestSeq > state.latestSeq) {
-            state = { ...state, latestSeq: page.latestSeq };
+        let sinceSeq = state.latestSeq;
+        while (true) {
+            const page = activeSession.events({
+                sinceSeq,
+                limit: maxClientEvents,
+            });
+            if (!checkProtocol(page.protocolVersion)) return false;
+            if (!appendEvents(page.events, page.droppedCount)) return false;
+            const lastEvent = page.events[page.events.length - 1];
+            if (
+                !lastEvent ||
+                lastEvent.seq >= page.latestSeq ||
+                lastEvent.seq <= sinceSeq
+            ) {
+                if (page.latestSeq > state.latestSeq) {
+                    state = { ...state, latestSeq: page.latestSeq };
+                }
+                break;
+            }
+            sinceSeq = lastEvent.seq;
         }
         return true;
+    };
+
+    const ensureSubscribed = (): void => {
+        if (
+            disposed ||
+            !session ||
+            unsubscribeSession ||
+            state.status !== "connected"
+        ) {
+            return;
+        }
+        const activeSession = session;
+        unsubscribeSession = activeSession.subscribe((batch) => {
+            if (disposed || state.paused) return;
+            if (!activeSession.connected) {
+                update({ status: "disconnected" });
+                return;
+            }
+            try {
+                const retention = activeSession.events({
+                    sinceSeq: Number.MAX_SAFE_INTEGER,
+                    limit: 1,
+                });
+                if (!checkProtocol(retention.protocolVersion)) return;
+                if (!appendEvents(batch, retention.droppedCount)) return;
+                if (!loadSnapshot(activeSession)) return;
+                state = {
+                    ...state,
+                    status: "connected",
+                    protocolVersion: DEBUG_PROTOCOL_VERSION,
+                    errorMessage: null,
+                };
+                emit();
+            } catch (err) {
+                update({
+                    status: "error",
+                    errorMessage:
+                        err instanceof Error ? err.message : String(err),
+                });
+            }
+        });
     };
 
     const refresh = (): void => {
@@ -369,6 +423,7 @@ export function createDevtoolsController(
                 protocolVersion: DEBUG_PROTOCOL_VERSION,
                 errorMessage: null,
             };
+            ensureSubscribed();
             emit();
         } catch (err) {
             update({
@@ -406,30 +461,6 @@ export function createDevtoolsController(
                 protocolVersion: session.protocolVersion,
             };
             refresh();
-
-            if (session && state.status === "connected") {
-                const activeSession = session;
-                unsubscribeSession = activeSession.subscribe((batch) => {
-                    if (disposed || state.paused) return;
-                    if (!activeSession.connected) {
-                        update({ status: "disconnected" });
-                        return;
-                    }
-                    try {
-                        if (!appendEvents(batch)) return;
-                        if (!loadSnapshot(activeSession)) return;
-                        emit();
-                    } catch (err) {
-                        update({
-                            status: "error",
-                            errorMessage:
-                                err instanceof Error
-                                    ? err.message
-                                    : String(err),
-                        });
-                    }
-                });
-            }
         }
     } catch (err) {
         state = {
@@ -585,7 +616,6 @@ export function createDevtoolsController(
         },
 
         getEventsForPath(pathOrSchemaPath) {
-            const target = pathOrSchemaPath.toLowerCase();
             return state.events.filter((ev) => {
                 const detail = ev.detail;
                 for (const key of [
@@ -595,10 +625,7 @@ export function createDevtoolsController(
                     "target",
                 ]) {
                     const val = detail[key];
-                    if (
-                        typeof val === "string" &&
-                        val.toLowerCase() === target
-                    ) {
+                    if (typeof val === "string" && val === pathOrSchemaPath) {
                         return true;
                     }
                 }
@@ -610,7 +637,7 @@ export function createDevtoolsController(
                             typeof entry === "object" &&
                             !Array.isArray(entry) &&
                             typeof entry.path === "string" &&
-                            entry.path.toLowerCase() === target
+                            entry.path === pathOrSchemaPath
                         ) {
                             return true;
                         }

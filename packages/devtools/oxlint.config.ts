@@ -17,28 +17,16 @@ export default defineConfig({
                                 message:
                                     "@formgraph/devtools must only consume @formgraph/engine/plugins/debug (D30).",
                             },
-                            {
-                                name: "@formgraph/engine/core",
-                                message:
-                                    "@formgraph/devtools must not import core internals (D30).",
-                            },
-                            {
-                                name: "@formgraph/engine/interop",
-                                message:
-                                    "@formgraph/devtools must not import engine interop internals (D30).",
-                            },
-                            {
-                                name: "@formgraph/engine/icu",
-                                message:
-                                    "@formgraph/devtools must not import engine icu internals (D30).",
-                            },
-                            {
-                                name: "@formgraph/engine/plugins",
-                                message:
-                                    "@formgraph/devtools must only import @formgraph/engine/plugins/debug (D30).",
-                            },
                         ],
                         patterns: [
+                            {
+                                group: [
+                                    "@formgraph/engine/**",
+                                    "!@formgraph/engine/plugins/debug",
+                                ],
+                                message:
+                                    "@formgraph/devtools may only import @formgraph/engine/plugins/debug (D30).",
+                            },
                             {
                                 group: [
                                     "**/engine/src/**",
