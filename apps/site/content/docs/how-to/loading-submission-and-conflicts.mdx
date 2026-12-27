@@ -1,0 +1,209 @@
+---
+title: Load Entities, Submit Forms, and Resolve Conflicts
+description: Load initial form records from entity sources, configure submission targets and serializers, and apply or resolve external changes and conflicts.
+---
+
+Connect a form to your backend by loading existing records with `entitySource`, transforming and submitting payloads with `submitTarget`, and reconciling concurrent external edits with `applyExternal` and `resolveConflict`.
+
+## Prerequisites
+
+- Familiarity with FormGraph registries, schemas, and engine lifecycles. See [Getting Started](/docs/tutorials/getting-started) if needed.
+- Background on FormGraph's four value layers (`default`, `loaded`, `current`, `acknowledged`). See [State Layers and DAG](/docs/explanation/state-layers-and-dag).
+
+## 1. Register an entity source and optional inbound transformer
+
+Register an `EntitySource` with `registry.entitySource(id, fn)`. The engine passes `{ id }` (resolved from `params[load.paramKey]`) and a context containing `signal`, `context`, `locale`, and `formId`.
+
+If your API shape differs from the schema beyond field-level `serializeAs` mappings, also register an `inboundTransformer(id, fn)` to reshape the mapped record before it enters the `loaded` layer.
+
+```ts
+import { createRegistry } from "@formgraph/engine";
+import type { Json } from "@formgraph/schema";
+
+export const registry = createRegistry()
+    .entitySource("load-customer", async ({ id }, ctx) => {
+        const res = await fetch(`/api/customers/${encodeURIComponent(String(id))}`, {
+            signal: ctx.signal as AbortSignal,
+        });
+        if (!res.ok) throw new Error(`Failed to load customer (${res.status})`);
+        return (await res.json()) as Json;
+    })
+    .inboundTransformer("normalize-customer", (raw, mapped) => {
+        const src = raw as Record<string, Json>;
+        return {
+            ...(mapped as Record<string, Json>),
+            tier: src["legacy_tier"] ?? "standard",
+        };
+    });
+```
+
+## 2. Register a submit target and optional outbound transformer
+
+Register a `SubmitTarget` with `registry.submitTarget(id, fn)`. It receives `{ payload, mode, confirmed, serializedPaths }` and returns a `SubmitTargetResult` (`{ ok?, errors?, entity?, acknowledgedPaths? }`) or `void`.
+
+Register an `outboundTransformer(id, fn)` when you need to wrap or reshape the serialized payload before delivery.
+
+```ts
+import { registry as loadRegistry } from "./registry";
+
+export const appRegistry = loadRegistry
+    .outboundTransformer("wrap-customer", ({ payload, mode }) => ({
+        mode,
+        customer: payload,
+    }))
+    .submitTarget("save-customer", async ({ payload, mode }, ctx) => {
+        const method = mode === "patch" ? "PATCH" : "PUT";
+        const res = await fetch("/api/customers/42", {
+            method,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload),
+            signal: ctx.signal as AbortSignal,
+        });
+
+        if (res.status === 422) {
+            const body = (await res.json()) as {
+                errors: Array<{ path: string; message: string; code?: string }>;
+            };
+            return { ok: false, errors: body.errors };
+        }
+        if (!res.ok) {
+            throw new Error(`Save failed (${res.status})`);
+        }
+        return { ok: true, entity: await res.json() };
+    });
+```
+
+## 3. Configure `load` and `submission` in the schema
+
+Wire the registered IDs into the top-level `load` and `submission` blocks. Use `serializeAs` on individual fields to map between form paths and wire paths (dot-separated), and `whenHidden` / `whenDisabled` to control serialization policies.
+
+```ts
+import { createFormEngine, defineSchema } from "@formgraph/engine";
+import { appRegistry } from "./app-registry";
+
+const customerSchema = defineSchema(appRegistry, {
+    schemaVersion: "1.0",
+    formId: "customer-edit",
+    load: {
+        entitySourceId: "load-customer",
+        paramKey: "customerId",
+        transformerId: "normalize-customer",
+        reloadPolicy: "preserve-edits",
+        missing: "default",
+    },
+    submission: {
+        targetId: "save-customer",
+        transformerId: "wrap-customer",
+        mode: "patch",
+        awaitAsync: true,
+        conflicts: "block",
+        timeoutMs: 15_000,
+    },
+    structure: [
+        {
+            kind: "field",
+            id: "fullName",
+            fieldType: "text",
+            label: "Full name",
+            serializeAs: "profile.full_name",
+            validations: [{ type: "required" }],
+        },
+        {
+            kind: "field",
+            id: "tier",
+            fieldType: "choice",
+            label: "Plan tier",
+            defaultValue: "standard",
+            options: [
+                { value: "standard", label: "Standard" },
+                { value: "enterprise", label: "Enterprise" },
+            ],
+        },
+        {
+            kind: "field",
+            id: "internalNote",
+            fieldType: "text",
+            label: "Internal note",
+            whenHidden: "exclude",
+        },
+    ],
+});
+
+export const engine = createFormEngine({
+    schema: customerSchema,
+    registry: appRegistry,
+    params: { customerId: "42" },
+});
+```
+
+Await `engine.ready` before reading loaded values (`engine.getFormState().phase` transitions from `"loading"` to `"ready"`).
+
+> **Likely failure:** Forgetting to pass `params: { customerId: "42" }` matching `load.paramKey` passes `undefined` as `id` to your `entitySource`. Also note that `load.missing: "empty"` fills omitted keys with type-empty values (such as `""`) instead of each field's `defaultValue`.
+
+## 4. Reload data, serialize, and submit
+
+Use `engine.reload()` to re-fetch from `entitySourceId` (or pass `{ entity }` directly) with a `policy` of `"replace-unchanged"` (default), `"preserve-edits"`, or `"replace"`.
+
+```ts
+await engine.ready;
+
+// Preview the serialized payload without submitting.
+const patchPayload = engine.serialize({ mode: "patch" });
+
+// Submit using the schema's submission config (or override mode/confirmed).
+const result = await engine.submit();
+
+if (result.status === "ok") {
+    console.log("Saved:", result.payload, result.response);
+} else if (result.status === "invalid") {
+    console.log("Validation or conflict errors:", result.notices);
+} else if (result.status === "confirm") {
+    // Re-submit after the user confirms the returned gate names.
+    const confirmed = await engine.submit({ confirmed: result.gates });
+    console.log("Confirmed submit:", confirmed.status);
+} else if (result.status === "error") {
+    console.error("Transport or target error:", result.error);
+}
+```
+
+> **Likely failure:** Calling `engine.reload()` concurrently rejects the earlier call with `EngineDiagnosticError` (`code: "E_SUPERSEDED"`). Calling `engine.setValue()` or `engine.reload()` while `submit()` is in flight throws `E_SUBMIT_BUSY` because edits are locked during submission.
+
+## 5. Apply external changes and resolve conflicts
+
+When a WebSocket event or background poll delivers remote updates, pass them to `engine.applyExternal(changes, opts)`. By default `opts.paths` is `"wire"` (resolving `serializeAs` paths); pass `{ paths: "data" }` to address internal `DataPath`s directly.
+
+- **Clean fields** update in place without marking the field dirty.
+- **Dirty fields whose remote value diverges from both baseline and local** preserve the user's local edit and record a `Conflict` (`{ path, base, local, external }`) on `engine.field(path).get().conflict`.
+
+```ts
+engine.applyExternal(
+    [{ path: "profile.full_name", value: "Ada Lovelace (updated)" }],
+    { paths: "wire" },
+);
+
+const conflict = engine.field("fullName").get().conflict;
+if (conflict) {
+    console.log("Conflict:", conflict.base, conflict.local, conflict.external);
+
+    // Keep the user's local edit, or accept the incoming remote value:
+    engine.resolveConflict("fullName", "local");
+    // Or: engine.field("fullName").resolveConflict("external");
+}
+```
+
+With `submission.conflicts: "block"` (the default), any unresolved conflict blocks `engine.submit()` and returns `{ status: "invalid", notices }` with `code: "E_CONFLICT"`. Set `submission.conflicts: "allow"` only if last-write-wins submission is acceptable for your workflow.
+
+> **Likely failure:** Passing internal field IDs (like `"fullName"`) to `applyExternal` when the field declares `serializeAs: "profile.full_name"` without setting `{ paths: "data" }` can fail to match the wire path. Always match `opts.paths` to the path format of your incoming events.
+
+## Verify it works
+
+1. Start the engine with `params: { customerId: "42" }`, await `engine.ready`, and confirm `engine.getFormState().phase === "ready"` and `engine.getFormState().dirty === false`.
+2. Edit `fullName`, call `engine.applyExternal([{ path: "profile.full_name", value: "Remote Name" }])`, and verify `engine.field("fullName").get().conflict` is populated while `engine.getValue("fullName")` still holds your local edit.
+3. Call `engine.submit()` before resolving the conflict and verify it returns `{ status: "invalid" }` containing an `E_CONFLICT` notice.
+4. Call `engine.resolveConflict("fullName", "local")`, re-run `engine.submit()`, and confirm `status === "ok"` with the wrapped patch payload delivered to `save-customer`.
+
+## Related docs
+
+- [Schema Format Reference](/docs/reference/schema-format) for all `load`, `submission`, and serialization options.
+- [Engine API Reference](/docs/reference/engine-api) for `reload`, `serialize`, `submit`, `reconcileSubmit`, `applyExternal`, and `resolveConflict`.
+- [State Layers and DAG](/docs/explanation/state-layers-and-dag) for how `loaded`, `current`, and `acknowledged` layers interact with conflicts.

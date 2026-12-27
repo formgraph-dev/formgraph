@@ -50,7 +50,7 @@ Fine-grained frameworks such as Solid, Vue, and Svelte already have their own si
 Instead, the core exposes a minimal `Readable<T>` handle (`get` and `subscribe`). Internally, `get()` reports each read to an optional stack-based read observer (`observeReads` in `@formgraph/engine/interop`). Framework adapters install a thin observer once per provider that maps each `Readable` to a cached native signal or store subscription:
 
 - React binds `Readable<T>` directly to `useSyncExternalStore` (see [Use FormGraph with React](/docs/how-to/use-with-react)).
-- Solid, Vue, and Svelte connect `Readable<T>` to their native reactive primitives so application code reads fields inside native memos and effects (see [Use FormGraph with Solid](/docs/how-to/use-with-solid) and [Use FormGraph with Vue and Svelte](/docs/how-to/use-with-vue-and-svelte)).
+- Solid, Vue, and Svelte connect `Readable<T>` to their native reactive primitives so application code reads fields inside native memos and effects (see [Use FormGraph with Solid](/docs/how-to/use-with-solid), [Use FormGraph with Vue](/docs/how-to/use-with-vue), and [Use FormGraph with Svelte](/docs/how-to/use-with-svelte)).
 
 ## Registries, opaque custom fields, and the plugin boundary
 

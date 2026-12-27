@@ -2,9 +2,11 @@
     "title": "Reference",
     "pages": [
         "schema-format",
+        "schema-interop-and-migrations",
         "engine-api",
         "expressions",
         "plugins",
+        "adapters-and-bindings",
         "packages",
         "macros-and-testing"
     ]

@@ -1,0 +1,211 @@
+---
+title: Upload Files and Manage Assets
+description: Configure file uploads with signed URLs, asset stores, concurrency limits, and submit upload gates using @formgraph/engine/plugins/assets.
+---
+
+Wire `asset` and `multi-asset` fields to a remote storage backend using signed URLs, track upload progress and retries per item, and block form submission while uploads are in flight or failed.
+
+## Prerequisites
+
+- Familiarity with FormGraph registries and schemas. See [Getting Started](/docs/tutorials/getting-started) if needed.
+- An API endpoint that issues short-lived signed upload URLs (for example `POST /api/uploads/sign`) so storage credentials never reach the browser.
+
+## 1. Implement an `AssetStore` with signed URLs
+
+Implement the `AssetStore` interface from `@formgraph/engine/plugins/assets`. Inside `upload`, request a signed URL from your server, upload the file while forwarding `signal` and `onProgress`, and return `{ ref, meta? }`. Implement `remove` if you want deleted items to clean up remote storage.
+
+```ts
+import type {
+    AssetFile,
+    AssetStore,
+    AssetUploadResult,
+} from "@formgraph/engine/plugins/assets";
+
+export const s3AssetStore: AssetStore = {
+    async upload(file: AssetFile, { signal, onProgress }): Promise<AssetUploadResult> {
+        // 1. Request a short-lived signed upload URL from your backend.
+        const signRes = await fetch("/api/uploads/sign", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+                name: file.name,
+                size: file.size,
+                mime: file.type,
+            }),
+            signal: signal as AbortSignal,
+        });
+        if (!signRes.ok) {
+            throw new Error(`Failed to sign upload (${signRes.status})`);
+        }
+        const { uploadUrl, ref } = (await signRes.json()) as {
+            uploadUrl: string;
+            ref: string;
+        };
+
+        // 2. Upload the file directly to object storage.
+        onProgress(0.25);
+        const putRes = await fetch(uploadUrl, {
+            method: "PUT",
+            headers: { "content-type": file.type || "application/octet-stream" },
+            body: file as unknown as BodyInit,
+            signal: signal as AbortSignal,
+        });
+        if (!putRes.ok) {
+            throw new Error(`Upload failed (${putRes.status})`);
+        }
+        onProgress(1);
+
+        return {
+            ref,
+            meta: { uploadedAt: new Date().toISOString() },
+        };
+    },
+
+    async remove(ref: string): Promise<void> {
+        await fetch(`/api/uploads/${encodeURIComponent(ref)}`, {
+            method: "DELETE",
+        });
+    },
+};
+```
+
+> **Likely failure:** If your upload client does not support `AbortSignal` directly (for example `XMLHttpRequest` for byte-level progress), return an `AssetUploadHandle` (`{ promise, abort() }`) instead of a bare `Promise` so `ctrl.remove(id)` and `engine.dispose()` cancel in-flight uploads cleanly.
+
+## 2. Register the store and plugin
+
+The default `@formgraph/engine` entry pre-registers `assetsPlugin`. Register your store with `registry.assetStore(id, store)`:
+
+```ts
+import { createRegistry } from "@formgraph/engine";
+import { s3AssetStore } from "./asset-store";
+
+export const registry = createRegistry()
+    .assetStore("s3", s3AssetStore)
+    .submitTarget("save-profile", async ({ payload }) => {
+        const res = await fetch("/api/profile", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(payload),
+        });
+        if (!res.ok) throw new Error(`Save failed (${res.status})`);
+        return { ok: true };
+    });
+```
+
+If you use the minimal `@formgraph/engine/core` entry, register `assets` from `@formgraph/engine/plugins/assets` explicitly:
+
+```ts
+import { createRegistry } from "@formgraph/engine/core";
+import { assets } from "@formgraph/engine/plugins/assets";
+import { s3AssetStore } from "./asset-store";
+
+export const coreRegistry = createRegistry()
+    .plugin(assets)
+    .assetStore("s3", s3AssetStore);
+```
+
+> **Likely failure:** Loading a schema with `fieldType: "asset"` or `"multi-asset"` on `@formgraph/engine/core` without `.plugin(assets)` fails with diagnostic `E_PLUGIN_MISSING`. Omitting `.assetStore("s3", ...)` fails with a missing asset store diagnostic or sets uploaded items to `status: "error"`.
+
+## 3. Declare `asset` and `multi-asset` fields in the schema
+
+Reference the registered `storeId` on each asset field, and add the built-in asset validators (`accept`, `max-bytes`, and `max-files`) registered by `assetsPlugin`:
+
+```ts
+import { createFormEngine, defineSchema } from "@formgraph/engine";
+import { registry } from "./registry";
+
+const profileSchema = defineSchema(registry, {
+    schemaVersion: "1.0",
+    formId: "profile-uploads",
+    submission: {
+        targetId: "save-profile",
+        awaitAsync: true,
+    },
+    structure: [
+        {
+            kind: "field",
+            id: "avatar",
+            fieldType: "asset",
+            label: "Profile photo",
+            storeId: "s3",
+            conditions: { required: true },
+            validations: [
+                { type: "accept", value: ["image/png", "image/jpeg"] },
+                { type: "max-bytes", value: 5 * 1024 * 1024 },
+            ],
+        },
+        {
+            kind: "field",
+            id: "attachments",
+            fieldType: "multi-asset",
+            label: "Supporting documents",
+            storeId: "s3",
+            validations: [
+                { type: "accept", value: [".pdf", "image/*"] },
+                { type: "max-bytes", value: 10 * 1024 * 1024 },
+                { type: "max-files", value: 4 },
+            ],
+        },
+    ],
+});
+
+export const engine = createFormEngine({
+    schema: profileSchema,
+    registry,
+    plugins: {
+        assets: { concurrency: 2 },
+    },
+});
+```
+
+`plugins.assets.concurrency` caps simultaneous uploads across the engine (default `3`).
+
+## 4. Drive uploads, retries, and removals from your UI
+
+Access the `AssetController` attached to each asset field controller at `engine.field(path).plugins?.assets`. It exposes `items()`, `add(files)`, `retry(id)`, and `remove(id)`.
+
+```ts
+import type { AssetController, AssetFile } from "@formgraph/engine/plugins/assets";
+import { engine } from "./engine";
+
+const avatarCtrl = engine.field("avatar").plugins?.assets as AssetController;
+
+export function onFileSelected(fileList: FileList | null): void {
+    if (!fileList || fileList.length === 0) return;
+    const files: AssetFile[] = Array.from(fileList);
+    avatarCtrl.add(files);
+}
+
+export function retryUpload(itemId: string): void {
+    avatarCtrl.retry(itemId);
+}
+
+export function removeUpload(itemId: string): void {
+    avatarCtrl.remove(itemId);
+}
+```
+
+Each `AssetItem` in `items()` transitions through `status`: `"queued"` -> `"uploading"` (with `progress` from `0` to `1`) -> `"ready"` (with `ref` and optional `meta`) or `"error"` (with `error`).
+
+> **Likely failure:** Calling `engine.setValue("avatar", file)` directly bypasses the upload queue and fails `asset` value validation. Always enqueue files through `controller.plugins.assets.add(file)`.
+
+## 5. Understand upload gates and payload serialization
+
+`assetsPlugin` registers a `pending` hook on `asset` and `multi-asset` fields, so `engine.submit()` enforces upload gates automatically:
+
+- **Uploads in progress (`queued` or `uploading`):** With `submission.awaitAsync` unset or `true` (default), `engine.submit()` waits for all active uploads to finish, re-validates, and then submits. With `submission.awaitAsync: false`, `engine.submit()` immediately returns `{ status: "skipped", reason: "pending" }`.
+- **Failed uploads (`error`):** `engine.submit()` returns `{ status: "invalid", notices }` with an `E_ASSET_FAILED` notice on each failed field until the user retries or removes the failed item.
+- **Serialization:** `engine.serialize()` and `engine.submit()` automatically strip runtime-only keys (`file`, `status`, `progress`, `error`, `id`) and serialize only `{ ref, name, size, mime, meta }`. Draft snapshots (`exportState()` / `toSnapshot`) omit non-ready items and strip `file` handles.
+
+## Verify it works
+
+1. Call `avatarCtrl.add(file)` with a valid PNG and confirm `avatarCtrl.items()[0]` moves from `"uploading"` to `"ready"` with the signed `ref`.
+2. Call `engine.submit()` while an upload is still in flight and verify it waits for completion (or returns `{ status: "skipped", reason: "pending" }` when `awaitAsync: false`).
+3. Simulate a failed upload, call `engine.submit()`, and confirm the result has `status: "invalid"` and a notice with `code: "E_ASSET_FAILED"`.
+4. Call `avatarCtrl.retry(id)`, wait for `"ready"`, and confirm `engine.serialize()` emits `{ avatar: { ref, name, size, mime, meta } }` without the raw `file` object.
+
+## Related docs
+
+- [Plugins Reference](/docs/reference/plugins) for all `assetsPlugin` options, types, and validators.
+- [Custom Renderers](/docs/how-to/custom-renderers) for wiring `AssetController` into a custom dropzone component.
+- [Security and Trust Boundaries](/docs/explanation/security-and-trust-boundaries) for allow-listing `assetStores` on untrusted schemas.

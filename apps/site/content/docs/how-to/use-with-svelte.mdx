@@ -1,0 +1,211 @@
+---
+title: Use FormGraph with Svelte
+description: Connect a FormGraph engine to Svelte 5 with FormProvider, FormRenderer, runes, and actions.
+---
+
+Render a FormGraph schema in a Svelte 5 application and connect custom inputs, form controls, and repeatable arrays to the reactive engine.
+
+## Prerequisites
+
+- Svelte 5
+- A FormGraph schema (`schemaVersion: "1.0"`). If you have not created one yet, complete [Getting Started](/docs/tutorials/getting-started) first.
+
+## 1. Install the packages
+
+Install the engine and the Svelte web adapter:
+
+```bash
+npm install @formgraph/engine @formgraph/svelte-web
+```
+
+`@formgraph/svelte-web` re-exports all primitives and providers from `@formgraph/svelte` along with `createSvelteWebFormEngine`, unstyled HTML `referenceRenderers`, `BuiltInFallback`, and a pre-wired `<FormRenderer />`.
+
+## 2. Create and dispose the engine
+
+Create the engine with `createSvelteWebFormEngine` so FormGraph wires the DOM focus driver and focuses the first invalid field when submission fails. Dispose the engine in `onDestroy`.
+
+```svelte
+<script lang="ts">
+    import { onDestroy } from "svelte";
+    import { createRegistry, defineSchema } from "@formgraph/engine";
+    import {
+        createSvelteWebFormEngine,
+        FormProvider,
+        FormRenderer,
+    } from "@formgraph/svelte-web";
+
+    const registry = createRegistry();
+
+    const signupSchema = defineSchema(registry, {
+        schemaVersion: "1.0",
+        formId: "signup",
+        structure: [
+            {
+                kind: "field",
+                id: "email",
+                fieldType: "text",
+                label: "Email",
+                validations: [{ type: "required" }, { type: "email" }],
+            },
+            {
+                kind: "field",
+                id: "newsletter",
+                fieldType: "boolean",
+                label: "Subscribe to release notes",
+                defaultValue: false,
+            },
+        ],
+    });
+
+    const engine = createSvelteWebFormEngine({
+        schema: signupSchema,
+        registry,
+    });
+    onDestroy(() => engine.dispose());
+
+    async function handleSubmit(e: SubmitEvent) {
+        e.preventDefault();
+        const result = await engine.submit();
+        if (result.status === "ok") {
+            console.log("Submitted:", result.payload);
+        }
+    }
+</script>
+
+<FormProvider {engine}>
+    <form novalidate onsubmit={handleSubmit}>
+        <FormRenderer />
+        <button type="submit">Create account</button>
+    </form>
+</FormProvider>
+```
+
+> **Likely failure:** Omitting `onDestroy(() => engine.dispose())` leaks active timers, async validations, and plugin subscriptions when the component unmounts.
+
+## 3. Bind custom inputs with `useField` and `use:registerElement`
+
+In Svelte 5, `useField` returns a `SvelteReadable<FieldState<V>>` handle for `state`, getter functions for `ids` and `controller`, and mutation helpers (`setValue`, `onChange`, `onFocus`, `onBlur`). Read `state.current` inside templates and runes (or use `$state` store syntax), and attach the `registerElement` Svelte action so focus management targets your input.
+
+```svelte
+<script lang="ts">
+    import { registerElement, useField } from "@formgraph/svelte-web";
+
+    const { state, setValue, onFocus, onBlur, ids, controller } =
+        useField<string>("email");
+</script>
+
+{#if state.current.visible}
+    <div>
+        <label id={ids().label} for={ids().input}>
+            {state.current.label}
+        </label>
+        <input
+            id={ids().input}
+            use:registerElement={controller()}
+            type="email"
+            value={state.current.value ?? ""}
+            disabled={state.current.disabled}
+            readonly={state.current.readOnly}
+            required={state.current.required}
+            aria-invalid={state.current.severity === "error" || undefined}
+            aria-describedby={state.current.feedback.length > 0
+                ? ids().feedback
+                : undefined}
+            oninput={(e) => setValue(e.currentTarget.value)}
+            onfocus={onFocus}
+            onblur={onBlur}
+        />
+        {#if state.current.feedback.length > 0}
+            <div id={ids().feedback} role="alert">
+                {#each state.current.feedback as notice, i (`${notice.code}-${i}`)}
+                    <p>{notice.message}</p>
+                {/each}
+            </div>
+        {/if}
+    </div>
+{/if}
+```
+
+> **Likely failure:** Reading `state.value` instead of `state.current.value` evaluates to `undefined` because `state` is a `SvelteReadable<FieldState<string>>`. Calling `useField`, `useForm`, or `useArray` outside `<FormProvider>` throws a missing-context error.
+
+## 4. Subscribe selectively with `useForm` and `shallowEqual`
+
+Pass a property key or selector to `useForm` to subscribe to specific form-level flags. Pass `shallowEqual` whenever a selector returns a new object or array.
+
+```svelte
+<script lang="ts">
+    import { shallowEqual, useForm, useFormEngine } from "@formgraph/svelte-web";
+
+    const engine = useFormEngine();
+    const formFlags = useForm(
+        (s) => ({ dirty: s.dirty, submitting: s.submitting }),
+        shallowEqual,
+    );
+</script>
+
+<div>
+    <button type="submit" disabled={formFlags.current.submitting}>
+        {formFlags.current.submitting ? "Saving..." : "Save"}
+    </button>
+    <button
+        type="button"
+        disabled={!formFlags.current.dirty || formFlags.current.submitting}
+        onclick={() => engine.reset()}
+    >
+        Reset
+    </button>
+</div>
+```
+
+## 5. Render repeatable arrays with `useArray`
+
+Use `useArray` with `<ScopeProvider>` and key each `#each` block by its stable `row.key` (never the numeric index). Inside `<ScopeProvider>`, pass relative paths such as `"./label"` to `useField`.
+
+```svelte
+<!-- TagRow.svelte -->
+<script lang="ts">
+    import { useField } from "@formgraph/svelte-web";
+
+    const { state, setValue, onBlur } = useField<string>("./label");
+</script>
+
+<input
+    value={state.current.value ?? ""}
+    oninput={(e) => setValue(e.currentTarget.value)}
+    onblur={onBlur}
+/>
+```
+
+```svelte
+<!-- TagList.svelte -->
+<script lang="ts">
+    import { ScopeProvider, useArray } from "@formgraph/svelte-web";
+    import TagRow from "./TagRow.svelte";
+
+    const { state, append, remove } = useArray("tags");
+</script>
+
+<div>
+    {#each state.current.rows as row, index (row.key)}
+        <ScopeProvider path={row.path}>
+            <TagRow />
+            <button type="button" onclick={() => remove(index)}>Remove</button>
+        </ScopeProvider>
+    {/each}
+    <button type="button" onclick={() => append({ label: "" })}>
+        Add tag
+    </button>
+</div>
+```
+
+## Verify it works
+
+1. Submit the empty form and confirm the `email` input receives browser focus and displays the required validation notice.
+2. Enter a valid email address, submit again, and verify `result.status === "ok"` with `{ email, newsletter }` in `result.payload`.
+
+## Related docs
+
+- [Build Custom Renderers](/docs/how-to/custom-renderers) to override the HTML widgets used by `<FormRenderer />`.
+- [Adapters and Bindings Reference](/docs/reference/adapters-and-bindings) for the complete `@formgraph/svelte` and `@formgraph/svelte-web` API.
+- [Engine API Reference](/docs/reference/engine-api) for `submit`, `reset`, and controller methods.
+- [Package Matrix](/docs/reference/packages) for `@formgraph/svelte` vs `@formgraph/svelte-web`.

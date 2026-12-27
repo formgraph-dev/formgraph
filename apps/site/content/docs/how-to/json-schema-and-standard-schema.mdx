@@ -1,0 +1,166 @@
+---
+title: Import, Export, Validate, and Migrate Schemas
+description: Import JSON Schema into FormGraph, export FormGraph and payload JSON Schemas, validate with Standard Schema v1, and migrate schemas across major versions.
+---
+
+Convert existing JSON Schema models into FormGraph schemas, export Draft 2020-12 JSON Schemas for tooling or backend validation, plug Standard Schema v1 validators into your pipeline, and upgrade persisted schemas across major versions.
+
+## Prerequisites
+
+- `@formgraph/schema` installed in your project (and `@formgraph/engine` if you wire validators into a running engine).
+- Familiarity with the core FormGraph schema structure. See [Getting Started](/docs/tutorials/getting-started) if needed.
+
+## 1. Import a JSON Schema with `fromJsonSchema`
+
+Pass a JSON Schema or OpenAPI object model to `fromJsonSchema` from `@formgraph/schema`. Provide a `formId` and optional `ui` hints keyed by JSON Pointer (such as `"/properties/email"` or `"/email"`).
+
+```ts
+import { fromJsonSchema } from "@formgraph/schema";
+
+const { schema, unsupported } = fromJsonSchema(
+    {
+        type: "object",
+        title: "Customer",
+        required: ["email"],
+        properties: {
+            email: { type: "string", format: "email", title: "Work Email" },
+            seats: { type: "integer", minimum: 1, maximum: 500 },
+        },
+    },
+    {
+        formId: "customer",
+        ui: {
+            "/email": { placeholder: "you@company.com" },
+        },
+    },
+);
+
+if (unsupported.length > 0) {
+    console.warn("Review unsupported JSON Schema keywords:", unsupported);
+}
+```
+
+**Common failures:**
+- **Recursive `$ref` throws an `Error`:** `fromJsonSchema` resolves local `#/` references but does not support cyclic schemas. Break recursion before importing.
+- **Silently skipped keywords:** External `$ref`s, schema-valued `additionalProperties`, invalid node IDs, and unsupported keywords are omitted from `schema` and recorded in `unsupported` (`{ pointer, keyword, reason }`). Always inspect `unsupported` before deploying an imported schema.
+
+## 2. Export FormGraph and payload JSON Schemas
+
+Use `generateFormJsonSchema` when you need a Draft 2020-12 JSON Schema for validating FormGraph schema files themselves (for IDE autocomplete or CI linting). Use `toPayloadSchema` on a normalized `FormSchema` when you need a JSON Schema describing the serialized submission payload.
+
+```ts
+import {
+    generateFormJsonSchema,
+    normalizeSchema,
+    toPayloadSchema,
+} from "@formgraph/schema";
+
+// 1. JSON Schema for FormSchemaInput documents (Draft 2020-12)
+const formAuthoringSchema = generateFormJsonSchema();
+
+// 2. JSON Schema for the submitted payload
+const { schema: normalized } = normalizeSchema(schema);
+const payloadSchema = toPayloadSchema(normalized, {
+    draft: "2020-12",
+    mode: "full", // or "patch" for partial updates
+});
+```
+
+**Common failures:**
+- **Incomplete payload constraints:** Fields backed by async option providers, `dynamic-group` nodes without static `dynamicSubSchemas`, or schemas with `submission.transformerId` (unless you pass `outboundTransformer.payloadSchema`) cannot be represented completely. Check `payloadSchema["x-formgraph-unexported"]` for a list of unexported paths and reasons.
+
+## 3. Validate schemas and values with Standard Schema v1
+
+FormGraph integrates with any [Standard Schema v1](https://standardschema.dev/) library (such as Zod, Valibot, or ArkType) in two places:
+
+- **Validate raw FormGraph schema documents** using the exported `schemaInputValidator` (`StandardSchemaV1<unknown, FormSchemaInput>`) and `formatStandardPath`, or pass a custom `inputValidator` to `runSchemaPipeline` / `loadSchema`.
+- **Validate field or container values synchronously** by registering a Standard Schema v1 validator on `ValidatorRegistry` with `registerSchema(name, schema, options?)`.
+
+```ts
+import {
+    formatStandardPath,
+    schemaInputValidator,
+} from "@formgraph/schema";
+import { ValidatorRegistry } from "@formgraph/engine/core";
+import { z } from "zod";
+
+// Validate an untrusted FormSchemaInput document
+const result = await schemaInputValidator["~standard"].validate(schema);
+if (result.issues) {
+    for (const issue of result.issues) {
+        console.error(formatStandardPath(issue.path), issue.message);
+    }
+}
+
+// Register a Standard Schema v1 sync validator for form values
+const validators = new ValidatorRegistry();
+validators.registerSchema(
+    "coupon-code",
+    z.string().regex(/^[A-Z]{4}-\d{4}$/, "Use format ABCD-1234"),
+);
+```
+
+**Common failures:**
+- **Async Standard Schema throws in `registerSchema`:** `ValidatorRegistry.registerSchema` runs during synchronous validation and throws if `schema["~standard"].validate(value)` returns a `Promise`. For async checks, register a `ValidationSource` with `registry.source(...)` instead.
+
+## 4. Migrate persisted schemas across major versions
+
+Register sequential single-step migrations (`to === from + 1`) in a `MigrationRegistry` and run them directly with `runMigrations`, or pass them to `runSchemaPipeline` so upgrades happen automatically before validation and compilation.
+
+```ts
+import {
+    CURRENT_SCHEMA_VERSION,
+    MigrationRegistry,
+    parseSchemaVersion,
+    runMigrations,
+    runSchemaPipeline,
+    type Migration,
+} from "@formgraph/schema";
+
+const v0ToV1: Migration = {
+    from: 0,
+    to: 1,
+    migrate(json) {
+        const doc = json as Record<string, unknown>;
+        return {
+            ...doc,
+            schemaVersion: CURRENT_SCHEMA_VERSION,
+        };
+    },
+};
+
+const registry = new MigrationRegistry().register(v0ToV1);
+
+// Option A: run migrations directly
+const parsed = parseSchemaVersion("0.9");
+const migrated = runMigrations(
+    { schemaVersion: "0.9", formId: "legacy", structure: [] },
+    parsed!.major,
+    1,
+    registry.list(),
+);
+
+// Option B: run the full schema load pipeline (detect -> migrate -> validate -> normalize -> expand)
+const loaded = await runSchemaPipeline(
+    { schemaVersion: "0.9", formId: "legacy", structure: [] },
+    { registry: { migrations: registry.list() } },
+);
+```
+
+**Common failures:**
+- **Non-adjacent migration step:** `MigrationRegistry.register()` throws immediately if `migration.to !== migration.from + 1`. Chain one migration per major version increment.
+- **Missing intermediate step (`E_MIGRATION_MISSING`):** `runMigrations` stops and returns `{ ok: false, diagnostics }` if any major version between `fromMajor` and `toMajor` has no registered step.
+- **Unchanged `schemaVersion` (`E_MIGRATION`):** Each `migrate()` function must return an object whose `schemaVersion` has major version equal to `step.to`.
+
+## Verify it works
+
+1. Confirm `fromJsonSchema` returns `unsupported.length === 0` (or that every entry in `unsupported` is handled intentionally).
+2. Confirm `payloadSchema.$schema` is `"https://json-schema.org/draft/2020-12/schema"` and inspect `payloadSchema["x-formgraph-unexported"]`.
+3. Confirm `schemaInputValidator["~standard"].validate(schema)` returns `{ value }` with no `issues`.
+4. Confirm `migrated.ok === true` and `loaded.ok === true` with zero `E_*` diagnostics.
+
+## Related docs
+
+- [Schema Format Reference](/docs/reference/schema-format)
+- [Schema Interop and Migrations Reference](/docs/reference/schema-interop-and-migrations)
+- [Security and Trust Boundaries](/docs/explanation/security-and-trust-boundaries)

@@ -1,0 +1,188 @@
+---
+title: Schema Interop and Migrations
+description: "Reference for @formgraph/schema JSON Schema import/export, payload schema generation, Standard Schema v1 types, and schema version migrations."
+---
+
+Lookup reference for JSON Schema interoperability, Standard Schema v1 integration types, and schema version migrations in `@formgraph/schema`. For the core schema structure and validation rules, see [Schema Format](/docs/reference/schema-format). For task-oriented workflows, see [JSON Schema and Standard Schema](/docs/how-to/json-schema-and-standard-schema).
+
+> Hand-written reference synchronized with package source exports.
+
+## Entry Points
+
+| Import Path | Exported Interop Symbols |
+| --- | --- |
+| `@formgraph/schema` | All schema types, pipeline, `generateFormJsonSchema`, `fromJsonSchema`, `toPayloadSchema`, Standard Schema v1 types & `formatStandardPath`, and migration utilities (`CURRENT_SCHEMA_VERSION`, `parseSchemaVersion`, `MigrationRegistry`, `runMigrations`). |
+| `@formgraph/schema/json-schema` | Lightweight JSON Schema interop subpath exporting `JsonSchema`, `fromJsonSchema` (and its option/result types), and `toPayloadSchema` (and its option types). Does not export `generateFormJsonSchema`. |
+
+## Form Definition JSON Schema (`generateFormJsonSchema`)
+
+Exported from `@formgraph/schema` (`packages/schema/src/json-schema.ts`).
+
+### `generateFormJsonSchema()`
+
+```ts
+export type JsonSchema = Record<string, unknown>;
+export function generateFormJsonSchema(): JsonSchema;
+```
+
+Generates a JSON Schema Draft 2020-12 document describing `FormSchemaInput` directly from `FormSchemaInputValidator` via `z.toJSONSchema`.
+
+- **Target draft**: `"draft-2020-12"`.
+- **Unrepresentable Zod types**: emitted as `{}` (`unrepresentable: "any"`).
+- **Extension handling**: nodes marked `extensible` emit `additionalProperties: false` with `patternProperties: { "^x-": {} }`; open UI blocks emit `additionalProperties: true`.
+
+## Importing JSON Schema (`fromJsonSchema`)
+
+Exported from `@formgraph/schema` and `@formgraph/schema/json-schema` (`packages/schema/src/from-json-schema.ts`).
+
+### `fromJsonSchema(jsonSchema, opts?)`
+
+```ts
+export function fromJsonSchema(
+    jsonSchema: JsonSchema,
+    opts?: FromJsonSchemaOptions,
+): FromJsonSchemaResult;
+```
+
+One-way converter from a JSON Schema / OpenAPI object model to a FormGraph `FormSchemaInput`. Never emits macros.
+
+| `FromJsonSchemaOptions` Property | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `formId` | `string` | Yes (when `opts` is provided) | `"imported"` (when `opts` is omitted) | Assigned `FormSchemaInput.formId`. |
+| `schemaVersion` | `string` (`"<major>.<minor>"`) | No | `CURRENT_SCHEMA_VERSION` (`"1.0"`) | Assigned `FormSchemaInput.schemaVersion`. |
+| `ui` | `Readonly<Record<string, JsonSchemaUiHint>>` | No | `undefined` | Per-node UI hints keyed by JSON Pointer (for example `"/properties/email"` or `"/email"`). |
+| `maxRegexLength` | `number` | No | `DEFAULT_LIMITS.regexLength` | Maximum regex `pattern` length accepted during import. |
+
+| `JsonSchemaUiHint` Property | Type | Description |
+| --- | --- | --- |
+| `fieldType` | `string` | Override inferred `fieldType`. |
+| `label` / `description` / `placeholder` | `string` | Text metadata overrides. |
+| `variant` | `string` | Assigned to `node.ui.variant`. |
+| `ui` | `Record<string, Json>` | Merged into `node.ui`. |
+| `order` | `readonly string[]` | Explicit child property ordering. |
+| `group` | `string` | Group hint for organizing imported properties. |
+
+| `FromJsonSchemaResult` Property | Type | Description |
+| --- | --- | --- |
+| `schema` | `FormSchemaInput` | Converted FormGraph schema input. |
+| `unsupported` | `UnsupportedJsonSchemaFeature[]` | List of `{ pointer: string; keyword: string; reason: string }` entries for keywords or constructs that could not be represented. |
+
+### Supported Keywords, Limits & Errors
+
+- **Recognized keywords**: `$schema`, `$id`, `$defs`, `definitions`, `$ref`, `$comment`, `title`, `description`, `default`, `type`, `format`, `enum`, `const`, `oneOf`, `properties`, `required`, `items`, `minItems`, `maxItems`, `uniqueItems`, `minimum`, `maximum`, `multipleOf`, `minLength`, `maxLength`, `pattern`, `if`, `then`, `else`, `dependentRequired`, `dependentSchemas`, `additionalProperties`. Unknown keywords are recorded in `unsupported`.
+- **`$ref` handling**: Resolves local JSON Pointer `$ref`s (`#/...`). External/non-pointer `$ref`s and unresolved pointers are recorded in `unsupported`.
+- **Errors**: Throws `Error` if a recursive `$ref` cycle is detected.
+- **Schema-valued `additionalProperties`**: Recorded in `unsupported` (open key-value maps are not converted to fields).
+- **Regex safety**: Patterns exceeding `maxRegexLength` or containing unsupported escape sequences are recorded in `unsupported`.
+
+## Generating Payload JSON Schema (`toPayloadSchema`)
+
+Exported from `@formgraph/schema` and `@formgraph/schema/json-schema` (`packages/schema/src/payload-schema.ts`).
+
+### `toPayloadSchema(schema, opts?)`
+
+```ts
+export function toPayloadSchema(
+    schema: FormSchema,
+    opts?: ToPayloadSchemaOptions,
+): JsonSchema;
+```
+
+Generates a JSON Schema describing the serialized submission payload of a normalized `FormSchema`, accounting for `serializeAs`, `whenHidden`, `whenDisabled`, static/map options, and blocking validation rules.
+
+| `ToPayloadSchemaOptions` Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `draft` | `JsonSchemaDraft` (`"2020-12" \| "2019-09" \| "07"`) | `"2020-12"` | Target JSON Schema draft URI emitted in `$schema`. |
+| `mode` | `"full" \| "patch"` | `"full"` | `"patch"` makes all properties optional to match partial patch payloads. |
+| `fieldTypes` | `ReadonlyMap<string, PayloadFieldTypeSchema>` | `undefined` | Custom field type payload schemas (`{ payloadSchema?: JsonSchema }`). |
+| `outboundTransformer` | `PayloadOutboundTransformerSchema` | `undefined` | `{ payloadSchema?: (input: JsonSchema) => JsonSchema }` hook applied to the generated schema when `schema.submission.transformerId` is set. |
+| `dynamicSubSchemas` | `ReadonlyMap<string, ReadonlyArray<DynamicSubSchemaVariant>>` | `undefined` | Known sub-schema variants (`{ discriminator: Json; schema: FormSchema }`) keyed by dynamic-group data path. |
+
+### Unexported Constraints
+
+When a form construct cannot be statically represented in JSON Schema (such as provider-backed options, dynamic-group nodes without `dynamicSubSchemas`, or a `submission.transformerId` without `outboundTransformer.payloadSchema`), `toPayloadSchema` records human-readable entries in the `"x-formgraph-unexported": string[]` extension property on the returned schema.
+
+## Standard Schema v1 (`@formgraph/schema`)
+
+Exported from `@formgraph/schema` (`packages/schema/src/standard-schema.ts`). FormGraph accepts any Standard Schema v1 validator (such as Zod, Valibot, or ArkType) for `LoadOptions.inputValidator` and custom field type `config` / `ui` validation in `FieldTypeSchemaEntry`.
+
+| Export | Kind | Signature / Description |
+| --- | --- | --- |
+| `StandardSchemaV1` | type | Re-exported from `@standard-schema/spec`. |
+| `StandardSchemaV1PathSegment` | type | `StandardSchemaV1.PathSegment` |
+| `StandardSchemaV1Issue` | type | `StandardSchemaV1.Issue` |
+| `StandardSchemaV1SuccessResult<Output>` | type | `StandardSchemaV1.SuccessResult<Output>` |
+| `StandardSchemaV1FailureResult` | type | `StandardSchemaV1.FailureResult` |
+| `StandardSchemaV1Result<Output>` | type | `StandardSchemaV1.Result<Output>` |
+| `StandardSchemaV1Types<Input, Output>` | type | `StandardSchemaV1.Types<Input, Output>` |
+| `StandardSchemaV1Props<Input, Output>` | type | `StandardSchemaV1.Props<Input, Output>` |
+| `formatStandardPath` | function | `(path?: ReadonlyArray<PropertyKey \| StandardSchemaV1.PathSegment>) => string` — formats a Standard Schema issue path into an RFC 6901 JSON Pointer (escaping `~` as `~0` and `/` as `~1`); returns `""` when `path` is empty or omitted. |
+
+## Schema Migrations (`@formgraph/schema`)
+
+Exported from `@formgraph/schema` (`packages/schema/src/migrate.ts` and `packages/schema/src/types.ts`). Used during the `migrate` stage of `loadSchema` to upgrade schemas across major versions one step at a time (`from -> from + 1`).
+
+### Constants & Version Parsing
+
+| Export | Kind | Signature / Value | Description |
+| --- | --- | --- | --- |
+| `CURRENT_SCHEMA_VERSION` | constant | `"1.0"` | Current FormGraph schema version string. |
+| `ParsedSchemaVersion` | interface | `{ readonly major: number; readonly minor: number; readonly raw: string }` | Structured representation of a `<major>.<minor>` version string. |
+| `parseSchemaVersion` | function | `(value: unknown) => ParsedSchemaVersion \| null` | Parses strings matching `/^(\d+)\.(\d+)$/` with safe-integer parts; returns `null` for invalid inputs. |
+
+### `Migration` and `MigrationContext`
+
+```ts
+export interface MigrationContext {
+    readonly options: Record<string, Json>;
+    report(diagnostic: Diagnostic): void;
+}
+
+export interface Migration {
+    readonly from: number;
+    readonly to: number;
+    migrate(json: unknown, ctx: MigrationContext): unknown;
+}
+```
+
+### `MigrationRegistry`
+
+Stores single-major-version migration steps keyed by `from`.
+
+| Method | Signature | Behavior / Errors |
+| --- | --- | --- |
+| `register` | `(migration: Migration) => this` | Registers a step. Throws `Error` if `from` is not a non-negative safe integer or `to !== from + 1`. |
+| `get` | `(from: number) => Migration \| undefined` | Looks up the migration starting at major version `from`. |
+| `list` | `() => Migration[]` | Returns all registered migrations in insertion order. |
+
+### `runMigrations(input, fromMajor, toMajor, migrations, options?)`
+
+```ts
+export interface RunMigrationsResult {
+    readonly ok: boolean;
+    readonly json: unknown;
+    readonly diagnostics: Diagnostic[];
+}
+
+export function runMigrations(
+    input: unknown,
+    fromMajor: number,
+    toMajor: number,
+    migrations: ReadonlyArray<Migration>,
+    options?: Record<string, Json>,
+): RunMigrationsResult;
+```
+
+Sequentially executes migrations from `fromMajor` up to `toMajor` (`options` defaults to `{}`). Returns `{ ok: true, json: input, diagnostics: [] }` immediately when `fromMajor === toMajor`.
+
+| Failure Condition | Diagnostic Code | Stage | Result |
+| --- | --- | --- | --- |
+| No registered step for `major -> major + 1` | `E_MIGRATION_MISSING` | `"migrate"` | Stops and returns `ok: false`. |
+| `step.migrate(...)` throws or reports any `E_*` diagnostic | `E_MIGRATION` (or reported code) | `"migrate"` | Stops and returns `ok: false`. |
+| Output object does not have `schemaVersion` with major equal to `step.to` | `E_MIGRATION` | `"migrate"` | Stops and returns `ok: false`. |
+
+## Related Docs
+
+- [Schema Format](/docs/reference/schema-format)
+- [Engine API](/docs/reference/engine-api)
+- [JSON Schema and Standard Schema](/docs/how-to/json-schema-and-standard-schema)
