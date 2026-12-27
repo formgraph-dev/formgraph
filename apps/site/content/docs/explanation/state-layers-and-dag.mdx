@@ -1,0 +1,88 @@
+---
+title: State Layers and the Reactive DAG
+description: Why FormGraph separates state into five immutable layers, resolves values by key presence, labels every write with an origin, and schedules updates over a topological DAG.
+---
+
+This page is for developers integrating FormGraph who want to reason accurately about dirty tracking, resets, cascading options, computed fields, and update ordering. After reading it, you should understand how a write flows through `FormStore` and `RuntimeGraph` without surprises.
+
+## Why five immutable state layers
+
+A form's state is more than a map of field values. Mixing interaction flags, validation notices, async request status, and plugin state into the same mutable object makes snapshots fragile and causes bookkeeping updates to look like user edits.
+
+`FormStore` partitions every immutable `FormSnapshot` into five top-level layers:
+
+1. **`values`** — the three stacked value precedence layers (`default`, `loaded`, `current`) that resolve to the form's data.
+2. **`meta`** — engine bookkeeping: interaction state (`touched`, `dirty`, `focused`, `overridden`), stable array row keys (`rows`, `baselineRows`), dynamic-group `stash`, open `conflict` records, `acknowledged` notices, and baselines.
+3. **`derived`** — evaluated facets such as visibility, disabled, read-only, required, computed values, validation notices, and resolved options.
+4. **`async`** — in-flight async validation and option-provider status, keyed with cancellation and generation metadata.
+5. **`plugins`** — isolated state slices owned by built-in or third-party `x-` plugins.
+
+Separating these five layers enforces a clear invariant: **resolved values are never written directly**. User edits mutate `values.current`, loading an entity mutates `values.loaded`, and derived facets recompute from those inputs without ever overwriting the baseline they came from.
+
+## Presence-based precedence inside `values`
+
+Within the `values` layer, three sub-layers stack from highest to lowest precedence:
+
+`current` → `loaded` → `default`
+
+FormGraph resolves a path by **key presence** (`Object.hasOwn`), never by nullish coalescing (`??`). That distinction solves a classic form bug:
+
+- Suppose `loaded.nickname` is `"Ada"`, and the user deliberately clears the input to `null` (or `""`).
+- Under nullish coalescing, `current.nickname ?? loaded.nickname` would fall through and resurrect `"Ada"`.
+- Under presence-based resolution, `current` owns the key `"nickname"` with value `null`, so `null` shadows `loaded` and `default`.
+
+Because presence carries meaning, FormGraph forbids `undefined` anywhere inside written values (`E_UNDEFINED_VALUE`). To represent an explicitly empty value, write `null`; to remove an override and let the underlying baseline show through again, delete or revert the key in `current`.
+
+Container merging follows one rule: plain objects merge recursively per key, while scalars, `null`, and arrays are **atomic**—an array or scalar in a higher layer shadows all lower layers for that path and every descendant path. That avoids ambiguous element-by-element array merging when rows are inserted, reordered, or deleted.
+
+### Why `DirtyTracker` is O(1) per ancestor
+
+Checking whether a section or the whole form is dirty is a hot UI read. Rather than walking the entire value tree on every render, `DirtyTracker` stores a per-leaf dirty set alongside an ancestor dirty-count map (`#counts`) and an ancestor-to-leaf index (`#byAncestor`). Flipping one leaf updates only its ancestors (`O(depth)`), making `isDirty(path)` an `O(1)` lookup. During transactions, `DirtyTracker` records changes in a lightweight rollback journal instead of cloning all maps up front, keeping both commits and rollbacks cheap.
+
+## Write origins and `ORIGIN_POLICY`
+
+Not every write to a field means the same thing. A user changing a country dropdown should clear or invalidate a dependent city dropdown, record an undo entry, and trigger effects. Loading an existing customer record from an API should *not* clear the city that was just loaded or push an undo step.
+
+FormGraph attaches an explicit `WriteOrigin` to every transaction, inferred from the API method called (`user`, `host`, `effect`, `computed`, `load`, `resume`, `external`, `reset`, `default`, or a registered `x-` custom origin). One authoritative `ORIGIN_POLICY` table decides for each origin:
+
+- Which value layer it targets (`current`, `loaded`, or `default`).
+- Whether it triggers effects, invalidates cascading options, or emits value events.
+- Whether it marks or clears computed-field overrides, clears dirty bits, updates baselines, or records history.
+
+Custom `x-` origins extend an allowed core origin (never `user` or `resume`) and are always restricted to the `current` layer so plugins and host helpers cannot corrupt baselines. This eliminates the ad-hoc `isInitializing` boolean flags common in imperative form code.
+
+## Transactions, commit hooks, and path-indexed notifications
+
+Every state change runs inside `store.transact(origin, fn)`:
+
+- **Nested transactions collapse.** Only the outermost transaction commits, so an entire scheduler tick—including computed updates and effect cascades—produces **one atomic commit and one notification pass**.
+- **Exceptions roll back completely.** If any step throws or a hook vetoes, the previous snapshot and dirty journal are restored and zero subscribers are notified.
+- **No mid-pass interleaving.** Writes triggered by subscribers during notification are queued as a fresh transaction after the current pass finishes, so listeners never observe half-applied state.
+- **Commit hooks observe or veto; they do not rewrite.** `onBeforeCommit` can return `"abort"` to roll back a transaction, and `onAfterCommit` can inspect the per-commit entries (which are dropped afterward—the store retains no unbounded log). Unlike Redux or JSON Forms middleware, commit hooks cannot silently mutate entries; value changes must go through effects so they remain visible to the dependency graph.
+
+After a commit, `FormStore` notifies only subscribers on changed paths, their ancestor paths, and descendants whose subtree identity actually changed, skipping listeners whose selected value is unchanged by `Object.is`.
+
+## The reactive DAG and wildcard expansion
+
+At compile time, FormGraph builds a static dependency graph of `(SchemaPath, Facet)` nodes—covering facets such as `value`, `visible`, `disabled`, `read-only`, `required`, `validation`, `options`, `computed`, `default`, `label`, and `message`—and computes a topological order.
+
+At runtime, `RuntimeGraph` turns changed concrete `DataPath` seeds (for example `items[2].price`) into reachable concrete targets in topological order:
+
+- **Row-local vs. aggregate edges.** `sharedWildcardPrefixCount` compares the source and target `SchemaPath`s. When an edge is row-local (for example `items[*].price` → `items[*].subtotal`), the engine binds the shared leading array indices (`[2]`) so editing row 2 recomputes only row 2. When an edge is marked `aggregate` (for example `items[*].subtotal` → `total`), leading indices are unbound so the aggregate updates once across the array.
+- **Stable row identity.** Array rows receive engine-assigned `RowKey`s stored in `meta.rows` and `meta.baselineRows`. Metadata, touched flags, and validation notices follow the row key rather than the numeric index, so inserting or reordering rows never attaches errors to the wrong item.
+- **Lazy evaluation.** `Readable.get()` memoizes against the store version, resolving values and facets on demand rather than eagerly computing unread branches.
+
+For a guided walkthrough of computed rules and array rows, see [Dynamic Rules and Repeatable Arrays](/docs/tutorials/dynamic-rules-and-arrays).
+
+## Cycle detection and runtime bounds
+
+Cyclic dependencies in a reactive graph cause infinite loops or non-deterministic glitches depending on evaluation order. FormGraph addresses cycles at two levels:
+
+- **Structural cycles are rejected with Tarjan's SCC algorithm.** Both the compiler and runtime dynamic-group grafting run `detectCycles` (Tarjan's Strongly Connected Components). Any SCC with more than one node—or a single node with a self-loop—fails deterministically with a diagnostic listing the cycle's nodes and edges.
+- **Event-driven cascades are bounded at runtime.** Static DAGs cannot always predict dynamic `effect` chains (`event-only` edges) that depend on runtime values. FormGraph therefore caps cascade depth with `limits.effectDepth` (default `8`) and total work per scheduler tick with `limits.tickSteps` (default `1,000,000`), halting runaway cascades cleanly with diagnostics instead of hanging the thread.
+
+## Trade-offs and limits
+
+- **Expressions are synchronous and pure.** Allowing async expressions inside the DAG would break single-tick atomic commits and glitch-free topological ordering. Async data enters the graph through explicit boundaries: host-managed `context`, async option providers, and async validators (see [Async Validation and Dynamic Options](/docs/how-to/async-validation-and-options)).
+- **Atomic array overrides.** Because arrays do not merge element-by-element across layers, editing one item in a loaded array copies the array container into `values.current` (using structural sharing for unchanged elements). This trades a small allocation on first array edit for unambiguous baseline comparison and clean undo/restore semantics (see [Multi-Step Wizards, Drafts, and History](/docs/how-to/wizard-drafts-and-history)).
+- **No direct mutation of resolved snapshots.** Code that expects to mutate a nested object in place will not work; all writes must go through engine commands so origins, dirty counts, and DAG invalidations stay consistent. See [Engine API](/docs/reference/engine-api) for the write methods and [Architecture Overview](/docs/explanation/architecture) for how the store connects to adapters.

@@ -1,0 +1,13 @@
+{
+    "title": "How-to Guides",
+    "pages": [
+        "use-with-react",
+        "use-with-solid",
+        "use-with-vue-and-svelte",
+        "custom-renderers",
+        "async-validation-and-options",
+        "wizard-drafts-and-history",
+        "localization-and-icu",
+        "debug-with-devtools"
+    ]
+}

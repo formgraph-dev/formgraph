@@ -1,0 +1,165 @@
+---
+title: Localize Forms with Bundles and ICU MessageFormat
+description: Translate labels and validation messages with inline bundles, lazy localeSource loaders, runtime locale switching, and ICU MessageFormat.
+---
+
+Localize field labels, descriptions, placeholders, and validation messages across locales using FormGraph's locale bundles, lazy `localeSource` loaders, and built-in ICU MessageFormat plugin.
+
+## Prerequisites
+
+- A FormGraph schema (`schemaVersion: "1.0"`).
+- Note that the `icu` plugin (`@formgraph/engine/icu`) is enabled by default in `@formgraph/engine`. If you use `@formgraph/engine/core`, install it via `createRegistry().plugin(icu)`.
+
+## 1. Author localizable text and inline bundles in your schema
+
+Use `{ key, default }` objects anywhere the schema accepts `Text` (such as `label`, `description`, `placeholder`, or validation `message`), and provide inline translations under `locales`.
+
+```ts
+import { createRegistry, defineSchema } from "@formgraph/engine";
+
+const registry = createRegistry();
+
+export const orderSchema = defineSchema(registry, {
+    schemaVersion: "1.0",
+    formId: "order",
+    localeSourceId: "order-locales",
+    locales: {
+        "en-US": {
+            translations: {
+                "qty.label": "Quantity",
+                "qty.min":
+                    "{min, plural, one {Order at least # item} other {Order at least # items}}",
+            },
+        },
+        "fr-FR": {
+            translations: {
+                "qty.label": "Quantité",
+                "qty.min":
+                    "{min, plural, one {Commandez au moins # article} other {Commandez au moins # articles}}",
+            },
+        },
+    },
+    structure: [
+        {
+            kind: "field",
+            id: "quantity",
+            fieldType: "number",
+            label: { key: "qty.label", default: "Quantity" },
+            validations: [
+                {
+                    type: "min",
+                    value: 2,
+                    message: {
+                        key: "qty.min",
+                        default:
+                            "{min, plural, one {Order at least # item} other {Order at least # items}}",
+                    },
+                },
+            ],
+        },
+    ],
+});
+```
+
+## 2. Register a lazy `localeSource` (optional)
+
+When translations live on a server or CMS instead of inline in the schema, register a `localeSource` matching `localeSourceId` on your registry.
+
+```ts
+import { createFormEngine, createRegistry } from "@formgraph/engine";
+import { orderSchema } from "./orderSchema";
+
+const registry = createRegistry().localeSource(
+    "order-locales",
+    async ({ locale }, ctx) => {
+        const res = await fetch(`/api/i18n/${encodeURIComponent(locale)}`, {
+            signal: ctx.signal as AbortSignal,
+        });
+        if (!res.ok) return null;
+        const translations = (await res.json()) as Record<string, string>;
+        return { translations };
+    },
+);
+
+export const engine = createFormEngine({
+    schema: orderSchema,
+    registry,
+    i18n: {
+        locale: "en-US",
+        fallbackLocales: ["en"],
+    },
+});
+```
+
+If you already use an external i18n library (such as `i18next` or `vue-i18n`), you can instead pass a custom `i18n.resolve` callback:
+
+```ts
+i18n: {
+    locale: "en-US",
+    resolve: ({ key, default: fallback, params }, locale) =>
+        key ? myI18n.t(key, { lng: locale, defaultValue: fallback, ...params }) : undefined,
+}
+```
+
+## 3. Switch locales at runtime and track `localeStatus`
+
+Call `await engine.setLocale(nextLocale)` to load the target bundle (if needed) and re-resolve all visible labels and notices. Subscribe to `locale` and `localeStatus` (`"loading" | "ready" | "error"`) with `useForm`.
+
+```tsx
+import { useForm, useFormEngine } from "@formgraph/react-web";
+
+export function LocaleSwitcher() {
+    const engine = useFormEngine();
+    const locale = useForm("locale");
+    const localeStatus = useForm("localeStatus");
+
+    return (
+        <div>
+            <select
+                aria-label="Language"
+                value={locale}
+                disabled={localeStatus === "loading"}
+                onChange={(e) => {
+                    void engine.setLocale(e.target.value);
+                }}
+            >
+                <option value="en-US">English (US)</option>
+                <option value="fr-FR">Français (FR)</option>
+                <option value="es-ES">Español (ES)</option>
+            </select>
+            {localeStatus === "loading" && <span>Loading translations...</span>}
+            {localeStatus === "error" && <span>Failed to load locale.</span>}
+        </div>
+    );
+}
+```
+
+## 4. Use supported ICU MessageFormat syntax
+
+The built-in `icu` plugin (`@formgraph/engine/icu`) formats messages with `Intl.PluralRules`, `Intl.NumberFormat`, and `Intl.DateTimeFormat`, supporting:
+
+- Simple placeholders: `{name}`
+- Plurals and ordinals: `{count, plural, =0 {No items} one {# item} other {# items}}`, `{rank, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}`
+- Select branches: `{role, select, admin {Administrator} other {Member}}`
+- Numbers, dates, and times: `{amount, number}`, `{amount, number, integer}`, `{rate, number, percent}`, `{due, date, short|medium|long}`, `{at, time, short|medium}`
+
+To validate translation strings in CI or a CMS pipeline before shipping, call `validateIcuMessage`:
+
+```ts
+import { validateIcuMessage } from "@formgraph/engine/icu";
+
+validateIcuMessage("{count, plural, one {# item} other {# items}}");
+```
+
+> **Likely failure:** FormGraph's ICU subset intentionally rejects HTML/rich-text tags (such as `<b>#</b>`) and requires an `other` branch on every `plural`, `selectordinal`, and `select` block. Either mistake throws an error in `validateIcuMessage` and at format time.
+
+## Verify it works
+
+1. Enter `1` into `quantity` under `en-US` and confirm the validation notice reads `"Order at least 2 items"`.
+2. Switch the selector to `fr-FR` and confirm the label updates to `"Quantité"` and the active notice re-renders in French without clearing the user's input.
+
+## Related docs
+
+- [Built-in Plugins Reference](/docs/reference/plugins) for `icu` and `ICU_VALIDATOR_MESSAGES`.
+- [Schema Format Reference](/docs/reference/schema-format) for `Text`, `locales`, and `localeSourceId`.
+- [Engine API Reference](/docs/reference/engine-api) for `I18nOptions` and `setLocale`.

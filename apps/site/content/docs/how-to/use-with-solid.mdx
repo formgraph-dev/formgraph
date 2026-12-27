@@ -1,0 +1,210 @@
+---
+title: Use FormGraph with Solid
+description: Integrate FormGraph into a SolidJS application using FormProvider, FormRenderer, and fine-grained reactive primitives.
+---
+
+Connect a FormGraph engine to SolidJS so field updates propagate directly to Solid signals without unnecessary component re-execution.
+
+## Prerequisites
+
+- SolidJS (`solid-js`)
+- A FormGraph schema (`schemaVersion: "1.0"`). See [Getting Started](/docs/tutorials/getting-started) if you need a starter schema.
+
+## 1. Install the packages
+
+Install the engine and the Solid web adapter:
+
+```bash
+npm install @formgraph/engine @formgraph/solid-web
+```
+
+`@formgraph/solid-web` re-exports all primitives from `@formgraph/solid` together with `createSolidWebFormEngine`, unstyled HTML `referenceRenderers`, `BuiltInFallback`, and `<FormRenderer />`.
+
+## 2. Create the engine and mount `<FormRenderer />`
+
+Create the engine with `createSolidWebFormEngine` and register `onCleanup(() => engine.dispose())` in the owning component.
+
+```tsx
+import { onCleanup } from "solid-js";
+import { createRegistry, defineSchema } from "@formgraph/engine";
+import {
+    createSolidWebFormEngine,
+    FormProvider,
+    FormRenderer,
+} from "@formgraph/solid-web";
+
+const registry = createRegistry();
+
+const contactSchema = defineSchema(registry, {
+    schemaVersion: "1.0",
+    formId: "contact",
+    structure: [
+        {
+            kind: "field",
+            id: "name",
+            fieldType: "text",
+            label: "Full name",
+            validations: [{ type: "required" }],
+        },
+        {
+            kind: "field",
+            id: "email",
+            fieldType: "text",
+            label: "Email",
+            validations: [{ type: "required" }, { type: "email" }],
+        },
+    ],
+});
+
+export function ContactForm() {
+    const engine = createSolidWebFormEngine({ schema: contactSchema, registry });
+    onCleanup(() => engine.dispose());
+
+    async function handleSubmit(e: SubmitEvent) {
+        e.preventDefault();
+        const result = await engine.submit();
+        if (result.status === "ok") {
+            console.log("Submitted:", result.payload);
+        }
+    }
+
+    return (
+        <FormProvider engine={engine}>
+            <form onSubmit={handleSubmit} novalidate>
+                <FormRenderer />
+                <button type="submit">Send</button>
+            </form>
+        </FormProvider>
+    );
+}
+```
+
+## 3. Bind custom inputs with `useField`
+
+In Solid, `useField` returns reactive accessors (`state`, `ids`, `controller`) along with `setValue`, `onFocus`, `onBlur`, and a `registerElement` ref callback. Read `state()` inside JSX expressions so Solid tracks updates fine-grainedly.
+
+```tsx
+import { For, Show } from "solid-js";
+import { useField } from "@formgraph/solid-web";
+
+export function NameField() {
+    const { state, setValue, onFocus, onBlur, registerElement, ids } =
+        useField<string>("name");
+
+    return (
+        <Show when={state().visible}>
+            <div>
+                <label id={ids().label} for={ids().input}>
+                    {state().label}
+                </label>
+                <input
+                    id={ids().input}
+                    ref={registerElement}
+                    type="text"
+                    value={state().value ?? ""}
+                    disabled={state().disabled}
+                    readOnly={state().readOnly}
+                    required={state().required}
+                    aria-invalid={state().severity === "error" || undefined}
+                    aria-describedby={
+                        state().feedback.length > 0
+                            ? ids().feedback
+                            : undefined
+                    }
+                    onInput={(e) => setValue(e.currentTarget.value)}
+                    onFocus={onFocus}
+                    onBlur={onBlur}
+                />
+                <Show when={state().feedback.length > 0}>
+                    <div id={ids().feedback} role="alert">
+                        <For each={state().feedback}>
+                            {(notice) => <p>{notice.message}</p>}
+                        </For>
+                    </div>
+                </Show>
+            </div>
+        </Show>
+    );
+}
+```
+
+> **Likely failure:** Calling `const s = state()` once at the top of the component function reads the initial snapshot outside a tracking scope, so the input stops updating. Always call `state()` inside JSX, `createMemo`, or `createEffect`.
+
+## 4. Subscribe to form state and arrays
+
+Use `useForm` with a property key or selector to read form-level flags as a Solid `Accessor`, and use `useArray` with `<For>` for repeatable rows.
+
+```tsx
+import { For } from "solid-js";
+import {
+    ScopeProvider,
+    useArray,
+    useField,
+    useForm,
+    useFormEngine,
+} from "@formgraph/solid-web";
+
+export function SubmitControls() {
+    const engine = useFormEngine();
+    const submitting = useForm("submitting");
+    const dirty = useForm("dirty");
+
+    return (
+        <div>
+            <button type="submit" disabled={submitting()}>
+                {submitting() ? "Sending..." : "Send"}
+            </button>
+            <button
+                type="button"
+                disabled={!dirty() || submitting()}
+                onClick={() => engine.reset()}
+            >
+                Reset
+            </button>
+        </div>
+    );
+}
+
+function ItemRow() {
+    const { state, setValue } = useField<string>("./title");
+    return (
+        <input
+            value={state().value ?? ""}
+            onInput={(e) => setValue(e.currentTarget.value)}
+        />
+    );
+}
+
+export function ItemList() {
+    const { state, append, remove } = useArray("items");
+
+    return (
+        <div>
+            <For each={state().rows}>
+                {(row, index) => (
+                    <ScopeProvider path={row.path}>
+                        <ItemRow />
+                        <button type="button" onClick={() => remove(index())}>
+                            Remove
+                        </button>
+                    </ScopeProvider>
+                )}
+            </For>
+            <button type="button" onClick={() => append({ title: "" })}>
+                Add item
+            </button>
+        </div>
+    );
+}
+```
+
+## Verify it works
+
+1. Submit the form without entering a name and confirm the `name` input receives focus and renders its validation notice.
+2. Type into the input and confirm `dirty()` flips to `true` and the **Reset** button becomes enabled.
+
+## Related docs
+
+- [Build Custom Renderers](/docs/how-to/custom-renderers) for customizing `<FormRenderer />` with ranked testers.
+- [Engine API Reference](/docs/reference/engine-api) for `FormEngine` and controller methods.
+- [Package Matrix](/docs/reference/packages) for `@formgraph/solid` vs `@formgraph/solid-web`.

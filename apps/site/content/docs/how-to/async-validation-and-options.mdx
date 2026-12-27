@@ -1,0 +1,268 @@
+---
+title: Configure Async Validation and Dynamic Options
+description: Register server-backed async validation sources, cascading map options, and paginated search providers with cancellation and caching.
+---
+
+Wire asynchronous server checks into `asyncValidations` and populate choice fields dynamically from cascading maps or remote option providers.
+
+## Prerequisites
+
+- Familiarity with FormGraph registries and schemas. See [Getting Started](/docs/tutorials/getting-started) and [Dynamic Rules and Arrays](/docs/tutorials/dynamic-rules-and-arrays) if needed.
+
+## 1. Register an async validation source
+
+Register a `ValidationSource` on a registry with `registry.source(id, fn, opts)`. Return `true` when valid, or a notice object (`{ code, message, severity }`) when invalid. Pass `ctx.signal` to `fetch` (or check `ctx.signal.aborted`) so superseded requests cancel cleanly.
+
+```ts
+import { createRegistry } from "@formgraph/engine";
+
+export const registry = createRegistry().source(
+    "check-username",
+    async ({ value, included }, ctx) => {
+        if (typeof value !== "string" || value.length === 0) return true;
+
+        const res = await fetch(
+            `/api/usernames?name=${encodeURIComponent(value)}&org=${encodeURIComponent(String(included["/org"] ?? ""))}`,
+            { signal: ctx.signal as AbortSignal },
+        );
+        const { available } = (await res.json()) as { available: boolean };
+
+        return available
+            ? true
+            : {
+                  code: "username-taken",
+                  message: "That username is already taken.",
+                  severity: "error",
+              };
+    },
+    { cacheSize: 100, cacheTtlMs: 30_000 },
+);
+```
+
+## 2. Declare `asyncValidations` on the field
+
+Reference the registered `sourceId` in the schema. Use `include` to forward dependent field values, `debounceMs` to throttle typing, and `pendingMessage` to display feedback while in flight.
+
+```ts
+import { createFormEngine, defineSchema } from "@formgraph/engine";
+import { registry } from "./registry";
+
+const accountSchema = defineSchema(registry, {
+    schemaVersion: "1.0",
+    formId: "account",
+    structure: [
+        {
+            kind: "field",
+            id: "org",
+            fieldType: "text",
+            label: "Organization",
+            defaultValue: "acme",
+        },
+        {
+            kind: "field",
+            id: "username",
+            fieldType: "text",
+            label: "Username",
+            validations: [{ type: "required" }],
+            asyncValidations: [
+                {
+                    sourceId: "check-username",
+                    include: ["/org"],
+                    debounceMs: 300,
+                    trigger: "change",
+                    pendingMessage: "Checking availability...",
+                },
+            ],
+        },
+    ],
+});
+
+export const engine = createFormEngine({
+    schema: accountSchema,
+    registry,
+});
+```
+
+> **Likely failure:** Leaving `ctx.signal` unused in `fetch` wastes server requests during rapid typing, and omitting a matching `registry.source("check-username", ...)` causes a missing-source diagnostic at compile/runtime.
+
+## 3. Configure cascading options with `source: "map"`
+
+For static parent-child option lists (such as country -> state), use `options: { source: "map", ... }` paired with `cascade` so changing the parent automatically clears invalid child selections.
+
+```ts
+{
+    kind: "field",
+    id: "country",
+    fieldType: "choice",
+    label: "Country",
+    options: [
+        { value: "US", label: "United States" },
+        { value: "CA", label: "Canada" },
+    ],
+},
+{
+    kind: "field",
+    id: "region",
+    fieldType: "choice",
+    label: "State / Province",
+    options: {
+        source: "map",
+        key: "/country",
+        map: {
+            US: [
+                { value: "NY", label: "New York" },
+                { value: "CA", label: "California" },
+            ],
+            CA: [
+                { value: "ON", label: "Ontario" },
+                { value: "BC", label: "British Columbia" },
+            ],
+        },
+        fallback: [],
+    },
+    cascade: {
+        dependsOn: ["/country"],
+        whenEmpty: "disable",
+        onChange: "keep-if-valid",
+    },
+}
+```
+
+## 4. Register a remote options provider with pagination and search
+
+For server-backed selects, register a `provider` (and optional `queryTransformer`, `resultTransformer`, and `selectedResolver`) on your registry.
+
+```ts
+import { createRegistry } from "@formgraph/engine";
+
+export const optionsRegistry = createRegistry()
+    .provider(
+        "cities",
+        async (request, ctx) => {
+            const params = new URLSearchParams(
+                request as Record<string, string>,
+            );
+            const res = await fetch(`/api/cities?${params.toString()}`, {
+                signal: ctx.signal as AbortSignal,
+            });
+            return res.json();
+        },
+        { varies: ["locale"] },
+    )
+    .queryTransformer("cities-query", ({ state, query, deps }) => ({
+        cursor: String(state ?? ""),
+        q: query ?? "",
+        country: String(deps["/country"] ?? ""),
+    }))
+    .resultTransformer("cities-result", ({ raw }) => {
+        const data = raw as {
+            items: Array<{ id: string; name: string }>;
+            nextCursor: string | null;
+        };
+        return {
+            options: data.items.map((c) => ({ value: c.id, label: c.name })),
+            nextState: data.nextCursor,
+        };
+    })
+    .selectedResolver("cities-selected", async ({ values }, ctx) => {
+        const res = await fetch(
+            `/api/cities/by-ids?ids=${values.map(String).join(",")}`,
+            { signal: ctx.signal as AbortSignal },
+        );
+        const items = (await res.json()) as Array<{ id: string; name: string }>;
+        return items.map((c) => ({ value: c.id, label: c.name }));
+    });
+```
+
+Reference the provider in the schema:
+
+```ts
+{
+    kind: "field",
+    id: "city",
+    fieldType: "choice",
+    label: "City",
+    options: {
+        source: "provider",
+        providerId: "cities",
+        queryTransformerId: "cities-query",
+        resultTransformerId: "cities-result",
+        dependsOn: ["/country"],
+        trigger: "open",
+        queryDebounceMs: 250,
+        cache: { ttlMs: 60_000 },
+    },
+    cascade: {
+        dependsOn: ["/country"],
+        whenEmpty: "disable",
+        onChange: "keep-if-valid",
+    },
+}
+```
+
+> **Likely failure:** Loading an existing record whose saved `city` value is not on page 1 of a paginated provider leaves the label unresolved unless you register a `selectedResolver` for that provider.
+
+## 5. Drive search, pagination, and loading states in your UI
+
+Read `state.validating` for async validation and `state.options` (`items`, `status`, `hasMore`, `search`, `loadMore`, `open`, `retry`) inside your field renderer or hook:
+
+```tsx
+import { useField } from "@formgraph/react-web";
+
+export function CityPicker() {
+    const { state, setValue } = useField<string | null>("city");
+    const opts = state.options;
+
+    if (!opts) return null;
+
+    return (
+        <div>
+            <input
+                type="search"
+                placeholder="Search cities..."
+                onFocus={() => opts.open()}
+                onChange={(e) => opts.search(e.target.value)}
+            />
+            {opts.status === "loading" && <p>Loading options...</p>}
+            {opts.status === "error" && (
+                <button type="button" onClick={() => opts.retry()}>
+                    Retry ({opts.error})
+                </button>
+            )}
+            <select
+                value={state.value ?? ""}
+                disabled={state.disabled}
+                onChange={(e) => setValue(e.target.value || null)}
+            >
+                <option value="">Select a city</option>
+                {opts.items.map((item) => (
+                    <option
+                        key={String(item.value)}
+                        value={String(item.value)}
+                        disabled={item.disabled}
+                    >
+                        {item.label}
+                    </option>
+                ))}
+            </select>
+            {opts.hasMore && (
+                <button type="button" onClick={() => opts.loadMore()}>
+                    Load more
+                </button>
+            )}
+        </div>
+    );
+}
+```
+
+## Verify it works
+
+1. Type a taken username and confirm `state.validating` turns `true` while pending, then `state.feedback` displays the `username-taken` error notice.
+2. Change `country` from `"US"` to `"CA"` and verify `region` updates to Canadian provinces and clears any previous US selection.
+3. Open `city`, type a search term, and click **Load more** to confirm paginated results append without losing the current selection.
+
+## Related docs
+
+- [Schema Format Reference](/docs/reference/schema-format) for all `asyncValidations`, `options`, and `cascade` fields.
+- [Engine API Reference](/docs/reference/engine-api) for `createRegistry` and `OptionsState`.
+- [Security and Trust Boundaries](/docs/explanation/security-and-trust-boundaries) for allow-listing registry IDs on untrusted schemas.

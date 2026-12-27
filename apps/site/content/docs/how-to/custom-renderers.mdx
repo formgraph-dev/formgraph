@@ -1,0 +1,168 @@
+---
+title: Build Custom Renderers
+description: Override built-in HTML widgets or register renderers for custom ui.variant and x-* field types using ranked testers.
+---
+
+Replace FormGraph's default HTML inputs with your own design-system components or add renderers for custom `ui.variant` and `x-*` field types.
+
+## Prerequisites
+
+- A working FormGraph form using `@formgraph/react-web`, `@formgraph/solid-web`, `@formgraph/vue-web`, or `@formgraph/svelte-web`. The examples below use React; the same `defineRenderers`, `rankWith`, and predicate helpers are exported by every framework web adapter.
+
+## 1. Write a renderer component
+
+A field renderer receives `FieldRendererProps<V, N>` containing `controller`, `node`, and `path`. Bind it to the engine with `useField(controller)` and register the DOM element with `useRegisterElement(controller)` so focus-on-error works.
+
+```tsx
+import {
+    useField,
+    useRegisterElement,
+    type FieldRendererProps,
+} from "@formgraph/react-web";
+
+export function CurrencyFieldRenderer({
+    controller,
+}: FieldRendererProps<number | null>) {
+    const { state, setValue, onFocus, onBlur, ids } =
+        useField<number | null>(controller);
+    const inputRef = useRegisterElement(controller);
+
+    return (
+        <div>
+            {state.label && (
+                <label id={ids.label} htmlFor={ids.input}>
+                    {state.label}
+                </label>
+            )}
+            <div style={{ display: "flex", gap: "0.25rem" }}>
+                <span aria-hidden="true">$</span>
+                <input
+                    id={ids.input}
+                    ref={inputRef}
+                    type="number"
+                    step="0.01"
+                    value={state.value ?? ""}
+                    disabled={state.disabled}
+                    readOnly={state.readOnly}
+                    required={state.required}
+                    aria-invalid={state.severity === "error" || undefined}
+                    aria-describedby={
+                        state.feedback.length > 0 ? ids.feedback : undefined
+                    }
+                    onChange={(e) => {
+                        const raw = e.target.value;
+                        setValue(raw === "" ? null : Number(raw));
+                    }}
+                    onFocus={onFocus}
+                    onBlur={onBlur}
+                />
+            </div>
+            {state.feedback.length > 0 && (
+                <div id={ids.feedback} role="alert">
+                    {state.feedback.map((notice, i) => (
+                        <p key={`${notice.code}-${i}`}>{notice.message}</p>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+```
+
+> **Likely failure:** Omitting `useRegisterElement(controller)` leaves the field invisible to `createWebFocusDriver`, so submitting an invalid form will not focus your custom input.
+
+## 2. Register the renderer with a ranked tester
+
+Extend `referenceRenderers` so you keep all built-in renderers as defaults, then register your custom renderer with `rankWith` and composable predicates (`isFieldType`, `hasVariant`, `isKind`, `hasExt`, `and`, `or`, `not`).
+
+```tsx
+import {
+    and,
+    hasVariant,
+    isFieldType,
+    rankWith,
+    referenceRenderers,
+} from "@formgraph/react-web";
+import { CurrencyFieldRenderer } from "./CurrencyFieldRenderer";
+
+export const appRenderers = referenceRenderers
+    .extend()
+    .register(
+        rankWith(20, and(isFieldType("number"), hasVariant("currency"))),
+        CurrencyFieldRenderer,
+    );
+```
+
+When multiple testers match a node, the highest positive rank wins. Use a rank higher than the reference renderers (for example, `20`) to override a built-in widget.
+
+> **Likely failure:** Registering with rank `0` or `1` loses to `referenceRenderers`'s built-in match for `fieldType: "number"`. Raise the rank (e.g. `20`) or inspect which tester matched in development mode.
+
+## 3. Target the renderer from your schema
+
+Set `ui.variant` on the schema node so your tester matches it:
+
+```ts
+import { createRegistry, defineSchema } from "@formgraph/engine";
+
+const registry = createRegistry();
+
+export const invoiceSchema = defineSchema(registry, {
+    schemaVersion: "1.0",
+    formId: "invoice",
+    structure: [
+        {
+            kind: "field",
+            id: "amount",
+            fieldType: "number",
+            label: "Amount (USD)",
+            ui: { variant: "currency" },
+            validations: [{ type: "required" }, { type: "min", value: 0 }],
+        },
+    ],
+});
+```
+
+## 4. Configure fallbacks and missing-renderer warnings
+
+Pass your registry to `<FormRenderer />`. To build a registry from scratch without `referenceRenderers`, call `defineRenderers({ fallback })` with either a single fallback component (`BuiltInFallback`, `DiagnosticFallback`, or `ReadOnlyFallback`) or per-kind fallbacks.
+
+```tsx
+import {
+    DiagnosticFallback,
+    FormRenderer,
+    defineRenderers,
+} from "@formgraph/react-web";
+import { appRenderers } from "./renderers";
+
+export function InvoiceFormView() {
+    return (
+        <FormRenderer
+            renderers={appRenderers}
+            fallback={DiagnosticFallback}
+            dev={import.meta.env.DEV}
+            onWarning={(code, path) => {
+                console.warn(`[FormGraph] ${code} at ${path}`);
+            }}
+        />
+    );
+}
+
+// Or configure per-kind fallbacks on a fresh registry:
+export const strictRenderers = defineRenderers({
+    fallback: {
+        field: DiagnosticFallback,
+        "*": DiagnosticFallback,
+    },
+});
+```
+
+## Verify it works
+
+1. Render `invoiceSchema` with `<FormRenderer renderers={appRenderers} />` and confirm the `amount` field renders with the `$` prefix.
+2. Temporarily add an unregistered custom field (`fieldType: "x-signature"`) with `fallback={DiagnosticFallback}` and `dev={true}` to confirm `DiagnosticFallback` renders and `onWarning` fires with the missing-renderer code and path.
+
+## Related docs
+
+- [Use FormGraph with React](/docs/how-to/use-with-react), [Solid](/docs/how-to/use-with-solid), or [Vue and Svelte](/docs/how-to/use-with-vue-and-svelte) for framework-specific element registration.
+- [Schema Format Reference](/docs/reference/schema-format) for `ui`, `fallback`, and `x-*` custom field types.
+- [Architecture Overview](/docs/explanation/architecture) for how the headless core separates from UI adapters.

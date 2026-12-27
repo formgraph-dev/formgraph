@@ -5,6 +5,10 @@
 export const ignorePatterns = [
     "**/__generated__/**/*",
     "**/gen/**/*",
+    "**/routeTree.gen.ts",
+    "**/styled-system/**/*",
+    "**/.pureform/**",
+    "**/.tanstack/**",
     "**/.cache/**/*",
     "**/.git/**/*",
     "**/.svn/**/*",

@@ -1,0 +1,210 @@
+---
+title: Build Multi-Step Wizards, Drafts, and Undo/Redo History
+description: Use FormGraph's built-in wizard, drafts, and history plugins for step navigation, persistent drafts, and undo/redo stacks.
+---
+
+Add multi-step wizard navigation, persist and restore form drafts with stale-baseline detection, and wire undo/redo controls using FormGraph's built-in plugins.
+
+## Prerequisites
+
+- A FormGraph engine created with `@formgraph/engine` (or any web adapter such as `@formgraph/react-web`).
+- `wizard`, `drafts`, and `history` are installed automatically by `createFormEngine` from `@formgraph/engine`. If you import from `@formgraph/engine/core` directly, register them explicitly with `createRegistry().plugin(wizard).plugin(drafts).plugin(history)`.
+
+## 1. Mark wizard steps in your schema
+
+Set `step: true` on each `group` node that represents a wizard step. Conditional `visible` rules on a step group automatically hide or skip that step when false.
+
+```ts
+import {
+    createFormEngine,
+    createRegistry,
+    defineSchema,
+} from "@formgraph/engine";
+
+const registry = createRegistry();
+
+const onboardingSchema = defineSchema(registry, {
+    schemaVersion: "1.0",
+    formId: "onboarding",
+    structure: [
+        {
+            kind: "group",
+            id: "account",
+            label: "Account",
+            step: true,
+            children: [
+                {
+                    kind: "field",
+                    id: "email",
+                    fieldType: "text",
+                    label: "Email",
+                    validations: [{ type: "required" }, { type: "email" }],
+                },
+            ],
+        },
+        {
+            kind: "group",
+            id: "billing",
+            label: "Billing",
+            step: true,
+            children: [
+                {
+                    kind: "field",
+                    id: "company",
+                    fieldType: "text",
+                    label: "Company",
+                    validations: [{ type: "required" }],
+                },
+            ],
+        },
+    ],
+});
+
+export const engine = createFormEngine({
+    schema: onboardingSchema,
+    registry,
+    plugins: {
+        history: { limit: 100, coalesceMs: 300 },
+    },
+});
+```
+
+> **Likely failure:** If `wizard.steps` is empty, verify that your step containers have `kind: "group"` and `step: true`.
+
+## 2. Navigate steps with `engine.wizard()` or `useWizard()`
+
+Call `engine.wizard()` (or `useWizard()` in React, Solid, Vue, or Svelte) to read `steps`, `current`, `canNext`, and `canPrev`, and advance with `await next()`.
+
+```tsx
+import { useWizard } from "@formgraph/react-web";
+
+export function WizardNav() {
+    const { steps, current, canNext, canPrev, next, prev, goTo } = useWizard();
+
+    async function handleNext() {
+        const res = await next();
+        if (!res.ok && res.reason === "confirm-required") {
+            // Re-run with confirm: true after user acknowledges warnings.
+            await next({ confirm: true });
+        }
+    }
+
+    return (
+        <div>
+            <ol>
+                {steps.map((step) => (
+                    <li key={step.id}>
+                        <button
+                            type="button"
+                            disabled={!step.visited && !step.active}
+                            onClick={() => goTo(step.index)}
+                        >
+                            {step.label ?? step.id}
+                            {step.active ? " (current)" : ""}
+                        </button>
+                    </li>
+                ))}
+            </ol>
+            <button type="button" disabled={!canPrev} onClick={() => prev()}>
+                Back
+            </button>
+            <button type="button" disabled={!canNext} onClick={handleNext}>
+                Next
+            </button>
+            <span>
+                Step {current + 1} of {steps.length}
+            </span>
+        </div>
+    );
+}
+```
+
+`next()` validates only the active step and returns a `WizardNextResult` (`{ ok, reason, step, notices }`) where `reason` can be `"invalid"`, `"pending"`, `"confirm-required"`, or `"last-step"`.
+
+## 3. Save and restore drafts with `snapshot()` and `restore()`
+
+Capture a JSON-serializable `Snapshot` with `engine.snapshot()` and persist it to `localStorage` or your backend. Restore it later with `await engine.restore(snapshot, { onStale })`.
+
+```ts
+import type { Snapshot } from "@formgraph/engine";
+
+const DRAFT_KEY = "onboarding-draft-v1";
+
+export function saveDraft() {
+    const snap = engine.snapshot();
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(snap));
+}
+
+export async function loadDraft() {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+
+    const snap = JSON.parse(raw) as Snapshot;
+    const result = await engine.restore(snap, {
+        // "conflict" (default) | "keep-draft" | "drop"
+        onStale: "conflict",
+    });
+
+    if (result.stale) {
+        console.warn("Draft diverged on paths:", result.conflicts);
+    }
+    if (result.droppedPaths.length > 0) {
+        console.info("Dropped removed schema paths:", result.droppedPaths);
+    }
+    return result;
+}
+```
+
+> **Likely failure:** Restoring a draft after the server record changed under the hood marks `result.stale = true`. With `onStale: "conflict"` (the default), conflicting paths are surfaced so your UI can prompt the user instead of silently overwriting server data.
+
+## 4. Wire undo and redo with `engine.history`
+
+`engine.history` tracks user edits, coalescing rapid single-field edits within `coalesceMs` (default `300` ms) up to `limit` entries (default `100`). Subscribe to `canUndo` and `canRedo` with `useReadable`.
+
+```tsx
+import { useFormEngine, useReadable } from "@formgraph/react-web";
+
+export function HistoryToolbar() {
+    const engine = useFormEngine();
+    const canUndo = useReadable(engine.history.canUndo);
+    const canRedo = useReadable(engine.history.canRedo);
+
+    return (
+        <div>
+            <button
+                type="button"
+                disabled={!canUndo}
+                onClick={() => engine.history.undo()}
+            >
+                Undo
+            </button>
+            <button
+                type="button"
+                disabled={!canRedo}
+                onClick={() => engine.history.redo()}
+            >
+                Redo
+            </button>
+            <button
+                type="button"
+                disabled={!canUndo && !canRedo}
+                onClick={() => engine.history.clear()}
+            >
+                Clear history
+            </button>
+        </div>
+    );
+}
+```
+
+## Verify it works
+
+1. Click **Next** on step 1 without filling in `email`; confirm `next()` returns `{ ok: false, reason: "invalid" }` and stays on step 0.
+2. Fill in `email`, advance to step 2, call `saveDraft()`, reload the page, and call `loadDraft()` — confirm `email` is restored and `result.restored === true`.
+3. Edit `company`, wait >300 ms, edit it again, then click **Undo** and **Redo** to confirm the value steps backward and forward cleanly.
+
+## Related docs
+
+- [Built-in Plugins Reference](/docs/reference/plugins) for all options on `wizard`, `drafts`, `history`, and `assets`.
+- [State Layers and the Reactive DAG](/docs/explanation/state-layers-and-dag) for how snapshots and conflicts interact with the 5-layer state model.
+- [Engine API Reference](/docs/reference/engine-api) for `exportState` and `resume` SSR/hydration flows.

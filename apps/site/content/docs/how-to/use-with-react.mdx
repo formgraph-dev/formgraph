@@ -1,0 +1,218 @@
+---
+title: Use FormGraph with React
+description: Connect a FormGraph engine to React 18/19 with FormProvider, FormRenderer, and fine-grained hooks.
+---
+
+Render a FormGraph schema in a React application and connect custom inputs, arrays, and submit controls to the reactive engine.
+
+## Prerequisites
+
+- React 18 or 19
+- A FormGraph schema (`schemaVersion: "1.0"`). If you have not built one yet, complete [Getting Started](/docs/tutorials/getting-started) first.
+
+## 1. Install the packages
+
+Install the engine and the React web adapter:
+
+```bash
+npm install @formgraph/engine @formgraph/react-web
+```
+
+`@formgraph/react-web` re-exports all hooks and helpers from `@formgraph/react` along with `createReactWebFormEngine`, unstyled HTML `referenceRenderers`, `BuiltInFallback`, and a pre-wired `<FormRenderer />`.
+
+## 2. Create and dispose the engine
+
+Create the engine with `createReactWebFormEngine` so FormGraph automatically wires the DOM focus driver and focuses the first invalid field when submission fails. Dispose the engine when the component unmounts.
+
+```tsx
+import { useEffect, useMemo } from "react";
+import { createRegistry, defineSchema } from "@formgraph/engine";
+import {
+    createReactWebFormEngine,
+    FormProvider,
+    FormRenderer,
+} from "@formgraph/react-web";
+
+const registry = createRegistry();
+
+const profileSchema = defineSchema(registry, {
+    schemaVersion: "1.0",
+    formId: "profile",
+    structure: [
+        {
+            kind: "field",
+            id: "email",
+            fieldType: "text",
+            label: "Email",
+            validations: [{ type: "required" }, { type: "email" }],
+        },
+        {
+            kind: "field",
+            id: "newsletter",
+            fieldType: "boolean",
+            label: "Subscribe to release notes",
+            defaultValue: false,
+        },
+    ],
+});
+
+export function ProfileForm() {
+    const engine = useMemo(
+        () => createReactWebFormEngine({ schema: profileSchema, registry }),
+        [],
+    );
+
+    useEffect(() => () => engine.dispose(), [engine]);
+
+    async function handleSubmit(e: React.FormEvent) {
+        e.preventDefault();
+        const result = await engine.submit();
+        if (result.status === "ok") {
+            console.log("Submitted payload:", result.payload);
+        }
+    }
+
+    return (
+        <FormProvider engine={engine}>
+            <form onSubmit={handleSubmit} noValidate>
+                <FormRenderer />
+                <button type="submit">Save</button>
+            </form>
+        </FormProvider>
+    );
+}
+```
+
+> **Likely failure:** Creating the engine directly in the component body without `useMemo` resets form state on every render. Creating it without calling `engine.dispose()` in a cleanup effect leaks active timers and subscriptions.
+
+## 3. Bind custom inputs with `useField`
+
+When you want a bespoke layout instead of `<FormRenderer />`, call `useField` inside any component wrapped by `<FormProvider>` and attach `useRegisterElement(controller)` so focus management still targets your input.
+
+```tsx
+import { useField, useRegisterElement } from "@formgraph/react-web";
+
+export function EmailInput() {
+    const { state, setValue, onFocus, onBlur, ids, controller } =
+        useField<string>("email");
+    const inputRef = useRegisterElement(controller);
+
+    if (!state.visible) return null;
+
+    return (
+        <div>
+            <label id={ids.label} htmlFor={ids.input}>
+                {state.label}
+            </label>
+            <input
+                id={ids.input}
+                ref={inputRef}
+                type="email"
+                value={state.value ?? ""}
+                disabled={state.disabled}
+                readOnly={state.readOnly}
+                required={state.required}
+                aria-invalid={state.severity === "error" || undefined}
+                aria-describedby={
+                    state.feedback.length > 0 ? ids.feedback : undefined
+                }
+                onChange={(e) => setValue(e.target.value)}
+                onFocus={onFocus}
+                onBlur={onBlur}
+            />
+            {state.feedback.length > 0 && (
+                <div id={ids.feedback} role="alert">
+                    {state.feedback.map((notice, i) => (
+                        <p key={`${notice.code}-${i}`}>{notice.message}</p>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+```
+
+> **Likely failure:** Calling `useField`, `useForm`, or `useArray` outside `<FormProvider>` throws a missing-context error. Move the hook into a child component rendered inside `<FormProvider>`.
+
+## 4. Subscribe selectively with `useForm` and `shallowEqual`
+
+Avoid re-rendering submit bars on every keystroke by passing a property key or selector to `useForm`. Pass `shallowEqual` whenever your selector returns a new object or array.
+
+```tsx
+import { shallowEqual, useForm, useFormEngine } from "@formgraph/react-web";
+
+export function SubmitBar() {
+    const engine = useFormEngine();
+    const { dirty, submitting } = useForm(
+        (s) => ({ dirty: s.dirty, submitting: s.submitting }),
+        shallowEqual,
+    );
+
+    return (
+        <div>
+            <button type="submit" disabled={submitting}>
+                {submitting ? "Saving..." : "Save"}
+            </button>
+            <button
+                type="button"
+                disabled={!dirty || submitting}
+                onClick={() => engine.reset()}
+            >
+                Reset
+            </button>
+        </div>
+    );
+}
+```
+
+> **Likely failure:** Omitting `shallowEqual` when selecting a derived object causes React to treat every snapshot as changed and re-render on every engine commit.
+
+## 5. Render repeatable arrays with `useArray`
+
+For repeatable rows, use `useArray` and key each row by its stable `row.key` (never the numeric index).
+
+```tsx
+import { ScopeProvider, useArray, useField } from "@formgraph/react-web";
+
+function TagRow() {
+    const { state, setValue, onBlur } = useField<string>("./label");
+    return (
+        <input
+            value={state.value ?? ""}
+            onChange={(e) => setValue(e.target.value)}
+            onBlur={onBlur}
+        />
+    );
+}
+
+export function TagList() {
+    const { state, append, remove } = useArray("tags");
+
+    return (
+        <div>
+            {state.rows.map((row, index) => (
+                <ScopeProvider key={row.key} path={row.path}>
+                    <TagRow />
+                    <button type="button" onClick={() => remove(index)}>
+                        Remove
+                    </button>
+                </ScopeProvider>
+            ))}
+            <button type="button" onClick={() => append({ label: "" })}>
+                Add tag
+            </button>
+        </div>
+    );
+}
+```
+
+## Verify it works
+
+1. Submit the empty form and confirm the `email` input receives browser focus and displays the required validation notice.
+2. Enter a valid email address, click **Save**, and verify `result.status === "ok"` with `{ email, newsletter }` in `result.payload`.
+
+## Related docs
+
+- [Build Custom Renderers](/docs/how-to/custom-renderers) to override the HTML widgets used by `<FormRenderer />`.
+- [Engine API Reference](/docs/reference/engine-api) for `submit`, `reset`, and controller methods.
+- [Package Matrix](/docs/reference/packages) for `@formgraph/react` vs `@formgraph/react-web`.

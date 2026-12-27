@@ -1,0 +1,8 @@
+{
+    "title": "Explanation",
+    "pages": [
+        "architecture",
+        "state-layers-and-dag",
+        "security-and-trust-boundaries"
+    ]
+}
