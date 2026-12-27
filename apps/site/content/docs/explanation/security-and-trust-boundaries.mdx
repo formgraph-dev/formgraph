@@ -12,7 +12,7 @@ In a contract-driven form system, the JSON schema often travels across a trust b
 FormGraph is designed around three security principles:
 
 1. **No arbitrary code execution.** Contracts never contain executable JavaScript and the engine never calls `eval` or `new Function`.
-2. **Explicit host capability grants.** Registering a function, provider, or submit target on a shared registry does not automatically authorize every schema to invoke it.
+2. **Explicit host allow-lists for shared registries.** When a host omits a registry kind from `allow`, all registered IDs of that kind are permitted. Hosts sharing a registry across privilege levels must pass an explicit `allow` policy (`[]` denies a kind completely) for every sensitive capability.
 3. **Bounded work and safe defaults.** Parsing, compilation, expression evaluation, regex matching, and debugging all enforce hard limits so malformed or adversarial inputs fail fast instead of exhausting CPU or memory.
 
 ## Expressions without `eval` and the host `allow` policy
@@ -21,7 +21,7 @@ All dynamic behavior in a contract uses explicit `{ lang, expr }` objects evalua
 
 Even with named registries, multi-tenant apps often share one application-wide registry across forms with different privilege levels. A tenant-authored survey should not be able to invoke an internal `submitTarget`, `entitySource`, or `effectHandler` registered for an admin workflow.
 
-FormGraph enforces this through the host **`allow` policy** (`AllowList`), which can restrict any of the 19 allowable registry kinds (`fieldTypes`, `macros`, `evaluators`, `functions`, `validators`, `validationSources`, `providers`, transformers, sources, `submitTargets`, `assetStores`, `localeSources`, `textFormatters`, and `effectHandlers`).
+FormGraph enforces this through the host **`allow` policy** (`AllowList`), which can restrict any of the 19 allowable registry kinds (`fieldTypes`, `macros`, `evaluators`, `functions`, `validators`, `validationSources`, `providers`, transformers, sources, `submitTargets`, `assetStores`, `localeSources`, `textFormatters`, and `effectHandlers`). Omitting a kind permits every registered ID of that kind; passing an empty array (`[]`) denies all IDs of that kind. Always list every sensitive registry kind explicitly when loading untrusted or tenant-authored schemas against a shared registry.
 
 Crucially, `CompiledSchema` records every registry ID referenced by the contract in `refs`. When `createFormEngine` receives a precompiled schema, it runs `checkCompiledAllow` against its own `allow` policy and rejects unauthorized IDs with `E_NOT_ALLOWED`—without needing to recompile the schema.
 
@@ -56,11 +56,11 @@ FormGraph hardens its data structures at every entry point:
 
 ## Plugin isolation and trust levels
 
-Not all extensions have equal access to engine internals:
+Installed JavaScript plugins run in-process with host code and must be trusted—the plugin API provides a scoped facade for discipline and modularity, not a security sandbox (plugins receive `ctx.engine`, including its public `store`). Within that facade:
 
-- **Built-in core plugins** (`history`, `drafts`, `wizard`, `icu`, `assets`) receive privileged store access so they can coordinate undo/redo and draft restoration.
-- **Third-party plugins** receive a narrowed `PluginStore` restricted to their own `x-` origins and `x-` state slices. They cannot alter core origins, rewrite the contract format, or silently mutate another plugin's slice.
-- **The `debug` plugin** has **no store write access at all**. It consumes only read-only projections and probe events through `CoreInspectionHost`.
+- **Built-in core plugins** (`history`, `drafts`, `wizard`, `assets`) declare `privileged: true` so their `PluginStore` can coordinate undo/redo and draft restoration across core origins.
+- **Third-party plugins** receive a narrowed `PluginStore` facade restricted to their own `x-` origins and `x-` state slices, preventing accidental writes to core origins or another plugin's slice.
+- **The `debug` plugin** declares `privileged: true` to attach read-only probes through `CoreInspectionHost`, and by implementation performs no store writes.
 
 ## Privacy, disabled-probe overhead, and debug redaction
 

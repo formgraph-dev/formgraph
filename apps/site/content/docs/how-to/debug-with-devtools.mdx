@@ -19,40 +19,50 @@ The `debug` plugin is intentionally excluded from `@formgraph/engine`'s default 
 
 ## 2. Enable the `debug` plugin with capture and redaction rules
 
-Register `debug` on a registry in development, and configure `capture` and JSON Pointer `redact` prefixes under `plugins.debug` so sensitive fields never appear in snapshots or event logs.
+Register `debug` on a registry in development, keep the plugin-augmented registry return value so `engine.debug` is typed, and only pass `plugins.debug` when `debug` is registered (passing `plugins.debug` without registering the plugin throws `E_PLUGIN_MISSING`).
 
 ```ts
 import { createFormEngine, createRegistry } from "@formgraph/engine";
-import { debug } from "@formgraph/engine/plugins/debug";
+import { debug, type DebugApi } from "@formgraph/engine/plugins/debug";
 import { mySchema } from "./schema";
 
-const registry = createRegistry();
-if (import.meta.env.DEV) {
-    registry.plugin(debug);
+function createAppEngine() {
+    if (import.meta.env.DEV) {
+        const registry = createRegistry().plugin(debug);
+        const engine = createFormEngine({
+            schema: mySchema,
+            registry,
+            plugins: {
+                debug: {
+                    maxEvents: 500,
+                    capture: {
+                        values: true,
+                        context: false,
+                        notices: true,
+                        diagnostics: true,
+                    },
+                    redact: {
+                        values: ["/ssn", "/payment/card"],
+                        context: ["/authToken"],
+                    },
+                },
+            },
+        });
+        return { engine, debugApi: engine.debug as DebugApi };
+    }
+
+    const registry = createRegistry();
+    const engine = createFormEngine({
+        schema: mySchema,
+        registry,
+    });
+    return { engine, debugApi: undefined };
 }
 
-export const engine = createFormEngine({
-    schema: mySchema,
-    registry,
-    plugins: {
-        debug: {
-            maxEvents: 500,
-            capture: {
-                values: true,
-                context: false,
-                notices: true,
-                diagnostics: true,
-            },
-            redact: {
-                values: ["/ssn", "/payment/card"],
-                context: ["/authToken"],
-            },
-        },
-    },
-});
+export const { engine, debugApi } = createAppEngine();
 ```
 
-> **Likely failure:** Accessing `engine.debug` without calling `registry.plugin(debug)` results in `undefined`. Ensure `debug` is imported from `@formgraph/engine/plugins/debug` and registered before creating the engine.
+> **Likely failure:** Reading `engine.debug` when `debug` was not registered on the registry throws `E_PLUGIN_MISSING` (the engine installs a throwing getter when a plugin is absent). Always gate both `plugins.debug` configuration and `engine.debug` reads behind the same development check.
 
 ## 3. Mount the Devtools panel
 
@@ -89,22 +99,25 @@ export function FormDevtoolsHost({ debugApi }: { debugApi?: DebugApi }) {
 
 ### Option B: Imperative mount (`mountDevtools`)
 
-Mount the panel directly into any `HTMLElement` or `ShadowRoot`, and call `handle.dispose()` on teardown:
+Mount the panel directly into any `HTMLElement` or `ShadowRoot` only when `debugApi` is available, and call `handle?.dispose()` on teardown:
 
 ```ts
 import { mountDevtools } from "@formgraph/devtools";
 
-const container = document.getElementById("devtools-root")!;
-const handle = mountDevtools(container, {
-    source: engine.debug,
-    theme: "dark", // "dark" | "light"
-    initialTab: "state", // "state" | "graph" | "timeline" | "notices"
-    maxClientEvents: 500,
-    pageSize: 100,
-});
+const container = document.getElementById("devtools-root");
+const handle =
+    container && debugApi
+        ? mountDevtools(container, {
+              source: debugApi,
+              theme: "dark", // "dark" | "light"
+              initialTab: "state", // "state" | "graph" | "timeline" | "notices"
+              maxClientEvents: 500,
+              pageSize: 100,
+          })
+        : undefined;
 
 // Later, on unmount:
-handle.dispose();
+handle?.dispose();
 ```
 
 ## 4. Inspect state, DAG edges, timeline, and notices

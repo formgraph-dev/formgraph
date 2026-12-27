@@ -22,11 +22,15 @@ npm install @formgraph/engine @formgraph/react-web
 
 ## 2. Create and dispose the engine
 
-Create the engine with `createReactWebFormEngine` so FormGraph automatically wires the DOM focus driver and focuses the first invalid field when submission fails. Dispose the engine when the component unmounts.
+Create the engine with `createReactWebFormEngine` so FormGraph automatically wires the DOM focus driver and focuses the first invalid field when submission fails. Create and dispose the engine inside the same `useEffect` lifecycle so React `StrictMode` double-invocation in development never leaves you holding a disposed engine instance.
 
 ```tsx
-import { useEffect, useMemo } from "react";
-import { createRegistry, defineSchema } from "@formgraph/engine";
+import { useEffect, useState } from "react";
+import {
+    createRegistry,
+    defineSchema,
+    type FormEngine,
+} from "@formgraph/engine";
 import {
     createReactWebFormEngine,
     FormProvider,
@@ -57,15 +61,25 @@ const profileSchema = defineSchema(registry, {
 });
 
 export function ProfileForm() {
-    const engine = useMemo(
-        () => createReactWebFormEngine({ schema: profileSchema, registry }),
-        [],
-    );
+    const [engine, setEngine] = useState<FormEngine | null>(null);
 
-    useEffect(() => () => engine.dispose(), [engine]);
+    useEffect(() => {
+        const instance = createReactWebFormEngine({
+            schema: profileSchema,
+            registry,
+        });
+        setEngine(instance);
+        return () => {
+            instance.dispose();
+            setEngine(null);
+        };
+    }, []);
+
+    if (!engine) return null;
 
     async function handleSubmit(e: React.FormEvent) {
         e.preventDefault();
+        if (!engine) return;
         const result = await engine.submit();
         if (result.status === "ok") {
             console.log("Submitted payload:", result.payload);
@@ -83,7 +97,7 @@ export function ProfileForm() {
 }
 ```
 
-> **Likely failure:** Creating the engine directly in the component body without `useMemo` resets form state on every render. Creating it without calling `engine.dispose()` in a cleanup effect leaks active timers and subscriptions.
+> **Likely failure:** Creating the engine in `useMemo` and disposing it in `useEffect` breaks under React `StrictMode` (which replays setup → cleanup → setup, permanently disposing the memoized instance so edits are ignored and `submit()` returns `{ status: "aborted", reason: "disposed" }`). Keep creation and `dispose()` paired inside the same effect, or own the engine lifecycle outside the component.
 
 ## 3. Bind custom inputs with `useField`
 

@@ -53,10 +53,10 @@ Custom `x-` origins extend an allowed core origin (never `user` or `resume`) and
 
 ## Transactions, commit hooks, and path-indexed notifications
 
-Every state change runs inside `store.transact(origin, fn)`:
+Every store mutation runs inside `store.transact(origin, fn)`:
 
-- **Nested transactions collapse.** Only the outermost transaction commits, so an entire scheduler tick—including computed updates and effect cascades—produces **one atomic commit and one notification pass**.
-- **Exceptions roll back completely.** If any step throws or a hook vetoes, the previous snapshot and dirty journal are restored and zero subscribers are notified.
+- **Nested store transactions collapse.** Within a single `store.transact` call (or `engine.batch`), nested mutations collapse into **one atomic commit and one notification pass**. Note that a scheduler tick runs after the triggering write commits (so computed updates and effects commit in their own subsequent transactions rather than inside the initial input transaction).
+- **Exceptions roll back completely.** If any step inside a store transaction throws or a hook vetoes, the previous snapshot and dirty journal are restored and zero subscribers are notified.
 - **No mid-pass interleaving.** Writes triggered by subscribers during notification are queued as a fresh transaction after the current pass finishes, so listeners never observe half-applied state.
 - **Commit hooks observe or veto; they do not rewrite.** `onBeforeCommit` can return `"abort"` to roll back a transaction, and `onAfterCommit` can inspect the per-commit entries (which are dropped afterward—the store retains no unbounded log). Unlike Redux or JSON Forms middleware, commit hooks cannot silently mutate entries; value changes must go through effects so they remain visible to the dependency graph.
 

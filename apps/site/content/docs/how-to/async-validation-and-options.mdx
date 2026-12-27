@@ -192,6 +192,7 @@ Reference the provider in the schema:
         queryDebounceMs: 250,
         cache: { ttlMs: 60_000 },
     },
+    resolveSelectedSourceId: "cities-selected",
     cascade: {
         dependsOn: ["/country"],
         whenEmpty: "disable",
@@ -200,7 +201,7 @@ Reference the provider in the schema:
 }
 ```
 
-> **Likely failure:** Loading an existing record whose saved `city` value is not on page 1 of a paginated provider leaves the label unresolved unless you register a `selectedResolver` for that provider.
+> **Likely failure:** Loading an existing record whose saved `city` value is not on page 1 of a paginated provider—or changing `country` with `onChange: "keep-if-valid"`—leaves the label unresolved or emits `W_CASCADE_UNVERIFIABLE` and clears the city unless you both register a `selectedResolver` and wire its ID via `resolveSelectedSourceId`.
 
 ## 5. Drive search, pagination, and loading states in your UI
 

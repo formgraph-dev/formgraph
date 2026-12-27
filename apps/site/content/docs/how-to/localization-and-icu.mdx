@@ -66,19 +66,28 @@ export const orderSchema = defineSchema(registry, {
 When translations live on a server or CMS instead of inline in the schema, register a `localeSource` matching `localeSourceId` on your registry.
 
 ```ts
-import { createFormEngine, createRegistry } from "@formgraph/engine";
+import {
+    createFormEngine,
+    createRegistry,
+    type LocaleSource,
+} from "@formgraph/engine";
 import { orderSchema } from "./orderSchema";
+
+const orderLocaleLoader: LocaleSource = async ({ locale }, ctx) => {
+    const res = await fetch(`/api/i18n/${encodeURIComponent(locale)}`, {
+        signal: ctx.signal as AbortSignal,
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) {
+        throw new Error(`Failed to load locale ${locale}: HTTP ${res.status}`);
+    }
+    const translations = (await res.json()) as Record<string, string>;
+    return { translations };
+};
 
 const registry = createRegistry().localeSource(
     "order-locales",
-    async ({ locale }, ctx) => {
-        const res = await fetch(`/api/i18n/${encodeURIComponent(locale)}`, {
-            signal: ctx.signal as AbortSignal,
-        });
-        if (!res.ok) return null;
-        const translations = (await res.json()) as Record<string, string>;
-        return { translations };
-    },
+    orderLocaleLoader,
 );
 
 export const engine = createFormEngine({
@@ -90,6 +99,8 @@ export const engine = createFormEngine({
     },
 });
 ```
+
+> **Likely failure:** Returning `null` on HTTP 500 tells FormGraph the bundle is intentionally absent and sets `localeStatus` to `"ready"` instead of `"error"`. Return `null` only for missing bundles (such as `404`), and throw for transport or server failures.
 
 If you already use an external i18n library (such as `i18next` or `vue-i18n`), you can instead pass a custom `i18n.resolve` callback:
 

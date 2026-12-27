@@ -86,10 +86,10 @@ import {
 import { CurrencyFieldRenderer } from "./CurrencyFieldRenderer";
 
 export const appRenderers = referenceRenderers
-    .extend()
+    .extend({})
     .register(
-        rankWith(20, and(isFieldType("number"), hasVariant("currency"))),
         CurrencyFieldRenderer,
+        rankWith(20, and(isFieldType("number"), hasVariant("x-currency"))),
     );
 ```
 
@@ -99,7 +99,7 @@ When multiple testers match a node, the highest positive rank wins. Use a rank h
 
 ## 3. Target the renderer from your schema
 
-Set `ui.variant` on the schema node so your tester matches it:
+Set `ui.variant` on the schema node using an `x-*` extension variant so it passes schema validation and matches your tester:
 
 ```ts
 import { createRegistry, defineSchema } from "@formgraph/engine";
@@ -115,7 +115,7 @@ export const invoiceSchema = defineSchema(registry, {
             id: "amount",
             fieldType: "number",
             label: "Amount (USD)",
-            ui: { variant: "currency" },
+            ui: { variant: "x-currency" },
             validations: [{ type: "required" }, { type: "min", value: 0 }],
         },
     ],

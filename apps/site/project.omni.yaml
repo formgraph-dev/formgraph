@@ -60,6 +60,8 @@ tasks:
         - prepare
     cache:
       key:
+        env:
+          - "VITE_SITE_URL"
         files:
           append:
             - "content/**/*"

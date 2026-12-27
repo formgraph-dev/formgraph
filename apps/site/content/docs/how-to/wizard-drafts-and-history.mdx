@@ -76,17 +76,25 @@ export const engine = createFormEngine({
 Call `engine.wizard()` (or `useWizard()` in React, Solid, Vue, or Svelte) to read `steps`, `current`, `canNext`, and `canPrev`, and advance with `await next()`.
 
 ```tsx
+import { useState } from "react";
 import { useWizard } from "@formgraph/react-web";
 
 export function WizardNav() {
     const { steps, current, canNext, canPrev, next, prev, goTo } = useWizard();
+    const [pendingConfirm, setPendingConfirm] = useState(false);
 
     async function handleNext() {
         const res = await next();
         if (!res.ok && res.reason === "confirm-required") {
-            // Re-run with confirm: true after user acknowledges warnings.
-            await next({ confirm: true });
+            setPendingConfirm(true);
+            return;
         }
+        setPendingConfirm(false);
+    }
+
+    async function handleConfirmWarnings() {
+        setPendingConfirm(false);
+        await next({ confirm: true });
     }
 
     return (
@@ -108,9 +116,19 @@ export function WizardNav() {
             <button type="button" disabled={!canPrev} onClick={() => prev()}>
                 Back
             </button>
-            <button type="button" disabled={!canNext} onClick={handleNext}>
-                Next
-            </button>
+            {pendingConfirm ? (
+                <button type="button" onClick={handleConfirmWarnings}>
+                    Continue anyway
+                </button>
+            ) : (
+                <button
+                    type="button"
+                    disabled={!canNext}
+                    onClick={handleNext}
+                >
+                    Next
+                </button>
+            )}
             <span>
                 Step {current + 1} of {steps.length}
             </span>
@@ -162,33 +180,33 @@ export async function loadDraft() {
 `engine.history` tracks user edits, coalescing rapid single-field edits within `coalesceMs` (default `300` ms) up to `limit` entries (default `100`). Subscribe to `canUndo` and `canRedo` with `useReadable`.
 
 ```tsx
-import { useFormEngine, useReadable } from "@formgraph/react-web";
+import type { HistoryApi } from "@formgraph/engine";
+import { useReadable } from "@formgraph/react-web";
 
-export function HistoryToolbar() {
-    const engine = useFormEngine();
-    const canUndo = useReadable(engine.history.canUndo);
-    const canRedo = useReadable(engine.history.canRedo);
+export function HistoryToolbar({ history }: { history: HistoryApi }) {
+    const canUndo = useReadable(history.canUndo);
+    const canRedo = useReadable(history.canRedo);
 
     return (
         <div>
             <button
                 type="button"
                 disabled={!canUndo}
-                onClick={() => engine.history.undo()}
+                onClick={() => history.undo()}
             >
                 Undo
             </button>
             <button
                 type="button"
                 disabled={!canRedo}
-                onClick={() => engine.history.redo()}
+                onClick={() => history.redo()}
             >
                 Redo
             </button>
             <button
                 type="button"
                 disabled={!canUndo && !canRedo}
-                onClick={() => engine.history.clear()}
+                onClick={() => history.clear()}
             >
                 Clear history
             </button>
@@ -196,6 +214,8 @@ export function HistoryToolbar() {
     );
 }
 ```
+
+Pass `engine.history` from the component that owns the typed engine (since `useFormEngine()` returns the base `FormEngine` type without plugin-added members).
 
 ## Verify it works
 

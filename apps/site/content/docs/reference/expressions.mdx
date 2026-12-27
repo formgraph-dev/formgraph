@@ -18,7 +18,7 @@ interface Expression {
 }
 ```
 
-Expressions are always synchronous and pure. Every expression is checked against `limits.exprDepth` (default `32`) and `limits.exprSize` (default `1_000`) during compilation, and executed under `limits.evalSteps` (default `10_000`).
+Expressions are always synchronous and pure. Every expression is checked against `limits.exprDepth` (default `32`) and `limits.exprSize` (default `1_000`) during compilation. For `@formgraph/expr-jsonlogic`, the runtime step budget is captured when `createJsonLogicEvaluator({ evalSteps })` is constructed (default `10_000`) rather than read from the engine's `limits.evalSteps`, so pass your desired `evalSteps` directly to `createJsonLogicEvaluator`.
 
 ## `PathRef` Syntax
 

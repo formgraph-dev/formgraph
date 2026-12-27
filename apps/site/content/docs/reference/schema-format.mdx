@@ -265,7 +265,7 @@ All properties on `Limits` are optional; omitted entries fall back to `DEFAULT_L
 | `macroOutputNodes` | `2_000` | Maximum nodes emitted by a single macro expansion. |
 | `regexLength` | `1_000` | Maximum regex pattern length. |
 | `regexInputLength` | `10_000` | Maximum string length tested against regexes. |
-| `evalSteps` | `10_000` | Step budget per expression evaluation. |
+| `evalSteps` | `10_000` | Step budget per expression evaluation (for `@formgraph/expr-jsonlogic`, also pass `evalSteps` to `createJsonLogicEvaluator({ evalSteps })` because the evaluator captures its own budget at construction time). |
 | `effectDepth` | `8` | Maximum chained effect depth per tick. |
 | `macroCallDepth` | `8` | Maximum nested macro expansion depth. |
 | `tickSteps` | `1_000_000` | Maximum DAG propagation steps per tick. |

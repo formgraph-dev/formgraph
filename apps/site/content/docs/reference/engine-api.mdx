@@ -98,7 +98,7 @@ Async helper that calls `loadSchema(input, options)` and returns `Promise<FormEn
 | `plugin` | `.plugin(factory: PluginFactory)` |
 | `extend` | `.extend(init?: RegistryInit)` |
 
-All keys above are also accepted declaratively in `RegistryInit` passed to `createRegistry(init)` or `registry.extend(init)`.
+`createRegistry(init?)` and `registry.extend(init)` accept declarative collection keys in `RegistryInit`: `fieldTypes`, `validators`, `severities`, `evaluators`, `macros`, `functions`, `providers`, `queryTransformers`, `resultTransformers`, `selectedResolvers`, `sources` (for `validationSource`), `schemaSources`, `entitySources`, `inboundTransformers`, `outboundTransformers`, `submitTargets`, `localeSources`, `assetStores`, `effectHandlers`, `regex`, and `plugins`.
 
 ## `FormEngine` API
 
@@ -111,7 +111,7 @@ All keys above are also accepted declaratively in `RegistryInit` passed to `crea
 | `store` | `FormStore` | Underlying layered state store. |
 | `limits` | `Required<Limits>` | Resolved effective limits. |
 | `diagnostics` | `readonly Diagnostic[]` | Diagnostics collected during initialization and runtime. |
-| `ready` | `Promise<void>` | Resolves once initial entity load and mount-time async work settle. |
+| `ready` | `Promise<void>` | Resolves once the initial entity load, dynamic-group loads, and initial locale bundle load settle. Options provider loads are not included. |
 | `locale` | `LocaleTag` | Active BCP-47 locale tag (getter). |
 | `plugins` | `Record<string, Record<string, unknown>>` | Mounted plugin method namespaces (plus top-level built-in plugin members). |
 
