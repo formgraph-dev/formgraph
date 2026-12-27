@@ -62,6 +62,28 @@
         "@formgraph/schema": "workspace:^",
       },
     },
+    "packages/devtools": {
+      "name": "@formgraph/devtools",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/expr-jsonlogic": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "@vitest/browser-playwright": "catalog:",
+        "playwright": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+      "peerDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+      },
+    },
     "packages/engine": {
       "name": "@formgraph/engine",
       "version": "0.0.0",
@@ -546,6 +568,8 @@
     "@formgraph/binding-core": ["@formgraph/binding-core@workspace:packages/binding-core"],
 
     "@formgraph/binding-web": ["@formgraph/binding-web@workspace:packages/binding-web"],
+
+    "@formgraph/devtools": ["@formgraph/devtools@workspace:packages/devtools"],
 
     "@formgraph/engine": ["@formgraph/engine@workspace:packages/engine"],
 

@@ -213,7 +213,7 @@ Every phase PR must follow these repository rules:
         - Scaffold `packages/svelte` (platform-agnostic Svelte reactivity bridge, runes/stores, registry, headless `FormRenderer`) and `packages/svelte-web` (web `FormRenderer`, unstyled HTML reference & fallback renderers on `@formgraph/binding-web`) + Hatsu sync.
     - **Check:** Unit + integration + browser component tests + adapter conformance suite + prototyping size ceiling.
 
-- [ ] **Phase 18 — `@formgraph/devtools` inspector UI (M4g)**
+- [x] **Phase 18 — `@formgraph/devtools` inspector UI (M4g)**
     - **Est. size:** ~40–55 files | **Depends on:** Phase 12 _(parallelizable with Phases 14–17)_
     - **Deliverables:**
         - Scaffold `packages/devtools` (`ui-lib`, `binding` release group, external peers via `"catalog:peers"`) + Hatsu sync.

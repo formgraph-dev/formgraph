@@ -42,6 +42,11 @@ const FOLLOWER_NPM_GROUPS: ReadonlyArray<{
         group: "@formgraph/svelte-web",
         dir: "packages/svelte-web",
     },
+    {
+        id: "npm-devtools",
+        group: "@formgraph/devtools",
+        dir: "packages/devtools",
+    },
     // @anchor:new-follower-npm-package
 ];
 
@@ -116,6 +121,7 @@ export default defineConfig(githubActions(), {
                         "packages/solid-web/**",
                         "packages/svelte/**",
                         "packages/svelte-web/**",
+                        "packages/devtools/**",
                         "packages/binding-core/**",
                         "packages/binding-web/**",
                         // @anchor:new-core-trigger
@@ -290,6 +296,22 @@ export default defineConfig(githubActions(), {
                 changelog: {
                     path: "packages/svelte-web/CHANGELOG.md",
                     scope: ["packages/svelte-web/**"],
+                    rollup: true,
+                },
+            },
+            "@formgraph/devtools": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    {
+                        path: "packages/devtools/package.json",
+                        kind: "manifest",
+                    },
+                ],
+                changelog: {
+                    path: "packages/devtools/CHANGELOG.md",
+                    scope: ["packages/devtools/**"],
                     rollup: true,
                 },
             },
