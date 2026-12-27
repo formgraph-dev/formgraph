@@ -187,7 +187,6 @@
       "name": "@formgraph/react-web",
       "version": "0.0.0",
       "dependencies": {
-        "@formgraph/binding-core": "workspace:^",
         "@formgraph/binding-web": "workspace:^",
         "@formgraph/react": "workspace:^",
       },

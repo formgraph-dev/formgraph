@@ -4,7 +4,7 @@ Web/DOM `FormRenderer`, unstyled accessible HTML reference renderers, fallbacks,
 
 ## Exports
 
-- `@formgraph/react-web`: `FormRenderer` (pre-configured with `platform="web"`, `referenceRenderers`, and `BuiltInFallback`), `createReactWebFormEngine`, `createWebFocusDriver`, `referenceRenderers`, `TextFieldRenderer`, `NumberFieldRenderer`, `BooleanFieldRenderer`, `ChoiceFieldRenderer`, `DateFieldRenderer`, `GroupRenderer`, `ArrayRenderer`, `DynamicGroupRenderer`, `ContentRenderer`, `BuiltInFallback`, `DiagnosticFallback`, and `ReadOnlyFallback`.
+- `@formgraph/react-web`: re-exports all providers, hooks, and registry helpers from `@formgraph/react`, replacing wrapped items with their web equivalents (`FormRenderer` pre-configured with `platform="web"`, `referenceRenderers`, and `BuiltInFallback`; `createReactFormEngine` / `createReactWebFormEngine`), plus `createWebFocusDriver` and all HTML reference & fallback renderers.
 - `@formgraph/react-web/renderers`: unstyled accessible HTML reference renderers and built-in fallbacks.
 
 ## Tasks

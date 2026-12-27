@@ -3,11 +3,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
     CLEAR_OPTION_TOKEN,
+    createAdapterFormEngine,
     createWebFocusDriver,
     createWebFormEngine,
     decodeSelectOptionToken,
     describeBy,
     encodeSelectOptionToken,
+    parseNumberInput,
     resolveDateInputType,
 } from "./index.js";
 
@@ -108,7 +110,10 @@ describe("@formgraph/binding-web", () => {
         });
     });
 
-    it("creates a web form engine with default focus driver and submit-failed focus", async () => {
+    it("creates a web form engine with default focus driver and re-exports binding-core", async () => {
+        expect(createAdapterFormEngine).toBe(createWebFormEngine);
+        expect(parseNumberInput("42")).toEqual({ kind: "valid", value: 42 });
+
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "web-engine",

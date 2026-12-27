@@ -4,8 +4,10 @@ Shared web/DOM helpers for FormGraph framework adapters (`@formgraph/react`, `@f
 
 ## Exports
 
+Re-exports all items from `@formgraph/binding-core`, replacing `createAdapterFormEngine` with the web-wrapped `createWebFormEngine` (exported under both names), plus web-only helpers:
+
 - `createWebFocusDriver()` — default web/DOM `FocusDriver` invoking `.focus()` on focusable element handles.
-- `createWebFormEngine(options)` — wraps `createAdapterFormEngine` from `@formgraph/binding-core` with `createWebFocusDriver()` as the default focus driver.
+- `createWebFormEngine(options)` (also exported as `createAdapterFormEngine`) — wraps `createAdapterFormEngine` from `@formgraph/binding-core` with `createWebFocusDriver()` as the default focus driver.
 - `describeBy(hasDescription, hasFeedback, ids)` — builds an HTML `aria-describedby` attribute string.
 - `resolveDateInputType(node)` — maps temporal field `granularity` / `ui.variant` to HTML `<input type>` (`"date" | "time" | "datetime-local"`).
 - `CLEAR_OPTION_TOKEN`, `encodeSelectOptionToken`, `decodeSelectOptionToken` — unambiguous `<select>` option value encoding for typed `SelectOption.value`.

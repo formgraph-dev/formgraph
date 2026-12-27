@@ -1,3 +1,44 @@
+export {
+    and,
+    createDefaultOnSubmitFailed,
+    defineRenderers,
+    emitMissingRendererWarning,
+    formatReadOnlyFallbackValue,
+    getNodeVariant,
+    hasExt,
+    hasVariant,
+    isDevRuntime,
+    isField,
+    isFieldType,
+    isKind,
+    not,
+    or,
+    parseNumberInput,
+    rankWith,
+    resolveDataPath,
+    resolveRelativeDataPath,
+    resolveScopedPath,
+    shallowEqual,
+    subscribeShared,
+    truncateJson,
+    type BaseArrayRendererProps,
+    type BaseContentRendererProps,
+    type BaseDynamicGroupRendererProps,
+    type BaseFallbackRendererProps,
+    type BaseFieldRendererProps,
+    type BaseFormRendererProps,
+    type BaseGroupRendererProps,
+    type MissingRendererEntry,
+    type NodePredicate,
+    type ParsedNumberInput,
+    type PerKindFallbackConfig,
+    type RegisterRendererOptions,
+    type RendererRegistry,
+    type RendererRegistryConfig,
+    type ResolvedRenderer,
+    type Tester,
+    type TesterContext,
+} from "@formgraph/binding-core";
 export { describeBy } from "./aria.js";
 export { createWebFocusDriver } from "./focus.js";
 export {
@@ -7,4 +48,7 @@ export {
     resolveDateInputType,
     type DateInputType,
 } from "./inputs.js";
-export { createWebFormEngine } from "./platform.js";
+export {
+    createWebFormEngine,
+    createWebFormEngine as createAdapterFormEngine,
+} from "./platform.js";

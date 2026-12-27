@@ -1,18 +1,21 @@
-import { FormProvider } from "@formgraph/react";
 import type { FormSchema } from "@formgraph/schema";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+    createReactFormEngine,
     createReactWebFormEngine,
     createWebFocusDriver,
+    FormProvider,
     FormRenderer,
     referenceRenderers,
 } from "./index.js";
 
 describe("@formgraph/react-web", () => {
-    it("renders reference HTML controls during SSR and wires web focus driver", async () => {
+    it("re-exports @formgraph/react and shadows wrapped web helpers", async () => {
+        expect(createReactFormEngine).toBe(createReactWebFormEngine);
+
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "ssr-web",
@@ -26,7 +29,7 @@ describe("@formgraph/react-web", () => {
                 },
             ],
         };
-        const engine = createReactWebFormEngine({ schema });
+        const engine = createReactFormEngine({ schema });
         const html = renderToStaticMarkup(
             createElement(
                 FormProvider,

@@ -32,7 +32,6 @@
         "access": "public"
     },
     "dependencies": {
-        "@formgraph/binding-core": "workspace:^",
         "@formgraph/binding-web": "workspace:^",
         "@formgraph/react": "workspace:^"
     },

@@ -1,9 +1,9 @@
-import { parseNumberInput } from "@formgraph/binding-core";
 import {
     CLEAR_OPTION_TOKEN,
     decodeSelectOptionToken,
     describeBy,
     encodeSelectOptionToken,
+    parseNumberInput,
     resolveDateInputType,
 } from "@formgraph/binding-web";
 import type { FieldState, Notice } from "@formgraph/engine/core";
