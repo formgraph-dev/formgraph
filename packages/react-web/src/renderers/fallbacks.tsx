@@ -8,11 +8,15 @@ import type {
     ContentController,
     FieldController,
 } from "@formgraph/engine/core";
+import {
+    useContent,
+    useField,
+    useRegisterElement,
+    type FallbackRendererProps,
+    type FieldRendererProps,
+} from "@formgraph/react";
 import type { Field } from "@formgraph/schema";
 import { Fragment } from "react";
-
-import { useContent, useField, useRegisterElement } from "../hooks.js";
-import type { FallbackRendererProps, FieldRendererProps } from "../registry.js";
 
 /**
  * Built-in diagnostic field fallback (`docs/design/11-rendering-and-adapters.md` §4.2).

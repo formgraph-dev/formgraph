@@ -11,7 +11,6 @@ export default createConfig({
             lib: {
                 entry: {
                     index: "src/index.ts",
-                    renderers: "src/renderers/index.ts",
                 },
                 formats: ["es"],
                 fileName: (format, entryName) =>

@@ -4,6 +4,7 @@ export {
     isDevRuntime,
     truncateJson,
 } from "./fallback.js";
+export { parseNumberInput, type ParsedNumberInput } from "./inputs.js";
 export {
     resolveDataPath,
     resolveRelativeDataPath,

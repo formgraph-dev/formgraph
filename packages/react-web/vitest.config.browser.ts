@@ -7,14 +7,6 @@ const executablePath = process.env.CHROMIUM_PATH;
 // the framework's plugin, and the dependencies to optimize up front (`optimizeDeps.include`), so
 // Vite doesn't reload a test when it finds them.
 export default {
-    optimizeDeps: {
-        include: [
-            "react",
-            "react-dom",
-            "react-dom/client",
-            "react/jsx-runtime",
-        ],
-    },
     test: {
         browser: {
             enabled: true,

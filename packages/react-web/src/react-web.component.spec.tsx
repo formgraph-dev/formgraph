@@ -1,4 +1,20 @@
 import { createFormEngine, type FormEngine } from "@formgraph/engine";
+import {
+    defineRenderers,
+    FormProvider,
+    hasVariant,
+    isFieldType,
+    isKind,
+    rankWith,
+    ScopeProvider,
+    useField,
+    useForm,
+    useRegisterElement,
+    useTracked,
+    useWizard,
+    type FieldRendererProps,
+    type RendererRegistry,
+} from "@formgraph/react";
 import type { FormSchema } from "@formgraph/schema";
 import {
     runAdapterConformance,
@@ -11,25 +27,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 
-import { FormProvider, ScopeProvider } from "./context.js";
 import { FormRenderer } from "./FormRenderer.js";
-import {
-    useField,
-    useForm,
-    useRegisterElement,
-    useTracked,
-    useWizard,
-} from "./hooks.js";
-import { createReactFormEngine } from "./platform.js";
-import {
-    defineRenderers,
-    hasVariant,
-    isFieldType,
-    isKind,
-    rankWith,
-    type FieldRendererProps,
-    type RendererRegistry,
-} from "./registry.js";
+import { createReactWebFormEngine as createReactFormEngine } from "./platform.js";
 import {
     BooleanFieldRenderer,
     ChoiceFieldRenderer,

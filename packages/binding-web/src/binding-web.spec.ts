@@ -8,7 +8,6 @@ import {
     decodeSelectOptionToken,
     describeBy,
     encodeSelectOptionToken,
-    parseNumberInput,
     resolveDateInputType,
 } from "./index.js";
 
@@ -63,23 +62,6 @@ describe("@formgraph/binding-web", () => {
                 ui: { variant: "datetime" },
             } as unknown as Field),
         ).toBe("datetime-local");
-    });
-
-    it("parses numeric inputs including -0 and integer mode", () => {
-        expect(parseNumberInput("   ")).toEqual({ kind: "empty" });
-        const negZero = parseNumberInput("-0");
-        expect(negZero).toEqual({ kind: "valid", value: -0 });
-        expect(negZero.kind === "valid" && Object.is(negZero.value, -0)).toBe(
-            true,
-        );
-        expect(parseNumberInput("1.5", true)).toEqual({
-            kind: "invalid",
-            message: "Enter a valid whole number",
-        });
-        expect(parseNumberInput("abc", false)).toEqual({
-            kind: "invalid",
-            message: "Enter a valid number",
-        });
     });
 
     it("encodes and decodes select option tokens without type collisions", () => {

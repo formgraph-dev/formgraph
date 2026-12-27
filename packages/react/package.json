@@ -1,7 +1,7 @@
 {
     "name": "@formgraph/react",
     "version": "0.0.0",
-    "description": "React adapter, hooks, ranked renderer registry, SSR glue, and unstyled reference renderers for FormGraph",
+    "description": "Platform-agnostic React adapter, hooks, ranked renderer registry, and headless FormRenderer for FormGraph",
     "homepage": "https://github.com/formgraph-dev/formgraph#readme",
     "bugs": {
         "url": "https://github.com/formgraph-dev/formgraph/issues"
@@ -21,19 +21,13 @@
             "types": "./dist/index.d.ts",
             "import": "./dist/index.mjs",
             "require": "./dist/index.mjs"
-        },
-        "./renderers": {
-            "types": "./dist/renderers/index.d.ts",
-            "import": "./dist/renderers.mjs",
-            "require": "./dist/renderers.mjs"
         }
     },
     "publishConfig": {
         "access": "public"
     },
     "dependencies": {
-        "@formgraph/binding-core": "workspace:^",
-        "@formgraph/binding-web": "workspace:^"
+        "@formgraph/binding-core": "workspace:^"
     },
     "devDependencies": {
         "@formgraph/engine": "workspace:^",
@@ -45,8 +39,6 @@
         "@types/node": "catalog:",
         "@types/react": "catalog:",
         "@types/react-dom": "catalog:",
-        "@vitest/browser-playwright": "catalog:",
-        "playwright": "catalog:",
         "react": "catalog:peers",
         "react-dom": "catalog:peers",
         "typescript": "catalog:",
@@ -56,12 +48,6 @@
     "peerDependencies": {
         "@formgraph/engine": "workspace:^",
         "@formgraph/schema": "workspace:^",
-        "react": "catalog:peers",
-        "react-dom": "catalog:peers"
-    },
-    "peerDependenciesMeta": {
-        "react-dom": {
-            "optional": true
-        }
+        "react": "catalog:peers"
     }
 }

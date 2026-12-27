@@ -1,33 +1,30 @@
+import { parseNumberInput } from "@formgraph/binding-core";
 import {
     CLEAR_OPTION_TOKEN,
     decodeSelectOptionToken,
     describeBy,
     encodeSelectOptionToken,
-    parseNumberInput,
     resolveDateInputType,
 } from "@formgraph/binding-web";
 import type { FieldState, Notice } from "@formgraph/engine/core";
-import type { Json } from "@formgraph/schema";
-import { useEffect, useRef, useState } from "react";
-
-import { useFormEngine } from "../context.js";
 import {
+    defineRenderers,
     useArray,
     useContent,
     useDynamicGroup,
     useField,
+    useFormEngine,
     useRegisterElement,
     useScopeController,
-} from "../hooks.js";
-import {
-    defineRenderers,
     type ArrayRendererProps,
     type ContentRendererProps,
     type DynamicGroupRendererProps,
     type FieldRendererProps,
     type GroupRendererProps,
     type RendererRegistry,
-} from "../registry.js";
+} from "@formgraph/react";
+import type { Json } from "@formgraph/schema";
+import { useEffect, useRef, useState } from "react";
 
 function getDescribedBy(
     description: string,

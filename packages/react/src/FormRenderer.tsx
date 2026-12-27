@@ -31,15 +31,27 @@ import {
     useField,
     useScopeController,
 } from "./hooks.js";
-import type { RendererRegistry } from "./registry.js";
-import { BuiltInFallback } from "./renderers/fallbacks.js";
-import { referenceRenderers } from "./renderers/reference.js";
+import {
+    defineRenderers,
+    type AnyRendererComponent,
+    type RendererRegistry,
+} from "./registry.js";
 
-export type FormRendererProps = BaseFormRendererProps<RendererRegistry>;
+const EMPTY_RENDERERS: RendererRegistry = defineRenderers({});
+
+export interface FormRendererProps extends BaseFormRendererProps<RendererRegistry> {
+    /**
+     * Optional platform fallback component rendered when no renderer in
+     * `renderers` matches a node. When omitted, container nodes render their
+     * children inside a `Fragment` and leaf nodes render `null`.
+     */
+    readonly fallback?: AnyRendererComponent;
+}
 
 interface WalkContext {
     readonly engine: FormEngine;
     readonly renderers: RendererRegistry;
+    readonly fallback: AnyRendererComponent | undefined;
     readonly platform: string;
     readonly dev: boolean | undefined;
     readonly warnedFieldTypes: Set<string>;
@@ -90,14 +102,19 @@ function FieldNodeView({
         );
     }
 
-    return (
-        <BuiltInFallback
-            controller={controller}
-            node={compiled.node}
-            compiled={compiled}
-            dev={ctx.dev}
-        />
-    );
+    if (ctx.fallback) {
+        const Fallback = ctx.fallback;
+        return (
+            <Fallback
+                controller={controller}
+                node={compiled.node}
+                compiled={compiled}
+                dev={ctx.dev}
+            />
+        );
+    }
+
+    return null;
 }
 
 function GroupNodeView({
@@ -124,24 +141,33 @@ function GroupNodeView({
     }
 
     const children = renderChildren(compiled, rowIndices, ctx);
-    const content = resolved.component ? (
-        <resolved.component
-            controller={controller}
-            node={compiled.node}
-            compiled={compiled}
-        >
-            {children}
-        </resolved.component>
-    ) : (
-        <BuiltInFallback
-            controller={controller}
-            node={compiled.node}
-            compiled={compiled}
-            dev={ctx.dev}
-        >
-            {children}
-        </BuiltInFallback>
-    );
+    let content: ReactNode;
+    if (resolved.component) {
+        const Comp = resolved.component;
+        content = (
+            <Comp
+                controller={controller}
+                node={compiled.node}
+                compiled={compiled}
+            >
+                {children}
+            </Comp>
+        );
+    } else if (ctx.fallback) {
+        const Fallback = ctx.fallback;
+        content = (
+            <Fallback
+                controller={controller}
+                node={compiled.node}
+                compiled={compiled}
+                dev={ctx.dev}
+            >
+                {children}
+            </Fallback>
+        );
+    } else {
+        content = <Fragment>{children}</Fragment>;
+    }
 
     if (compiled.isDataNode) {
         return <ScopeProvider controller={controller}>{content}</ScopeProvider>;
@@ -182,6 +208,10 @@ function ArrayNodeView({
         );
     };
 
+    const rowNodes = state.rows.map((row) => (
+        <Fragment key={row.key}>{renderRow(row.index)}</Fragment>
+    ));
+
     if (resolved.component) {
         const Comp = resolved.component;
         return (
@@ -191,26 +221,27 @@ function ArrayNodeView({
                 compiled={compiled}
                 renderRow={renderRow}
             >
-                {state.rows.map((row) => (
-                    <Fragment key={row.key}>{renderRow(row.index)}</Fragment>
-                ))}
+                {rowNodes}
             </Comp>
         );
     }
 
-    return (
-        <BuiltInFallback
-            controller={controller}
-            node={compiled.node}
-            compiled={compiled}
-            renderRow={renderRow}
-            dev={ctx.dev}
-        >
-            {state.rows.map((row) => (
-                <Fragment key={row.key}>{renderRow(row.index)}</Fragment>
-            ))}
-        </BuiltInFallback>
-    );
+    if (ctx.fallback) {
+        const Fallback = ctx.fallback;
+        return (
+            <Fallback
+                controller={controller}
+                node={compiled.node}
+                compiled={compiled}
+                renderRow={renderRow}
+                dev={ctx.dev}
+            >
+                {rowNodes}
+            </Fallback>
+        );
+    }
+
+    return <Fragment>{rowNodes}</Fragment>;
 }
 
 function DynamicGroupNodeView({
@@ -259,24 +290,33 @@ function DynamicGroupNodeView({
         ? scopeController
         : controller;
 
-    const content = resolved.component ? (
-        <resolved.component
-            controller={rendererController}
-            node={compiled.node}
-            compiled={compiled}
-        >
-            {children}
-        </resolved.component>
-    ) : (
-        <BuiltInFallback
-            controller={controller}
-            node={compiled.node}
-            compiled={compiled}
-            dev={ctx.dev}
-        >
-            {children}
-        </BuiltInFallback>
-    );
+    let content: ReactNode;
+    if (resolved.component) {
+        const Comp = resolved.component;
+        content = (
+            <Comp
+                controller={rendererController}
+                node={compiled.node}
+                compiled={compiled}
+            >
+                {children}
+            </Comp>
+        );
+    } else if (ctx.fallback) {
+        const Fallback = ctx.fallback;
+        content = (
+            <Fallback
+                controller={controller}
+                node={compiled.node}
+                compiled={compiled}
+                dev={ctx.dev}
+            >
+                {children}
+            </Fallback>
+        );
+    } else {
+        content = <Fragment>{children}</Fragment>;
+    }
 
     return (
         <ScopeProvider controller={scopeController}>{content}</ScopeProvider>
@@ -316,14 +356,19 @@ function ContentNodeView({
         );
     }
 
-    return (
-        <BuiltInFallback
-            controller={controller}
-            node={compiled.node}
-            compiled={compiled}
-            dev={ctx.dev}
-        />
-    );
+    if (ctx.fallback) {
+        const Fallback = ctx.fallback;
+        return (
+            <Fallback
+                controller={controller}
+                node={compiled.node}
+                compiled={compiled}
+                dev={ctx.dev}
+            />
+        );
+    }
+
+    return null;
 }
 
 function renderNode(
@@ -421,8 +466,9 @@ function renderChildren(
  * the ranked renderer registry (`docs/design/11-rendering-and-adapters.md` §4).
  */
 export function FormRenderer({
-    renderers = referenceRenderers,
-    platform = "web",
+    renderers = EMPTY_RENDERERS,
+    fallback,
+    platform = "generic",
     dev,
     onWarning,
 }: FormRendererProps) {
@@ -446,6 +492,7 @@ export function FormRenderer({
     const ctx: WalkContext = {
         engine,
         renderers,
+        fallback,
         platform,
         dev,
         warnedFieldTypes: warnedRef.current,

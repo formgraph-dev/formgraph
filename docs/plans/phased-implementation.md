@@ -187,32 +187,30 @@ Every phase PR must follow these repository rules:
         - Implement in-memory registry, fakes, controllable clock, `fill`/`expect` helpers (`11 §9`), and reusable adapter conformance test suite (`11 §10`).
     - **Check:** Unit/integration tests exercising the harness against `@formgraph/engine` + Hatsu checks.
 
-- [x] **Phase 14 — `@formgraph/react` adapter, reference renderers & SSR glue (M4c)**
-    - **Est. size:** ~40–55 files | **Depends on:** Phase 13
+- [x] **Phase 14 — `@formgraph/binding-core`, `@formgraph/binding-web`, `@formgraph/react` & `@formgraph/react-web` (M4c)**
+    - **Est. size:** ~60–90 files | **Depends on:** Phase 13
     - **Deliverables:**
-        - Scaffold `packages/react` (`ui-lib`, `binding` release group, external peers via `"catalog:peers"`) + Hatsu sync.
-        - Implement `useField`, `useTracked` (via `observeReads`), `useForm`, `useArray`, `useWizard`, SSR `getServerSnapshot`, ranked-tester renderer registry (`11 §4`), and unstyled accessible reference renderers (`11 §8`).
+        - `@formgraph/binding-core` (platform-agnostic shared registry, paths, subscriptions, fallback formatting, `parseNumberInput`, `createAdapterFormEngine`) and `@formgraph/binding-web` (web/HTML focus driver, `createWebFormEngine`, ARIA `describeBy`, date/select HTML helpers).
+        - `@formgraph/react` (platform-agnostic React hooks, context, ranked renderer registry, headless `FormRenderer`, SSR-safe `getServerSnapshot`; zero DOM/HTML deps, ready for React Native / TUI / Web).
+        - `@formgraph/react-web` (web `FormRenderer`, unstyled accessible HTML reference & fallback renderers, `createReactWebFormEngine`, `createWebFocusDriver`).
     - **Check:** Unit + integration + Playwright browser component tests + adapter conformance suite + prototyping size ceiling.
 
-- [ ] **Phase 15 — `@formgraph/vue` adapter & conformance (M4d)**
-    - **Est. size:** ~35–45 files | **Depends on:** Phase 13 _(parallelizable with Phases 14, 16, 17)_
+- [ ] **Phase 15 — `@formgraph/vue` & `@formgraph/vue-web` adapters & conformance (M4d)**
+    - **Est. size:** ~45–65 files | **Depends on:** Phase 13 _(parallelizable with Phases 14, 16, 17)_
     - **Deliverables:**
-        - Scaffold `packages/vue` (`ui-lib`, `binding` release group, external peers via `"catalog:peers"`) + Hatsu sync.
-        - Implement Vue reactivity bridge on `observeReads`, composables, ranked-tester renderer registry, SSR glue, and unstyled reference renderers.
+        - Scaffold `packages/vue` (platform-agnostic Vue reactivity bridge, composables, registry, headless `FormRenderer`) and `packages/vue-web` (web `FormRenderer`, unstyled HTML reference & fallback renderers on `@formgraph/binding-web`) + Hatsu sync.
     - **Check:** Unit + integration + browser component tests + adapter conformance suite + prototyping size ceiling.
 
-- [ ] **Phase 16 — `@formgraph/solid` adapter & conformance (M4e)**
-    - **Est. size:** ~35–45 files | **Depends on:** Phase 13 _(parallelizable with Phases 14, 15, 17)_
+- [ ] **Phase 16 — `@formgraph/solid` & `@formgraph/solid-web` adapters & conformance (M4e)**
+    - **Est. size:** ~45–65 files | **Depends on:** Phase 13 _(parallelizable with Phases 14, 15, 17)_
     - **Deliverables:**
-        - Scaffold `packages/solid` (`ui-lib`, `binding` release group, external peers via `"catalog:peers"`) + Hatsu sync.
-        - Implement Solid signal bridge on `observeReads`, primitives, ranked-tester renderer registry, SSR glue, and unstyled reference renderers.
+        - Scaffold `packages/solid` (platform-agnostic Solid signal bridge, primitives, registry, headless `FormRenderer` — reusable for Solid native runtimes) and `packages/solid-web` (web `FormRenderer`, unstyled HTML reference & fallback renderers on `@formgraph/binding-web`) + Hatsu sync.
     - **Check:** Unit + integration + browser component tests + adapter conformance suite + prototyping size ceiling.
 
-- [ ] **Phase 17 — `@formgraph/svelte` adapter & conformance (M4f)**
-    - **Est. size:** ~35–45 files | **Depends on:** Phase 13 _(parallelizable with Phases 14, 15, 16)_
+- [ ] **Phase 17 — `@formgraph/svelte` & `@formgraph/svelte-web` adapters & conformance (M4f)**
+    - **Est. size:** ~45–65 files | **Depends on:** Phase 13 _(parallelizable with Phases 14, 15, 16)_
     - **Deliverables:**
-        - Scaffold `packages/svelte` (`ui-lib`, `binding` release group, external peers via `"catalog:peers"`) + Hatsu sync.
-        - Implement Svelte reactivity bridge on `observeReads`, runes/stores, ranked-tester renderer registry, SSR glue, and unstyled reference renderers.
+        - Scaffold `packages/svelte` (platform-agnostic Svelte reactivity bridge, runes/stores, registry, headless `FormRenderer`) and `packages/svelte-web` (web `FormRenderer`, unstyled HTML reference & fallback renderers on `@formgraph/binding-web`) + Hatsu sync.
     - **Check:** Unit + integration + browser component tests + adapter conformance suite + prototyping size ceiling.
 
 - [ ] **Phase 18 — `@formgraph/devtools` inspector UI (M4g)**

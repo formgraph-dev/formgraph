@@ -20,35 +20,6 @@ export function resolveDateInputType(node: Field): DateInputType {
     return "date";
 }
 
-export type ParsedNumberInput =
-    | { readonly kind: "empty" }
-    | { readonly kind: "valid"; readonly value: number }
-    | { readonly kind: "invalid"; readonly message: string };
-
-/**
- * Parses raw text from a web numeric `<input type="text">` into empty, valid
- * number, or an input validation message.
- */
-export function parseNumberInput(
-    text: string,
-    isInteger = false,
-): ParsedNumberInput {
-    const trimmed = text.trim();
-    if (trimmed === "") {
-        return { kind: "empty" };
-    }
-    const parsed = Number(trimmed);
-    if (!Number.isFinite(parsed) || (isInteger && !Number.isInteger(parsed))) {
-        return {
-            kind: "invalid",
-            message: isInteger
-                ? "Enter a valid whole number"
-                : "Enter a valid number",
-        };
-    }
-    return { kind: "valid", value: parsed };
-}
-
 /**
  * Sentinel DOM `<option value>` for the empty/placeholder option in `<select>`
  * so an option whose real value is `""` never collides with clearing the field.

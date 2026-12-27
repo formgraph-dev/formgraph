@@ -26,7 +26,6 @@ export {
 export {
     createDefaultOnSubmitFailed,
     createReactFormEngine,
-    createWebFocusDriver,
 } from "./platform.js";
 export {
     and,
@@ -57,18 +56,3 @@ export {
     type Tester,
     type TesterContext,
 } from "./registry.js";
-export {
-    ArrayRenderer,
-    BooleanFieldRenderer,
-    BuiltInFallback,
-    ChoiceFieldRenderer,
-    ContentRenderer,
-    DateFieldRenderer,
-    DiagnosticFallback,
-    DynamicGroupRenderer,
-    GroupRenderer,
-    NumberFieldRenderer,
-    ReadOnlyFallback,
-    referenceRenderers,
-    TextFieldRenderer,
-} from "./renderers/index.js";

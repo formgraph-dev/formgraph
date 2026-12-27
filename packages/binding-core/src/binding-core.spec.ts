@@ -15,6 +15,7 @@ import {
     isFieldType,
     not,
     or,
+    parseNumberInput,
     rankWith,
     resolveDataPath,
     resolveRelativeDataPath,
@@ -202,5 +203,22 @@ describe("@formgraph/binding-core", () => {
         emitMissingRendererWarning(node, asDataPath("a"), warned, onWarning);
         expect(onWarning).toHaveBeenCalledTimes(1);
         expect(onWarning).toHaveBeenCalledWith("W_NO_RENDERER", "a");
+    });
+
+    it("parses numeric inputs including -0 and integer mode", () => {
+        expect(parseNumberInput("   ")).toEqual({ kind: "empty" });
+        const negZero = parseNumberInput("-0");
+        expect(negZero).toEqual({ kind: "valid", value: -0 });
+        expect(negZero.kind === "valid" && Object.is(negZero.value, -0)).toBe(
+            true,
+        );
+        expect(parseNumberInput("1.5", true)).toEqual({
+            kind: "invalid",
+            message: "Enter a valid whole number",
+        });
+        expect(parseNumberInput("abc", false)).toEqual({
+            kind: "invalid",
+            message: "Enter a valid number",
+        });
     });
 });

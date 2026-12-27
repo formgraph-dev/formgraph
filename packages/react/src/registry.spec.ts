@@ -4,10 +4,7 @@ import { describe, expect, test, vi } from "vitest";
 
 import { resolveRelativeDataPath } from "./context.js";
 import { shallowEqual } from "./hooks.js";
-import {
-    createDefaultOnSubmitFailed,
-    createWebFocusDriver,
-} from "./platform.js";
+import { createDefaultOnSubmitFailed } from "./platform.js";
 import {
     and,
     defineRenderers,
@@ -168,15 +165,6 @@ describe("shallowEqual & platform helpers", () => {
         expect(shallowEqual([1, 2], [1, 2])).toBe(true);
         expect(shallowEqual([1, 2], [1, 3])).toBe(false);
         expect(shallowEqual(null, {})).toBe(false);
-    });
-
-    test("createWebFocusDriver calls focus() when present and returns false otherwise", () => {
-        const driver = createWebFocusDriver();
-        const focus = vi.fn<() => void>();
-        expect(driver.focus({ focus })).toBe(true);
-        expect(focus).toHaveBeenCalledTimes(1);
-        expect(driver.focus({})).toBe(false);
-        expect(driver.focus(null)).toBe(false);
     });
 
     test("createDefaultOnSubmitFailed focuses firstInvalid only for focusable reasons", async () => {

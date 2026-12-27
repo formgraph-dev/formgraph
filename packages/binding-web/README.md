@@ -8,7 +8,6 @@ Shared web/DOM helpers for FormGraph framework adapters (`@formgraph/react`, `@f
 - `createWebFormEngine(options)` — wraps `createAdapterFormEngine` from `@formgraph/binding-core` with `createWebFocusDriver()` as the default focus driver.
 - `describeBy(hasDescription, hasFeedback, ids)` — builds an HTML `aria-describedby` attribute string.
 - `resolveDateInputType(node)` — maps temporal field `granularity` / `ui.variant` to HTML `<input type>` (`"date" | "time" | "datetime-local"`).
-- `parseNumberInput(text, isInteger?)` — parses raw web text input into empty, valid number, or validation message.
 - `CLEAR_OPTION_TOKEN`, `encodeSelectOptionToken`, `decodeSelectOptionToken` — unambiguous `<select>` option value encoding for typed `SelectOption.value`.
 
 ## Tasks

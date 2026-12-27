@@ -160,7 +160,36 @@
       "version": "0.0.0",
       "dependencies": {
         "@formgraph/binding-core": "workspace:^",
+      },
+      "devDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "@formgraph/testing": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "@types/react": "catalog:",
+        "@types/react-dom": "catalog:",
+        "react": "catalog:peers",
+        "react-dom": "catalog:peers",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+      "peerDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "react": "catalog:peers",
+      },
+    },
+    "packages/react-web": {
+      "name": "@formgraph/react-web",
+      "version": "0.0.0",
+      "dependencies": {
+        "@formgraph/binding-core": "workspace:^",
         "@formgraph/binding-web": "workspace:^",
+        "@formgraph/react": "workspace:^",
       },
       "devDependencies": {
         "@formgraph/engine": "workspace:^",
@@ -338,6 +367,8 @@
     "@formgraph/oxlint-config": ["@formgraph/oxlint-config@workspace:packages/oxlint-config"],
 
     "@formgraph/react": ["@formgraph/react@workspace:packages/react"],
+
+    "@formgraph/react-web": ["@formgraph/react-web@workspace:packages/react-web"],
 
     "@formgraph/release": ["@formgraph/release@workspace:packages/release"],
 
