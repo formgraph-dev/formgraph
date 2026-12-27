@@ -15,85 +15,102 @@ interface SizeBudget {
 
 const KB = 1024;
 
-// Prototyping size ceilings (min+gz) from docs/design/README.md.
-// Bundle-size optimization is deferred to a dedicated post-prototyping phase
-// (see docs/plans/phased-implementation.md Phase 21); these ceilings guard
-// against accidental bloat without blocking feature prototyping.
+// Post-prototyping 1.0 size budgets (min+gz) matching docs/design/README.md.
 const BUDGETS: readonly SizeBudget[] = [
     {
         name: "@formgraph/engine/core",
         file: "packages/engine/dist/core.mjs",
-        maxBytes: 250 * KB,
+        maxBytes: 80 * KB,
     },
     {
         name: "@formgraph/engine/icu",
         file: "packages/engine/dist/icu.mjs",
-        maxBytes: 25 * KB,
+        maxBytes: 3 * KB,
     },
     {
         name: "@formgraph/engine/plugins/assets",
         file: "packages/engine/dist/plugins/assets.mjs",
-        maxBytes: 25 * KB,
+        maxBytes: 3 * KB,
     },
     {
         name: "@formgraph/engine",
         file: "packages/engine/dist/index.mjs",
-        maxBytes: 250 * KB,
+        maxBytes: 92 * KB,
     },
     {
         name: "@formgraph/engine/plugins/debug",
         file: "packages/engine/dist/plugins/debug.mjs",
-        maxBytes: 30 * KB,
+        maxBytes: 6 * KB,
     },
     {
         name: "@formgraph/expr-jsonlogic",
         file: "packages/expr-jsonlogic/dist/index.mjs",
-        maxBytes: 25 * KB,
+        maxBytes: 4 * KB,
+    },
+    {
+        name: "@formgraph/expr-fn",
+        file: "packages/expr-fn/dist/index.mjs",
+        maxBytes: 2 * KB,
+    },
+    {
+        name: "@formgraph/macros",
+        file: "packages/macros/dist/index.mjs",
+        maxBytes: 4 * KB,
+    },
+    {
+        name: "@formgraph/binding-core",
+        file: "packages/binding-core/dist/index.mjs",
+        maxBytes: 4 * KB,
+    },
+    {
+        name: "@formgraph/binding-web",
+        file: "packages/binding-web/dist/index.mjs",
+        maxBytes: 3 * KB,
     },
     {
         name: "@formgraph/react",
         file: "packages/react/dist/index.mjs",
-        maxBytes: 30 * KB,
+        maxBytes: 3.5 * KB,
     },
     {
         name: "@formgraph/react-web",
         file: "packages/react-web/dist/index.mjs",
-        maxBytes: 30 * KB,
+        maxBytes: 4 * KB,
     },
     {
         name: "@formgraph/vue",
         file: "packages/vue/dist/index.mjs",
-        maxBytes: 30 * KB,
+        maxBytes: 4.5 * KB,
     },
     {
         name: "@formgraph/vue-web",
         file: "packages/vue-web/dist/index.mjs",
-        maxBytes: 30 * KB,
+        maxBytes: 6 * KB,
     },
     {
         name: "@formgraph/solid",
         file: "packages/solid/dist/index.mjs",
-        maxBytes: 30 * KB,
+        maxBytes: 3.5 * KB,
     },
     {
         name: "@formgraph/solid-web",
         file: "packages/solid-web/dist/index.mjs",
-        maxBytes: 30 * KB,
+        maxBytes: 7 * KB,
     },
     {
         name: "@formgraph/svelte",
         file: "packages/svelte/dist/index.mjs",
-        maxBytes: 30 * KB,
+        maxBytes: 5 * KB,
     },
     {
         name: "@formgraph/svelte-web",
         file: "packages/svelte-web/dist/index.mjs",
-        maxBytes: 30 * KB,
+        maxBytes: 7 * KB,
     },
     {
         name: "@formgraph/devtools",
         file: "packages/devtools/dist/index.mjs",
-        maxBytes: 150 * KB,
+        maxBytes: 12 * KB,
     },
 ];
 

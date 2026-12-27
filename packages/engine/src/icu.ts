@@ -2,7 +2,8 @@
 
 import type { Json, LocaleTag, Text } from "@formgraph/schema";
 
-import { definePlugin, type PluginFactory } from "./plugins.js";
+import { definePlugin } from "./plugin-def.js";
+import type { PluginFactory } from "./plugins.js";
 import type { TextFormatFn } from "./text.js";
 
 type AstNode =

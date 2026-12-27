@@ -1,10 +1,10 @@
 import type { DataPath, Json, RowKey } from "@formgraph/schema";
 
+import { EngineDiagnosticError } from "../diagnostic-error.js";
 import { INTERNAL_ENGINE, type EngineInternals } from "../internal-bridge.js";
 import { formatDataPath, parseDataPath } from "../layers.js";
-import { EngineDiagnosticError } from "../origins.js";
 import type { HistoryOriginPolicy, WriteOrigin } from "../origins.js";
-import { definePlugin } from "../plugins.js";
+import { definePlugin } from "../plugin-def.js";
 import { trackRead, type Readable } from "../readable.js";
 
 // ---------------------------------------------------------------------------

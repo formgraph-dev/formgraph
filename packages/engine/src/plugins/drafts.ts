@@ -7,9 +7,9 @@ import {
 } from "@formgraph/schema";
 
 import type { BaselineRowKeys } from "../arrays.js";
+import { EngineDiagnosticError } from "../diagnostic-error.js";
 import { INTERNAL_ENGINE, type EngineInternals } from "../internal-bridge.js";
-import { EngineDiagnosticError } from "../origins.js";
-import { definePlugin } from "../plugins.js";
+import { definePlugin } from "../plugin-def.js";
 import type { Conflict } from "../serialization.js";
 import {
     containsReservedProtoKey,

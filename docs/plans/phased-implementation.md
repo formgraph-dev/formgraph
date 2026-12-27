@@ -242,7 +242,7 @@ Every phase PR must follow these repository rules:
             - **Stretch (autonomous if feasible):** Interactive visual form builder producing live FormGraph JSON schemas.
     - **Check:** Site build, type-check, link/lint checks, and smoke test of docs navigation, playground editor/preview, submissions inspector, and debugger.
 
-- [ ] **Phase 21 — Post-Prototyping Bundle Size Optimization & Budget Tightening (M6)**
+- [x] **Phase 21 — Post-Prototyping Bundle Size Optimization & Budget Tightening (M6)**
     - **Est. size:** ~15–35 files | **Depends on:** Phase 20
     - **Deliverables:**
         - Profile and optimize min+gz bundle sizes across `@formgraph/engine`, plugins, expression evaluators, framework adapters, and `@formgraph/devtools`.
