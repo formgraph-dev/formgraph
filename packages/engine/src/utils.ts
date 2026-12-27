@@ -182,10 +182,16 @@ export function createAbortController(): AbortControllerLike {
         abort(): void {
             if (aborted) return;
             aborted = true;
-            for (const fn of [...listeners]) {
-                fn();
-            }
+            const snapshot = [...listeners];
             listeners.clear();
+            for (const fn of snapshot) {
+                try {
+                    fn();
+                } catch {
+                    // Isolate failing abort listeners so remaining listeners
+                    // and caller cancellation cleanup always complete.
+                }
+            }
         },
     };
 }

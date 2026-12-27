@@ -168,7 +168,9 @@ describe("@formgraph/schema contract fuzzing & security bounds", () => {
                             validations: [
                                 {
                                     type: "pattern",
-                                    regex: patterns[i % patterns.length],
+                                    value: patterns[
+                                        Math.floor(i / 5) % patterns.length
+                                    ],
                                 },
                             ],
                         },

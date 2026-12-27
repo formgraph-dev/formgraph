@@ -481,8 +481,8 @@ describe("Phase 19 property suite: arrays, batches, history & export/resume inva
     });
 });
 
-describe("Phase 19 performance verification: < 1 ms p95 tick & disabled-probe overhead", () => {
-    it("measures keystroke tick p95 and verifies negligible disabled-probe overhead on 1,000 fields", () => {
+describe("Phase 19 performance smoke check: disabled-probe overhead on 1,000 fields", () => {
+    it("verifies disabled-probe overhead stays within noise-tolerant CI bounds on 1,000 fields", () => {
         const rowFields: Node[] = [];
         for (let c = 0; c < 10; c++) {
             rowFields.push({
@@ -543,12 +543,17 @@ describe("Phase 19 performance verification: < 1 ms p95 tick & disabled-probe ov
                       registry: { evaluators },
                   });
             for (let i = 0; i < 20; i++) {
-                engine.setValue(`rows.${String(i % 100)}.c0`, `w${String(i)}`);
+                engine.setValue(`rows[${String(i % 100)}].c0`, `w${String(i)}`);
             }
+            const loadedRows = (engine.getValues() as Record<string, unknown>)
+                .rows;
+            expect(Array.isArray(loadedRows) && loadedRows.length === 100).toBe(
+                true,
+            );
             const samples: number[] = [];
             for (let i = 0; i < 100; i++) {
                 const t0 = nowMs();
-                engine.setValue(`rows.${String(i % 100)}.c0`, `k${String(i)}`);
+                engine.setValue(`rows[${String(i % 100)}].c0`, `k${String(i)}`);
                 samples.push(nowMs() - t0);
             }
             engine.dispose();
@@ -559,7 +564,11 @@ describe("Phase 19 performance verification: < 1 ms p95 tick & disabled-probe ov
         const baselineP95 = measureP95(false);
         const disabledProbeP95 = measureP95(true);
 
+        // Absolute < 1 ms p95 target is enforced in phase5-integration.spec.ts.
+        // Here we verify both runs stay bounded and disabled-probe overhead
+        // remains within a 2.0 ms noise-tolerant CI delta.
         expect(baselineP95).toBeLessThan(10);
         expect(disabledProbeP95).toBeLessThan(10);
+        expect(disabledProbeP95 - baselineP95).toBeLessThan(2.0);
     });
 });
