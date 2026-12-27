@@ -1,33 +1,93 @@
 import { css } from "$css";
+import type { DebugApi } from "@formgraph/devtools";
+import type {
+    FormEngine,
+    HistoryApi,
+    WizardController,
+} from "@formgraph/engine";
+import { createSolidWebFormEngine } from "@formgraph/solid-web";
 import { SearchDialog } from "@pureform-docs/solid-web";
-import { Button } from "@pureform/solid-web/button";
-import { Card } from "@pureform/solid-web/card";
+import { Tabs } from "@pureform/solid-web/tabs";
 import { Text } from "@pureform/solid-web/text";
-import { createFileRoute, Link } from "@tanstack/solid-router";
+import { createFileRoute } from "@tanstack/solid-router";
+import {
+    createEffect,
+    createMemo,
+    createSignal,
+    onCleanup,
+    type Element as SolidElement,
+} from "solid-js";
 
 import { SiteAppBar } from "../components/SiteAppBar";
+import { DataSourcesPanel } from "../playground/components/DataSourcesPanel";
+import { DebuggerPanel } from "../playground/components/DebuggerPanel";
+import { PreviewPane } from "../playground/components/PreviewPane";
+import { SchemaEditor } from "../playground/components/SchemaEditor";
+import { SubmissionsInspector } from "../playground/components/SubmissionsInspector";
+import { VisualBuilder } from "../playground/components/VisualBuilder";
+import {
+    buildPlaygroundRegistry,
+    DEFAULT_PROVIDERS,
+    DEFAULT_SUBMIT_CONFIG,
+    DEFAULT_VALIDATION_SOURCES,
+    type MockProviderConfig,
+    type MockSubmitConfig,
+    type MockValidationSourceConfig,
+    type SubmissionRecord,
+} from "../playground/dataSources";
+import {
+    formatPresetSchema,
+    getPresetById,
+    PLAYGROUND_PRESETS,
+} from "../playground/presets";
+import {
+    extractSubmitTargetId,
+    validatePlaygroundSchema,
+} from "../playground/validateSchema";
 
-const containerStyles = css({
-    maxWidth: "56rem",
+const pageStyles = css({
+    maxWidth: "90rem",
     marginInline: "auto",
-    paddingBlock: "3rem",
-    paddingInline: "1.5rem",
-    display: "flex",
-    flexDirection: "column",
-    gap: "1.5rem",
-});
-
-const cardBodyStyles = css({
-    padding: "1.5rem",
+    paddingBlock: "1.5rem 2.5rem",
+    paddingInline: { base: "1rem", md: "1.5rem" },
     display: "flex",
     flexDirection: "column",
     gap: "1rem",
 });
 
-const linkResetStyles = css({
-    textDecoration: "none",
-    display: "inline-flex",
+const headerStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.25rem",
 });
+
+const subtitleStyles = css({
+    color: "onSurfaceVariant",
+});
+
+const splitGridStyles = css({
+    display: "grid",
+    gridTemplateColumns: { base: "1fr", lg: "minmax(0, 1fr) minmax(0, 1fr)" },
+    gap: "1.25rem",
+    alignItems: "start",
+});
+
+const paneStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.75rem",
+    minWidth: "0",
+});
+
+const tabBodyStyles = css({
+    paddingBlockStart: "0.9rem",
+});
+
+type PlaygroundEngine = FormEngine & {
+    readonly history: HistoryApi;
+    readonly debug: DebugApi;
+    wizard(): WizardController;
+};
 
 export const Route = createFileRoute("/playground")({
     head: () => ({
@@ -36,37 +96,263 @@ export const Route = createFileRoute("/playground")({
     component: PlaygroundPage,
 });
 
-function PlaygroundPage() {
+function PlaygroundPage(): SolidElement {
+    const initialPreset = PLAYGROUND_PRESETS[0]!;
+    const [presetId, setPresetId] = createSignal(initialPreset.id);
+    const [schemaText, setSchemaText] = createSignal(
+        formatPresetSchema(initialPreset.schema),
+    );
+    const [leftTab, setLeftTab] = createSignal("json");
+    const [rightTab, setRightTab] = createSignal("preview");
+
+    const [providers, setProviders] =
+        createSignal<readonly MockProviderConfig[]>(DEFAULT_PROVIDERS);
+    const [validationSources, setValidationSources] = createSignal<
+        readonly MockValidationSourceConfig[]
+    >(DEFAULT_VALIDATION_SOURCES);
+    const [submitConfig, setSubmitConfig] = createSignal<MockSubmitConfig>(
+        DEFAULT_SUBMIT_CONFIG,
+    );
+    const [submissions, setSubmissions] = createSignal<
+        readonly SubmissionRecord[]
+    >([]);
+    const [redactPaths, setRedactPaths] = createSignal<readonly string[]>([
+        "/ssn",
+        "/payment/card",
+    ]);
+
+    const detectedTargetId = createMemo(() => {
+        try {
+            return (
+                extractSubmitTargetId(JSON.parse(schemaText())) ??
+                "playground-submit"
+            );
+        } catch {
+            return "playground-submit";
+        }
+    });
+
+    const registry = createMemo(() =>
+        buildPlaygroundRegistry({
+            providers: providers(),
+            validationSources: validationSources(),
+            getSubmitConfig: () => submitConfig(),
+            onSubmission: (record) => {
+                setSubmissions((prev) => [record, ...prev]);
+            },
+            submitTargetIds: [detectedTargetId()],
+        }),
+    );
+
+    const validation = createMemo(() =>
+        validatePlaygroundSchema(schemaText(), registry()),
+    );
+
+    const [lastValidSchema, setLastValidSchema] = createSignal(
+        initialPreset.schema,
+    );
+
+    createEffect(
+        () => validation(),
+        (res) => {
+            if (res.ok && res.schema) {
+                setLastValidSchema(res.schema);
+            }
+        },
+    );
+
+    const [activeEngine, setActiveEngine] =
+        createSignal<PlaygroundEngine | null>(null);
+
+    createEffect(
+        () => [lastValidSchema(), registry(), redactPaths()] as const,
+        ([schema, reg, redactions]) => {
+            const nextEngine = createSolidWebFormEngine({
+                schema,
+                registry: reg,
+                plugins: {
+                    debug: {
+                        maxEvents: 500,
+                        capture: {
+                            values: true,
+                            context: false,
+                            notices: true,
+                            diagnostics: true,
+                        },
+                        redact: {
+                            values: redactions,
+                        },
+                    },
+                },
+            }) as unknown as PlaygroundEngine;
+
+            const prevEngine = activeEngine();
+            setActiveEngine(nextEngine);
+            prevEngine?.dispose();
+        },
+    );
+
+    onCleanup(() => {
+        activeEngine()?.dispose();
+    });
+
+    const handleSelectPreset = (id: string) => {
+        const preset = getPresetById(id);
+        setPresetId(preset.id);
+        setSchemaText(formatPresetSchema(preset.schema));
+    };
+
+    const handleFormat = () => {
+        try {
+            const parsed = JSON.parse(schemaText());
+            setSchemaText(`${JSON.stringify(parsed, null, 2)}\n`);
+        } catch {
+            // Keep invalid text untouched so user can fix syntax error
+        }
+    };
+
+    const handleReset = () => {
+        const preset = getPresetById(presetId());
+        setSchemaText(formatPresetSchema(preset.schema));
+    };
+
     return (
         <>
             <SiteAppBar showNav />
             <SearchDialog />
-            <main class={containerStyles}>
-                <Text as="h1" textStyle="headlineLarge">
-                    FormGraph Playground
-                </Text>
-                <Card.Root variant="outlined">
-                    <div class={cardBodyStyles}>
-                        <Text as="p" textStyle="bodyLarge">
-                            The interactive schema editor, live Solid + Pureform
-                            preview, submissions inspector, custom data source
-                            provisioning, and visual debugger are landing in
-                            Phase 20b.
-                        </Text>
-                        <div>
-                            <Link
-                                to="/docs/$"
-                                params={{ _splat: "tutorials/getting-started" }}
-                                class={linkResetStyles}
-                            >
-                                <Button
-                                    variant="filled"
-                                    label="Read Getting Started"
-                                />
-                            </Link>
-                        </div>
-                    </div>
-                </Card.Root>
+            <main class={pageStyles}>
+                <div class={headerStyles}>
+                    <Text as="h1" textStyle="headlineMedium">
+                        FormGraph Playground
+                    </Text>
+                    <Text as="p" textStyle="bodyMedium" class={subtitleStyles}>
+                        Edit FormGraph 1.0 JSON schemas or compose fields
+                        visually, test live Solid + Pureform rendering with
+                        mocked data sources, inspect submissions, and debug DAG
+                        state with @formgraph/devtools.
+                    </Text>
+                </div>
+
+                <div class={splitGridStyles}>
+                    <section class={paneStyles} aria-label="Schema authoring">
+                        <Tabs.Root
+                            value={leftTab()}
+                            onValueChange={(d) => {
+                                if (d.value) setLeftTab(d.value);
+                            }}
+                        >
+                            <Tabs.List aria-label="Schema authoring mode">
+                                <Tabs.Tab value="json" controls>
+                                    <Tabs.Label>JSON Schema</Tabs.Label>
+                                    <Tabs.Indicator />
+                                </Tabs.Tab>
+                                <Tabs.Tab value="builder" controls>
+                                    <Tabs.Label>Visual Builder</Tabs.Label>
+                                    <Tabs.Indicator />
+                                </Tabs.Tab>
+                            </Tabs.List>
+                            <Tabs.Content value="json">
+                                <div class={tabBodyStyles}>
+                                    <SchemaEditor
+                                        presetId={presetId()}
+                                        schemaText={schemaText()}
+                                        validation={validation()}
+                                        onSelectPreset={handleSelectPreset}
+                                        onChangeSchemaText={setSchemaText}
+                                        onFormat={handleFormat}
+                                        onReset={handleReset}
+                                    />
+                                </div>
+                            </Tabs.Content>
+                            <Tabs.Content value="builder">
+                                <div class={tabBodyStyles}>
+                                    <VisualBuilder
+                                        schemaText={schemaText()}
+                                        onChangeSchemaText={setSchemaText}
+                                    />
+                                </div>
+                            </Tabs.Content>
+                        </Tabs.Root>
+                    </section>
+
+                    <section
+                        class={paneStyles}
+                        aria-label="Live preview and inspectors"
+                    >
+                        <Tabs.Root
+                            value={rightTab()}
+                            onValueChange={(d) => {
+                                if (d.value) setRightTab(d.value);
+                            }}
+                        >
+                            <Tabs.List aria-label="Playground output panels">
+                                <Tabs.Tab value="preview" controls>
+                                    <Tabs.Label>Live Preview</Tabs.Label>
+                                    <Tabs.Indicator />
+                                </Tabs.Tab>
+                                <Tabs.Tab value="submissions" controls>
+                                    <Tabs.Label>
+                                        Submissions ({submissions().length})
+                                    </Tabs.Label>
+                                    <Tabs.Indicator />
+                                </Tabs.Tab>
+                                <Tabs.Tab value="sources" controls>
+                                    <Tabs.Label>Data Sources</Tabs.Label>
+                                    <Tabs.Indicator />
+                                </Tabs.Tab>
+                                <Tabs.Tab value="debugger" controls>
+                                    <Tabs.Label>Visual Debugger</Tabs.Label>
+                                    <Tabs.Indicator />
+                                </Tabs.Tab>
+                            </Tabs.List>
+                            <Tabs.Content value="preview">
+                                <div class={tabBodyStyles}>
+                                    <PreviewPane
+                                        engine={activeEngine()}
+                                        targetId={detectedTargetId()}
+                                    />
+                                </div>
+                            </Tabs.Content>
+                            <Tabs.Content value="submissions">
+                                <div class={tabBodyStyles}>
+                                    <SubmissionsInspector
+                                        config={submitConfig()}
+                                        submissions={submissions()}
+                                        onChangeConfig={setSubmitConfig}
+                                        onClear={() => setSubmissions([])}
+                                    />
+                                </div>
+                            </Tabs.Content>
+                            <Tabs.Content value="sources">
+                                <div class={tabBodyStyles}>
+                                    <DataSourcesPanel
+                                        providers={providers()}
+                                        validationSources={validationSources()}
+                                        onChangeProviders={setProviders}
+                                        onChangeValidationSources={
+                                            setValidationSources
+                                        }
+                                        onResetDefaults={() => {
+                                            setProviders(DEFAULT_PROVIDERS);
+                                            setValidationSources(
+                                                DEFAULT_VALIDATION_SOURCES,
+                                            );
+                                        }}
+                                    />
+                                </div>
+                            </Tabs.Content>
+                            <Tabs.Content value="debugger">
+                                <div class={tabBodyStyles}>
+                                    <DebuggerPanel
+                                        debugApi={activeEngine()?.debug ?? null}
+                                        redactPaths={redactPaths()}
+                                        onChangeRedactPaths={setRedactPaths}
+                                    />
+                                </div>
+                            </Tabs.Content>
+                        </Tabs.Root>
+                    </section>
+                </div>
             </main>
         </>
     );

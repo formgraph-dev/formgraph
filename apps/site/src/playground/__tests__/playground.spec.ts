@@ -1,0 +1,468 @@
+import { REDACTED_MARKER } from "@formgraph/devtools";
+import { createFormEngine } from "@formgraph/engine";
+import { describe, expect, it } from "vitest";
+
+import {
+    builderDraftToNode,
+    createNewFieldDraft,
+    nodeToBuilderDraft,
+    parseSchemaForBuilder,
+    updateSchemaJsonWithNodes,
+} from "../builderModel";
+import {
+    buildPlaygroundRegistry,
+    DEFAULT_PROVIDERS,
+    DEFAULT_SUBMIT_CONFIG,
+    DEFAULT_VALIDATION_SOURCES,
+    type MockSubmitConfig,
+    type SubmissionRecord,
+} from "../dataSources";
+import {
+    formatPresetSchema,
+    getPresetById,
+    PLAYGROUND_PRESETS,
+} from "../presets";
+import { validatePlaygroundSchema } from "../validateSchema";
+
+describe("Playground presets, validation, data sources, builder, and debugger", () => {
+    it("validates and compiles every built-in preset cleanly", () => {
+        const registry = buildPlaygroundRegistry({
+            providers: DEFAULT_PROVIDERS,
+            validationSources: DEFAULT_VALIDATION_SOURCES,
+            getSubmitConfig: () => DEFAULT_SUBMIT_CONFIG,
+            onSubmission: () => {},
+        });
+
+        for (const preset of PLAYGROUND_PRESETS) {
+            const text = formatPresetSchema(preset.schema);
+            const result = validatePlaygroundSchema(text, registry);
+            expect(result.ok).toBe(true);
+            expect(result.parseError).toBeUndefined();
+            expect(
+                result.diagnostics.filter((d) => d.code.startsWith("E_")),
+            ).toHaveLength(0);
+        }
+    });
+
+    it("reports JSON syntax errors and invalid schema diagnostics without throwing", () => {
+        const registry = buildPlaygroundRegistry({
+            providers: DEFAULT_PROVIDERS,
+            validationSources: DEFAULT_VALIDATION_SOURCES,
+            getSubmitConfig: () => DEFAULT_SUBMIT_CONFIG,
+            onSubmission: () => {},
+        });
+
+        const syntaxErr = validatePlaygroundSchema("{ broken json", registry);
+        expect(syntaxErr.ok).toBe(false);
+        expect(syntaxErr.parseError).toBeTruthy();
+
+        const schemaErr = validatePlaygroundSchema(
+            JSON.stringify({
+                schemaVersion: "1.0",
+                id: "bad",
+                children: "nope",
+            }),
+            registry,
+        );
+        expect(schemaErr.ok).toBe(false);
+        expect(schemaErr.diagnostics.length).toBeGreaterThan(0);
+    });
+
+    it("records accepted and rejected submissions via the mocked submitTarget", async () => {
+        const recorded: SubmissionRecord[] = [];
+        let submitCfg: MockSubmitConfig = {
+            behavior: "accept",
+            delayMs: 0,
+            rejectPath: "/customerEmail",
+            rejectMessage: "Already registered",
+        };
+
+        const registry = buildPlaygroundRegistry({
+            providers: DEFAULT_PROVIDERS,
+            validationSources: DEFAULT_VALIDATION_SOURCES,
+            getSubmitConfig: () => submitCfg,
+            onSubmission: (rec) => recorded.push(rec),
+        });
+
+        const orderPreset = getPresetById("order-form");
+        const engine = createFormEngine({
+            schema: orderPreset.schema,
+            registry,
+        });
+
+        engine.setValue("customerName" as never, "Ada Lovelace");
+        engine.setValue("customerEmail" as never, "ada@example.com");
+        engine.setValue("shipping.street" as never, "123 Engine Way");
+
+        // Order total computes 2 * 49 = 98
+        expect(engine.getValue("orderTotal" as never)).toBe(98);
+
+        const accepted = await engine.submit();
+        expect(accepted.status).toBe("ok");
+        expect(recorded).toHaveLength(1);
+        expect(recorded[0]!.status).toBe("accepted");
+
+        // Switch mock server to reject-field
+        submitCfg = { ...submitCfg, behavior: "reject-field" };
+        const rejected = await engine.submit();
+        expect(rejected.status).not.toBe("ok");
+        expect(recorded).toHaveLength(2);
+        expect(recorded[1]!.status).toBe("rejected");
+
+        engine.dispose();
+    });
+
+    it("supports custom provisioned validation sources and options providers", async () => {
+        const registry = buildPlaygroundRegistry({
+            providers: [
+                {
+                    id: "countries",
+                    label: "Countries",
+                    delayMs: 0,
+                    options: [{ value: "jp", label: "Japan" }],
+                },
+                {
+                    id: "cities",
+                    label: "Cities",
+                    delayMs: 0,
+                    parentParam: "/country",
+                    options: [{ value: "tyo", label: "Tokyo", parent: "jp" }],
+                },
+            ],
+            validationSources: [
+                {
+                    id: "check-username",
+                    label: "Username",
+                    delayMs: 0,
+                    takenValues: ["taken-user"],
+                    errorMessage: "Username unavailable",
+                },
+            ],
+            getSubmitConfig: () => ({ ...DEFAULT_SUBMIT_CONFIG, delayMs: 0 }),
+            onSubmission: () => {},
+        });
+
+        const regPreset = getPresetById("registration");
+        const engine = createFormEngine({
+            schema: regPreset.schema,
+            registry,
+        });
+        await engine.ready;
+
+        engine.setValue("username" as never, "taken-user");
+        engine.validate();
+        await engine.awaitAsyncValidation();
+        expect(
+            engine
+                .field("username")
+                .get()
+                .errors.some((n) => n.message === "Username unavailable"),
+        ).toBe(true);
+
+        engine.setValue("username" as never, "available-user");
+        engine.validate();
+        await engine.awaitAsyncValidation();
+        expect(engine.field("username").get().notices).toHaveLength(0);
+
+        engine.dispose();
+    });
+
+    it("redacts sensitive paths in the debug plugin snapshot", () => {
+        const registry = buildPlaygroundRegistry({
+            providers: DEFAULT_PROVIDERS,
+            validationSources: DEFAULT_VALIDATION_SOURCES,
+            getSubmitConfig: () => DEFAULT_SUBMIT_CONFIG,
+            onSubmission: () => {},
+        });
+
+        const privacyPreset = getPresetById("privacy-redaction");
+        const engine = createFormEngine({
+            schema: privacyPreset.schema,
+            registry,
+            plugins: {
+                debug: {
+                    capture: {
+                        values: true,
+                        context: false,
+                        notices: true,
+                        diagnostics: true,
+                    },
+                    redact: {
+                        values: ["/ssn", "/payment/card"],
+                    },
+                },
+            },
+        });
+
+        const session = engine.debug.connect();
+        const snap = session.snapshot();
+        const ssnField = snap.fields.find((f) => f.path === "ssn");
+        const cardField = snap.fields.find((f) => f.path === "payment.card");
+        expect(ssnField?.value).toBe(REDACTED_MARKER);
+        expect(cardField?.value).toBe(REDACTED_MARKER);
+        session.disconnect();
+        engine.dispose();
+    });
+
+    it("round-trips Visual Builder edits into valid FormGraph schemas", () => {
+        const registry = buildPlaygroundRegistry({
+            providers: DEFAULT_PROVIDERS,
+            validationSources: DEFAULT_VALIDATION_SOURCES,
+            getSubmitConfig: () => DEFAULT_SUBMIT_CONFIG,
+            onSubmission: () => {},
+        });
+
+        const initialText = formatPresetSchema(
+            getPresetById("order-form").schema,
+        );
+        const parsed = parseSchemaForBuilder(initialText);
+        expect(parsed).not.toBeNull();
+
+        const draft = createNewFieldDraft(
+            "text",
+            parsed!.nodes.map((n) => n.id),
+        );
+        const updatedText = updateSchemaJsonWithNodes(
+            initialText,
+            (_schema, children) => {
+                children.push(builderDraftToNode({ ...draft, label: "Notes" }));
+            },
+        );
+        expect(updatedText).not.toBeNull();
+
+        const validated = validatePlaygroundSchema(updatedText!, registry);
+        expect(validated.ok).toBe(true);
+    });
+
+    it("loads provider-backed country and cascading city options into ready state", async () => {
+        const registry = buildPlaygroundRegistry({
+            providers: DEFAULT_PROVIDERS.map((p) => ({ ...p, delayMs: 0 })),
+            validationSources: DEFAULT_VALIDATION_SOURCES.map((s) => ({
+                ...s,
+                delayMs: 0,
+            })),
+            getSubmitConfig: () => DEFAULT_SUBMIT_CONFIG,
+            onSubmission: () => {},
+        });
+
+        const registration = getPresetById("registration");
+        const engine = createFormEngine({
+            schema: registration.schema,
+            registry,
+        });
+
+        await new Promise((r) => setTimeout(r, 30));
+
+        const countryCtrl = engine.field("country");
+        expect(countryCtrl.options?.get().status).toBe("ready");
+        expect(countryCtrl.get().options?.map((o) => o.value)).toContain("us");
+
+        engine.setValue("country" as never, "jp");
+        await new Promise((r) => setTimeout(r, 30));
+
+        const cityCtrl = engine.field("city");
+        expect(cityCtrl.options?.get().status).toBe("ready");
+        expect(cityCtrl.get().options?.map((o) => o.value)).toEqual([
+            "tyo",
+            "osa",
+        ]);
+
+        engine.dispose();
+    });
+
+    it("preserves unmodeled field properties when Visual Builder edits an existing node", () => {
+        const registrationText = formatPresetSchema(
+            getPresetById("registration").schema,
+        );
+        const parsed = parseSchemaForBuilder(registrationText);
+        expect(parsed).not.toBeNull();
+
+        const usernameNode = parsed!.nodes.find((n) => n.id === "username")!;
+        const usernameDraft = nodeToBuilderDraft(usernameNode)!;
+        const mergedUsername = builderDraftToNode(
+            { ...usernameDraft, label: "Handle" },
+            usernameNode,
+        ) as unknown as Record<string, unknown>;
+
+        expect(mergedUsername["label"]).toBe("Handle");
+        expect(mergedUsername["minLength"]).toBe(3);
+        expect(mergedUsername["asyncValidations"]).toBeDefined();
+
+        const countryNode = parsed!.nodes.find((n) => n.id === "country")!;
+        const countryDraft = nodeToBuilderDraft(countryNode)!;
+        const mergedCountry = builderDraftToNode(
+            { ...countryDraft, label: "Nation" },
+            countryNode,
+        ) as unknown as Record<string, unknown>;
+
+        expect(mergedCountry["label"]).toBe("Nation");
+        expect(mergedCountry["options"]).toEqual({
+            source: "provider",
+            providerId: "countries",
+            trigger: "mount",
+            dependsOn: [],
+        });
+
+        // Malformed structure entries return null instead of crashing.
+        expect(
+            parseSchemaForBuilder(
+                JSON.stringify({ formId: "bad", structure: [null] }),
+            ),
+        ).toBeNull();
+
+        // Localized text, expression required/visible, and unedited static option metadata are preserved.
+        const richNode = {
+            kind: "field",
+            id: "tier",
+            fieldType: "choice",
+            label: { default: "Tier", es: "Nivel" },
+            description: { default: "Pick one" },
+            conditions: {
+                required: { lang: "json-logic", expr: { var: "/flag" } },
+                visible: {
+                    lang: "json-logic",
+                    expr: { "==": [{ var: "/a" }, { var: "/b" }] },
+                },
+            },
+            options: {
+                source: "static",
+                filter: { lang: "json-logic", expr: true },
+                items: [
+                    { value: 1, label: "One", disabled: true, group: "G1" },
+                    { value: 2, label: "Two", meta: { badge: "new" } },
+                ],
+            },
+        } as unknown as Parameters<typeof nodeToBuilderDraft>[0];
+
+        const richDraft = nodeToBuilderDraft(richNode)!;
+        expect(richDraft.visibleWhenPath).toBe("");
+        const mergedRich = builderDraftToNode(
+            { ...richDraft, id: "tier_v2" },
+            richNode,
+        ) as unknown as Record<string, unknown>;
+        expect(mergedRich["label"]).toEqual({ default: "Tier", es: "Nivel" });
+        expect(mergedRich["description"]).toEqual({ default: "Pick one" });
+        expect(mergedRich["conditions"]).toEqual(richNode.conditions);
+        expect(mergedRich["options"]).toEqual(
+            (richNode as unknown as Record<string, unknown>)["options"],
+        );
+
+        // Renaming a static option label preserves typed values and item metadata.
+        const renamedOption = builderDraftToNode(
+            {
+                ...richDraft,
+                options: [
+                    { value: "ones", label: "Ones" },
+                    { value: "two", label: "Two" },
+                ],
+            },
+            richNode,
+        ) as unknown as Record<string, unknown>;
+        expect(renamedOption["options"]).toEqual({
+            source: "static",
+            filter: { lang: "json-logic", expr: true },
+            items: [
+                { value: 1, label: "Ones", disabled: true, group: "G1" },
+                { value: 2, label: "Two", meta: { badge: "new" } },
+            ],
+        });
+
+        // Renaming a label to a slug that collides with another option's value preserves both items.
+        const collidingNode = {
+            kind: "field",
+            id: "tierCollision",
+            fieldType: "choice",
+            options: {
+                source: "static",
+                items: [
+                    { value: 1, label: "One", disabled: true },
+                    { value: "ones", label: "Two", meta: { badge: "new" } },
+                ],
+            },
+        } as unknown as Parameters<typeof nodeToBuilderDraft>[0];
+        const collidingDraft = nodeToBuilderDraft(collidingNode)!;
+        const renamedColliding = builderDraftToNode(
+            {
+                ...collidingDraft,
+                options: [
+                    { value: "ones", label: "Ones" },
+                    { value: "two", label: "Two" },
+                ],
+            },
+            collidingNode,
+        ) as unknown as Record<string, unknown>;
+        expect(renamedColliding["options"]).toEqual({
+            source: "static",
+            items: [
+                { value: 1, label: "Ones", disabled: true },
+                { value: "ones", label: "Two", meta: { badge: "new" } },
+            ],
+        });
+
+        // Editing only the visibility path preserves string "true" and null operands.
+        const stringTrueVisibleNode = {
+            kind: "field",
+            id: "flagNote",
+            fieldType: "text",
+            conditions: {
+                visible: {
+                    lang: "json-logic",
+                    expr: { "==": [{ var: "/flag" }, "true"] },
+                },
+            },
+        } as unknown as Parameters<typeof nodeToBuilderDraft>[0];
+        const stringTrueDraft = nodeToBuilderDraft(stringTrueVisibleNode)!;
+        const pathEditedString = builderDraftToNode(
+            { ...stringTrueDraft, visibleWhenPath: "/otherFlag" },
+            stringTrueVisibleNode,
+        ) as unknown as Record<string, unknown>;
+        expect(pathEditedString["conditions"]).toEqual({
+            visible: {
+                lang: "json-logic",
+                expr: { "==": [{ var: "/otherFlag" }, "true"] },
+            },
+        });
+
+        const nullVisibleNode = {
+            kind: "field",
+            id: "emptyNote",
+            fieldType: "text",
+            conditions: {
+                visible: {
+                    lang: "json-logic",
+                    expr: { "==": [{ var: "/choice" }, null] },
+                },
+            },
+        } as unknown as Parameters<typeof nodeToBuilderDraft>[0];
+        const nullDraft = nodeToBuilderDraft(nullVisibleNode)!;
+        const pathEditedNull = builderDraftToNode(
+            { ...nullDraft, visibleWhenPath: "/otherChoice" },
+            nullVisibleNode,
+        ) as unknown as Record<string, unknown>;
+        expect(pathEditedNull["conditions"]).toEqual({
+            visible: {
+                lang: "json-logic",
+                expr: { "==": [{ var: "/otherChoice" }, null] },
+            },
+        });
+    });
+
+    it("reports unknown outbound transformer IDs during schema validation", () => {
+        const registry = buildPlaygroundRegistry({
+            providers: DEFAULT_PROVIDERS,
+            validationSources: DEFAULT_VALIDATION_SOURCES,
+            getSubmitConfig: () => DEFAULT_SUBMIT_CONFIG,
+            onSubmission: () => {},
+        });
+        const order = structuredClone(
+            getPresetById("order-form").schema,
+        ) as unknown as Record<string, unknown>;
+        order["submission"] = {
+            ...(order["submission"] as Record<string, unknown>),
+            transformerId: "missing-transformer",
+        };
+        const res = validatePlaygroundSchema(JSON.stringify(order), registry);
+        expect(res.ok).toBe(false);
+        expect(res.diagnostics.length).toBeGreaterThan(0);
+    });
+});

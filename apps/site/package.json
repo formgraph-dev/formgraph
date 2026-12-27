@@ -15,6 +15,7 @@
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {
+        "@formgraph/binding-web": "workspace:*",
         "@formgraph/devtools": "workspace:*",
         "@formgraph/engine": "workspace:*",
         "@formgraph/expr-fn": "workspace:*",
@@ -58,6 +59,7 @@
         "@types/node": "catalog:",
         "prerender-crawler": "catalog:",
         "typescript": "catalog:",
-        "vite": "catalog:"
+        "vite": "catalog:",
+        "vitest": "catalog:"
     }
 }

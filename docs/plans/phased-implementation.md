@@ -228,7 +228,7 @@ Every phase PR must follow these repository rules:
         - Finalize `schemaVersion: "1.0"` and update `CONTRIBUTING.md`, `docs/tooling.md`, and `docs/patterns/`.
     - **Check:** Full `omni -i run -f=failed build test` + lint/format/typecheck + security & benchmark pass.
 
-- [ ] **Phase 20 — `apps/site` Solid documentation site, playground & visual debugger (M5b)**
+- [x] **Phase 20 — `apps/site` Solid documentation site, playground & visual debugger (M5b)**
     - **Est. size:** ~50–90 files (split across subagents / follow-up PR if approaching 100 files) | **Depends on:** Phases 16, 18, 19
     - **Execution note:** Prefer delegating major slices (docs authoring, playground editor/preview, debugger/builder) to subagents.
     - **Deliverables:**
