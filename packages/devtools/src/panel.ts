@@ -861,6 +861,7 @@ export function mountDevtools(
                 const li = el(doc, "li");
                 const details = el(doc, "details", "fg-dt-event");
                 details.dataset.testid = `fg-dt-event-${String(ev.seq)}`;
+                details.dataset.eventSeq = String(ev.seq);
                 details.open = expandedEventSeqs.has(ev.seq);
                 details.addEventListener("toggle", () => {
                     if (details.open) {
@@ -1043,6 +1044,21 @@ export function mountDevtools(
             active instanceof HTMLInputElement ? active.selectionStart : null;
         const selEnd =
             active instanceof HTMLInputElement ? active.selectionEnd : null;
+
+        // Sync current DOM <details> open state before replacing children, because
+        // browsers queue the `toggle` event as a task that may fire after a microtask re-render.
+        for (const detailsEl of body.querySelectorAll<HTMLDetailsElement>(
+            "details.fg-dt-event[data-event-seq]",
+        )) {
+            const seq = Number(detailsEl.dataset.eventSeq);
+            if (!Number.isNaN(seq)) {
+                if (detailsEl.open) {
+                    expandedEventSeqs.add(seq);
+                } else {
+                    expandedEventSeqs.delete(seq);
+                }
+            }
+        }
 
         renderHeader(state);
         renderTabs(state);

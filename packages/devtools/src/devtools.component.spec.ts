@@ -285,9 +285,9 @@ describe("@formgraph/devtools browser inspector UI", () => {
             );
             expect(firstDetails).not.toBeNull();
             const openTestId = firstDetails?.dataset.testid;
+            // Open without dispatching `toggle` synchronously to verify the microtask race is handled.
             if (firstDetails) {
                 firstDetails.open = true;
-                firstDetails.dispatchEvent(new Event("toggle"));
             }
 
             engine.field("country").set("MX");
