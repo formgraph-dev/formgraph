@@ -24,6 +24,12 @@ const FOLLOWER_NPM_GROUPS: ReadonlyArray<{
         group: "@formgraph/react-web",
         dir: "packages/react-web",
     },
+    { id: "npm-vue", group: "@formgraph/vue", dir: "packages/vue" },
+    {
+        id: "npm-vue-web",
+        group: "@formgraph/vue-web",
+        dir: "packages/vue-web",
+    },
     // @anchor:new-follower-npm-package
 ];
 
@@ -92,6 +98,8 @@ export default defineConfig(githubActions(), {
                         "packages/testing/**",
                         "packages/react/**",
                         "packages/react-web/**",
+                        "packages/vue/**",
+                        "packages/vue-web/**",
                         "packages/binding-core/**",
                         "packages/binding-web/**",
                         // @anchor:new-core-trigger
@@ -179,6 +187,35 @@ export default defineConfig(githubActions(), {
                 changelog: {
                     path: "packages/react-web/CHANGELOG.md",
                     scope: ["packages/react-web/**"],
+                    rollup: true,
+                },
+            },
+            "@formgraph/vue": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    { path: "packages/vue/package.json", kind: "manifest" },
+                ],
+                changelog: {
+                    path: "packages/vue/CHANGELOG.md",
+                    scope: ["packages/vue/**"],
+                    rollup: true,
+                },
+            },
+            "@formgraph/vue-web": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    {
+                        path: "packages/vue-web/package.json",
+                        kind: "manifest",
+                    },
+                ],
+                changelog: {
+                    path: "packages/vue-web/CHANGELOG.md",
+                    scope: ["packages/vue-web/**"],
                     rollup: true,
                 },
             },

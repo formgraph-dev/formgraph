@@ -1,0 +1,58 @@
+{
+    "name": "@formgraph/vue-web",
+    "version": "0.0.0",
+    "description": "Web/DOM reference renderers, fallbacks, and FormRenderer for @formgraph/vue",
+    "homepage": "https://github.com/formgraph-dev/formgraph#readme",
+    "bugs": {
+        "url": "https://github.com/formgraph-dev/formgraph/issues"
+    },
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/formgraph-dev/formgraph.git",
+        "directory": "packages/vue-web"
+    },
+    "files": [
+        "dist"
+    ],
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.mjs",
+            "require": "./dist/index.mjs"
+        },
+        "./renderers": {
+            "types": "./dist/renderers/index.d.ts",
+            "import": "./dist/renderers.mjs",
+            "require": "./dist/renderers.mjs"
+        }
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "dependencies": {
+        "@formgraph/binding-web": "workspace:^",
+        "@formgraph/vue": "workspace:^"
+    },
+    "devDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "@formgraph/testing": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "@vitest/browser-playwright": "catalog:",
+        "playwright": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+        "vue": "catalog:peers"
+    },
+    "peerDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "vue": "catalog:peers"
+    }
+}

@@ -88,7 +88,7 @@ export interface AdapterConformanceOptions {
     renderServer?(
         engine: FormEngine,
         renderers: readonly AdapterRendererEntry[],
-    ): string;
+    ): string | Promise<string>;
     /** Throw an error if any conformance check fails. Defaults to `true`. */
     readonly throwOnFailure?: boolean;
 }
@@ -586,7 +586,7 @@ export async function runAdapterConformance(
             try {
                 serverAlphaIds = serverEngine.field("alpha").ids;
                 serverRowIds = serverEngine.field("items[0].name").ids;
-                serverMarkup = options.renderServer!(
+                serverMarkup = await options.renderServer!(
                     serverEngine,
                     makeRenderers(new Map(), new Map(), new Map()),
                 );

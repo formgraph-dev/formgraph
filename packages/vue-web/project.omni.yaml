@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/omni-oss/json-schemas/refs/heads/main/project.json
+name: "@formgraph/vue-web"
+
+extends:
+  - "@workspace/omni/presets/ts-vite-ui-lib.omni.yaml"
+
+dependencies:
+  append:
+    - "@formgraph/binding-core"
+    - "@formgraph/binding-web"
+    - "@formgraph/vue"
+    - "@formgraph/schema"
+    - "@formgraph/engine"
+    - "@formgraph/testing"
+    - "@formgraph/tsconfig"
+    - "@formgraph/vite-config"
+    - "@formgraph/vitest-config"
+
+tasks:
+  test:unit:
+    enabled: true
+
+  test:integration:
+    enabled: false
+
+  test:component:
+    enabled: true
+    # The component config imports the browser environment, which the preset's key doesn't list.
+    cache:
+      key:
+        files:
+          append:
+            - "./vitest.config.browser.ts"
+
+  test:
+    enabled: true
+
+  build:
+    enabled: true
+
+  publish:
+    enabled: true
+
+meta:
+  publish: true

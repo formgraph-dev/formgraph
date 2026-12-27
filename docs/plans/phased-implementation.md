@@ -195,7 +195,7 @@ Every phase PR must follow these repository rules:
         - `@formgraph/react-web` (web `FormRenderer`, unstyled accessible HTML reference & fallback renderers, `createReactWebFormEngine`, `createWebFocusDriver`).
     - **Check:** Unit + integration + Playwright browser component tests + adapter conformance suite + prototyping size ceiling.
 
-- [ ] **Phase 15 — `@formgraph/vue` & `@formgraph/vue-web` adapters & conformance (M4d)**
+- [x] **Phase 15 — `@formgraph/vue` & `@formgraph/vue-web` adapters & conformance (M4d)**
     - **Est. size:** ~45–65 files | **Depends on:** Phase 13 _(parallelizable with Phases 14, 16, 17)_
     - **Deliverables:**
         - Scaffold `packages/vue` (platform-agnostic Vue reactivity bridge, composables, registry, headless `FormRenderer`) and `packages/vue-web` (web `FormRenderer`, unstyled HTML reference & fallback renderers on `@formgraph/binding-web`) + Hatsu sync.

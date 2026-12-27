@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/omni-oss/json-schemas/refs/heads/main/project.json
+name: "@formgraph/vue"
+
+extends:
+  - "@workspace/omni/presets/ts-vite-ui-lib.omni.yaml"
+
+dependencies:
+  append:
+    - "@formgraph/binding-core"
+    - "@formgraph/schema"
+    - "@formgraph/engine"
+    - "@formgraph/testing"
+    - "@formgraph/tsconfig"
+    - "@formgraph/vite-config"
+    - "@formgraph/vitest-config"
+
+tasks:
+  test:unit:
+    enabled: true
+
+  test:integration:
+    enabled: true
+
+  test:component:
+    enabled: false
+
+  test:
+    enabled: true
+
+  build:
+    enabled: true
+
+  publish:
+    enabled: true
+
+meta:
+  publish: true
