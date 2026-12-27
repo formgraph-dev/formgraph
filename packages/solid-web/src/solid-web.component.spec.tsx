@@ -500,7 +500,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
                 '[data-testid="profile"]',
             ) as HTMLFieldSetElement;
             expect(profileFieldset.getAttribute("aria-describedby")).toBe(
-                "profile-description",
+                "fg-profile-desc",
             );
 
             void engine.validate();
@@ -510,10 +510,93 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
             ) as HTMLFieldSetElement;
             expect(itemsFieldset.getAttribute("aria-invalid")).toBe("true");
             expect(itemsFieldset.getAttribute("aria-describedby")).toBe(
-                "items-description items-feedback",
+                "fg-items-desc fg-items-feedback",
             );
         } finally {
             cleanup();
+        }
+    });
+
+    test("two forms with distinct idPrefix produce non-colliding container description and feedback IDs", () => {
+        const schema: FormSchema = {
+            formId: "solid-two-forms",
+            schemaVersion: "1.0",
+            structure: [
+                {
+                    id: "profile",
+                    kind: "group",
+                    dataScope: true,
+                    label: "Profile",
+                    description: "Form profile details",
+                    children: [
+                        {
+                            id: "name",
+                            kind: "field",
+                            fieldType: "text",
+                            label: "Name",
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const engineA = createSolidWebFormEngine({
+            schema,
+            idPrefix: "formA",
+            values: { profile: { name: "Ada" } },
+        });
+        const engineB = createSolidWebFormEngine({
+            schema,
+            idPrefix: "formB",
+            values: { profile: { name: "Grace" } },
+        });
+
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        const unmount = render(
+            () => (
+                <div>
+                    <div data-form="a">
+                        <FormProvider engine={engineA}>
+                            <FormRenderer />
+                        </FormProvider>
+                    </div>
+                    <div data-form="b">
+                        <FormProvider engine={engineB}>
+                            <FormRenderer />
+                        </FormProvider>
+                    </div>
+                </div>
+            ),
+            host,
+        );
+        flush();
+
+        try {
+            const fieldsetA = host.querySelector(
+                '[data-form="a"] [data-testid="profile"]',
+            ) as HTMLFieldSetElement;
+            const fieldsetB = host.querySelector(
+                '[data-form="b"] [data-testid="profile"]',
+            ) as HTMLFieldSetElement;
+
+            const descA = fieldsetA.getAttribute("aria-describedby");
+            const descB = fieldsetB.getAttribute("aria-describedby");
+            expect(descA).toBe("formA-profile-desc");
+            expect(descB).toBe("formB-profile-desc");
+            expect(descA).not.toBe(descB);
+
+            expect(document.getElementById(descA!)?.textContent).toBe(
+                "Form profile details",
+            );
+            expect(document.getElementById(descB!)?.textContent).toBe(
+                "Form profile details",
+            );
+        } finally {
+            unmount();
+            host.remove();
+            engineA.dispose();
+            engineB.dispose();
         }
     });
 

@@ -8,8 +8,13 @@ import {
     parseNumberInput,
     resolveDateInputType,
 } from "@formgraph/binding-web";
-import type { FieldIds, Notice, ResolvedOption } from "@formgraph/engine/core";
-import type { Json } from "@formgraph/schema";
+import type {
+    FieldIds,
+    FormEngine,
+    Notice,
+    ResolvedOption,
+} from "@formgraph/engine/core";
+import type { DataPath, Json } from "@formgraph/schema";
 import {
     defineRenderers,
     useArray,
@@ -711,6 +716,20 @@ export function DateFieldRenderer(
 
 // ─── GroupRenderer ───────────────────────────────────────────────────────────
 
+function useContainerIds(
+    engineAccessor: () => FormEngine,
+    pathAccessor: () => string,
+    nodeId: () => string,
+    isDataScope: () => boolean,
+): () => FieldIds {
+    return createMemo(() => {
+        const dp = pathAccessor();
+        const id = nodeId();
+        const key = isDataScope() && dp ? dp : dp ? `${dp}/${id}` : id;
+        return engineAccessor().field(key as DataPath).ids;
+    });
+}
+
 export function GroupRenderer(props: GroupRendererProps): SolidElement {
     const engineAccessor = useFormEngineAccessor();
     const { state } = useScopeController(() => props.controller);
@@ -729,12 +748,16 @@ export function GroupRenderer(props: GroupRendererProps): SolidElement {
             : undefined,
     );
 
-    const descriptionId = createMemo(() => `${state().path}-description`);
-    const feedbackId = createMemo(() => `${state().path}-feedback`);
+    const ids = useContainerIds(
+        engineAccessor,
+        () => state().path,
+        () => props.node.id,
+        () => Boolean(props.node.dataScope),
+    );
     const describedBy = createMemo(() => {
         const parts: string[] = [];
-        if (description()) parts.push(descriptionId());
-        if (state().feedback.length > 0) parts.push(feedbackId());
+        if (description()) parts.push(ids().description);
+        if (state().feedback.length > 0) parts.push(ids().feedback);
         return parts.length > 0 ? parts.join(" ") : undefined;
     });
 
@@ -749,11 +772,11 @@ export function GroupRenderer(props: GroupRendererProps): SolidElement {
         >
             <Show when={label()}>{(l) => <legend>{l()}</legend>}</Show>
             <Show when={description()}>
-                {(d) => <p id={descriptionId()}>{d()}</p>}
+                {(d) => <p id={ids().description}>{d()}</p>}
             </Show>
             {props.children}
             <FeedbackList
-                feedbackId={feedbackId()}
+                feedbackId={ids().feedback}
                 notices={state().feedback}
             />
         </fieldset>
@@ -779,12 +802,16 @@ export function ArrayRenderer(props: ArrayRendererProps): SolidElement {
             ? engineAccessor().resolveText(props.node.description, state().path)
             : undefined,
     );
-    const descriptionId = createMemo(() => `${state().path}-description`);
-    const feedbackId = createMemo(() => `${state().path}-feedback`);
+    const ids = useContainerIds(
+        engineAccessor,
+        () => state().path,
+        () => props.node.id,
+        () => true,
+    );
     const describedBy = createMemo(() => {
         const parts: string[] = [];
-        if (description()) parts.push(descriptionId());
-        if (state().feedback.length > 0) parts.push(feedbackId());
+        if (description()) parts.push(ids().description);
+        if (state().feedback.length > 0) parts.push(ids().feedback);
         return parts.length > 0 ? parts.join(" ") : undefined;
     });
 
@@ -799,7 +826,7 @@ export function ArrayRenderer(props: ArrayRendererProps): SolidElement {
         >
             <Show when={label()}>{(l) => <legend>{l()}</legend>}</Show>
             <Show when={description()}>
-                {(d) => <p id={descriptionId()}>{d()}</p>}
+                {(d) => <p id={ids().description}>{d()}</p>}
             </Show>
             <For
                 each={state().rows}
@@ -875,7 +902,7 @@ export function ArrayRenderer(props: ArrayRendererProps): SolidElement {
                 )}
             </Show>
             <FeedbackList
-                feedbackId={feedbackId()}
+                feedbackId={ids().feedback}
                 notices={state().feedback}
             />
         </fieldset>
@@ -908,12 +935,16 @@ export function DynamicGroupRenderer(
               )
             : undefined,
     );
-    const descriptionId = createMemo(() => `${scopeState().path}-description`);
-    const feedbackId = createMemo(() => `${scopeState().path}-feedback`);
+    const ids = useContainerIds(
+        engineAccessor,
+        () => scopeState().path,
+        () => props.node.id,
+        () => Boolean(props.node.dataScope),
+    );
     const describedBy = createMemo(() => {
         const parts: string[] = [];
-        if (description()) parts.push(descriptionId());
-        if (scopeState().feedback.length > 0) parts.push(feedbackId());
+        if (description()) parts.push(ids().description);
+        if (scopeState().feedback.length > 0) parts.push(ids().feedback);
         return parts.length > 0 ? parts.join(" ") : undefined;
     });
 
@@ -931,7 +962,7 @@ export function DynamicGroupRenderer(
         >
             <Show when={label()}>{(l) => <legend>{l()}</legend>}</Show>
             <Show when={description()}>
-                {(d) => <p id={descriptionId()}>{d()}</p>}
+                {(d) => <p id={ids().description}>{d()}</p>}
             </Show>
             <Show when={dynState().status === "loading"}>
                 {(_shown) => <p role="status">Loading...</p>}
@@ -956,7 +987,7 @@ export function DynamicGroupRenderer(
             </Show>
             {props.children}
             <FeedbackList
-                feedbackId={feedbackId()}
+                feedbackId={ids().feedback}
                 notices={scopeState().feedback}
             />
         </fieldset>
