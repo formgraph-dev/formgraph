@@ -11,6 +11,20 @@ interface PackageInfo {
     name: string;
     dir: string;
     deps: string[];
+    hasBuildScript: boolean;
+    exports?: unknown;
+}
+
+function collectExportPaths(value: unknown, out: Set<string>): void {
+    if (typeof value === "string") {
+        if (value.startsWith("./")) out.add(value);
+        return;
+    }
+    if (value && typeof value === "object") {
+        for (const v of Object.values(value as Record<string, unknown>)) {
+            collectExportPaths(v, out);
+        }
+    }
 }
 
 const root = findRoot(process.cwd());
@@ -26,6 +40,8 @@ for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
     }
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
         name: string;
+        scripts?: Record<string, string>;
+        exports?: unknown;
         dependencies?: Record<string, string>;
         peerDependencies?: Record<string, string>;
     };
@@ -33,7 +49,13 @@ for (const entry of readdirSync(packagesDir, { withFileTypes: true })) {
         ...manifest.dependencies,
         ...manifest.peerDependencies,
     });
-    packages.set(manifest.name, { name: manifest.name, dir, deps });
+    packages.set(manifest.name, {
+        name: manifest.name,
+        dir,
+        deps,
+        hasBuildScript: Boolean(manifest.scripts?.build),
+        exports: manifest.exports,
+    });
 }
 
 const ordered: PackageInfo[] = [];
@@ -61,11 +83,22 @@ for (const name of [...packages.keys()].sort()) {
 
 for (const pkg of ordered) {
     console.log(`Building ${pkg.name}...`);
-    const result = spawnSync("bun", ["x", "vite", "build"], {
+    const args = pkg.hasBuildScript ? ["run", "build"] : ["x", "vite", "build"];
+    const result = spawnSync("bun", args, {
         cwd: pkg.dir,
         stdio: "inherit",
     });
     if (result.status !== 0) {
         process.exit(result.status ?? 1);
+    }
+    const exportPaths = new Set<string>();
+    collectExportPaths(pkg.exports, exportPaths);
+    for (const rel of exportPaths) {
+        if (!existsSync(join(pkg.dir, rel))) {
+            console.error(
+                `Missing declared export artifact for ${pkg.name}: ${rel}`,
+            );
+            process.exit(1);
+        }
     }
 }

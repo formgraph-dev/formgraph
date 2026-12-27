@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "source": "hatsu.config.ts",
     "env": {},
-    "configHash": "sha256-2c32acf0160fac32ebc07fd4a200eb21168bbfbb79acd29d69f7d524742bd190",
+    "configHash": "sha256-8449802b1c72f034411c062f0be90dded4591f26cd687afdf72fc59b24c1c31e",
     "config": {
         "schemaVersion": 1,
         "repository": {
@@ -63,6 +63,14 @@
                         "exact": true,
                         "tag": "next"
                     },
+                    "npm-svelte": {
+                        "exact": true,
+                        "tag": "next"
+                    },
+                    "npm-svelte-web": {
+                        "exact": true,
+                        "tag": "next"
+                    },
                     "github-release": {
                         "exact": true
                     }
@@ -113,6 +121,14 @@
                         "tag": "latest"
                     },
                     "npm-solid-web": {
+                        "exact": true,
+                        "tag": "latest"
+                    },
+                    "npm-svelte": {
+                        "exact": true,
+                        "tag": "latest"
+                    },
+                    "npm-svelte-web": {
                         "exact": true,
                         "tag": "latest"
                     },
@@ -187,6 +203,8 @@
                             "packages/vue-web/**",
                             "packages/solid/**",
                             "packages/solid-web/**",
+                            "packages/svelte/**",
+                            "packages/svelte-web/**",
                             "packages/binding-core/**",
                             "packages/binding-web/**"
                         ]
@@ -330,6 +348,42 @@
                         "path": "packages/solid-web/CHANGELOG.md",
                         "scope": [
                             "packages/solid-web/**"
+                        ],
+                        "rollup": true
+                    },
+                    "role": "follower",
+                    "follows": "core",
+                    "tag": "{{groupBaseName}}-v{{version}}"
+                },
+                "@formgraph/svelte": {
+                    "files": [
+                        {
+                            "path": "packages/svelte/package.json",
+                            "kind": "manifest"
+                        }
+                    ],
+                    "changelog": {
+                        "path": "packages/svelte/CHANGELOG.md",
+                        "scope": [
+                            "packages/svelte/**"
+                        ],
+                        "rollup": true
+                    },
+                    "role": "follower",
+                    "follows": "core",
+                    "tag": "{{groupBaseName}}-v{{version}}"
+                },
+                "@formgraph/svelte-web": {
+                    "files": [
+                        {
+                            "path": "packages/svelte-web/package.json",
+                            "kind": "manifest"
+                        }
+                    ],
+                    "changelog": {
+                        "path": "packages/svelte-web/CHANGELOG.md",
+                        "scope": [
+                            "packages/svelte-web/**"
                         ],
                         "rollup": true
                     },
@@ -537,6 +591,40 @@
                             {
                                 "name": "@formgraph/solid-web",
                                 "dir": "packages/solid-web"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "id": "npm-svelte",
+                    "adapter": "npm",
+                    "order": 10,
+                    "groups": [
+                        "core"
+                    ],
+                    "options": {
+                        "provenance": true,
+                        "packages": [
+                            {
+                                "name": "@formgraph/svelte",
+                                "dir": "packages/svelte"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "id": "npm-svelte-web",
+                    "adapter": "npm",
+                    "order": 11,
+                    "groups": [
+                        "core"
+                    ],
+                    "options": {
+                        "provenance": true,
+                        "packages": [
+                            {
+                                "name": "@formgraph/svelte-web",
+                                "dir": "packages/svelte-web"
                             }
                         ]
                     }
