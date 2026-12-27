@@ -150,14 +150,19 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         await engine.ready;
 
         engine.setValue("username" as never, "taken-user");
-        const validResult = engine.validate();
-        expect(validResult.valid).toBe(false);
+        engine.validate();
+        await engine.awaitAsyncValidation();
+        expect(
+            engine
+                .field("username")
+                .get()
+                .errors.some((n) => n.message === "Username unavailable"),
+        ).toBe(true);
 
         engine.setValue("username" as never, "available-user");
-        const okResult = engine.validate();
-        expect(
-            okResult.notices.filter((n) => n.path === "username"),
-        ).toHaveLength(0);
+        engine.validate();
+        await engine.awaitAsyncValidation();
+        expect(engine.field("username").get().notices).toHaveLength(0);
 
         engine.dispose();
     });
@@ -297,5 +302,68 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             trigger: "mount",
             dependsOn: [],
         });
+
+        // Malformed structure entries return null instead of crashing.
+        expect(
+            parseSchemaForBuilder(
+                JSON.stringify({ formId: "bad", structure: [null] }),
+            ),
+        ).toBeNull();
+
+        // Localized text, expression required/visible, and unedited static option metadata are preserved.
+        const richNode = {
+            kind: "field",
+            id: "tier",
+            fieldType: "choice",
+            label: { default: "Tier", es: "Nivel" },
+            description: { default: "Pick one" },
+            conditions: {
+                required: { lang: "json-logic", expr: { var: "/flag" } },
+                visible: {
+                    lang: "json-logic",
+                    expr: { "==": [{ var: "/a" }, { var: "/b" }] },
+                },
+            },
+            options: {
+                source: "static",
+                filter: { lang: "json-logic", expr: true },
+                items: [
+                    { value: 1, label: "One", disabled: true, group: "G1" },
+                    { value: 2, label: "Two", meta: { badge: "new" } },
+                ],
+            },
+        } as unknown as Parameters<typeof nodeToBuilderDraft>[0];
+
+        const richDraft = nodeToBuilderDraft(richNode)!;
+        expect(richDraft.visibleWhenPath).toBe("");
+        const mergedRich = builderDraftToNode(
+            { ...richDraft, id: "tier_v2" },
+            richNode,
+        ) as unknown as Record<string, unknown>;
+        expect(mergedRich["label"]).toEqual({ default: "Tier", es: "Nivel" });
+        expect(mergedRich["description"]).toEqual({ default: "Pick one" });
+        expect(mergedRich["conditions"]).toEqual(richNode.conditions);
+        expect(mergedRich["options"]).toEqual(
+            (richNode as unknown as Record<string, unknown>)["options"],
+        );
+    });
+
+    it("reports unknown outbound transformer IDs during schema validation", () => {
+        const registry = buildPlaygroundRegistry({
+            providers: DEFAULT_PROVIDERS,
+            validationSources: DEFAULT_VALIDATION_SOURCES,
+            getSubmitConfig: () => DEFAULT_SUBMIT_CONFIG,
+            onSubmission: () => {},
+        });
+        const order = structuredClone(
+            getPresetById("order-form").schema,
+        ) as unknown as Record<string, unknown>;
+        order["submission"] = {
+            ...(order["submission"] as Record<string, unknown>),
+            transformerId: "missing-transformer",
+        };
+        const res = validatePlaygroundSchema(JSON.stringify(order), registry);
+        expect(res.ok).toBe(false);
+        expect(res.diagnostics.length).toBeGreaterThan(0);
     });
 });

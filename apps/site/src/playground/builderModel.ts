@@ -32,15 +32,50 @@ export interface BuilderSchemaState {
     readonly nodes: readonly Node[];
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+    return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function isValidBuilderNode(entry: unknown): entry is Node {
+    if (!isPlainObject(entry)) return false;
+    if (typeof entry["kind"] !== "string" || typeof entry["id"] !== "string") {
+        return false;
+    }
+    if (entry["kind"] === "field") {
+        const opts = entry["options"];
+        if (
+            isPlainObject(opts) &&
+            opts["source"] === "static" &&
+            Array.isArray(opts["items"])
+        ) {
+            for (const item of opts["items"]) {
+                if (!isPlainObject(item) || !("value" in item)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+function isScalarVisibleOperand(
+    v: unknown,
+): v is string | number | boolean | null {
+    return (
+        v === null ||
+        typeof v === "string" ||
+        typeof v === "number" ||
+        typeof v === "boolean"
+    );
+}
+
 export function parseSchemaForBuilder(
     schemaText: string,
 ): BuilderSchemaState | null {
     try {
         const parsed = JSON.parse(schemaText) as Partial<FormSchema>;
         if (
-            !parsed ||
-            typeof parsed !== "object" ||
-            !Array.isArray(parsed.structure)
+            !isPlainObject(parsed) ||
+            !Array.isArray(parsed.structure) ||
+            !parsed.structure.every(isValidBuilderNode)
         ) {
             return null;
         }
@@ -57,8 +92,16 @@ export function parseSchemaForBuilder(
     }
 }
 
+function stringifyOptionValue(v: unknown): string {
+    if (typeof v === "string") return v;
+    if (typeof v === "number" || typeof v === "boolean") return String(v);
+    return "";
+}
+
 export function isEditableFieldNode(node: Node): boolean {
-    if (node.kind !== "field") return false;
+    if (!node || typeof node !== "object" || node.kind !== "field") {
+        return false;
+    }
     return (
         node.fieldType === "text" ||
         node.fieldType === "number" ||
@@ -72,53 +115,41 @@ export function isEditableFieldNode(node: Node): boolean {
 export function nodeToBuilderDraft(node: Node): BuilderFieldDraft | null {
     if (!isEditableFieldNode(node) || node.kind !== "field") return null;
     const raw = node as Record<string, unknown>;
-    const ui =
-        raw["ui"] && typeof raw["ui"] === "object"
-            ? (raw["ui"] as Record<string, unknown>)
-            : undefined;
-    const rawOptions = raw["options"] as
-        | {
-              readonly source?: string;
-              readonly items?: readonly BuilderOption[];
-          }
-        | undefined;
+    const ui = isPlainObject(raw["ui"]) ? raw["ui"] : undefined;
+    const rawOptions = isPlainObject(raw["options"])
+        ? raw["options"]
+        : undefined;
     const options: BuilderOption[] =
-        rawOptions?.source === "static" && Array.isArray(rawOptions.items)
-            ? rawOptions.items.map((item) => ({
-                  value: String(item.value),
+        rawOptions?.["source"] === "static" &&
+        Array.isArray(rawOptions["items"])
+            ? rawOptions["items"].filter(isPlainObject).map((item) => ({
+                  value: stringifyOptionValue(item["value"]),
                   label:
-                      typeof item.label === "string"
-                          ? item.label
-                          : String(item.value),
+                      typeof item["label"] === "string"
+                          ? item["label"]
+                          : stringifyOptionValue(item["value"]),
               }))
             : [];
 
     let visibleWhenPath = "";
     let visibleWhenValue = "";
-    const conds = raw["conditions"] as
-        | {
-              readonly required?: unknown;
-              readonly visible?: {
-                  readonly lang?: string;
-                  readonly expr?: unknown;
-              };
-          }
-        | undefined;
-    if (
-        conds?.visible?.lang === "json-logic" &&
-        conds.visible.expr &&
-        typeof conds.visible.expr === "object"
-    ) {
-        const eq = (conds.visible.expr as Record<string, unknown>)["=="];
+    const conds = isPlainObject(raw["conditions"])
+        ? raw["conditions"]
+        : undefined;
+    const visible =
+        conds && isPlainObject(conds["visible"]) ? conds["visible"] : undefined;
+    if (visible?.["lang"] === "json-logic" && isPlainObject(visible["expr"])) {
+        const eq = visible["expr"]["=="];
         if (Array.isArray(eq) && eq.length === 2) {
-            const left = eq[0] as { readonly var?: unknown } | undefined;
+            const left = eq[0];
+            const right = eq[1];
             if (
-                left &&
-                typeof left === "object" &&
-                typeof left.var === "string"
+                isPlainObject(left) &&
+                typeof left["var"] === "string" &&
+                isScalarVisibleOperand(right)
             ) {
-                visibleWhenPath = left.var;
-                visibleWhenValue = String(eq[1] ?? "");
+                visibleWhenPath = left["var"];
+                visibleWhenValue = right === null ? "" : String(right);
             }
         }
     }
@@ -131,7 +162,7 @@ export function nodeToBuilderDraft(node: Node): BuilderFieldDraft | null {
             typeof raw["description"] === "string" ? raw["description"] : "",
         placeholder:
             typeof raw["placeholder"] === "string" ? raw["placeholder"] : "",
-        required: conds?.required === true,
+        required: conds?.["required"] === true,
         variant: typeof ui?.["variant"] === "string" ? ui["variant"] : "",
         options,
         visibleWhenPath,
@@ -146,40 +177,60 @@ function parseConditionValue(raw: string): string | number | boolean {
     return raw;
 }
 
+function optionsEqual(
+    a: readonly BuilderOption[],
+    b: readonly BuilderOption[],
+): boolean {
+    if (a.length !== b.length) return false;
+    return a.every(
+        (opt, i) => opt.value === b[i]?.value && opt.label === b[i]?.label,
+    );
+}
+
+function applyTextProperty(
+    base: Record<string, unknown>,
+    key: "label" | "description" | "placeholder",
+    draftValue: string,
+    existingRaw: Record<string, unknown> | undefined,
+): void {
+    const trimmed = draftValue.trim();
+    if (trimmed) {
+        base[key] = trimmed;
+    } else if (existingRaw && isPlainObject(existingRaw[key])) {
+        // Preserve localized text object when the user did not enter a string override.
+        base[key] = existingRaw[key];
+    } else {
+        delete base[key];
+    }
+}
+
 export function builderDraftToNode(
     draft: BuilderFieldDraft,
     existing?: Node,
 ): Node {
-    const base: Record<string, unknown> =
+    const existingRaw =
         existing && existing.kind === "field"
-            ? { ...(existing as unknown as Record<string, unknown>) }
-            : { kind: "field" };
+            ? (existing as unknown as Record<string, unknown>)
+            : undefined;
+    const prevDraft = existing ? nodeToBuilderDraft(existing) : null;
+    const base: Record<string, unknown> = existingRaw
+        ? { ...existingRaw }
+        : { kind: "field" };
 
     base["kind"] = "field";
     base["id"] = draft.id.trim() || "field";
     base["fieldType"] = draft.fieldType;
 
-    if (draft.label.trim()) base["label"] = draft.label.trim();
-    else delete base["label"];
-
-    if (draft.description.trim())
-        base["description"] = draft.description.trim();
-    else delete base["description"];
+    applyTextProperty(base, "label", draft.label, existingRaw);
+    applyTextProperty(base, "description", draft.description, existingRaw);
 
     if (draft.fieldType === "text") {
-        if (draft.placeholder.trim()) {
-            base["placeholder"] = draft.placeholder.trim();
-        } else {
-            delete base["placeholder"];
-        }
+        applyTextProperty(base, "placeholder", draft.placeholder, existingRaw);
     } else {
         delete base["placeholder"];
     }
 
-    const existingUi =
-        base["ui"] && typeof base["ui"] === "object"
-            ? { ...(base["ui"] as Record<string, unknown>) }
-            : {};
+    const existingUi = isPlainObject(base["ui"]) ? { ...base["ui"] } : {};
     if (draft.variant.trim()) {
         existingUi["variant"] = draft.variant.trim();
         base["ui"] = existingUi;
@@ -196,12 +247,12 @@ export function builderDraftToNode(
     }
 
     if (draft.fieldType === "choice" || draft.fieldType === "multi-choice") {
-        const existingOptions = base["options"] as
-            | { readonly source?: string }
-            | undefined;
-        // Preserve non-static (e.g., provider-backed) options unless the field
-        // is already using static options or has no options yet.
-        if (!existingOptions || existingOptions.source === "static") {
+        const existingOptions = isPlainObject(base["options"])
+            ? base["options"]
+            : undefined;
+        // Preserve non-static options and unedited static options (including
+        // filter, disableWhen, item disabled/meta/group, and typed values).
+        if (!existingOptions) {
             base["options"] = {
                 source: "static",
                 items:
@@ -218,36 +269,77 @@ export function builderDraftToNode(
                               { value: "option-2", label: "Option 2" },
                           ],
             };
+        } else if (
+            existingOptions["source"] === "static" &&
+            (!prevDraft || !optionsEqual(draft.options, prevDraft.options))
+        ) {
+            const existingItems = Array.isArray(existingOptions["items"])
+                ? existingOptions["items"].filter(isPlainObject)
+                : [];
+            const mergedItems =
+                draft.options.length > 0
+                    ? draft.options.map((opt) => {
+                          const label =
+                              opt.label.trim() || opt.value.trim() || "Option";
+                          const match = existingItems.find(
+                              (item) =>
+                                  item["label"] === label ||
+                                  stringifyOptionValue(item["value"]) ===
+                                      opt.value.trim(),
+                          );
+                          if (match) {
+                              return { ...match, label };
+                          }
+                          return {
+                              value: opt.value.trim() || "option",
+                              label,
+                          };
+                      })
+                    : [
+                          { value: "option-1", label: "Option 1" },
+                          { value: "option-2", label: "Option 2" },
+                      ];
+            base["options"] = {
+                ...existingOptions,
+                source: "static",
+                items: mergedItems,
+            };
         }
     } else {
         delete base["options"];
     }
 
-    const existingConditions =
-        base["conditions"] && typeof base["conditions"] === "object"
-            ? { ...(base["conditions"] as Record<string, unknown>) }
-            : {};
+    const existingConditions = isPlainObject(base["conditions"])
+        ? { ...base["conditions"] }
+        : {};
+    const existingRequired = existingConditions["required"];
     if (draft.required) {
         existingConditions["required"] = true;
-    } else {
+    } else if (
+        existingRequired === undefined ||
+        typeof existingRequired === "boolean"
+    ) {
         delete existingConditions["required"];
     }
 
-    const hadSimpleVisibleEq =
-        existing !== undefined &&
-        nodeToBuilderDraft(existing)?.visibleWhenPath !== "";
-    if (draft.visibleWhenPath.trim()) {
-        existingConditions["visible"] = {
-            lang: "json-logic",
-            expr: {
-                "==": [
-                    { var: draft.visibleWhenPath.trim() },
-                    parseConditionValue(draft.visibleWhenValue.trim()),
-                ],
-            },
-        };
-    } else if (hadSimpleVisibleEq) {
-        delete existingConditions["visible"];
+    const visibleUnchanged =
+        prevDraft !== null &&
+        draft.visibleWhenPath === prevDraft.visibleWhenPath &&
+        draft.visibleWhenValue === prevDraft.visibleWhenValue;
+    if (!visibleUnchanged) {
+        if (draft.visibleWhenPath.trim()) {
+            existingConditions["visible"] = {
+                lang: "json-logic",
+                expr: {
+                    "==": [
+                        { var: draft.visibleWhenPath.trim() },
+                        parseConditionValue(draft.visibleWhenValue.trim()),
+                    ],
+                },
+            };
+        } else if (prevDraft !== null && prevDraft.visibleWhenPath !== "") {
+            delete existingConditions["visible"];
+        }
     }
 
     if (Object.keys(existingConditions).length > 0) {

@@ -202,11 +202,13 @@ function PreviewInner(props: {
                     <Button
                         variant="text"
                         label="Undo"
+                        disabled={form().submitting}
                         onClick={() => props.engine.history.undo()}
                     />
                     <Button
                         variant="text"
                         label="Redo"
+                        disabled={form().submitting}
                         onClick={() => props.engine.history.redo()}
                     />
                 </div>
@@ -238,6 +240,7 @@ function PreviewInner(props: {
                                 type="button"
                                 variant="outlined"
                                 label="Reset"
+                                disabled={form().submitting}
                                 onClick={() => {
                                     setSubmitStatus(null);
                                     props.engine.reset();

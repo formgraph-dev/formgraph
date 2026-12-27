@@ -148,16 +148,27 @@ function PlaygroundPage(): SolidElement {
         validatePlaygroundSchema(schemaText(), registry()),
     );
 
+    const [lastValidSchema, setLastValidSchema] = createSignal(
+        initialPreset.schema,
+    );
+
+    createEffect(
+        () => validation(),
+        (res) => {
+            if (res.ok && res.schema) {
+                setLastValidSchema(res.schema);
+            }
+        },
+    );
+
     const [activeEngine, setActiveEngine] =
         createSignal<PlaygroundEngine | null>(null);
 
     createEffect(
-        () => [validation(), registry(), redactPaths()] as const,
-        ([res, reg, redactions]) => {
-            if (!res.ok || !res.schema) return;
-
+        () => [lastValidSchema(), registry(), redactPaths()] as const,
+        ([schema, reg, redactions]) => {
             const nextEngine = createSolidWebFormEngine({
-                schema: res.schema,
+                schema,
                 registry: reg,
                 plugins: {
                     debug: {

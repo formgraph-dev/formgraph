@@ -17,6 +17,7 @@ import {
     useArray,
     useContent,
     useField,
+    useForm,
     type ArrayRendererProps,
     type ContentRendererProps,
     type FieldRendererProps,
@@ -134,9 +135,10 @@ function firstSupportingMessage(
 function PureformTextRenderer(
     props: FieldRendererProps<string | null>,
 ): SolidElement {
-    const { state, setValue, onFocus, onBlur, ids } = useField<string | null>(
-        () => props.controller,
-    );
+    const { state, setValue, onFocus, onBlur, registerElement, ids } = useField<
+        string | null
+    >(() => props.controller);
+    const form = useForm();
 
     const variant = createMemo(
         () =>
@@ -163,6 +165,7 @@ function PureformTextRenderer(
     const supporting = createMemo(() =>
         firstSupportingMessage(state().description, state().feedback),
     );
+    const isDisabled = createMemo(() => state().disabled || form().submitting);
 
     return (
         <div class={fieldWrapStyles}>
@@ -176,7 +179,7 @@ function PureformTextRenderer(
                         label={state().label}
                         placeholder={state().placeholder}
                         value={state().value ?? ""}
-                        disabled={state().disabled}
+                        disabled={isDisabled()}
                         readOnly={state().readOnly}
                         required={state().required}
                         error={err()}
@@ -186,6 +189,7 @@ function PureformTextRenderer(
                         }}
                         slotProps={{
                             input: {
+                                ref: registerElement,
                                 onFocus,
                                 onBlur,
                             },
@@ -201,7 +205,7 @@ function PureformTextRenderer(
                         label={state().label}
                         placeholder={state().placeholder}
                         value={state().value ?? ""}
-                        disabled={state().disabled}
+                        disabled={isDisabled()}
                         readOnly={state().readOnly}
                         required={state().required}
                         error={err()}
@@ -211,6 +215,7 @@ function PureformTextRenderer(
                         }}
                         slotProps={{
                             input: {
+                                ref: registerElement,
                                 onFocus,
                                 onBlur,
                             },
@@ -225,9 +230,10 @@ function PureformTextRenderer(
 function PureformNumberRenderer(
     props: FieldRendererProps<number | null>,
 ): SolidElement {
-    const { state, setValue, onFocus, onBlur, ids } = useField<number | null>(
-        () => props.controller,
-    );
+    const { state, setValue, onFocus, onBlur, registerElement, ids } = useField<
+        number | null
+    >(() => props.controller);
+    const form = useForm();
 
     const err = createMemo(() => firstErrorMessage(state().feedback));
     const supporting = createMemo(() =>
@@ -247,7 +253,7 @@ function PureformNumberRenderer(
                         ? ""
                         : String(state().value)
                 }
-                disabled={state().disabled}
+                disabled={state().disabled || form().submitting}
                 readOnly={state().readOnly}
                 required={state().required}
                 error={err()}
@@ -262,6 +268,7 @@ function PureformNumberRenderer(
                 }}
                 slotProps={{
                     input: {
+                        ref: registerElement,
                         onFocus,
                         onBlur,
                     },
@@ -274,9 +281,10 @@ function PureformNumberRenderer(
 function PureformBooleanRenderer(
     props: FieldRendererProps<boolean | null>,
 ): SolidElement {
-    const { state, setValue, ids } = useField<boolean | null>(
-        () => props.controller,
-    );
+    const { state, setValue, onFocus, onBlur, registerElement, ids } = useField<
+        boolean | null
+    >(() => props.controller);
+    const form = useForm();
 
     const variant = createMemo(
         () =>
@@ -284,6 +292,7 @@ function PureformBooleanRenderer(
                 ?.variant,
     );
     const err = createMemo(() => firstErrorMessage(state().feedback));
+    const isDisabled = createMemo(() => state().disabled || form().submitting);
 
     return (
         <div class={fieldWrapStyles}>
@@ -295,13 +304,22 @@ function PureformBooleanRenderer(
                             <Checkbox
                                 id={ids().input}
                                 checked={Boolean(state().value)}
-                                disabled={state().disabled}
+                                disabled={isDisabled()}
                                 readOnly={state().readOnly}
                                 required={state().required}
                                 invalid={Boolean(err())}
                                 aria-label={state().label ?? props.node.id}
                                 onCheckedChange={(d) => {
+                                    if (state().readOnly || isDisabled())
+                                        return;
                                     setValue(d.checked === true);
+                                }}
+                                slotProps={{
+                                    input: {
+                                        ref: registerElement,
+                                        onFocus,
+                                        onBlur,
+                                    },
                                 }}
                             />
                         }
@@ -310,13 +328,22 @@ function PureformBooleanRenderer(
                             <Switch
                                 id={ids().input}
                                 checked={Boolean(state().value)}
-                                disabled={state().disabled}
+                                disabled={isDisabled()}
                                 readOnly={state().readOnly}
                                 required={state().required}
                                 invalid={Boolean(err())}
                                 aria-label={state().label ?? props.node.id}
                                 onCheckedChange={(d) => {
+                                    if (state().readOnly || isDisabled())
+                                        return;
                                     setValue(d.checked === true);
+                                }}
+                                slotProps={{
+                                    input: {
+                                        ref: registerElement,
+                                        onFocus,
+                                        onBlur,
+                                    },
                                 }}
                             />
                         )}
@@ -353,9 +380,10 @@ function PureformBooleanRenderer(
 function PureformDateRenderer(
     props: FieldRendererProps<string | null>,
 ): SolidElement {
-    const { state, setValue, onFocus, onBlur, ids } = useField<string | null>(
-        () => props.controller,
-    );
+    const { state, setValue, onFocus, onBlur, registerElement, ids } = useField<
+        string | null
+    >(() => props.controller);
+    const form = useForm();
 
     const inputType = createMemo(() => resolveDateInputType(props.node));
     const err = createMemo(() => firstErrorMessage(state().feedback));
@@ -371,16 +399,30 @@ function PureformDateRenderer(
                 type={inputType()}
                 label={state().label}
                 value={formatDateInputValue(state().value, props.node)}
-                disabled={state().disabled}
+                disabled={state().disabled || form().submitting}
                 readOnly={state().readOnly}
                 required={state().required}
                 error={err()}
                 supportingText={supporting()}
                 onValueChange={(d) => {
-                    setValue(parseDateInputValue(d.value, props.node));
+                    if (d.value === "") {
+                        props.controller.setInputError(null);
+                        setValue(null);
+                        return;
+                    }
+                    const parsed = parseDateInputValue(d.value, props.node);
+                    if (parsed === null) {
+                        props.controller.setInputError(
+                            "Invalid date or time value",
+                        );
+                        return;
+                    }
+                    props.controller.setInputError(null);
+                    setValue(parsed);
                 }}
                 slotProps={{
                     input: {
+                        ref: registerElement,
                         onFocus,
                         onBlur,
                     },
@@ -393,15 +435,18 @@ function PureformDateRenderer(
 function PureformChoiceRenderer(
     props: FieldRendererProps<Json | null>,
 ): SolidElement {
-    const { state, setValue, ids } = useField<Json | null>(
-        () => props.controller,
-    );
+    const { state, setValue, onFocus, onBlur, registerElement, ids } =
+        useField<Json | null>(() => props.controller);
+    const form = useForm();
 
     const options = createMemo<readonly ResolvedOption[]>(
         () => state().options ?? [],
     );
     const err = createMemo(() => firstErrorMessage(state().feedback));
     const isLoading = createMemo(() => Boolean(state().validating));
+    const isDisabled = createMemo(
+        () => state().disabled || isLoading() || form().submitting,
+    );
 
     const selectItems = createMemo(() =>
         options().map((opt, idx) => ({
@@ -430,7 +475,7 @@ function PureformChoiceRenderer(
                 id={ids().input}
                 aria-label={state().label ?? props.node.id}
                 value={currentToken()}
-                disabled={state().disabled || isLoading()}
+                disabled={isDisabled() || state().readOnly}
                 invalid={Boolean(err())}
                 required={state().required}
                 placeholder={
@@ -438,12 +483,21 @@ function PureformChoiceRenderer(
                 }
                 items={selectItems()}
                 onValueChange={(d) => {
+                    if (state().readOnly || isDisabled()) return;
                     if (!d.value || d.value === CLEAR_OPTION_TOKEN) {
                         setValue(null);
                         return;
                     }
                     const decoded = decodeSelectOptionToken(d.value, options());
                     setValue(decoded.matched ? decoded.value : null);
+                }}
+                slotProps={{
+                    select: {
+                        ref: registerElement,
+                        onFocus,
+                        onBlur,
+                        "aria-readonly": state().readOnly ? "true" : undefined,
+                    },
                 }}
             />
             <Show when={Boolean(state().description && !err())}>
@@ -475,7 +529,9 @@ function PureformChoiceRenderer(
 function PureformMultiChoiceRenderer(
     props: FieldRendererProps<Json>,
 ): SolidElement {
-    const { state, setValue } = useField<Json>(() => props.controller);
+    const { state, setValue, onFocus, onBlur, registerElement } =
+        useField<Json>(() => props.controller);
+    const form = useForm();
 
     const options = createMemo<readonly ResolvedOption[]>(
         () => state().options ?? [],
@@ -485,8 +541,10 @@ function PureformMultiChoiceRenderer(
         return Array.isArray(val) ? (val as readonly Json[]) : [];
     });
     const err = createMemo(() => firstErrorMessage(state().feedback));
+    const isDisabled = createMemo(() => state().disabled || form().submitting);
 
     const toggleOption = (optVal: Json, checked: boolean) => {
+        if (state().readOnly || isDisabled()) return;
         const current = selectedValues();
         const next = checked
             ? [...current, optVal]
@@ -511,19 +569,31 @@ function PureformMultiChoiceRenderer(
                         `${String(opt.value)}:${opt.label}`
                     }
                 >
-                    {(opt) => (
+                    {(opt, idx) => (
                         <div class={toggleLeftStyles}>
                             <Checkbox
                                 checked={selectedValues().some((v) =>
                                     Object.is(v, opt().value),
                                 )}
-                                disabled={state().disabled || opt().disabled}
+                                disabled={isDisabled() || opt().disabled}
+                                readOnly={state().readOnly}
                                 aria-label={opt().label}
                                 onCheckedChange={(d) => {
                                     toggleOption(
                                         opt().value,
                                         d.checked === true,
                                     );
+                                }}
+                                slotProps={{
+                                    input: {
+                                        ref: (el: HTMLElement) => {
+                                            if (idx() === 0) {
+                                                registerElement(el);
+                                            }
+                                        },
+                                        onFocus,
+                                        onBlur,
+                                    },
                                 }}
                             />
                             <Text as="span" textStyle="bodyMedium">
@@ -575,10 +645,14 @@ function PureformGroupRenderer(props: GroupRendererProps): SolidElement {
 
 function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
     const { state, append, remove } = useArray(() => props.controller);
+    const form = useForm();
     const label = createMemo(() => {
         const raw = props.node.label;
         return typeof raw === "string" ? raw : props.node.id;
     });
+    const isLocked = createMemo(
+        () => state().disabled || state().readOnly || form().submitting,
+    );
 
     return (
         <Card.Root variant="outlined">
@@ -590,7 +664,7 @@ function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
                     <Button
                         variant="tonal"
                         label="Add item"
-                        disabled={state().disabled || state().readOnly}
+                        disabled={isLocked()}
                         onClick={() => append()}
                     />
                 </div>
@@ -606,10 +680,7 @@ function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
                                         <Button
                                             variant="text"
                                             label="Remove"
-                                            disabled={
-                                                state().disabled ||
-                                                state().readOnly
-                                            }
+                                            disabled={isLocked()}
                                             onClick={() => remove(index())}
                                         />
                                     </div>
