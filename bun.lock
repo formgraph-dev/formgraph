@@ -40,6 +40,28 @@
         "@formgraph/schema": "workspace:^",
       },
     },
+    "packages/binding-web": {
+      "name": "@formgraph/binding-web",
+      "version": "0.0.0",
+      "dependencies": {
+        "@formgraph/binding-core": "workspace:^",
+      },
+      "devDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+      "peerDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+      },
+    },
     "packages/engine": {
       "name": "@formgraph/engine",
       "version": "0.0.0",
@@ -138,6 +160,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@formgraph/binding-core": "workspace:^",
+        "@formgraph/binding-web": "workspace:^",
       },
       "devDependencies": {
         "@formgraph/engine": "workspace:^",
@@ -299,6 +322,8 @@
     "@commander-js/extra-typings": ["@commander-js/extra-typings@15.1.0", "", { "peerDependencies": { "commander": "~15.1.0" } }, "sha512-FsI7l5tFON52RyyDKyCkvwFl+peHZuP5TZ7AhxbDFGo/5T6KQd4+KE48aJ8jrDSSAQDvZ8hYKX47fmwZ5bGFNw=="],
 
     "@formgraph/binding-core": ["@formgraph/binding-core@workspace:packages/binding-core"],
+
+    "@formgraph/binding-web": ["@formgraph/binding-web@workspace:packages/binding-web"],
 
     "@formgraph/engine": ["@formgraph/engine@workspace:packages/engine"],
 

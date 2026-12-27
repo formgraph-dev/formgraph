@@ -1,5 +1,5 @@
+export { createDefaultOnSubmitFailed } from "@formgraph/binding-core";
 export {
-    createAdapterFormEngine as createReactFormEngine,
-    createDefaultOnSubmitFailed,
     createWebFocusDriver,
-} from "@formgraph/binding-core";
+    createWebFormEngine as createReactFormEngine,
+} from "@formgraph/binding-web";

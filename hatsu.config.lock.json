@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "source": "hatsu.config.ts",
     "env": {},
-    "configHash": "sha256-9ca162e1627ef5d83cafb50acbeae7d9dec475f20bc62b7e91f38fa691addefa",
+    "configHash": "sha256-6a5cd6416f471bd338899a99f9b861defe09e9b7f06f75a46bddb42f84148d22",
     "config": {
         "schemaVersion": 1,
         "repository": {
@@ -113,6 +113,10 @@
                             "kind": "manifest"
                         },
                         {
+                            "path": "packages/binding-web/package.json",
+                            "kind": "manifest"
+                        },
+                        {
                             "path": "bun.lock",
                             "kind": "lockfile",
                             "refresh": [
@@ -138,7 +142,8 @@
                             "packages/macros/**",
                             "packages/testing/**",
                             "packages/react/**",
-                            "packages/binding-core/**"
+                            "packages/binding-core/**",
+                            "packages/binding-web/**"
                         ]
                     },
                     "tag": "v{{version}}"
@@ -257,6 +262,10 @@
                             {
                                 "name": "@formgraph/binding-core",
                                 "dir": "packages/binding-core"
+                            },
+                            {
+                                "name": "@formgraph/binding-web",
+                                "dir": "packages/binding-web"
                             }
                         ]
                     }

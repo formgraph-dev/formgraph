@@ -1,0 +1,48 @@
+{
+    "name": "@formgraph/binding-web",
+    "version": "0.0.0",
+    "description": "Shared web/DOM helpers for FormGraph framework adapters",
+    "homepage": "https://github.com/formgraph-dev/formgraph#readme",
+    "bugs": {
+        "url": "https://github.com/formgraph-dev/formgraph/issues"
+    },
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/formgraph-dev/formgraph.git",
+        "directory": "packages/binding-web"
+    },
+    "files": [
+        "dist"
+    ],
+    "type": "module",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.mjs",
+            "require": "./dist/index.mjs"
+        }
+    },
+    "publishConfig": {
+        "access": "public"
+    },
+    "dependencies": {
+        "@formgraph/binding-core": "workspace:^"
+    },
+    "devDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    },
+    "peerDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^"
+    }
+}

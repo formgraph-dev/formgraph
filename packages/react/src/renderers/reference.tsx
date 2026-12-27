@@ -1,4 +1,11 @@
-import { describeBy } from "@formgraph/binding-core";
+import {
+    CLEAR_OPTION_TOKEN,
+    decodeSelectOptionToken,
+    describeBy,
+    encodeSelectOptionToken,
+    parseNumberInput,
+    resolveDateInputType,
+} from "@formgraph/binding-web";
 import type { FieldState, Notice } from "@formgraph/engine/core";
 import type { Json } from "@formgraph/schema";
 import { useEffect, useRef, useState } from "react";
@@ -180,29 +187,21 @@ export function NumberFieldRenderer({
 
     const handleChange = (text: string) => {
         setRaw(text);
-        const trimmed = text.trim();
-        if (trimmed === "") {
+        const result = parseNumberInput(text, isInteger);
+        if (result.kind === "empty") {
             lastCommittedRef.current = { value: null, raw: text };
             controller.setInputError(null);
             setValue(null);
             return;
         }
-        const parsed = Number(trimmed);
-        if (
-            !Number.isFinite(parsed) ||
-            (isInteger && !Number.isInteger(parsed))
-        ) {
+        if (result.kind === "invalid") {
             lastCommittedRef.current = null;
-            controller.setInputError(
-                isInteger
-                    ? "Enter a valid whole number"
-                    : "Enter a valid number",
-            );
+            controller.setInputError(result.message);
             return;
         }
-        lastCommittedRef.current = { value: parsed, raw: text };
+        lastCommittedRef.current = { value: result.value, raw: text };
         controller.setInputError(null);
-        setValue(parsed);
+        setValue(result.value);
     };
 
     return (
@@ -340,12 +339,7 @@ export function ChoiceFieldRenderer({
         );
     }
 
-    const CLEAR_OPTION_TOKEN = "__fg_clear__";
-    const selectedIdx = options.findIndex((opt) =>
-        Object.is(state.value, opt.value),
-    );
-    const selectedToken =
-        selectedIdx >= 0 ? String(selectedIdx) : CLEAR_OPTION_TOKEN;
+    const selectedToken = encodeSelectOptionToken(state.value, options);
 
     return (
         <div>
@@ -370,14 +364,12 @@ export function ChoiceFieldRenderer({
                 aria-describedby={describedBy}
                 onChange={(e) => {
                     if (state.readOnly) return;
-                    const token = e.target.value;
-                    if (token === CLEAR_OPTION_TOKEN) {
-                        setValue(null);
-                        return;
-                    }
-                    const found = options[Number(token)];
-                    if (found) {
-                        setValue(found.value);
+                    const decoded = decodeSelectOptionToken(
+                        e.target.value,
+                        options,
+                    );
+                    if (decoded.matched) {
+                        setValue(decoded.value);
                     }
                 }}
                 onFocus={onFocus}
@@ -411,21 +403,7 @@ export function DateFieldRenderer({
         useField<string>(controller);
     const ref = useRegisterElement(controller);
     const describedBy = getDescribedBy(state.description, state.feedback, ids);
-    const granularity = (node as { readonly granularity?: string }).granularity;
-    const variant = (node.ui as { readonly variant?: string } | undefined)
-        ?.variant;
-    const inputType =
-        granularity === "date-time"
-            ? "datetime-local"
-            : granularity === "time"
-              ? "time"
-              : granularity === "date"
-                ? "date"
-                : variant === "datetime" || variant === "date-time"
-                  ? "datetime-local"
-                  : variant === "time"
-                    ? "time"
-                    : "date";
+    const inputType = resolveDateInputType(node);
 
     return (
         <div>

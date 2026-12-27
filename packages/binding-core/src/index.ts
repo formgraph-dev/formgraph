@@ -1,5 +1,4 @@
 export {
-    describeBy,
     emitMissingRendererWarning,
     formatReadOnlyFallbackValue,
     isDevRuntime,
@@ -13,7 +12,6 @@ export {
 export {
     createAdapterFormEngine,
     createDefaultOnSubmitFailed,
-    createWebFocusDriver,
 } from "./platform.js";
 export {
     and,

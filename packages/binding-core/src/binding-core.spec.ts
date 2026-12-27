@@ -8,9 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
     and,
-    createWebFocusDriver,
     defineRenderers,
-    describeBy,
     emitMissingRendererWarning,
     formatReadOnlyFallbackValue,
     hasVariant,
@@ -178,7 +176,7 @@ describe("@formgraph/binding-core", () => {
         });
     });
 
-    it("formats fallback values, ARIA describedby, and deduplicates W_NO_RENDERER", () => {
+    it("formats fallback values and deduplicates W_NO_RENDERER", () => {
         expect(truncateJson({ a: 1, b: "hello" }, 10)).toBe('{"a":1,"b"…');
         expect(
             formatReadOnlyFallbackValue({
@@ -189,18 +187,6 @@ describe("@formgraph/binding-core", () => {
         expect(
             formatReadOnlyFallbackValue({ value: { nested: true } } as never),
         ).toBe("Not available on this device");
-        expect(
-            describeBy(true, true, { description: "d", feedback: "f" }),
-        ).toBe("d f");
-        expect(
-            describeBy(false, false, { description: "d", feedback: "f" }),
-        ).toBeUndefined();
-
-        const driver = createWebFocusDriver();
-        const focus = vi.fn<() => void>();
-        expect(driver.focus({ focus })).toBe(true);
-        expect(focus).toHaveBeenCalledTimes(1);
-        expect(driver.focus(null)).toBe(false);
 
         const compiledRes = compileSchema({
             schemaVersion: "1.0",

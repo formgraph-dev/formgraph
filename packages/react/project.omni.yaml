@@ -7,6 +7,7 @@ extends:
 dependencies:
   append:
     - "@formgraph/binding-core"
+    - "@formgraph/binding-web"
     - "@formgraph/schema"
     - "@formgraph/engine"
     - "@formgraph/testing"

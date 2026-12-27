@@ -1,9 +1,9 @@
 import {
-    describeBy,
     formatReadOnlyFallbackValue,
     isDevRuntime,
     truncateJson,
 } from "@formgraph/binding-core";
+import { describeBy } from "@formgraph/binding-web";
 import type {
     ContentController,
     FieldController,

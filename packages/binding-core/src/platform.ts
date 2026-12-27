@@ -1,7 +1,6 @@
 import {
     createFormEngine,
     type CreateFormEngineOptions,
-    type FocusDriver,
     type FormEngine,
     type SubmitResult,
 } from "@formgraph/engine";
@@ -14,26 +13,6 @@ const FOCUSABLE_REASONS = new Set<string>([
     "conflicts",
     "schema",
 ]);
-
-/**
- * Default web `FocusDriver`: invokes `.focus()` on any opaque element handle
- * that exposes a `focus` method (DOM elements, RN `TextInput` refs, test doubles).
- */
-export function createWebFocusDriver(): FocusDriver {
-    return {
-        focus(el: unknown): boolean {
-            if (
-                el !== null &&
-                typeof el === "object" &&
-                typeof (el as { focus?: unknown }).focus === "function"
-            ) {
-                (el as { focus(): void }).focus();
-                return true;
-            }
-            return false;
-        },
-    };
-}
 
 /**
  * Creates the adapter default `onSubmitFailed` handler per `docs/design/11-rendering-and-adapters.md` §8.
@@ -72,8 +51,10 @@ export function createDefaultOnSubmitFailed(
 }
 
 /**
- * Convenience wrapper around `createFormEngine` that installs the default web
- * `focusDriver` and `onSubmitFailed` handler unless overridden.
+ * Platform-agnostic convenience wrapper around `createFormEngine` that
+ * installs the default `onSubmitFailed` handler unless overridden.
+ * Platform bindings (such as `@formgraph/binding-web`) wrap this helper to
+ * supply a platform-specific default `focusDriver`.
  */
 export function createAdapterFormEngine(
     options: CreateFormEngineOptions,
@@ -81,7 +62,6 @@ export function createAdapterFormEngine(
     let engineRef: FormEngine | null = null;
     const merged = {
         ...options,
-        focusDriver: options.focusDriver ?? createWebFocusDriver(),
         onSubmitFailed:
             options.onSubmitFailed ??
             createDefaultOnSubmitFailed(() => engineRef),

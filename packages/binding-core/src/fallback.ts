@@ -40,20 +40,6 @@ export function formatReadOnlyFallbackValue(
 }
 
 /**
- * Builds an `aria-describedby` attribute string from active description/feedback IDs.
- */
-export function describeBy(
-    hasDescription: boolean,
-    hasFeedback: boolean,
-    ids: { readonly description: string; readonly feedback: string },
-): string | undefined {
-    const parts: string[] = [];
-    if (hasDescription) parts.push(ids.description);
-    if (hasFeedback) parts.push(ids.feedback);
-    return parts.length > 0 ? parts.join(" ") : undefined;
-}
-
-/**
  * Detects whether the current runtime is a development build (`11 §6`).
  * Unknown environments default to `false` (production).
  */

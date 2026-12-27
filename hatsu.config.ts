@@ -7,6 +7,7 @@ const CORE_NPM_PACKAGES: ReadonlyArray<{ name: string; dir: string }> = [
     { name: "@formgraph/expr-fn", dir: "packages/expr-fn" },
     { name: "@formgraph/engine", dir: "packages/engine" },
     { name: "@formgraph/binding-core", dir: "packages/binding-core" },
+    { name: "@formgraph/binding-web", dir: "packages/binding-web" },
     // @anchor:new-core-npm-package
 ];
 
@@ -86,6 +87,7 @@ export default defineConfig(githubActions(), {
                         "packages/testing/**",
                         "packages/react/**",
                         "packages/binding-core/**",
+              "packages/binding-web/**",
                         // @anchor:new-core-trigger
                     ],
                 },
@@ -106,6 +108,7 @@ export default defineConfig(githubActions(), {
                         path: "packages/binding-core/package.json",
                         kind: "manifest",
                     },
+          { path: "packages/binding-web/package.json", kind: "manifest" },
                     // @anchor:new-core-manifest
                     {
                         path: "bun.lock",
