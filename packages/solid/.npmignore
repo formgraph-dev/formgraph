@@ -1,0 +1,10 @@
+src
+vitest.config.*.ts
+vite.config.ts
+tsconfig*.json
+project.omni.yaml
+*.spec.ts
+*.test.ts
+*.spec.tsx
+*.test.tsx
+.vitest

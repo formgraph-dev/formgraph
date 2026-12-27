@@ -30,6 +30,12 @@ const FOLLOWER_NPM_GROUPS: ReadonlyArray<{
         group: "@formgraph/vue-web",
         dir: "packages/vue-web",
     },
+    { id: "npm-solid", group: "@formgraph/solid", dir: "packages/solid" },
+    {
+        id: "npm-solid-web",
+        group: "@formgraph/solid-web",
+        dir: "packages/solid-web",
+    },
     // @anchor:new-follower-npm-package
 ];
 
@@ -100,6 +106,8 @@ export default defineConfig(githubActions(), {
                         "packages/react-web/**",
                         "packages/vue/**",
                         "packages/vue-web/**",
+                        "packages/solid/**",
+                        "packages/solid-web/**",
                         "packages/binding-core/**",
                         "packages/binding-web/**",
                         // @anchor:new-core-trigger
@@ -216,6 +224,35 @@ export default defineConfig(githubActions(), {
                 changelog: {
                     path: "packages/vue-web/CHANGELOG.md",
                     scope: ["packages/vue-web/**"],
+                    rollup: true,
+                },
+            },
+            "@formgraph/solid": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    { path: "packages/solid/package.json", kind: "manifest" },
+                ],
+                changelog: {
+                    path: "packages/solid/CHANGELOG.md",
+                    scope: ["packages/solid/**"],
+                    rollup: true,
+                },
+            },
+            "@formgraph/solid-web": {
+                role: "follower",
+                follows: "core",
+                tag: "{{groupBaseName}}-v{{version}}",
+                files: [
+                    {
+                        path: "packages/solid-web/package.json",
+                        kind: "manifest",
+                    },
+                ],
+                changelog: {
+                    path: "packages/solid-web/CHANGELOG.md",
+                    scope: ["packages/solid-web/**"],
                     rollup: true,
                 },
             },

@@ -201,7 +201,7 @@ Every phase PR must follow these repository rules:
         - Scaffold `packages/vue` (platform-agnostic Vue reactivity bridge, composables, registry, headless `FormRenderer`) and `packages/vue-web` (web `FormRenderer`, unstyled HTML reference & fallback renderers on `@formgraph/binding-web`) + Hatsu sync.
     - **Check:** Unit + integration + browser component tests + adapter conformance suite + prototyping size ceiling.
 
-- [ ] **Phase 16 — `@formgraph/solid` & `@formgraph/solid-web` adapters & conformance (M4e)**
+- [x] **Phase 16 — `@formgraph/solid` & `@formgraph/solid-web` adapters & conformance (M4e)**
     - **Est. size:** ~45–65 files | **Depends on:** Phase 13 _(parallelizable with Phases 14, 15, 17)_
     - **Deliverables:**
         - Scaffold `packages/solid` (platform-agnostic Solid signal bridge, primitives, registry, headless `FormRenderer` — reusable for Solid native runtimes) and `packages/solid-web` (web `FormRenderer`, unstyled HTML reference & fallback renderers on `@formgraph/binding-web`) + Hatsu sync.
