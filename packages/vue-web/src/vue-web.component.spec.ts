@@ -1,10 +1,9 @@
-import { createFormEngine, type FormEngine } from "@formgraph/engine";
+import { createFormEngine } from "@formgraph/engine";
 import type { FormSchema } from "@formgraph/schema";
 import {
+    createAdapterConformanceHarness,
+    createBindingCoreRegistrar,
     runAdapterConformance,
-    type AdapterRenderedElement,
-    type AdapterRendererEntry,
-    type MountedAdapter,
 } from "@formgraph/testing/adapter";
 import { describe, expect, test } from "vitest";
 import {
@@ -34,45 +33,45 @@ import {
     useRegisterElement,
     useTracked,
     type FieldRendererProps,
-    type RendererRegistry,
 } from "./index.js";
 
-function buildConformanceRegistry(
-    specs: readonly AdapterRendererEntry[],
-    elementsByPath: Map<string, AdapterRenderedElement>,
-): RendererRegistry {
-    const registry = defineRenderers({});
-
-    for (const spec of specs) {
-        const Comp = defineComponent({
+const vueConformanceHarness = createAdapterConformanceHarness({
+    name: "vue",
+    createEngine: createVueWebFormEngine,
+    async flush() {
+        await nextTick();
+    },
+    normalizeMarkup(html) {
+        return html.replace(/<!--\[-->|<!--\]-->/g, "");
+    },
+    createRegistry: () => defineRenderers({}),
+    registerRenderer: createBindingCoreRegistrar({
+        rankWith,
+        isKind,
+        isFieldType,
+        hasVariant,
+    }),
+    createRenderer(spec, helpers) {
+        return defineComponent({
             name: `Conformance_${spec.fieldType ?? "fallback"}`,
             props: ["controller", "node", "compiled"],
             setup(props: FieldRendererProps) {
                 const { state, ids } = useField(() => props.controller);
                 const instanceState: Record<string, unknown> = {};
                 const registerRef = useRegisterElement(() => props.controller);
-                let currentEntry: AdapterRenderedElement | null = null;
-                let currentPath: string | null = null;
+                let untrack: (() => void) | null = null;
 
                 const syncEntry = () => {
+                    untrack?.();
                     const s = state.value;
-                    if (
-                        currentPath !== null &&
-                        elementsByPath.get(currentPath) === currentEntry
-                    ) {
-                        elementsByPath.delete(currentPath);
-                    }
-                    const entry: AdapterRenderedElement = {
+                    untrack = helpers.trackElement({
                         path: s.path,
                         testId: s.testId,
                         ids: ids.value,
                         focus() {
                             void props.controller.focus();
                         },
-                    };
-                    currentEntry = entry;
-                    currentPath = s.path;
-                    elementsByPath.set(s.path, entry);
+                    });
                 };
 
                 onMounted(syncEntry);
@@ -81,12 +80,8 @@ function buildConformanceRegistry(
                     syncEntry,
                 );
                 onUnmounted(() => {
-                    if (
-                        currentPath !== null &&
-                        elementsByPath.get(currentPath) === currentEntry
-                    ) {
-                        elementsByPath.delete(currentPath);
-                    }
+                    untrack?.();
+                    untrack = null;
                 });
 
                 return () => {
@@ -97,13 +92,6 @@ function buildConformanceRegistry(
                         instanceState,
                     });
 
-                    const displayVal =
-                        typeof s.value === "string" ||
-                        typeof s.value === "number" ||
-                        typeof s.value === "boolean"
-                            ? String(s.value)
-                            : "";
-
                     return h(
                         "div",
                         {
@@ -113,193 +101,95 @@ function buildConformanceRegistry(
                             "data-path": s.path,
                             "data-testid": s.testId || undefined,
                         },
-                        displayVal,
+                        helpers.formatDisplayValue(s.value),
                     );
                 };
             },
         });
-
-        if (spec.fallback) {
-            registry.register(Comp, rankWith(0, isKind("field")), {
-                isFallback: true,
-            });
-        } else if (spec.fieldType && spec.widget) {
-            const ft = spec.fieldType;
-            const w = spec.widget;
-            registry.register(
-                Comp,
-                rankWith(
-                    10,
-                    (n, ctx) =>
-                        isFieldType(ft)(n, ctx) && hasVariant(w)(n, ctx),
+    },
+    mountForm(container, { engine, registry, onWarning }) {
+        const app = createApp({
+            render: () =>
+                h(
+                    FormProvider,
+                    { engine },
+                    {
+                        default: () =>
+                            h(FormRenderer, {
+                                renderers: registry,
+                                onWarning,
+                            }),
+                    },
                 ),
-            );
-        } else if (spec.fieldType) {
-            const ft = spec.fieldType;
-            registry.register(Comp, rankWith(5, isFieldType(ft)));
-        }
-    }
-
-    return registry;
-}
-
-function mountConformance(
-    engine: FormEngine,
-    specs: readonly AdapterRendererEntry[],
-    opts?: { readonly onWarning?: (code: string, path: string) => void },
-): MountedAdapter {
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const elementsByPath = new Map<string, AdapterRenderedElement>();
-    const registry = buildConformanceRegistry(specs, elementsByPath);
-    const extraCleanups = new Set<() => void>();
-
-    const app = createApp({
-        render: () =>
-            h(
-                FormProvider,
-                { engine },
-                {
-                    default: () =>
-                        h(FormRenderer, {
-                            renderers: registry,
-                            onWarning: opts?.onWarning,
-                        }),
-                },
-            ),
-    });
-    app.mount(container);
-
-    return {
-        unmount() {
-            for (const stop of extraCleanups) {
-                stop();
-            }
-            extraCleanups.clear();
+        });
+        app.mount(container);
+        return () => {
             app.unmount();
-            container.remove();
-            elementsByPath.clear();
-        },
-        async flush() {
-            await nextTick();
-        },
-        getElement(path: string): AdapterRenderedElement | null {
-            const direct = elementsByPath.get(path);
-            if (direct) return direct;
-            const domEl = container.querySelector<HTMLElement>(
-                "[data-formgraph-fallback]",
-            );
-            if (domEl && path === "unknownWidget") {
-                const testId = domEl.dataset.testid;
-                return testId !== undefined
-                    ? {
-                          path,
-                          testId,
-                          focus() {
-                              domEl.focus();
-                          },
-                      }
-                    : {
-                          path,
-                          focus() {
-                              domEl.focus();
-                          },
-                      };
-            }
-            return null;
-        },
-        getMarkup(): string {
-            return container.innerHTML;
-        },
-        mountSelector<T>(select: () => T, onRender: (value: T) => void) {
-            const host = document.createElement("div");
-            document.body.appendChild(host);
-            const Probe = defineComponent({
-                setup() {
-                    const value = useForm(() => select());
-                    return () => {
-                        onRender(value.value);
-                        return null;
-                    };
-                },
-            });
-            const subApp = createApp({
-                render: () =>
-                    h(FormProvider, { engine }, { default: () => h(Probe) }),
-            });
-            subApp.mount(host);
-            let stopped = false;
-            const stop = () => {
-                if (stopped) return;
-                stopped = true;
-                extraCleanups.delete(stop);
-                subApp.unmount();
-                host.remove();
-            };
-            extraCleanups.add(stop);
-            return stop;
-        },
-        mountEffect(effect: () => void) {
-            const host = document.createElement("div");
-            document.body.appendChild(host);
-            const Probe = defineComponent({
-                setup() {
-                    const tracked = useTracked(
-                        () => {
-                            effect();
-                            return 0;
-                        },
-                        () => false,
-                    );
-                    return () => {
-                        const _read = tracked.value;
-                        return _read === -1 ? h("span") : null;
-                    };
-                },
-            });
-            const subApp = createApp({
-                render: () =>
-                    h(FormProvider, { engine }, { default: () => h(Probe) }),
-            });
-            subApp.mount(host);
-            let stopped = false;
-            const stop = () => {
-                if (stopped) return;
-                stopped = true;
-                extraCleanups.delete(stop);
-                subApp.unmount();
-                host.remove();
-            };
-            extraCleanups.add(stop);
-            return stop;
-        },
-    };
-}
+        };
+    },
+    mountSelector(host, { engine, select, onRender }) {
+        const Probe = defineComponent({
+            setup() {
+                const value = useForm(() => select());
+                return () => {
+                    onRender(value.value);
+                    return null;
+                };
+            },
+        });
+        const subApp = createApp({
+            render: () =>
+                h(FormProvider, { engine }, { default: () => h(Probe) }),
+        });
+        subApp.mount(host);
+        return () => {
+            subApp.unmount();
+        };
+    },
+    mountEffect(host, { engine, effect }) {
+        const Probe = defineComponent({
+            setup() {
+                const tracked = useTracked(
+                    () => {
+                        effect();
+                        return 0;
+                    },
+                    () => false,
+                );
+                return () => {
+                    const _read = tracked.value;
+                    return _read === -1 ? h("span") : null;
+                };
+            },
+        });
+        const subApp = createApp({
+            render: () =>
+                h(FormProvider, { engine }, { default: () => h(Probe) }),
+        });
+        subApp.mount(host);
+        return () => {
+            subApp.unmount();
+        };
+    },
+    renderServer(engine, registry) {
+        const app = createSSRApp({
+            render: () =>
+                h(
+                    FormProvider,
+                    { engine },
+                    {
+                        default: () => h(FormRenderer, { renderers: registry }),
+                    },
+                ),
+        });
+        return renderToString(app);
+    },
+    throwOnFailure: false,
+});
 
 describe("@formgraph/vue-web browser conformance & reference renderers", () => {
     test("passes all 12 @formgraph/testing/adapter conformance checks", async () => {
-        const report = await runAdapterConformance({
-            name: "vue",
-            createEngine: createVueWebFormEngine,
-            mount: mountConformance,
-            renderServer: async (engine, specs) => {
-                const registry = buildConformanceRegistry(specs, new Map());
-                const app = createSSRApp({
-                    render: () =>
-                        h(
-                            FormProvider,
-                            { engine },
-                            {
-                                default: () =>
-                                    h(FormRenderer, { renderers: registry }),
-                            },
-                        ),
-                });
-                const html = await renderToString(app);
-                return html.replace(/<!--\[-->|<!--\]-->/g, "");
-            },
-            throwOnFailure: false,
-        });
+        const report = await runAdapterConformance(vueConformanceHarness);
 
         const failed = report.checks.filter((r) => !r.passed);
         expect(failed).toEqual([]);
