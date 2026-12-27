@@ -453,11 +453,22 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
                     granularity: "date-time",
                     timezone: "utc",
                 } as FormSchema["structure"][number],
+                {
+                    kind: "field",
+                    id: "atBerlin",
+                    fieldType: "date-time",
+                    label: "Berlin Time",
+                    granularity: "date-time",
+                    timezone: "Europe/Berlin",
+                } as FormSchema["structure"][number],
             ],
         };
         const engine = createFormEngine({
             schema,
-            values: { atUtc: "2026-10-21T07:00:00Z" },
+            values: {
+                atUtc: "2026-10-21T07:00:00.500Z",
+                atBerlin: "2026-03-29T00:30:00Z",
+            },
         });
         const container = document.createElement("div");
         document.body.appendChild(container);
@@ -468,10 +479,35 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         app.mount(container);
         await nextTick();
 
-        const dtInput = container.querySelector<HTMLInputElement>(
+        const inputs = container.querySelectorAll<HTMLInputElement>(
             'input[type="datetime-local"]',
-        )!;
-        expect(dtInput.value).toBe("2026-10-21T07:00");
+        );
+        const dtInput = inputs[0]!;
+        const berlinInput = inputs[1]!;
+        // HTML <input type="datetime-local"> strips trailing fractional zeros.
+        expect(dtInput.value).toBe("2026-10-21T07:00:00.5");
+
+        // Nonexistent DST spring-forward wall time in Berlin sets input error and preserves stored value
+        berlinInput.value = "2026-03-29T02:30";
+        berlinInput.dispatchEvent(new Event("input", { bubbles: true }));
+        await nextTick();
+        expect(engine.field("atBerlin").get().value).toBe(
+            "2026-03-29T00:30:00Z",
+        );
+        expect(
+            engine
+                .field("atBerlin")
+                .get()
+                .feedback.some((n) => n.source === "input"),
+        ).toBe(true);
+
+        // Update via datetime-local with fractional seconds -> stores offset-bearing UTC string
+        dtInput.value = "2026-10-21T08:30:15.25";
+        dtInput.dispatchEvent(new Event("input", { bubbles: true }));
+        await nextTick();
+        expect(engine.field("atUtc").get().value).toBe(
+            "2026-10-21T08:30:15.25Z",
+        );
 
         // Update via datetime-local -> stores offset-bearing UTC string
         dtInput.value = "2026-10-21T08:30";

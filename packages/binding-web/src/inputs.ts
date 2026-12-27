@@ -48,11 +48,12 @@ interface WallClockParts {
     readonly hour: number;
     readonly minute: number;
     readonly second: number;
+    readonly fraction?: string | undefined;
 }
 
 function parseWallClockString(raw: string): WallClockParts | null {
     const match =
-        /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(
+        /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/.exec(
             raw,
         );
     if (!match) return null;
@@ -63,6 +64,7 @@ function parseWallClockString(raw: string): WallClockParts | null {
         hour: Number(match[4]),
         minute: Number(match[5]),
         second: match[6] !== undefined ? Number(match[6]) : 0,
+        fraction: match[7],
     };
 }
 
@@ -71,7 +73,21 @@ function formatWallClockForInput(
     includeSeconds: boolean,
 ): string {
     const base = `${pad4(parts.year)}-${pad2(parts.month)}-${pad2(parts.day)}T${pad2(parts.hour)}:${pad2(parts.minute)}`;
+    if (parts.fraction && parts.fraction.length > 0) {
+        return `${base}:${pad2(parts.second)}.${parts.fraction}`;
+    }
     return includeSeconds ? `${base}:${pad2(parts.second)}` : base;
+}
+
+function wallClockEquals(a: WallClockParts, b: WallClockParts): boolean {
+    return (
+        a.year === b.year &&
+        a.month === b.month &&
+        a.day === b.day &&
+        a.hour === b.hour &&
+        a.minute === b.minute &&
+        a.second === b.second
+    );
 }
 
 function getWallClockInZone(
@@ -154,6 +170,11 @@ export function formatDateInputValue(
         return value.replace(/(?:[Zz]|[+-]\d{2}:\d{2})$/, "");
     }
 
+    const fracMatch = /\.(\d+)(?=[Zz]|[+-]\d{2}:\d{2}$)/.exec(value);
+    const rawFraction = fracMatch?.[1]?.slice(0, 3);
+    const fraction =
+        rawFraction && !/^0+$/.test(rawFraction) ? rawFraction : undefined;
+
     if (tz === "utc") {
         const d = new Date(epochMs);
         const parts: WallClockParts = {
@@ -163,13 +184,14 @@ export function formatDateInputValue(
             hour: d.getUTCHours(),
             minute: d.getUTCMinutes(),
             second: d.getUTCSeconds(),
+            fraction,
         };
         return formatWallClockForInput(parts, parts.second !== 0);
     }
 
     const parts = getWallClockInZone(epochMs, tz);
-    if (!parts) return value.replace(/(?:Z|[+-]\d{2}:\d{2})$/, "");
-    return formatWallClockForInput(parts, parts.second !== 0);
+    if (!parts) return value.replace(/(?:[Zz]|[+-]\d{2}:\d{2})$/, "");
+    return formatWallClockForInput({ ...parts, fraction }, parts.second !== 0);
 }
 
 /**
@@ -178,8 +200,11 @@ export function formatDateInputValue(
  * For `granularity: "date-time"` with `timezone: "utc"` or an IANA zone,
  * attaches the configured zone's offset (`Z` or `±HH:MM`) to the wall-clock
  * value from `<input type="datetime-local">`.
+ *
+ * Returns `null` when the wall-clock time does not exist in the configured
+ * IANA timezone (e.g. inside a DST spring-forward gap).
  */
-export function parseDateInputValue(raw: string, node: Field): string {
+export function parseDateInputValue(raw: string, node: Field): string | null {
     if (resolveDateInputType(node) !== "datetime-local") return raw;
     const tz = getDateFieldTimezone(node);
     if (!tz || tz === "local") return raw;
@@ -187,7 +212,8 @@ export function parseDateInputValue(raw: string, node: Field): string {
     const parts = parseWallClockString(raw);
     if (!parts) return raw;
 
-    const base = `${pad4(parts.year)}-${pad2(parts.month)}-${pad2(parts.day)}T${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(parts.second)}`;
+    const frac = parts.fraction ? `.${parts.fraction}` : "";
+    const base = `${pad4(parts.year)}-${pad2(parts.month)}-${pad2(parts.day)}T${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(parts.second)}${frac}`;
     if (tz === "utc") {
         return `${base}Z`;
     }
@@ -205,6 +231,12 @@ export function parseDateInputValue(raw: string, node: Field): string {
     if (offset1 === null) return raw;
     const candidateMs = naiveUtcMs - offset1 * 60_000;
     const offset2 = getOffsetMinutesInZone(candidateMs, tz) ?? offset1;
+    const resolvedMs = naiveUtcMs - offset2 * 60_000;
+    const roundTripped = getWallClockInZone(resolvedMs, tz);
+    if (!roundTripped || !wallClockEquals(roundTripped, parts)) {
+        // Nonexistent local wall-clock time (e.g. DST spring-forward gap).
+        return null;
+    }
     return `${base}${formatOffsetMinutes(offset2)}`;
 }
 

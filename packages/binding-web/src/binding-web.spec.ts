@@ -177,6 +177,23 @@ describe("@formgraph/binding-web", () => {
             "2026-10-21T09:00",
         );
 
+        // Fractional seconds are preserved in both directions.
+        expect(formatDateInputValue("2026-10-21T07:00:00.500Z", utcField)).toBe(
+            "2026-10-21T07:00:00.500",
+        );
+        expect(parseDateInputValue("2026-10-21T07:00:00.500", utcField)).toBe(
+            "2026-10-21T07:00:00.500Z",
+        );
+        expect(
+            formatDateInputValue("2026-10-21T07:00:00.500Z", berlinField),
+        ).toBe("2026-10-21T09:00:00.500");
+        expect(
+            parseDateInputValue("2026-10-21T09:00:00.500", berlinField),
+        ).toBe("2026-10-21T09:00:00.500+02:00");
+
+        // Nonexistent DST spring-forward wall time (Berlin 2026-03-29 skips 02:00–02:59) returns null.
+        expect(parseDateInputValue("2026-03-29T02:30", berlinField)).toBeNull();
+
         const localField = {
             kind: "field",
             id: "atLocal",

@@ -630,12 +630,20 @@ export const DateFieldRenderer = defineComponent({
                             return;
                         }
                         const raw = input.value;
-                        props.controller.setInputError(null);
                         if (raw === "") {
+                            props.controller.setInputError(null);
                             setValue(null);
                             return;
                         }
-                        setValue(parseDateInputValue(raw, props.node));
+                        const parsed = parseDateInputValue(raw, props.node);
+                        if (parsed === null) {
+                            props.controller.setInputError(
+                                "Invalid date or time value",
+                            );
+                            return;
+                        }
+                        props.controller.setInputError(null);
+                        setValue(parsed);
                     },
                     onFocus,
                     onBlur,
