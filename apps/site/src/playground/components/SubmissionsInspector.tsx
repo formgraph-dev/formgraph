@@ -2,17 +2,23 @@ import { css } from "$css";
 import { Button } from "@pureform/solid-web/button";
 import { Card } from "@pureform/solid-web/card";
 import { CopyButton } from "@pureform/solid-web/copy-button";
-import { NativeSelect } from "@pureform/solid-web/native-select";
+import { Select } from "@pureform/solid-web/select";
 import { Separator } from "@pureform/solid-web/separator";
 import { Text } from "@pureform/solid-web/text";
 import { TextField } from "@pureform/solid-web/text-field";
-import { For, Show, type Element as SolidElement } from "solid-js";
+import {
+    createSignal,
+    For,
+    Show,
+    type Element as SolidElement,
+} from "solid-js";
 
 import type {
     MockSubmitBehavior,
     MockSubmitConfig,
     SubmissionRecord,
 } from "../dataSources";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 const panelStyles = css({
     display: "flex",
@@ -21,7 +27,6 @@ const panelStyles = css({
 });
 
 const cardInnerStyles = css({
-    padding: "1rem",
     display: "flex",
     flexDirection: "column",
     gap: "0.75rem",
@@ -88,6 +93,8 @@ export interface SubmissionsInspectorProps {
 export function SubmissionsInspector(
     props: SubmissionsInspectorProps,
 ): SolidElement {
+    const [confirmClearOpen, setConfirmClearOpen] = createSignal(false);
+
     return (
         <div class={panelStyles}>
             <Card.Root variant="outlined">
@@ -96,7 +103,9 @@ export function SubmissionsInspector(
                         Mock Submit Target Configuration
                     </Text>
                     <div class={gridStyles}>
-                        <NativeSelect
+                        <Select
+                            variant="outlined"
+                            label="Submit behavior"
                             aria-label="Mock submit behavior"
                             value={props.config.behavior}
                             items={BEHAVIOR_ITEMS}
@@ -109,7 +118,9 @@ export function SubmissionsInspector(
                                 }
                             }}
                         />
-                        <NativeSelect
+                        <Select
+                            variant="outlined"
+                            label="Simulated latency"
                             aria-label="Simulated submit latency"
                             value={String(props.config.delayMs)}
                             items={DELAY_ITEMS}
@@ -160,9 +171,10 @@ export function SubmissionsInspector(
                 </Text>
                 <Button
                     variant="text"
+                    color="error"
                     label="Clear log"
                     disabled={props.submissions.length === 0}
-                    onClick={() => props.onClear()}
+                    onClick={() => setConfirmClearOpen(true)}
                 />
             </div>
 
@@ -242,6 +254,17 @@ export function SubmissionsInspector(
                     </For>
                 )}
             </Show>
+            <ConfirmDialog
+                open={confirmClearOpen()}
+                headline="Clear submission log?"
+                body="Remove all recorded submissions from this session?"
+                confirmLabel="Clear log"
+                onCancel={() => setConfirmClearOpen(false)}
+                onConfirm={() => {
+                    setConfirmClearOpen(false);
+                    props.onClear();
+                }}
+            />
         </div>
     );
 }

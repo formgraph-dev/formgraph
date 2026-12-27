@@ -4,20 +4,30 @@ import type {
     HistoryApi,
     WizardController,
 } from "@formgraph/engine";
-import { FormProvider, useForm, useWizard } from "@formgraph/solid";
+import {
+    FormProvider,
+    useForm,
+    useReadable,
+    useWizard,
+} from "@formgraph/solid";
 import { FormRenderer } from "@formgraph/solid-web";
+import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Button } from "@pureform/solid-web/button";
 import { Card } from "@pureform/solid-web/card";
+import { IconButton } from "@pureform/solid-web/icon-button";
 import { Separator } from "@pureform/solid-web/separator";
+import { Stepper } from "@pureform/solid-web/stepper";
 import { Text } from "@pureform/solid-web/text";
+import { ArrowLeft, ArrowRight, Redo2, Undo2 } from "lucide";
 import {
     createMemo,
     createSignal,
-    For,
     Show,
     type Element as SolidElement,
 } from "solid-js";
 
+import { ActionTooltip } from "./ActionTooltip";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { playgroundRenderers } from "./pureformRenderers";
 
 const previewWrapStyles = css({
@@ -32,7 +42,7 @@ const statusBarStyles = css({
     alignItems: "center",
     justifyContent: "space-between",
     gap: "0.5rem",
-    padding: "0.65rem 0.9rem",
+    padding: "0.75rem 1rem",
     borderRadius: "medium",
     backgroundColor: "surfaceContainerLow",
 });
@@ -55,10 +65,16 @@ const pillStyles = css({
 });
 
 const formCardStyles = css({
-    padding: "1.25rem",
     display: "flex",
     flexDirection: "column",
     gap: "1rem",
+});
+
+const formGridStyles = css({
+    display: "grid",
+    gridTemplateColumns: "repeat(12, minmax(0, 1fr))",
+    gap: "1rem",
+    alignItems: "start",
 });
 
 const actionsRowStyles = css({
@@ -81,7 +97,6 @@ const wizardBarStyles = css({
     flexWrap: "wrap",
     alignItems: "center",
     gap: "0.5rem",
-    paddingBlockEnd: "0.5rem",
 });
 
 const feedbackBannerStyles = css({
@@ -95,77 +110,45 @@ type PlaygroundEngine = FormEngine & {
     wizard(): WizardController;
 };
 
-function WizardControls(): SolidElement {
-    const wiz = useWizard();
-    const hasSteps = createMemo(() => wiz.steps().length > 1);
-    const [stepMsg, setStepMsg] = createSignal<string | null>(null);
-
-    return (
-        <Show when={hasSteps()}>
-            {(_shown) => (
-                <>
-                    <div class={wizardBarStyles}>
-                        <For each={wiz.steps()} keyed={(s) => s.id}>
-                            {(step) => (
-                                <Button
-                                    variant={
-                                        step().active ? "filled" : "outlined"
-                                    }
-                                    label={step().label ?? step().id}
-                                    onClick={() => {
-                                        setStepMsg(null);
-                                        wiz.goTo(step().index);
-                                    }}
-                                />
-                            )}
-                        </For>
-                    </div>
-                    <div class={buttonGroupStyles}>
-                        <Button
-                            variant="outlined"
-                            label="Previous step"
-                            disabled={!wiz.canPrev()}
-                            onClick={() => {
-                                setStepMsg(null);
-                                wiz.prev();
-                            }}
-                        />
-                        <Button
-                            variant="tonal"
-                            label="Next step"
-                            disabled={!wiz.canNext()}
-                            onClick={() => {
-                                setStepMsg(null);
-                                void wiz.next({ confirm: true }).then((res) => {
-                                    if (!res.ok) {
-                                        setStepMsg(
-                                            `Step blocked (${res.reason ?? "invalid"}). Complete required fields to advance.`,
-                                        );
-                                    }
-                                });
-                            }}
-                        />
-                    </div>
-                    <Show when={stepMsg()}>
-                        {(msg) => (
-                            <Text as="p" textStyle="bodySmall">
-                                {msg()}
-                            </Text>
-                        )}
-                    </Show>
-                    <Separator />
-                </>
-            )}
-        </Show>
-    );
-}
-
 function PreviewInner(props: {
     readonly engine: PlaygroundEngine;
     readonly targetId: string;
 }): SolidElement {
     const form = useForm();
+    const wiz = useWizard();
+    const canUndo = useReadable(() => props.engine.history.canUndo);
+    const canRedo = useReadable(() => props.engine.history.canRedo);
+    const hasSteps = createMemo(() => wiz.steps().length > 1);
     const [submitStatus, setSubmitStatus] = createSignal<string | null>(null);
+    const [stepMsg, setStepMsg] = createSignal<string | null>(null);
+    const [errorStep, setErrorStep] = createSignal<number | null>(null);
+    const [confirmResetOpen, setConfirmResetOpen] = createSignal(false);
+
+    const advanceNext = (targetStep?: number) => {
+        setStepMsg(null);
+        setErrorStep(null);
+        const fromStep = wiz.current();
+        void wiz.next({ confirm: true }).then((res) => {
+            if (!res.ok) {
+                setErrorStep(fromStep);
+                setStepMsg(
+                    `Step blocked (${res.reason ?? "invalid"}). Complete required fields to advance.`,
+                );
+                return;
+            }
+            if (targetStep !== undefined && targetStep > wiz.current()) {
+                wiz.goTo(targetStep);
+            }
+        });
+    };
+
+    const stepperItems = createMemo(() =>
+        wiz.steps().map((step) => ({
+            label: step.label ?? step.id,
+            disabled: !step.visited && !step.active,
+            error: errorStep() === step.index,
+        })),
+    );
 
     const handleSubmit = async (e: SubmitEvent) => {
         e.preventDefault();
@@ -199,18 +182,30 @@ function PreviewInner(props: {
                     </Show>
                 </div>
                 <div class={buttonGroupStyles}>
-                    <Button
-                        variant="text"
-                        label="Undo"
-                        disabled={form().submitting}
-                        onClick={() => props.engine.history.undo()}
-                    />
-                    <Button
-                        variant="text"
-                        label="Redo"
-                        disabled={form().submitting}
-                        onClick={() => props.engine.history.redo()}
-                    />
+                    <ActionTooltip
+                        text={canUndo() ? "Undo" : "Nothing to undo"}
+                    >
+                        <IconButton
+                            type="button"
+                            size="small"
+                            aria-label="Undo"
+                            disabled={form().submitting || !canUndo()}
+                            icon={<LucideIcon icon={Undo2} size={18} />}
+                            onClick={() => props.engine.history.undo()}
+                        />
+                    </ActionTooltip>
+                    <ActionTooltip
+                        text={canRedo() ? "Redo" : "Nothing to redo"}
+                    >
+                        <IconButton
+                            type="button"
+                            size="small"
+                            aria-label="Redo"
+                            disabled={form().submitting || !canRedo()}
+                            icon={<LucideIcon icon={Redo2} size={18} />}
+                            onClick={() => props.engine.history.redo()}
+                        />
+                    </ActionTooltip>
                 </div>
             </div>
 
@@ -220,34 +215,147 @@ function PreviewInner(props: {
                     novalidate
                     onSubmit={(e) => void handleSubmit(e)}
                 >
-                    <WizardControls />
+                    <Show when={hasSteps()}>
+                        {(_shown) => (
+                            <>
+                                <div class={wizardBarStyles}>
+                                    <Stepper
+                                        aria-label="Wizard steps"
+                                        step={wiz.current()}
+                                        items={stepperItems()}
+                                        onStepChange={(d) => {
+                                            const current = wiz.current();
+                                            if (d.step === current) return;
+                                            if (d.step < current) {
+                                                setStepMsg(null);
+                                                setErrorStep(null);
+                                                wiz.goTo(d.step);
+                                            } else {
+                                                advanceNext(d.step);
+                                            }
+                                        }}
+                                    />
+                                </div>
+                                <Separator />
+                            </>
+                        )}
+                    </Show>
 
-                    <FormRenderer renderers={playgroundRenderers} />
+                    <div class={formGridStyles}>
+                        <FormRenderer renderers={playgroundRenderers} />
+                    </div>
 
                     <Separator />
 
                     <div class={actionsRowStyles}>
                         <div class={buttonGroupStyles}>
-                            <Button
-                                type="submit"
-                                variant="filled"
-                                label={
-                                    form().submitting ? "Submitting…" : "Submit"
+                            <ActionTooltip
+                                text={
+                                    hasSteps() && wiz.canNext()
+                                        ? "Advance to the last step to submit"
+                                        : "Submit form"
                                 }
-                                disabled={form().submitting}
-                            />
-                            <Button
-                                type="button"
-                                variant="outlined"
-                                label="Reset"
-                                disabled={form().submitting}
-                                onClick={() => {
-                                    setSubmitStatus(null);
-                                    props.engine.reset();
-                                }}
-                            />
+                            >
+                                <Button
+                                    type="submit"
+                                    variant="filled"
+                                    label={
+                                        form().submitting
+                                            ? "Submitting…"
+                                            : "Submit"
+                                    }
+                                    disabled={
+                                        form().submitting ||
+                                        (hasSteps() && wiz.canNext())
+                                    }
+                                />
+                            </ActionTooltip>
+                            <ActionTooltip
+                                text={
+                                    form().dirty
+                                        ? "Reset form"
+                                        : "Nothing to reset"
+                                }
+                            >
+                                <Button
+                                    type="button"
+                                    variant="outlined"
+                                    color="error"
+                                    label="Reset"
+                                    disabled={
+                                        form().submitting || !form().dirty
+                                    }
+                                    onClick={() => setConfirmResetOpen(true)}
+                                />
+                            </ActionTooltip>
                         </div>
+                        <Show when={hasSteps()}>
+                            {(_shown) => (
+                                <div class={buttonGroupStyles}>
+                                    <ActionTooltip
+                                        text={
+                                            wiz.canPrev()
+                                                ? "Previous step"
+                                                : "Already on the first step"
+                                        }
+                                    >
+                                        <IconButton
+                                            type="button"
+                                            variant="outlined"
+                                            aria-label="Previous step"
+                                            disabled={
+                                                form().submitting ||
+                                                !wiz.canPrev()
+                                            }
+                                            icon={
+                                                <LucideIcon
+                                                    icon={ArrowLeft}
+                                                    size={18}
+                                                />
+                                            }
+                                            onClick={() => {
+                                                setStepMsg(null);
+                                                setErrorStep(null);
+                                                wiz.prev();
+                                            }}
+                                        />
+                                    </ActionTooltip>
+                                    <ActionTooltip
+                                        text={
+                                            wiz.canNext()
+                                                ? "Next step"
+                                                : "Already on the last step"
+                                        }
+                                    >
+                                        <IconButton
+                                            type="button"
+                                            variant="tonal"
+                                            aria-label="Next step"
+                                            disabled={
+                                                form().submitting ||
+                                                !wiz.canNext()
+                                            }
+                                            icon={
+                                                <LucideIcon
+                                                    icon={ArrowRight}
+                                                    size={18}
+                                                />
+                                            }
+                                            onClick={() => advanceNext()}
+                                        />
+                                    </ActionTooltip>
+                                </div>
+                            )}
+                        </Show>
                     </div>
+
+                    <Show when={stepMsg()}>
+                        {(msg) => (
+                            <Text as="p" textStyle="bodySmall">
+                                {msg()}
+                            </Text>
+                        )}
+                    </Show>
 
                     <Show when={submitStatus()}>
                         {(msg) => (
@@ -264,6 +372,21 @@ function PreviewInner(props: {
                     </Show>
                 </form>
             </Card.Root>
+
+            <ConfirmDialog
+                open={confirmResetOpen()}
+                headline="Reset form?"
+                body="This will discard your current edits and restore the form's initial values."
+                confirmLabel="Reset"
+                onCancel={() => setConfirmResetOpen(false)}
+                onConfirm={() => {
+                    setConfirmResetOpen(false);
+                    setSubmitStatus(null);
+                    setStepMsg(null);
+                    setErrorStep(null);
+                    props.engine.reset();
+                }}
+            />
         </div>
     );
 }

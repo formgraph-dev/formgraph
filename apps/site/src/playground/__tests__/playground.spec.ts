@@ -3,9 +3,17 @@ import { createFormEngine } from "@formgraph/engine";
 import { describe, expect, it } from "vitest";
 
 import {
+    arrayDraftToNode,
     builderDraftToNode,
+    contentDraftToNode,
     createNewFieldDraft,
+    createNewNode,
+    duplicateNode,
+    groupDraftToNode,
+    nodeToArrayDraft,
     nodeToBuilderDraft,
+    nodeToContentDraft,
+    nodeToGroupDraft,
     parseSchemaForBuilder,
     updateSchemaJsonWithNodes,
 } from "../builderModel";
@@ -231,6 +239,77 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         expect(updatedText).not.toBeNull();
 
         const validated = validatePlaygroundSchema(updatedText!, registry);
+        expect(validated.ok).toBe(true);
+    });
+
+    it("creates, duplicates, and round-trips group, step, array, and content nodes in Visual Builder", () => {
+        const registry = buildPlaygroundRegistry({
+            providers: DEFAULT_PROVIDERS,
+            validationSources: DEFAULT_VALIDATION_SOURCES,
+            getSubmitConfig: () => DEFAULT_SUBMIT_CONFIG,
+            onSubmission: () => {},
+        });
+
+        const groupNode = createNewNode("group", []);
+        const stepNode = createNewNode("step", [groupNode.id]);
+        const arrayNode = createNewNode("array", [groupNode.id, stepNode.id]);
+        const contentNode = createNewNode("content", [
+            groupNode.id,
+            stepNode.id,
+            arrayNode.id,
+        ]);
+
+        const editedGroup = groupDraftToNode(
+            {
+                ...nodeToGroupDraft(groupNode)!,
+                label: "Billing",
+                step: true,
+                columns: 2,
+                layout: { spanSm: 6, order: 1 },
+            },
+            groupNode,
+        );
+        const editedContent = contentDraftToNode(
+            {
+                ...nodeToContentDraft(contentNode)!,
+                tone: "warning",
+                layout: { spanMd: 12 },
+            },
+            contentNode,
+        );
+        const editedArray = arrayDraftToNode(
+            { ...nodeToArrayDraft(arrayNode)!, minItems: 1, maxItems: 5 },
+            arrayNode,
+        );
+        expect(nodeToGroupDraft(editedGroup)?.columns).toBe(2);
+        expect(nodeToGroupDraft(editedGroup)?.layout).toEqual({
+            spanXs: undefined,
+            spanSm: 6,
+            spanMd: undefined,
+            spanLg: undefined,
+            spanXl: undefined,
+            order: 1,
+        });
+        const dup = duplicateNode(editedContent, [
+            editedGroup.id,
+            stepNode.id,
+            editedArray.id,
+            editedContent.id,
+        ]);
+        expect(dup.id).toBe(`${editedContent.id}Copy`);
+
+        const schemaText = JSON.stringify({
+            schemaVersion: "1.0",
+            formId: "builder-rich-test",
+            structure: [
+                editedGroup,
+                stepNode,
+                editedArray,
+                editedContent,
+                dup,
+            ],
+        });
+        const validated = validatePlaygroundSchema(schemaText, registry);
         expect(validated.ok).toBe(true);
     });
 

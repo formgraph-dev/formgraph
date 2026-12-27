@@ -1,15 +1,14 @@
-import { css } from "$css";
+import { css, cva, cx } from "$css";
 import {
     CLEAR_OPTION_TOKEN,
     decodeSelectOptionToken,
     encodeSelectOptionToken,
     formatDateInputValue,
     parseDateInputValue,
-    parseNumberInput,
     resolveDateInputType,
 } from "@formgraph/binding-web";
 import type { Notice, ResolvedOption } from "@formgraph/engine/core";
-import type { Json } from "@formgraph/schema";
+import type { Json, LayoutHints } from "@formgraph/schema";
 import {
     isFieldType,
     isKind,
@@ -18,29 +17,120 @@ import {
     useContent,
     useField,
     useForm,
+    useWizard,
     type ArrayRendererProps,
     type ContentRendererProps,
     type FieldRendererProps,
     type GroupRendererProps,
 } from "@formgraph/solid";
 import { referenceRenderers } from "@formgraph/solid-web";
+import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Button } from "@pureform/solid-web/button";
 import { Card } from "@pureform/solid-web/card";
 import { Checkbox } from "@pureform/solid-web/checkbox";
-import { NativeSelect } from "@pureform/solid-web/native-select";
+import { DockedDatePicker } from "@pureform/solid-web/docked-date-picker";
+import { IconButton } from "@pureform/solid-web/icon-button";
+import { NumberField } from "@pureform/solid-web/number-field";
+import { Select } from "@pureform/solid-web/select";
 import { Separator } from "@pureform/solid-web/separator";
 import { Switch } from "@pureform/solid-web/switch";
 import { Text } from "@pureform/solid-web/text";
 import { TextArea } from "@pureform/solid-web/text-area";
 import { TextField } from "@pureform/solid-web/text-field";
-import { createMemo, For, Show, type Element as SolidElement } from "solid-js";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide";
+import {
+    createMemo,
+    createSignal,
+    For,
+    Show,
+    type Element as SolidElement,
+} from "solid-js";
+
+import { ConfirmDialog } from "./ConfirmDialog";
+import { createFlipAnimator } from "./flip";
+
+const layoutItemStyles = css({
+    minWidth: "0",
+    gridColumn: {
+        base: "span var(--fg-span-xs, 12) / span var(--fg-span-xs, 12)",
+        sm: "span var(--fg-span-sm, var(--fg-default-span, 12)) / span var(--fg-span-sm, var(--fg-default-span, 12))",
+        md: "span var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12))) / span var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12)))",
+        lg: "span var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12)))) / span var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12))))",
+        xl: "span var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12))))) / span var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12)))))",
+    },
+});
 
 const fieldWrapStyles = css({
     display: "flex",
     flexDirection: "column",
     gap: "0.35rem",
     width: "100%",
+    minWidth: "0",
+    gridColumn: {
+        base: "span var(--fg-span-xs, 12) / span var(--fg-span-xs, 12)",
+        sm: "span var(--fg-span-sm, var(--fg-default-span, 12)) / span var(--fg-span-sm, var(--fg-default-span, 12))",
+        md: "span var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12))) / span var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12)))",
+        lg: "span var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12)))) / span var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12))))",
+        xl: "span var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12))))) / span var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12)))))",
+    },
 });
+
+const groupGridStyles = css({
+    display: "grid",
+    gridTemplateColumns: "repeat(12, minmax(0, 1fr))",
+    gap: "0.75rem",
+    alignItems: "start",
+});
+
+function nodeLayoutStyle(node: {
+    readonly layout?: LayoutHints;
+}): Record<string, string | number> | undefined {
+    const layout = node.layout;
+    if (!layout) return undefined;
+    const style: Record<string, string | number> = {};
+    const clampSpan = (v: unknown): number | undefined =>
+        typeof v === "number" && Number.isFinite(v)
+            ? Math.min(12, Math.max(1, Math.round(v)))
+            : undefined;
+    const span = layout.span;
+    if (span) {
+        const xs = clampSpan(span.xs);
+        const sm = clampSpan(span.sm);
+        const md = clampSpan(span.md);
+        const lg = clampSpan(span.lg);
+        const xl = clampSpan(span.xl);
+        if (xs !== undefined) style["--fg-span-xs"] = String(xs);
+        if (sm !== undefined) style["--fg-span-sm"] = String(sm);
+        if (md !== undefined) style["--fg-span-md"] = String(md);
+        if (lg !== undefined) style["--fg-span-lg"] = String(lg);
+        if (xl !== undefined) style["--fg-span-xl"] = String(xl);
+    }
+    if (typeof layout.order === "number" && Number.isFinite(layout.order)) {
+        style["order"] = layout.order;
+    }
+    return Object.keys(style).length > 0 ? style : undefined;
+}
+
+function columnsGridStyle(
+    columns: unknown,
+    fallbackDefaultSpan?: number,
+): Record<string, string> | undefined {
+    if (
+        typeof columns === "number" &&
+        Number.isFinite(columns) &&
+        columns >= 1
+    ) {
+        const defaultSpan = Math.max(
+            1,
+            Math.min(12, Math.floor(12 / Math.round(columns))),
+        );
+        return { "--fg-default-span": String(defaultSpan) };
+    }
+    if (fallbackDefaultSpan !== undefined) {
+        return { "--fg-default-span": String(fallbackDefaultSpan) };
+    }
+    return undefined;
+}
 
 const toggleRowStyles = css({
     display: "flex",
@@ -72,10 +162,15 @@ const errorTextStyles = css({
 });
 
 const groupCardStyles = css({
-    padding: "1rem",
     display: "flex",
     flexDirection: "column",
-    gap: "0.9rem",
+    gap: "0.75rem",
+});
+
+const arrayCardStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.75rem",
 });
 
 const arrayHeaderStyles = css({
@@ -85,8 +180,42 @@ const arrayHeaderStyles = css({
     gap: "0.75rem",
 });
 
+const arrayTitleGroupStyles = css({
+    display: "flex",
+    alignItems: "center",
+    gap: "0.5rem",
+});
+
+const arrayCountPillStyles = css({
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    minWidth: "1.5rem",
+    padding: "0.1rem 0.5rem",
+    borderRadius: "full",
+    backgroundColor: "surfaceContainerHigh",
+    color: "onSurfaceVariant",
+    textStyle: "labelSmall",
+});
+
+const arrayEmptyStyles = css({
+    padding: "1rem",
+    borderRadius: "medium",
+    borderWidth: "1px",
+    borderStyle: "dashed",
+    borderColor: "outlineVariant",
+    backgroundColor: "surfaceContainerLowest",
+    color: "onSurfaceVariant",
+    textAlign: "center",
+});
+
 const arrayRowStyles = css({
-    padding: "0.85rem",
+    padding: "0.75rem 1rem",
+    borderRadius: "medium",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "outlineVariant",
+    backgroundColor: "surfaceContainerLow",
     display: "flex",
     flexDirection: "column",
     gap: "0.75rem",
@@ -97,19 +226,76 @@ const arrayRowHeaderStyles = css({
     alignItems: "center",
     justifyContent: "space-between",
     gap: "0.5rem",
+    paddingBlockEnd: "0.5rem",
+    borderBlockEndWidth: "1px",
+    borderBlockEndStyle: "solid",
+    borderBlockEndColor: "outlineVariant",
+});
+
+const arrayRowBadgeStyles = css({
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "0.35rem",
+    color: "onSurfaceVariant",
 });
 
 const arrayRowActionsStyles = css({
     display: "flex",
     alignItems: "center",
-    gap: "0.25rem",
+    gap: "0.15rem",
 });
 
-const bannerStyles = css({
-    padding: "0.75rem 1rem",
-    borderRadius: "medium",
-    backgroundColor: "surfaceContainerHigh",
-    color: "onSurfaceVariant",
+const arrayItemGridStyles = css({
+    display: "grid",
+    gridTemplateColumns: "repeat(12, minmax(0, 1fr))",
+    gap: "0.75rem",
+    alignItems: "start",
+});
+
+const bannerStyles = cva({
+    base: {
+        padding: "0.75rem 1rem",
+        borderRadius: "medium",
+        display: "flex",
+        flexDirection: "column",
+        gap: "0.25rem",
+    },
+    variants: {
+        tone: {
+            neutral: {
+                backgroundColor: "surfaceContainerHigh",
+                color: "onSurfaceVariant",
+                borderInlineStartColor: "outlineVariant",
+            },
+            info: {
+                backgroundColor: "infoContainer",
+                color: "onInfoContainer",
+                borderInlineStartColor: "info",
+            },
+            warning: {
+                backgroundColor: "warningContainer",
+                color: "onWarningContainer",
+                borderInlineStartColor: "warning",
+            },
+            error: {
+                backgroundColor: "errorContainer",
+                color: "onErrorContainer",
+                borderInlineStartColor: "error",
+            },
+            success: {
+                backgroundColor: "successContainer",
+                color: "onSuccessContainer",
+                borderInlineStartColor: "success",
+            },
+        },
+    },
+    defaultVariants: {
+        tone: "neutral",
+    },
+});
+
+const bannerTextStyles = css({
+    color: "inherit",
 });
 
 const multiChoiceListStyles = css({
@@ -168,7 +354,7 @@ function PureformTextRenderer(
     const isDisabled = createMemo(() => state().disabled || form().submitting);
 
     return (
-        <div class={fieldWrapStyles}>
+        <div class={fieldWrapStyles} style={nodeLayoutStyle(props.node)}>
             <Show
                 when={isMultiline()}
                 fallback={
@@ -239,15 +425,35 @@ function PureformNumberRenderer(
     const supporting = createMemo(() =>
         firstSupportingMessage(state().description, state().feedback),
     );
+    const numNode = createMemo(
+        () =>
+            props.node as {
+                readonly min?: number;
+                readonly max?: number;
+                readonly step?: number;
+                readonly precision?: number;
+            },
+    );
+    const formatOptions = createMemo<Intl.NumberFormatOptions | undefined>(
+        () => {
+            const p = numNode().precision;
+            return typeof p === "number"
+                ? { maximumFractionDigits: p }
+                : undefined;
+        },
+    );
 
     return (
-        <div class={fieldWrapStyles}>
-            <TextField
+        <div class={fieldWrapStyles} style={nodeLayoutStyle(props.node)}>
+            <NumberField
                 variant="outlined"
-                id={ids().input}
-                type="number"
                 label={state().label}
                 placeholder={state().placeholder}
+                min={numNode().min}
+                max={numNode().max}
+                step={numNode().step}
+                allowOverflow
+                formatOptions={formatOptions()}
                 value={
                     state().value === null || state().value === undefined
                         ? ""
@@ -256,18 +462,19 @@ function PureformNumberRenderer(
                 disabled={state().disabled || form().submitting}
                 readOnly={state().readOnly}
                 required={state().required}
+                invalid={Boolean(err())}
                 error={err()}
                 supportingText={supporting()}
                 onValueChange={(d) => {
-                    const parsed = parseNumberInput(d.value);
-                    if (parsed.kind === "empty") {
+                    if (d.value === "" || Number.isNaN(d.valueAsNumber)) {
                         setValue(null);
-                    } else if (parsed.kind === "valid") {
-                        setValue(parsed.value);
+                    } else if (Number.isFinite(d.valueAsNumber)) {
+                        setValue(d.valueAsNumber);
                     }
                 }}
                 slotProps={{
                     input: {
+                        id: ids().input,
                         ref: registerElement,
                         onFocus,
                         onBlur,
@@ -295,7 +502,7 @@ function PureformBooleanRenderer(
     const isDisabled = createMemo(() => state().disabled || form().submitting);
 
     return (
-        <div class={fieldWrapStyles}>
+        <div class={fieldWrapStyles} style={nodeLayoutStyle(props.node)}>
             <div class={toggleRowStyles}>
                 <div class={toggleLeftStyles}>
                     <Show
@@ -390,44 +597,118 @@ function PureformDateRenderer(
     const supporting = createMemo(() =>
         firstSupportingMessage(state().description, state().feedback),
     );
+    const formattedValue = createMemo(() =>
+        formatDateInputValue(state().value, props.node),
+    );
+    const pickerValue = createMemo(() => {
+        const iso = formattedValue();
+        return iso ? [iso] : [];
+    });
+    const minDate = createMemo(() => {
+        const raw = (props.node as { readonly min?: unknown }).min;
+        return typeof raw === "string" ? raw.slice(0, 10) : undefined;
+    });
+    const maxDate = createMemo(() => {
+        const raw = (props.node as { readonly max?: unknown }).max;
+        return typeof raw === "string" ? raw.slice(0, 10) : undefined;
+    });
 
     return (
-        <div class={fieldWrapStyles}>
-            <TextField
-                variant="outlined"
-                id={ids().input}
-                type={inputType()}
-                label={state().label}
-                value={formatDateInputValue(state().value, props.node)}
-                disabled={state().disabled || form().submitting}
-                readOnly={state().readOnly}
-                required={state().required}
-                error={err()}
-                supportingText={supporting()}
-                onValueChange={(d) => {
-                    if (d.value === "") {
-                        props.controller.setInputError(null);
-                        setValue(null);
-                        return;
-                    }
-                    const parsed = parseDateInputValue(d.value, props.node);
-                    if (parsed === null) {
-                        props.controller.setInputError(
-                            "Invalid date or time value",
-                        );
-                        return;
-                    }
-                    props.controller.setInputError(null);
-                    setValue(parsed);
-                }}
-                slotProps={{
-                    input: {
-                        ref: registerElement,
-                        onFocus,
-                        onBlur,
-                    },
-                }}
-            />
+        <div class={fieldWrapStyles} style={nodeLayoutStyle(props.node)}>
+            <Show
+                when={inputType() === "date"}
+                fallback={
+                    <TextField
+                        variant="outlined"
+                        id={ids().input}
+                        type={inputType()}
+                        label={state().label}
+                        value={formattedValue()}
+                        disabled={state().disabled || form().submitting}
+                        readOnly={state().readOnly}
+                        required={state().required}
+                        error={err()}
+                        supportingText={supporting()}
+                        onValueChange={(d) => {
+                            if (d.value === "") {
+                                props.controller.setInputError(null);
+                                setValue(null);
+                                return;
+                            }
+                            const parsed = parseDateInputValue(
+                                d.value,
+                                props.node,
+                            );
+                            if (parsed === null) {
+                                props.controller.setInputError(
+                                    "Invalid date or time value",
+                                );
+                                return;
+                            }
+                            props.controller.setInputError(null);
+                            setValue(parsed);
+                        }}
+                        slotProps={{
+                            input: {
+                                ref: registerElement,
+                                onFocus,
+                                onBlur,
+                            },
+                        }}
+                    />
+                }
+            >
+                {(_shown) => (
+                    <DockedDatePicker
+                        variant="outlined"
+                        label={
+                            state().label
+                                ? `${state().label}${state().required ? " *" : ""}`
+                                : undefined
+                        }
+                        aria-label={state().label ?? props.node.id}
+                        value={pickerValue()}
+                        min={minDate()}
+                        max={maxDate()}
+                        disabled={state().disabled || form().submitting}
+                        readOnly={state().readOnly}
+                        required={state().required}
+                        invalid={Boolean(err())}
+                        error={err()}
+                        supportingText={supporting()}
+                        onValueChange={(d) => {
+                            const iso = d.value[0];
+                            if (!iso) {
+                                props.controller.setInputError(null);
+                                setValue(null);
+                                return;
+                            }
+                            const parsed = parseDateInputValue(iso, props.node);
+                            if (parsed === null) {
+                                props.controller.setInputError(
+                                    "Invalid date value",
+                                );
+                                return;
+                            }
+                            props.controller.setInputError(null);
+                            setValue(parsed);
+                        }}
+                        onInvalidInput={() => {
+                            props.controller.setInputError(
+                                "Invalid date value",
+                            );
+                        }}
+                        slotProps={{
+                            input: {
+                                id: ids().input,
+                                ref: registerElement,
+                                onFocus,
+                                onBlur,
+                            },
+                        }}
+                    />
+                )}
+            </Show>
         </div>
     );
 }
@@ -458,29 +739,32 @@ function PureformChoiceRenderer(
 
     const currentToken = createMemo(() => {
         const token = encodeSelectOptionToken(state().value, options());
-        return token === CLEAR_OPTION_TOKEN ? "" : token;
+        return token === CLEAR_OPTION_TOKEN ? null : token;
+    });
+
+    const supporting = createMemo(() => {
+        if (isLoading()) return "Loading options…";
+        return state().description;
     });
 
     return (
-        <div class={fieldWrapStyles}>
-            <Show when={state().label}>
-                {(label) => (
-                    <Text as="label" textStyle="labelMedium">
-                        {label()}
-                        {state().required ? " *" : ""}
-                    </Text>
-                )}
-            </Show>
-            <NativeSelect
-                id={ids().input}
+        <div class={fieldWrapStyles} style={nodeLayoutStyle(props.node)}>
+            <Select
+                variant="outlined"
+                ids={{ input: ids().input }}
+                label={
+                    state().label
+                        ? `${state().label}${state().required ? " *" : ""}`
+                        : undefined
+                }
                 aria-label={state().label ?? props.node.id}
                 value={currentToken()}
-                disabled={isDisabled() || state().readOnly}
+                disabled={isDisabled()}
+                readOnly={state().readOnly}
                 invalid={Boolean(err())}
+                error={err()}
                 required={state().required}
-                placeholder={
-                    isLoading() ? "Loading options…" : "Select an option…"
-                }
+                supportingText={supporting()}
                 items={selectItems()}
                 onValueChange={(d) => {
                     if (state().readOnly || isDisabled()) return;
@@ -492,36 +776,13 @@ function PureformChoiceRenderer(
                     setValue(decoded.matched ? decoded.value : null);
                 }}
                 slotProps={{
-                    select: {
+                    input: {
                         ref: registerElement,
                         onFocus,
                         onBlur,
-                        "aria-readonly": state().readOnly ? "true" : undefined,
                     },
                 }}
             />
-            <Show when={Boolean(state().description && !err())}>
-                {(_shown) => (
-                    <Text
-                        as="span"
-                        textStyle="bodySmall"
-                        class={supportingStyles}
-                    >
-                        {state().description}
-                    </Text>
-                )}
-            </Show>
-            <Show when={err()}>
-                {(msg) => (
-                    <Text
-                        as="span"
-                        textStyle="bodySmall"
-                        class={errorTextStyles}
-                    >
-                        {msg()}
-                    </Text>
-                )}
-            </Show>
         </div>
     );
 }
@@ -553,7 +814,7 @@ function PureformMultiChoiceRenderer(
     };
 
     return (
-        <div class={fieldWrapStyles}>
+        <div class={fieldWrapStyles} style={nodeLayoutStyle(props.node)}>
             <Show when={state().label}>
                 {(label) => (
                     <Text as="span" textStyle="labelMedium">
@@ -618,100 +879,318 @@ function PureformMultiChoiceRenderer(
     );
 }
 
-function PureformGroupRenderer(props: GroupRendererProps): SolidElement {
+function PureformGroupCard(props: GroupRendererProps): SolidElement {
     const label = createMemo(() => {
         const raw = props.node.label;
         return typeof raw === "string" ? raw : undefined;
     });
+    const gridStyle = createMemo(() =>
+        columnsGridStyle(
+            (props.node.ui as { readonly columns?: unknown } | undefined)
+                ?.columns,
+        ),
+    );
 
     return (
-        <Card.Root variant="outlined">
-            <div class={groupCardStyles}>
-                <Show when={label()}>
-                    {(title) => (
-                        <>
-                            <Text as="h3" textStyle="titleSmall">
-                                {title()}
-                            </Text>
-                            <Separator />
-                        </>
-                    )}
-                </Show>
-                {props.children}
-            </div>
-        </Card.Root>
+        <div class={layoutItemStyles} style={nodeLayoutStyle(props.node)}>
+            <Card.Root variant="outlined">
+                <div class={groupCardStyles}>
+                    <Show when={label()}>
+                        {(title) => (
+                            <>
+                                <Text as="h3" textStyle="titleSmall">
+                                    {title()}
+                                </Text>
+                                <Separator />
+                            </>
+                        )}
+                    </Show>
+                    <div class={groupGridStyles} style={gridStyle()}>
+                        {props.children}
+                    </div>
+                </div>
+            </Card.Root>
+        </div>
+    );
+}
+
+function PureformStepGroupView(props: GroupRendererProps): SolidElement {
+    const wiz = useWizard();
+    const isActive = createMemo(() => {
+        const steps = wiz.steps();
+        if (steps.length === 0) return true;
+        return steps.some(
+            (s) => s.id === props.compiled.schemaPath && s.active,
+        );
+    });
+
+    return (
+        <Show when={isActive()}>
+            {(_shown) => <PureformGroupCard {...props} />}
+        </Show>
+    );
+}
+
+function PureformGroupRenderer(props: GroupRendererProps): SolidElement {
+    return (
+        <Show
+            when={props.node.step === true}
+            fallback={<PureformGroupCard {...props} />}
+        >
+            {(_shown) => <PureformStepGroupView {...props} />}
+        </Show>
+    );
+}
+
+function PureformArrayItemGroupRenderer(
+    props: GroupRendererProps,
+): SolidElement {
+    const gridStyle = createMemo(() => {
+        const childCount = props.node.children.length;
+        const autoSpan =
+            childCount > 1
+                ? Math.max(3, Math.floor(12 / Math.min(4, childCount)))
+                : 12;
+        return columnsGridStyle(
+            (props.node.ui as { readonly columns?: unknown } | undefined)
+                ?.columns,
+            autoSpan,
+        );
+    });
+
+    return (
+        <div class={arrayItemGridStyles} style={gridStyle()}>
+            {props.children}
+        </div>
     );
 }
 
 function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
-    const { state, append, remove } = useArray(() => props.controller);
+    const { state, append, remove, move } = useArray(() => props.controller);
     const form = useForm();
+    const flip = createFlipAnimator();
+    const [pendingRemove, setPendingRemove] = createSignal<{
+        readonly index: number;
+        readonly key: string;
+    } | null>(null);
     const label = createMemo(() => {
         const raw = props.node.label;
         return typeof raw === "string" ? raw : props.node.id;
     });
+    const err = createMemo(() => firstErrorMessage(state().feedback));
+
     const isLocked = createMemo(
         () => state().disabled || state().readOnly || form().submitting,
     );
+    const minItems = createMemo(() => props.node.minItems ?? 0);
+    const maxItems = createMemo(() => props.node.maxItems);
+    const canAdd = createMemo(() => {
+        if (isLocked()) return false;
+        const max = maxItems();
+        return max === undefined || state().rows.length < max;
+    });
+    const canRemove = createMemo(
+        () => !isLocked() && state().rows.length > minItems(),
+    );
 
     return (
-        <Card.Root variant="outlined">
-            <div class={groupCardStyles}>
+        <div class={layoutItemStyles} style={nodeLayoutStyle(props.node)}>
+            <Card.Root variant="outlined">
+                <div class={arrayCardStyles}>
                 <div class={arrayHeaderStyles}>
-                    <Text as="h3" textStyle="titleSmall">
-                        {label()} ({state().rows.length})
-                    </Text>
+                    <div class={arrayTitleGroupStyles}>
+                        <Text as="h3" textStyle="titleSmall">
+                            {label()}
+                        </Text>
+                        <span class={arrayCountPillStyles}>
+                            {state().rows.length}
+                        </span>
+                    </div>
                     <Button
                         variant="tonal"
+                        size="small"
                         label="Add item"
-                        disabled={isLocked()}
-                        onClick={() => append()}
+                        icon={<LucideIcon icon={Plus} size={16} />}
+                        disabled={!canAdd()}
+                        onClick={() =>
+                            flip.run(() => append(), { scrollToNew: true })
+                        }
                     />
                 </div>
-                <For each={state().rows} keyed={(row) => row.key}>
-                    {(_row, index) => (
-                        <Card.Root variant="filled">
-                            <div class={arrayRowStyles}>
-                                <div class={arrayRowHeaderStyles}>
-                                    <Text as="span" textStyle="labelMedium">
-                                        Item #{index() + 1}
-                                    </Text>
-                                    <div class={arrayRowActionsStyles}>
-                                        <Button
-                                            variant="text"
-                                            label="Remove"
-                                            disabled={isLocked()}
-                                            onClick={() => remove(index())}
-                                        />
+                <Show
+                    when={state().rows.length > 0}
+                    fallback={
+                        <div class={arrayEmptyStyles}>
+                            <Text as="p" textStyle="bodySmall">
+                                No items yet. Click “Add item” to add one.
+                            </Text>
+                        </div>
+                    }
+                >
+                    {(_hasRows) => (
+                        <For each={state().rows} keyed={(row) => row.key}>
+                            {(row, index) => (
+                                <div
+                                    class={arrayRowStyles}
+                                    ref={(el) => flip.register(row().key, el)}
+                                >
+                                    <div class={arrayRowHeaderStyles}>
+                                        <span class={arrayRowBadgeStyles}>
+                                            <Text
+                                                as="span"
+                                                textStyle="labelMedium"
+                                            >
+                                                #{index() + 1}
+                                            </Text>
+                                        </span>
+                                        <div class={arrayRowActionsStyles}>
+                                            <IconButton
+                                                type="button"
+                                                size="small"
+                                                aria-label={`Move item ${index() + 1} up`}
+                                                disabled={
+                                                    isLocked() || index() === 0
+                                                }
+                                                icon={
+                                                    <LucideIcon
+                                                        icon={ArrowUp}
+                                                        size={16}
+                                                    />
+                                                }
+                                                onClick={() =>
+                                                    flip.run(() =>
+                                                        move(
+                                                            index(),
+                                                            index() - 1,
+                                                        ),
+                                                    )
+                                                }
+                                            />
+                                            <IconButton
+                                                type="button"
+                                                size="small"
+                                                aria-label={`Move item ${index() + 1} down`}
+                                                disabled={
+                                                    isLocked() ||
+                                                    index() >=
+                                                        state().rows.length - 1
+                                                }
+                                                icon={
+                                                    <LucideIcon
+                                                        icon={ArrowDown}
+                                                        size={16}
+                                                    />
+                                                }
+                                                onClick={() =>
+                                                    flip.run(() =>
+                                                        move(
+                                                            index(),
+                                                            index() + 1,
+                                                        ),
+                                                    )
+                                                }
+                                            />
+                                            <IconButton
+                                                type="button"
+                                                size="small"
+                                                color="error"
+                                                aria-label={`Remove item ${index() + 1}`}
+                                                disabled={!canRemove()}
+                                                icon={
+                                                    <LucideIcon
+                                                        icon={Trash2}
+                                                        size={16}
+                                                    />
+                                                }
+                                                onClick={() =>
+                                                    setPendingRemove({
+                                                        index: index(),
+                                                        key: row().key,
+                                                    })
+                                                }
+                                            />
+                                        </div>
                                     </div>
+                                    {props.renderRow(index)}
                                 </div>
-                                {props.renderRow(index)}
-                            </div>
-                        </Card.Root>
+                            )}
+                        </For>
                     )}
-                </For>
+                </Show>
+                <Show when={err()}>
+                    {(msg) => (
+                        <Text
+                            as="p"
+                            textStyle="bodySmall"
+                            class={errorTextStyles}
+                        >
+                            {msg()}
+                        </Text>
+                    )}
+                </Show>
             </div>
-        </Card.Root>
+            <ConfirmDialog
+                open={pendingRemove() !== null}
+                headline="Remove item?"
+                body={`Remove item #${(pendingRemove()?.index ?? 0) + 1} from ${label()}?`}
+                confirmLabel="Remove"
+                onCancel={() => setPendingRemove(null)}
+                onConfirm={() => {
+                    const target = pendingRemove();
+                    setPendingRemove(null);
+                    if (target) {
+                        flip.remove(target.key, () => remove(target.index));
+                    }
+                }}
+            />
+            </Card.Root>
+        </div>
     );
+}
+
+type CalloutTone = "neutral" | "info" | "warning" | "error" | "success";
+
+function resolveCalloutTone(raw: unknown): CalloutTone {
+    if (raw === "info") return "info";
+    if (raw === "warning") return "warning";
+    if (raw === "error" || raw === "danger") return "error";
+    if (raw === "success") return "success";
+    return "neutral";
 }
 
 function PureformContentRenderer(props: ContentRendererProps): SolidElement {
     const { state } = useContent(() => props.controller);
+    const tone = createMemo<CalloutTone>(() =>
+        resolveCalloutTone(
+            (props.node.ui as { readonly tone?: unknown } | undefined)?.tone,
+        ),
+    );
 
     return (
         <Show when={state().visible}>
             {(_shown) => (
-                <div class={bannerStyles}>
+                <div
+                    class={cx(layoutItemStyles, bannerStyles({ tone: tone() }))}
+                    style={nodeLayoutStyle(props.node)}
+                >
                     <Show when={state().label}>
                         {(title) => (
-                            <Text as="p" textStyle="titleSmall">
+                            <Text
+                                as="p"
+                                textStyle="titleSmall"
+                                class={bannerTextStyles}
+                            >
                                 {title()}
                             </Text>
                         )}
                     </Show>
                     <Show when={state().description}>
                         {(body) => (
-                            <Text as="p" textStyle="bodySmall">
+                            <Text
+                                as="p"
+                                textStyle="bodySmall"
+                                class={bannerTextStyles}
+                            >
                                 {body()}
                             </Text>
                         )}
@@ -732,6 +1211,13 @@ export const playgroundRenderers = referenceRenderers
     .register(
         PureformMultiChoiceRenderer,
         rankWith(10, isFieldType("multi-choice")),
+    )
+    .register(
+        PureformArrayItemGroupRenderer,
+        rankWith(
+            15,
+            (node, ctx) => node.kind === "group" && ctx.parent?.kind === "array",
+        ),
     )
     .register(PureformGroupRenderer, rankWith(10, isKind("group")))
     .register(PureformArrayRenderer, rankWith(10, isKind("array")))

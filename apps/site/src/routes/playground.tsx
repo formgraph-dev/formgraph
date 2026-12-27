@@ -95,14 +95,30 @@ export const Route = createFileRoute("/playground")({
     component: PlaygroundPage,
 });
 
+const PREVIEW_DEBOUNCE_MS = 250;
+
 function PlaygroundPage(): SolidElement {
     const initialPreset = PLAYGROUND_PRESETS[0]!;
+    const initialSchemaText = formatPresetSchema(initialPreset.schema);
     const [presetId, setPresetId] = createSignal(initialPreset.id);
-    const [schemaText, setSchemaText] = createSignal(
-        formatPresetSchema(initialPreset.schema),
-    );
+    const [schemaText, setSchemaText] = createSignal(initialSchemaText);
+    const [debouncedSchemaText, setDebouncedSchemaText] =
+        createSignal(initialSchemaText);
     const [leftTab, setLeftTab] = createSignal("json");
     const [rightTab, setRightTab] = createSignal("preview");
+
+    createEffect(
+        () => schemaText(),
+        (nextText) => {
+            if (nextText === debouncedSchemaText()) return;
+            const timer = setTimeout(() => {
+                setDebouncedSchemaText(nextText);
+            }, PREVIEW_DEBOUNCE_MS);
+            return () => {
+                clearTimeout(timer);
+            };
+        },
+    );
 
     const [providers, setProviders] =
         createSignal<readonly MockProviderConfig[]>(DEFAULT_PROVIDERS);
@@ -123,7 +139,7 @@ function PlaygroundPage(): SolidElement {
     const detectedTargetId = createMemo(() => {
         try {
             return (
-                extractSubmitTargetId(JSON.parse(schemaText())) ??
+                extractSubmitTargetId(JSON.parse(debouncedSchemaText())) ??
                 "playground-submit"
             );
         } catch {
@@ -144,7 +160,7 @@ function PlaygroundPage(): SolidElement {
     );
 
     const validation = createMemo(() =>
-        validatePlaygroundSchema(schemaText(), registry()),
+        validatePlaygroundSchema(debouncedSchemaText(), registry()),
     );
 
     const [lastValidSchema, setLastValidSchema] = createSignal(
@@ -195,8 +211,10 @@ function PlaygroundPage(): SolidElement {
 
     const handleSelectPreset = (id: string) => {
         const preset = getPresetById(id);
+        const formatted = formatPresetSchema(preset.schema);
         setPresetId(preset.id);
-        setSchemaText(formatPresetSchema(preset.schema));
+        setSchemaText(formatted);
+        setDebouncedSchemaText(formatted);
     };
 
     const handleFormat = () => {
@@ -210,7 +228,9 @@ function PlaygroundPage(): SolidElement {
 
     const handleReset = () => {
         const preset = getPresetById(presetId());
-        setSchemaText(formatPresetSchema(preset.schema));
+        const formatted = formatPresetSchema(preset.schema);
+        setSchemaText(formatted);
+        setDebouncedSchemaText(formatted);
     };
 
     return (

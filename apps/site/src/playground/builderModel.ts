@@ -8,9 +8,25 @@ export type BuilderFieldType =
     | "choice"
     | "multi-choice";
 
+export type BuilderAddKind =
+    | BuilderFieldType
+    | "group"
+    | "step"
+    | "array"
+    | "content";
+
 export interface BuilderOption {
     readonly value: string;
     readonly label: string;
+}
+
+export interface BuilderLayoutDraft {
+    readonly spanXs?: number | undefined;
+    readonly spanSm?: number | undefined;
+    readonly spanMd?: number | undefined;
+    readonly spanLg?: number | undefined;
+    readonly spanXl?: number | undefined;
+    readonly order?: number | undefined;
 }
 
 export interface BuilderFieldDraft {
@@ -20,10 +36,51 @@ export interface BuilderFieldDraft {
     readonly description: string;
     readonly placeholder: string;
     readonly required: boolean;
+    readonly readOnly?: boolean;
+    readonly disabled?: boolean;
     readonly variant: string;
     readonly options: readonly BuilderOption[];
     readonly visibleWhenPath: string;
     readonly visibleWhenValue: string;
+    readonly min?: number | undefined;
+    readonly max?: number | undefined;
+    readonly step?: number | undefined;
+    readonly precision?: number | undefined;
+    readonly minLength?: number | undefined;
+    readonly maxLength?: number | undefined;
+    readonly granularity?: "date" | "time" | "date-time" | undefined;
+    readonly layout?: BuilderLayoutDraft | undefined;
+}
+
+export interface BuilderGroupDraft {
+    readonly id: string;
+    readonly label: string;
+    readonly step: boolean;
+    readonly dataScope: boolean;
+    readonly columns?: number | undefined;
+    readonly visibleWhenPath: string;
+    readonly visibleWhenValue: string;
+    readonly layout?: BuilderLayoutDraft | undefined;
+}
+
+export interface BuilderContentDraft {
+    readonly id: string;
+    readonly label: string;
+    readonly description: string;
+    readonly tone: "neutral" | "info" | "warning" | "error" | "success";
+    readonly visibleWhenPath: string;
+    readonly visibleWhenValue: string;
+    readonly layout?: BuilderLayoutDraft | undefined;
+}
+
+export interface BuilderArrayDraft {
+    readonly id: string;
+    readonly label: string;
+    readonly minItems?: number | undefined;
+    readonly maxItems?: number | undefined;
+    readonly visibleWhenPath: string;
+    readonly visibleWhenValue: string;
+    readonly layout?: BuilderLayoutDraft | undefined;
 }
 
 export interface BuilderSchemaState {
@@ -136,6 +193,78 @@ function extractSimpleVisibleCondition(
     return null;
 }
 
+function extractLayoutDraft(
+    raw: Record<string, unknown>,
+): BuilderLayoutDraft {
+    const layout = isPlainObject(raw["layout"]) ? raw["layout"] : undefined;
+    const span =
+        layout && isPlainObject(layout["span"]) ? layout["span"] : undefined;
+    const asSpan = (v: unknown): number | undefined =>
+        typeof v === "number" && Number.isFinite(v) && v >= 1 && v <= 12
+            ? v
+            : undefined;
+    return {
+        spanXs: asSpan(span?.["xs"]),
+        spanSm: asSpan(span?.["sm"]),
+        spanMd: asSpan(span?.["md"]),
+        spanLg: asSpan(span?.["lg"]),
+        spanXl: asSpan(span?.["xl"]),
+        order:
+            typeof layout?.["order"] === "number" &&
+            Number.isFinite(layout["order"])
+                ? layout["order"]
+                : undefined,
+    };
+}
+
+function applyLayoutDraft(
+    base: Record<string, unknown>,
+    draft: BuilderLayoutDraft | undefined,
+): void {
+    if (!draft) return;
+    const existingLayout = isPlainObject(base["layout"])
+        ? { ...base["layout"] }
+        : {};
+    const existingSpan = isPlainObject(existingLayout["span"])
+        ? { ...existingLayout["span"] }
+        : {};
+
+    const setSpanKey = (
+        key: "xs" | "sm" | "md" | "lg" | "xl",
+        val: number | undefined,
+    ) => {
+        if (typeof val === "number" && Number.isFinite(val)) {
+            existingSpan[key] = Math.min(12, Math.max(1, Math.round(val)));
+        } else {
+            delete existingSpan[key];
+        }
+    };
+
+    setSpanKey("xs", draft.spanXs);
+    setSpanKey("sm", draft.spanSm);
+    setSpanKey("md", draft.spanMd);
+    setSpanKey("lg", draft.spanLg);
+    setSpanKey("xl", draft.spanXl);
+
+    if (Object.keys(existingSpan).length > 0) {
+        existingLayout["span"] = existingSpan;
+    } else {
+        delete existingLayout["span"];
+    }
+
+    if (typeof draft.order === "number" && Number.isFinite(draft.order)) {
+        existingLayout["order"] = draft.order;
+    } else {
+        delete existingLayout["order"];
+    }
+
+    if (Object.keys(existingLayout).length > 0) {
+        base["layout"] = existingLayout;
+    } else {
+        delete base["layout"];
+    }
+}
+
 export function nodeToBuilderDraft(node: Node): BuilderFieldDraft | null {
     if (!isEditableFieldNode(node) || node.kind !== "field") return null;
     const raw = node as Record<string, unknown>;
@@ -175,10 +304,28 @@ export function nodeToBuilderDraft(node: Node): BuilderFieldDraft | null {
         placeholder:
             typeof raw["placeholder"] === "string" ? raw["placeholder"] : "",
         required: conds?.["required"] === true,
+        readOnly: conds?.["readOnly"] === true,
+        disabled: conds?.["disabled"] === true,
         variant: typeof ui?.["variant"] === "string" ? ui["variant"] : "",
         options,
         visibleWhenPath,
         visibleWhenValue,
+        min: typeof raw["min"] === "number" ? raw["min"] : undefined,
+        max: typeof raw["max"] === "number" ? raw["max"] : undefined,
+        step: typeof raw["step"] === "number" ? raw["step"] : undefined,
+        precision:
+            typeof raw["precision"] === "number" ? raw["precision"] : undefined,
+        minLength:
+            typeof raw["minLength"] === "number" ? raw["minLength"] : undefined,
+        maxLength:
+            typeof raw["maxLength"] === "number" ? raw["maxLength"] : undefined,
+        granularity:
+            raw["granularity"] === "date" ||
+            raw["granularity"] === "time" ||
+            raw["granularity"] === "date-time"
+                ? raw["granularity"]
+                : undefined,
+        layout: extractLayoutDraft(raw),
     };
 }
 
@@ -238,8 +385,39 @@ export function builderDraftToNode(
 
     if (draft.fieldType === "text") {
         applyTextProperty(base, "placeholder", draft.placeholder, existingRaw);
+        if (typeof draft.minLength === "number") {
+            base["minLength"] = draft.minLength;
+        } else if (prevDraft?.minLength !== undefined) {
+            delete base["minLength"];
+        }
+        if (typeof draft.maxLength === "number") {
+            base["maxLength"] = draft.maxLength;
+        } else if (prevDraft?.maxLength !== undefined) {
+            delete base["maxLength"];
+        }
     } else {
         delete base["placeholder"];
+        delete base["minLength"];
+        delete base["maxLength"];
+    }
+
+    if (draft.fieldType === "number") {
+        if (typeof draft.min === "number") base["min"] = draft.min;
+        else if (prevDraft?.min !== undefined) delete base["min"];
+        if (typeof draft.max === "number") base["max"] = draft.max;
+        else if (prevDraft?.max !== undefined) delete base["max"];
+        if (typeof draft.step === "number") base["step"] = draft.step;
+        else if (prevDraft?.step !== undefined) delete base["step"];
+        if (typeof draft.precision === "number") {
+            base["precision"] = draft.precision;
+        } else if (prevDraft?.precision !== undefined) {
+            delete base["precision"];
+        }
+    } else {
+        delete base["min"];
+        delete base["max"];
+        delete base["step"];
+        delete base["precision"];
     }
 
     const existingUi = isPlainObject(base["ui"]) ? { ...base["ui"] } : {};
@@ -253,7 +431,8 @@ export function builderDraftToNode(
     }
 
     if (draft.fieldType === "date-time") {
-        if (!base["granularity"]) base["granularity"] = "date";
+        if (draft.granularity) base["granularity"] = draft.granularity;
+        else if (!base["granularity"]) base["granularity"] = "date";
     } else {
         delete base["granularity"];
     }
@@ -388,6 +567,20 @@ export function builderDraftToNode(
     ) {
         delete existingConditions["required"];
     }
+    if (draft.readOnly !== undefined) {
+        if (draft.readOnly) {
+            existingConditions["readOnly"] = true;
+        } else if (typeof existingConditions["readOnly"] === "boolean") {
+            delete existingConditions["readOnly"];
+        }
+    }
+    if (draft.disabled !== undefined) {
+        if (draft.disabled) {
+            existingConditions["disabled"] = true;
+        } else if (typeof existingConditions["disabled"] === "boolean") {
+            delete existingConditions["disabled"];
+        }
+    }
 
     const prevVisible = extractSimpleVisibleCondition(existingRaw);
     const visibleUnchanged =
@@ -418,6 +611,8 @@ export function builderDraftToNode(
     } else {
         delete base["conditions"];
     }
+
+    applyLayoutDraft(base, draft.layout);
 
     return base as unknown as Node;
 }
@@ -471,4 +666,277 @@ export function updateSchemaJsonWithNodes(
     } catch {
         return null;
     }
+}
+
+function makeUniqueId(prefix: string, existingIds: readonly string[]): string {
+    const clean = prefix.replace(/[^a-zA-Z0-9_-]/g, "") || "node";
+    const used = new Set(existingIds);
+    let idx = 1;
+    let candidate = `${clean}${idx}`;
+    while (used.has(candidate)) {
+        idx += 1;
+        candidate = `${clean}${idx}`;
+    }
+    return candidate;
+}
+
+export function createNewNode(
+    kind: BuilderAddKind,
+    existingIds: readonly string[],
+): Node {
+    if (kind === "group" || kind === "step") {
+        const id = makeUniqueId(kind === "step" ? "step" : "section", existingIds);
+        return {
+            kind: "group",
+            id,
+            label: kind === "step" ? "New Step" : "New Section",
+            dataScope: true,
+            ...(kind === "step" ? { step: true } : {}),
+            children: [
+                builderDraftToNode(createNewFieldDraft("text", [])),
+            ],
+        } as unknown as Node;
+    }
+    if (kind === "content") {
+        const id = makeUniqueId("callout", existingIds);
+        return {
+            kind: "content",
+            id,
+            label: "Note",
+            description: "Helpful context for the user.",
+            ui: { variant: "callout", tone: "info" },
+        } as unknown as Node;
+    }
+    if (kind === "array") {
+        const id = makeUniqueId("items", existingIds);
+        return {
+            kind: "array",
+            id,
+            label: "Items",
+            minItems: 0,
+            item: {
+                kind: "group",
+                id: "item",
+                children: [
+                    builderDraftToNode(createNewFieldDraft("text", [])),
+                ],
+            },
+        } as unknown as Node;
+    }
+    return builderDraftToNode(createNewFieldDraft(kind, existingIds));
+}
+
+export function duplicateNode(
+    node: Node,
+    existingIds: readonly string[],
+): Node {
+    const copy = structuredClone(node) as unknown as Record<string, unknown>;
+    const baseId = typeof copy["id"] === "string" ? `${copy["id"]}Copy` : "copy";
+    const used = new Set(existingIds);
+    let candidate = baseId;
+    let idx = 2;
+    while (used.has(candidate)) {
+        candidate = `${baseId}${idx}`;
+        idx += 1;
+    }
+    copy["id"] = candidate;
+    return copy as unknown as Node;
+}
+
+function applySimpleVisibility(
+    base: Record<string, unknown>,
+    existingRaw: Record<string, unknown>,
+    visibleWhenPath: string,
+    visibleWhenValue: string,
+): void {
+    const prev = extractSimpleVisibleCondition(existingRaw);
+    const prevPath = prev ? prev.path : "";
+    const prevVal = prev ? (prev.operand === null ? "" : String(prev.operand)) : "";
+    if (visibleWhenPath === prevPath && visibleWhenValue === prevVal) return;
+
+    const existingConditions = isPlainObject(base["conditions"])
+        ? { ...base["conditions"] }
+        : {};
+    if (visibleWhenPath.trim()) {
+        const operand =
+            prev !== null && visibleWhenValue === prevVal
+                ? prev.operand
+                : parseConditionValue(visibleWhenValue.trim());
+        existingConditions["visible"] = {
+            lang: "json-logic",
+            expr: {
+                "==": [{ var: visibleWhenPath.trim() }, operand],
+            },
+        };
+    } else if (prevPath !== "") {
+        delete existingConditions["visible"];
+    }
+    if (Object.keys(existingConditions).length > 0) {
+        base["conditions"] = existingConditions;
+    } else {
+        delete base["conditions"];
+    }
+}
+
+export function nodeToGroupDraft(node: Node): BuilderGroupDraft | null {
+    if (node.kind !== "group") return null;
+    const raw = node as unknown as Record<string, unknown>;
+    const ui = isPlainObject(raw["ui"]) ? raw["ui"] : undefined;
+    const simpleVisible = extractSimpleVisibleCondition(raw);
+    return {
+        id: node.id,
+        label: typeof raw["label"] === "string" ? raw["label"] : "",
+        step: raw["step"] === true,
+        dataScope: raw["dataScope"] === true,
+        columns:
+            typeof ui?.["columns"] === "number" && Number.isFinite(ui["columns"])
+                ? ui["columns"]
+                : undefined,
+        visibleWhenPath: simpleVisible ? simpleVisible.path : "",
+        visibleWhenValue: simpleVisible
+            ? simpleVisible.operand === null
+                ? ""
+                : String(simpleVisible.operand)
+            : "",
+        layout: extractLayoutDraft(raw),
+    };
+}
+
+export function groupDraftToNode(
+    draft: BuilderGroupDraft,
+    existing: Node,
+): Node {
+    const existingRaw = existing as unknown as Record<string, unknown>;
+    const base: Record<string, unknown> = { ...existingRaw };
+    base["id"] = draft.id.trim() || "group";
+    applyTextProperty(base, "label", draft.label, existingRaw);
+    if (draft.step) base["step"] = true;
+    else delete base["step"];
+    if (draft.dataScope) base["dataScope"] = true;
+    else delete base["dataScope"];
+    const existingUi = isPlainObject(base["ui"]) ? { ...base["ui"] } : {};
+    if (typeof draft.columns === "number" && Number.isFinite(draft.columns) && draft.columns >= 1) {
+        existingUi["columns"] = Math.round(draft.columns);
+        base["ui"] = existingUi;
+    } else {
+        delete existingUi["columns"];
+        if (Object.keys(existingUi).length > 0) base["ui"] = existingUi;
+        else delete base["ui"];
+    }
+    applySimpleVisibility(
+        base,
+        existingRaw,
+        draft.visibleWhenPath,
+        draft.visibleWhenValue,
+    );
+    applyLayoutDraft(base, draft.layout);
+    return base as unknown as Node;
+}
+
+export function nodeToContentDraft(node: Node): BuilderContentDraft | null {
+    if (node.kind !== "content") return null;
+    const raw = node as unknown as Record<string, unknown>;
+    const ui = isPlainObject(raw["ui"]) ? raw["ui"] : undefined;
+    const rawTone = ui?.["tone"];
+    const tone: BuilderContentDraft["tone"] =
+        rawTone === "info" ||
+        rawTone === "warning" ||
+        rawTone === "error" ||
+        rawTone === "success"
+            ? rawTone
+            : rawTone === "danger"
+              ? "error"
+              : "neutral";
+    const simpleVisible = extractSimpleVisibleCondition(raw);
+    return {
+        id: node.id,
+        label: typeof raw["label"] === "string" ? raw["label"] : "",
+        description:
+            typeof raw["description"] === "string" ? raw["description"] : "",
+        tone,
+        visibleWhenPath: simpleVisible ? simpleVisible.path : "",
+        visibleWhenValue: simpleVisible
+            ? simpleVisible.operand === null
+                ? ""
+                : String(simpleVisible.operand)
+            : "",
+        layout: extractLayoutDraft(raw),
+    };
+}
+
+export function contentDraftToNode(
+    draft: BuilderContentDraft,
+    existing: Node,
+): Node {
+    const existingRaw = existing as unknown as Record<string, unknown>;
+    const base: Record<string, unknown> = { ...existingRaw };
+    base["id"] = draft.id.trim() || "content";
+    applyTextProperty(base, "label", draft.label, existingRaw);
+    applyTextProperty(base, "description", draft.description, existingRaw);
+    const ui = isPlainObject(base["ui"]) ? { ...base["ui"] } : {};
+    ui["variant"] = typeof ui["variant"] === "string" ? ui["variant"] : "callout";
+    if (draft.tone === "neutral") delete ui["tone"];
+    else ui["tone"] = draft.tone;
+    base["ui"] = ui;
+    applySimpleVisibility(
+        base,
+        existingRaw,
+        draft.visibleWhenPath,
+        draft.visibleWhenValue,
+    );
+    applyLayoutDraft(base, draft.layout);
+    return base as unknown as Node;
+}
+
+export function nodeToArrayDraft(node: Node): BuilderArrayDraft | null {
+    if (node.kind !== "array") return null;
+    const raw = node as unknown as Record<string, unknown>;
+    const simpleVisible = extractSimpleVisibleCondition(raw);
+    return {
+        id: node.id,
+        label: typeof raw["label"] === "string" ? raw["label"] : "",
+        minItems:
+            typeof raw["minItems"] === "number" ? raw["minItems"] : undefined,
+        maxItems:
+            typeof raw["maxItems"] === "number" ? raw["maxItems"] : undefined,
+        visibleWhenPath: simpleVisible ? simpleVisible.path : "",
+        visibleWhenValue: simpleVisible
+            ? simpleVisible.operand === null
+                ? ""
+                : String(simpleVisible.operand)
+            : "",
+        layout: extractLayoutDraft(raw),
+    };
+}
+
+export function arrayDraftToNode(
+    draft: BuilderArrayDraft,
+    existing: Node,
+): Node {
+    const existingRaw = existing as unknown as Record<string, unknown>;
+    const base: Record<string, unknown> = { ...existingRaw };
+    base["id"] = draft.id.trim() || "items";
+    applyTextProperty(base, "label", draft.label, existingRaw);
+    if (typeof draft.minItems === "number") base["minItems"] = draft.minItems;
+    else delete base["minItems"];
+    if (typeof draft.maxItems === "number") base["maxItems"] = draft.maxItems;
+    else delete base["maxItems"];
+    applySimpleVisibility(
+        base,
+        existingRaw,
+        draft.visibleWhenPath,
+        draft.visibleWhenValue,
+    );
+    applyLayoutDraft(base, draft.layout);
+    return base as unknown as Node;
+}
+
+export function isProviderBackedChoice(node: Node): string | null {
+    if (node.kind !== "field") return null;
+    const raw = node as unknown as Record<string, unknown>;
+    const opts = isPlainObject(raw["options"]) ? raw["options"] : undefined;
+    if (opts?.["source"] === "provider" && typeof opts["providerId"] === "string") {
+        return opts["providerId"];
+    }
+    return null;
 }

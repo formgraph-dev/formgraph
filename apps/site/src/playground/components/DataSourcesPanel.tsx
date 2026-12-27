@@ -1,6 +1,7 @@
 import { css } from "$css";
 import { Button } from "@pureform/solid-web/button";
 import { Card } from "@pureform/solid-web/card";
+import { NumberField } from "@pureform/solid-web/number-field";
 import { Separator } from "@pureform/solid-web/separator";
 import { Text } from "@pureform/solid-web/text";
 import { TextArea } from "@pureform/solid-web/text-area";
@@ -17,6 +18,7 @@ import type {
     MockProviderConfig,
     MockValidationSourceConfig,
 } from "../dataSources";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 const panelStyles = css({
     display: "flex",
@@ -25,7 +27,6 @@ const panelStyles = css({
 });
 
 const cardInnerStyles = css({
-    padding: "1rem",
     display: "flex",
     flexDirection: "column",
     gap: "0.75rem",
@@ -86,6 +87,12 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
     const [newProviderId, setNewProviderId] = createSignal("");
     const [newSourceId, setNewSourceId] = createSignal("");
     const [formError, setFormError] = createSignal<string | null>(null);
+    const [pendingAction, setPendingAction] = createSignal<{
+        readonly headline: string;
+        readonly body: string;
+        readonly confirmLabel: string;
+        readonly run: () => void;
+    } | null>(null);
 
     const addProvider = () => {
         const id = newProviderId().trim();
@@ -145,8 +152,16 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                 </Text>
                 <Button
                     variant="text"
+                    color="error"
                     label="Reset defaults"
-                    onClick={() => props.onResetDefaults()}
+                    onClick={() =>
+                        setPendingAction({
+                            headline: "Reset data sources?",
+                            body: "Restore all mock option providers and async validators to their default settings?",
+                            confirmLabel: "Reset",
+                            run: () => props.onResetDefaults(),
+                        })
+                    }
                 />
             </div>
 
@@ -199,14 +214,24 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                                     </Text>
                                     <Button
                                         variant="text"
+                                        color="error"
                                         label="Remove"
-                                        onClick={() =>
-                                            props.onChangeProviders(
-                                                props.providers.filter(
-                                                    (_, i) => i !== idx(),
-                                                ),
-                                            )
-                                        }
+                                        onClick={() => {
+                                            const id = provider().id;
+                                            const targetIdx = idx();
+                                            setPendingAction({
+                                                headline: "Remove provider?",
+                                                body: `Remove option provider "${id}"?`,
+                                                confirmLabel: "Remove",
+                                                run: () =>
+                                                    props.onChangeProviders(
+                                                        props.providers.filter(
+                                                            (_, i) =>
+                                                                i !== targetIdx,
+                                                        ),
+                                                    ),
+                                            });
+                                        }}
                                     />
                                 </div>
                                 <div class={gridStyles}>
@@ -225,10 +250,11 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                                             props.onChangeProviders(next);
                                         }}
                                     />
-                                    <TextField
+                                    <NumberField
                                         variant="outlined"
-                                        type="number"
                                         label="Latency (ms)"
+                                        min={0}
+                                        step={50}
                                         value={String(provider().delayMs)}
                                         onValueChange={(d) => {
                                             const next = [...props.providers];
@@ -236,7 +262,11 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                                                 ...provider(),
                                                 delayMs: Math.max(
                                                     0,
-                                                    Number(d.value) || 0,
+                                                    Number.isFinite(
+                                                        d.valueAsNumber,
+                                                    )
+                                                        ? d.valueAsNumber
+                                                        : 0,
                                                 ),
                                             };
                                             props.onChangeProviders(next);
@@ -311,14 +341,24 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                                     </Text>
                                     <Button
                                         variant="text"
+                                        color="error"
                                         label="Remove"
-                                        onClick={() =>
-                                            props.onChangeValidationSources(
-                                                props.validationSources.filter(
-                                                    (_, i) => i !== idx(),
-                                                ),
-                                            )
-                                        }
+                                        onClick={() => {
+                                            const id = source().id;
+                                            const targetIdx = idx();
+                                            setPendingAction({
+                                                headline: "Remove validator?",
+                                                body: `Remove async validator "${id}"?`,
+                                                confirmLabel: "Remove",
+                                                run: () =>
+                                                    props.onChangeValidationSources(
+                                                        props.validationSources.filter(
+                                                            (_, i) =>
+                                                                i !== targetIdx,
+                                                        ),
+                                                    ),
+                                            });
+                                        }}
                                     />
                                 </div>
                                 <div class={gridStyles}>
@@ -343,10 +383,11 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                                             );
                                         }}
                                     />
-                                    <TextField
+                                    <NumberField
                                         variant="outlined"
-                                        type="number"
                                         label="Latency (ms)"
+                                        min={0}
+                                        step={50}
                                         value={String(source().delayMs)}
                                         onValueChange={(d) => {
                                             const next = [
@@ -356,7 +397,11 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                                                 ...source(),
                                                 delayMs: Math.max(
                                                     0,
-                                                    Number(d.value) || 0,
+                                                    Number.isFinite(
+                                                        d.valueAsNumber,
+                                                    )
+                                                        ? d.valueAsNumber
+                                                        : 0,
                                                 ),
                                             };
                                             props.onChangeValidationSources(
@@ -385,6 +430,18 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                     );
                 }}
             </For>
+            <ConfirmDialog
+                open={pendingAction() !== null}
+                headline={pendingAction()?.headline ?? ""}
+                body={pendingAction()?.body ?? ""}
+                confirmLabel={pendingAction()?.confirmLabel}
+                onCancel={() => setPendingAction(null)}
+                onConfirm={() => {
+                    const action = pendingAction();
+                    setPendingAction(null);
+                    action?.run();
+                }}
+            />
         </div>
     );
 }

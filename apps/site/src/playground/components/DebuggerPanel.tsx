@@ -20,10 +20,9 @@ const panelStyles = css({
 });
 
 const controlsCardStyles = css({
-    padding: "0.9rem 1rem",
     display: "flex",
     flexDirection: "column",
-    gap: "0.5rem",
+    gap: "0.75rem",
 });
 
 const mountHostStyles = css({

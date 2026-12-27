@@ -1,12 +1,23 @@
 import { css } from "$css";
 import { Button } from "@pureform/solid-web/button";
 import { CopyButton } from "@pureform/solid-web/copy-button";
-import { NativeSelect } from "@pureform/solid-web/native-select";
+import { Select } from "@pureform/solid-web/select";
 import { Text } from "@pureform/solid-web/text";
-import { createMemo, For, Show, type Element as SolidElement } from "solid-js";
+import {
+    createMemo,
+    createSignal,
+    For,
+    Show,
+    type Element as SolidElement,
+} from "solid-js";
 
-import { PLAYGROUND_PRESETS } from "../presets";
+import {
+    formatPresetSchema,
+    getPresetById,
+    PLAYGROUND_PRESETS,
+} from "../presets";
 import type { SchemaValidationResult } from "../validateSchema";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 const editorContainerStyles = css({
     display: "flex",
@@ -98,8 +109,14 @@ export interface SchemaEditorProps {
 }
 
 export function SchemaEditor(props: SchemaEditorProps): SolidElement {
+    const [confirmResetOpen, setConfirmResetOpen] = createSignal(false);
     const presetItems = createMemo(() =>
         PLAYGROUND_PRESETS.map((p) => ({ value: p.id, label: p.title })),
+    );
+    const canReset = createMemo(
+        () =>
+            props.schemaText !==
+            formatPresetSchema(getPresetById(props.presetId).schema),
     );
 
     const errorCount = createMemo(
@@ -120,7 +137,9 @@ export function SchemaEditor(props: SchemaEditorProps): SolidElement {
             <div class={toolbarStyles}>
                 <div class={toolbarGroupStyles}>
                     <div class={presetSelectWrapStyles}>
-                        <NativeSelect
+                        <Select
+                            variant="outlined"
+                            label="Preset"
                             aria-label="Choose schema preset"
                             value={props.presetId}
                             items={presetItems()}
@@ -138,8 +157,10 @@ export function SchemaEditor(props: SchemaEditorProps): SolidElement {
                     />
                     <Button
                         variant="text"
+                        color="error"
                         label="Reset"
-                        onClick={() => props.onReset()}
+                        disabled={!canReset()}
+                        onClick={() => setConfirmResetOpen(true)}
                     />
                     <CopyButton
                         value={props.schemaText}
@@ -224,6 +245,18 @@ export function SchemaEditor(props: SchemaEditorProps): SolidElement {
                     )}
                 </For>
             </div>
+
+            <ConfirmDialog
+                open={confirmResetOpen()}
+                headline="Reset schema?"
+                body="Discard your edits and restore the selected preset schema?"
+                confirmLabel="Reset"
+                onCancel={() => setConfirmResetOpen(false)}
+                onConfirm={() => {
+                    setConfirmResetOpen(false);
+                    props.onReset();
+                }}
+            />
         </div>
     );
 }
