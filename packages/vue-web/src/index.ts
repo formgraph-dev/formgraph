@@ -20,6 +20,7 @@ export {
     useField,
     useForm,
     useFormEngine,
+    useFormEngineRef,
     useReadable,
     useRegisterElement,
     useScope,
@@ -46,6 +47,7 @@ export {
     type Tester,
     type TesterContext,
     type UseArrayResult,
+    type UseContentScopeOptions,
     type UseFieldResult,
     type UseWizardResult,
 } from "@formgraph/vue";

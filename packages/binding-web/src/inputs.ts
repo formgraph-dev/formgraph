@@ -20,6 +20,194 @@ export function resolveDateInputType(node: Field): DateInputType {
     return "date";
 }
 
+function getDateFieldTimezone(node: Field): string | undefined {
+    const tz = (node as { readonly timezone?: string }).timezone;
+    return typeof tz === "string" && tz.length > 0 ? tz : undefined;
+}
+
+function pad2(n: number): string {
+    return String(n).padStart(2, "0");
+}
+
+function pad4(n: number): string {
+    return String(n).padStart(4, "0");
+}
+
+function formatOffsetMinutes(offsetMinutes: number): string {
+    const sign = offsetMinutes >= 0 ? "+" : "-";
+    const abs = Math.abs(offsetMinutes);
+    const hours = Math.floor(abs / 60);
+    const mins = abs % 60;
+    return `${sign}${pad2(hours)}:${pad2(mins)}`;
+}
+
+interface WallClockParts {
+    readonly year: number;
+    readonly month: number;
+    readonly day: number;
+    readonly hour: number;
+    readonly minute: number;
+    readonly second: number;
+}
+
+function parseWallClockString(raw: string): WallClockParts | null {
+    const match =
+        /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(
+            raw,
+        );
+    if (!match) return null;
+    return {
+        year: Number(match[1]),
+        month: Number(match[2]),
+        day: Number(match[3]),
+        hour: Number(match[4]),
+        minute: Number(match[5]),
+        second: match[6] !== undefined ? Number(match[6]) : 0,
+    };
+}
+
+function formatWallClockForInput(
+    parts: WallClockParts,
+    includeSeconds: boolean,
+): string {
+    const base = `${pad4(parts.year)}-${pad2(parts.month)}-${pad2(parts.day)}T${pad2(parts.hour)}:${pad2(parts.minute)}`;
+    return includeSeconds ? `${base}:${pad2(parts.second)}` : base;
+}
+
+function getWallClockInZone(
+    epochMs: number,
+    timeZone: string,
+): WallClockParts | null {
+    try {
+        const dtf = new Intl.DateTimeFormat("en-US", {
+            timeZone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23",
+        });
+        const map: Record<string, number> = {};
+        for (const p of dtf.formatToParts(new Date(epochMs))) {
+            if (p.type !== "literal") {
+                map[p.type] = Number(p.value);
+            }
+        }
+        const hour = map["hour"] === 24 ? 0 : (map["hour"] ?? 0);
+        return {
+            year: map["year"] ?? 0,
+            month: map["month"] ?? 1,
+            day: map["day"] ?? 1,
+            hour,
+            minute: map["minute"] ?? 0,
+            second: map["second"] ?? 0,
+        };
+    } catch {
+        return null;
+    }
+}
+
+function getOffsetMinutesInZone(
+    epochMs: number,
+    timeZone: string,
+): number | null {
+    const parts = getWallClockInZone(epochMs, timeZone);
+    if (!parts) return null;
+    const asUtcMs = Date.UTC(
+        parts.year,
+        parts.month - 1,
+        parts.day,
+        parts.hour,
+        parts.minute,
+        parts.second,
+    );
+    const truncatedEpochMs = Math.floor(epochMs / 1000) * 1000;
+    return Math.round((asUtcMs - truncatedEpochMs) / 60_000);
+}
+
+/**
+ * Formats a stored temporal value for an HTML `<input>` element.
+ *
+ * For `granularity: "date-time"` with `timezone: "utc"` or an IANA zone,
+ * converts the offset-bearing stored instant to the configured zone's
+ * wall-clock `YYYY-MM-DDTHH:mm(:ss)` string accepted by `<input type="datetime-local">`.
+ */
+export function formatDateInputValue(
+    value: string | null | undefined,
+    node: Field,
+): string {
+    if (!value) return "";
+    if (resolveDateInputType(node) !== "datetime-local") return value;
+    const tz = getDateFieldTimezone(node);
+    if (!tz || tz === "local") return value;
+
+    // Only convert strings that carry an explicit UTC or numeric offset;
+    // bare wall-clock strings must not be reinterpreted in the host timezone.
+    if (!/(?:[Zz]|[+-]\d{2}:\d{2})$/.test(value)) {
+        return value;
+    }
+
+    const epochMs = Date.parse(value);
+    if (!Number.isFinite(epochMs)) {
+        return value.replace(/(?:[Zz]|[+-]\d{2}:\d{2})$/, "");
+    }
+
+    if (tz === "utc") {
+        const d = new Date(epochMs);
+        const parts: WallClockParts = {
+            year: d.getUTCFullYear(),
+            month: d.getUTCMonth() + 1,
+            day: d.getUTCDate(),
+            hour: d.getUTCHours(),
+            minute: d.getUTCMinutes(),
+            second: d.getUTCSeconds(),
+        };
+        return formatWallClockForInput(parts, parts.second !== 0);
+    }
+
+    const parts = getWallClockInZone(epochMs, tz);
+    if (!parts) return value.replace(/(?:Z|[+-]\d{2}:\d{2})$/, "");
+    return formatWallClockForInput(parts, parts.second !== 0);
+}
+
+/**
+ * Converts a raw HTML `<input>` temporal value to the canonical stored string.
+ *
+ * For `granularity: "date-time"` with `timezone: "utc"` or an IANA zone,
+ * attaches the configured zone's offset (`Z` or `±HH:MM`) to the wall-clock
+ * value from `<input type="datetime-local">`.
+ */
+export function parseDateInputValue(raw: string, node: Field): string {
+    if (resolveDateInputType(node) !== "datetime-local") return raw;
+    const tz = getDateFieldTimezone(node);
+    if (!tz || tz === "local") return raw;
+
+    const parts = parseWallClockString(raw);
+    if (!parts) return raw;
+
+    const base = `${pad4(parts.year)}-${pad2(parts.month)}-${pad2(parts.day)}T${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(parts.second)}`;
+    if (tz === "utc") {
+        return `${base}Z`;
+    }
+
+    // Two-pass fixed-point resolution handles DST transitions cleanly.
+    const naiveUtcMs = Date.UTC(
+        parts.year,
+        parts.month - 1,
+        parts.day,
+        parts.hour,
+        parts.minute,
+        parts.second,
+    );
+    const offset1 = getOffsetMinutesInZone(naiveUtcMs, tz);
+    if (offset1 === null) return raw;
+    const candidateMs = naiveUtcMs - offset1 * 60_000;
+    const offset2 = getOffsetMinutesInZone(candidateMs, tz) ?? offset1;
+    return `${base}${formatOffsetMinutes(offset2)}`;
+}
+
 /**
  * Sentinel DOM `<option value>` for the empty/placeholder option in `<select>`
  * so an option whose real value is `""` never collides with clearing the field.

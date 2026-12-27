@@ -37,7 +37,7 @@ import {
     useField,
     useScopeController,
 } from "./composables.js";
-import { ScopeProvider, useFormEngine } from "./context.js";
+import { ScopeProvider, useFormEngineRef } from "./context.js";
 import {
     defineRenderers,
     type AnyRendererComponent,
@@ -600,12 +600,13 @@ export const FormRenderer = defineComponent({
         },
     },
     setup(props) {
-        const engine = useFormEngine();
+        const engineRef = useFormEngineRef();
         const warnedFieldTypes = new Set<string>();
-        let prevEngine = engine;
+        let prevEngine = engineRef.value;
         let prevRenderers = props.renderers;
 
         return () => {
+            const engine = engineRef.value;
             const currentRenderers = props.renderers ?? EMPTY_RENDERERS;
             if (prevEngine !== engine || prevRenderers !== currentRenderers) {
                 warnedFieldTypes.clear();

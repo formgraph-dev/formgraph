@@ -326,4 +326,39 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
 
         engine.dispose();
     });
+
+    test("useContent treats zero-arity functions as selectors and supports { scopePath }", async () => {
+        const schemaWithContent: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "content-selector",
+            structure: [
+                {
+                    kind: "content",
+                    id: "note",
+                    label: "Hello world",
+                },
+            ],
+        };
+        const engine = createFormEngine({ schema: schemaWithContent });
+        let selected: unknown;
+
+        const Probe = defineComponent({
+            setup() {
+                const { state } = useContent("note", () => "fixed");
+                return () => {
+                    selected = state.value;
+                    return h("span", String(state.value));
+                };
+            },
+        });
+
+        const app = createSSRApp({
+            render: () =>
+                h(FormProvider, { engine }, { default: () => h(Probe) }),
+        });
+        const html = await renderToString(app);
+        expect(selected).toBe("fixed");
+        expect(html).toContain("fixed");
+        engine.dispose();
+    });
 });

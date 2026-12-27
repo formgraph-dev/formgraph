@@ -21,7 +21,7 @@ const SCOPE_KEY: InjectionKey<ComputedRef<ScopeController | null>> = Symbol(
 
 export interface FormProviderProps {
     readonly engine: FormEngine;
-    readonly scope?: ScopeController | null;
+    readonly scope?: ScopeController | null | undefined;
 }
 
 export const FormProvider = defineComponent({
@@ -32,17 +32,18 @@ export const FormProvider = defineComponent({
             required: true,
         },
         scope: {
-            type: Object as PropType<ScopeController | null>,
+            type: Object as PropType<ScopeController | null | undefined>,
             default: undefined,
         },
     },
     setup(props, { slots }) {
         const engineRef = computed(() => props.engine);
         provide(FORM_ENGINE_KEY, engineRef);
-        if (props.scope !== undefined) {
-            const scopeRef = computed(() => props.scope ?? null);
-            provide(SCOPE_KEY, scopeRef);
-        }
+        const parentScope = inject(SCOPE_KEY, NULL_SCOPE);
+        const scopeRef = computed<ScopeController | null>(() =>
+            props.scope === undefined ? parentScope.value : props.scope,
+        );
+        provide(SCOPE_KEY, scopeRef);
         return () => slots.default?.() ?? null;
     },
 });
@@ -65,7 +66,7 @@ export const ScopeProvider = defineComponent({
         },
     },
     setup(props, { slots }) {
-        const engine = useFormEngine();
+        const engineRef = useFormEngineRef();
         const parentScope = useScope();
 
         const resolved = computed<ScopeController>(() => {
@@ -75,6 +76,7 @@ export const ScopeProvider = defineComponent({
                     "@formgraph/vue: <ScopeProvider> requires either `controller` or `path`.",
                 );
             }
+            const engine = engineRef.value;
             const parent = parentScope.value;
             if (parent) {
                 return engine.scope(
@@ -89,14 +91,18 @@ export const ScopeProvider = defineComponent({
     },
 });
 
-export function useFormEngine(): FormEngine {
+export function useFormEngineRef(): ComputedRef<FormEngine> {
     const engineRef = inject(FORM_ENGINE_KEY, null);
     if (!engineRef) {
         throw new Error(
             "@formgraph/vue: useFormEngine() must be called inside <FormProvider>.",
         );
     }
-    return engineRef.value;
+    return engineRef;
+}
+
+export function useFormEngine(): FormEngine {
+    return useFormEngineRef().value;
 }
 
 const NULL_SCOPE: ComputedRef<ScopeController | null> = computed(() => null);

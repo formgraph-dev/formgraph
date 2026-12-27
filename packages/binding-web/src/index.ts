@@ -45,6 +45,8 @@ export {
     CLEAR_OPTION_TOKEN,
     decodeSelectOptionToken,
     encodeSelectOptionToken,
+    formatDateInputValue,
+    parseDateInputValue,
     resolveDateInputType,
     type DateInputType,
 } from "./inputs.js";

@@ -25,20 +25,23 @@ import {
     type ScopeController,
     type ScopeState,
 } from "@formgraph/engine/core";
+import type { FormEngine } from "@formgraph/engine/core";
 import type { DataPath, Json } from "@formgraph/schema";
 import {
     computed,
     getCurrentScope,
+    isRef,
     onScopeDispose,
     shallowRef,
     toValue,
     watch,
     type ComputedRef,
     type MaybeRefOrGetter,
+    type Ref,
     type ShallowRef,
 } from "vue";
 
-import { useFormEngine, useScope } from "./context.js";
+import { useFormEngineRef, useScope } from "./context.js";
 
 export { shallowEqual };
 
@@ -111,9 +114,20 @@ function useExternalStoreWithSelector<S, T>(
     };
 
     watch(
-        () => [readableGetter(), selectorGetter(), eqGetter()] as const,
-        ([readable, selector, eq], _prev, onCleanup) => {
-            sync(readable, selector, eq);
+        () => {
+            const readable = readableGetter();
+            const selector = selectorGetter();
+            return [
+                readable,
+                selector,
+                eqGetter(),
+                selector(readable.get()),
+            ] as const;
+        },
+        ([readable, selector, eq, value], _prev, onCleanup) => {
+            if (!eq(state.value, value)) {
+                state.value = value;
+            }
             const unsub = subscribeShared(readable, () => {
                 sync(readable, selector, eq);
             });
@@ -127,7 +141,7 @@ function useExternalStoreWithSelector<S, T>(
 
 function resolveFieldController<V>(
     target: string | FieldController<V>,
-    engine: ReturnType<typeof useFormEngine>,
+    engine: FormEngine,
     scope: ScopeController | null,
 ): FieldController<V> {
     if (typeof target !== "string") return target;
@@ -141,7 +155,7 @@ function resolveFieldController<V>(
 
 function resolveArrayController(
     target: string | ArrayController,
-    engine: ReturnType<typeof useFormEngine>,
+    engine: FormEngine,
     scope: ScopeController | null,
 ): ArrayController {
     if (typeof target !== "string") return target;
@@ -185,11 +199,15 @@ export function useField<V = Json, T = FieldState<V>>(
     selectOrKey?: keyof FieldState<V> | ((state: FieldState<V>) => T),
     eq?: (a: T, b: T) => boolean,
 ): UseFieldResult<V, T> {
-    const engine = useFormEngine();
+    const engineRef = useFormEngineRef();
     const scope = useScope();
 
     const controller = computed<FieldController<V>>(() =>
-        resolveFieldController<V>(toValue(target), engine, scope.value),
+        resolveFieldController<V>(
+            toValue(target),
+            engineRef.value,
+            scope.value,
+        ),
     );
 
     const resolveSelector = (): ((s: FieldState<V>) => T) => {
@@ -252,11 +270,14 @@ export function useForm<T = FormState>(
     selectOrKey?: keyof FormState | ((state: FormState) => T),
     eq?: (a: T, b: T) => boolean,
 ): Readonly<ShallowRef<T>> {
-    const engine = useFormEngine();
-    const formReadable: Readable<FormState> = {
-        get: () => engine.getFormState(),
-        subscribe: (listener: () => void) => engine.subscribeForm(listener),
-    };
+    const engineRef = useFormEngineRef();
+    const formReadable = computed<Readable<FormState>>(() => {
+        const engine = engineRef.value;
+        return {
+            get: () => engine.getFormState(),
+            subscribe: (listener: () => void) => engine.subscribeForm(listener),
+        };
+    });
     const resolveSelector = (): ((s: FormState) => T) => {
         if (selectOrKey === undefined) {
             return IDENTITY as unknown as (s: FormState) => T;
@@ -268,7 +289,7 @@ export function useForm<T = FormState>(
         return selectOrKey;
     };
     return useExternalStoreWithSelector<FormState, T>(
-        () => formReadable,
+        () => formReadable.value,
         resolveSelector,
         () => eq ?? Object.is,
     );
@@ -298,10 +319,11 @@ export function useScopeController<T = ScopeState>(
     readonly state: Readonly<ShallowRef<T>>;
     readonly controller: ComputedRef<ScopeController>;
 } {
-    const engine = useFormEngine();
+    const engineRef = useFormEngineRef();
     const parentScope = useScope();
 
     const controller = computed<ScopeController>(() => {
+        const engine = engineRef.value;
         if (target === undefined) {
             if (parentScope.value) return parentScope.value;
             return engine.scope("");
@@ -359,11 +381,11 @@ export function useArray<T = ArrayState>(
     select?: (state: ArrayState) => T,
     eq?: (a: T, b: T) => boolean,
 ): UseArrayResult<T> {
-    const engine = useFormEngine();
+    const engineRef = useFormEngineRef();
     const scope = useScope();
 
     const controller = computed<ArrayController>(() =>
-        resolveArrayController(toValue(target), engine, scope.value),
+        resolveArrayController(toValue(target), engineRef.value, scope.value),
     );
 
     const state = useExternalStoreWithSelector<ArrayState, T>(
@@ -421,12 +443,13 @@ export function useDynamicGroup<T = DynamicGroupState>(
     readonly state: Readonly<ShallowRef<T>>;
     readonly controller: ComputedRef<DynamicGroupController>;
 } {
-    const engine = useFormEngine();
+    const engineRef = useFormEngineRef();
     const scope = useScope();
 
     const controller = computed<DynamicGroupController>(() => {
         const raw = toValue(target);
         if (typeof raw !== "string") return raw;
+        const engine = engineRef.value;
         const parent = scope.value;
         if (parent && isRelativePath(raw)) {
             return engine.dynamicGroup(
@@ -447,9 +470,13 @@ export function useDynamicGroup<T = DynamicGroupState>(
 
 // ─── useContent ──────────────────────────────────────────────────────────────
 
+export interface UseContentScopeOptions {
+    readonly scopePath?: MaybeRefOrGetter<DataPath | undefined>;
+}
+
 export function useContent(
     target: MaybeRefOrGetter<string | ContentController>,
-    scopePath?: MaybeRefOrGetter<DataPath | undefined>,
+    scope?: DataPath | Ref<DataPath | undefined> | UseContentScopeOptions,
 ): {
     readonly state: Readonly<ShallowRef<ContentState>>;
     readonly controller: ComputedRef<ContentController>;
@@ -465,33 +492,38 @@ export function useContent<T>(
 export function useContent<T = ContentState>(
     target: MaybeRefOrGetter<string | ContentController>,
     selectOrScope?:
-        | MaybeRefOrGetter<DataPath | undefined>
+        | DataPath
+        | Ref<DataPath | undefined>
+        | UseContentScopeOptions
         | ((state: ContentState) => T),
     eq?: (a: T, b: T) => boolean,
 ): {
     readonly state: Readonly<ShallowRef<T>>;
     readonly controller: ComputedRef<ContentController>;
 } {
-    const engine = useFormEngine();
-    const isSelector =
-        typeof selectOrScope === "function" && selectOrScope.length > 0;
+    const engineRef = useFormEngineRef();
+    const isSelector = typeof selectOrScope === "function";
 
     const controller = computed<ContentController>(() => {
         const raw = toValue(target);
         if (typeof raw !== "string") return raw;
-        const sp =
-            !isSelector && selectOrScope !== undefined
-                ? (toValue(
-                      selectOrScope as MaybeRefOrGetter<DataPath | undefined>,
-                  ) ?? undefined)
-                : undefined;
-        return engine.content(raw, sp);
+        let sp: DataPath | undefined;
+        if (!isSelector && selectOrScope !== undefined) {
+            if (typeof selectOrScope === "string") {
+                sp = selectOrScope;
+            } else if (isRef(selectOrScope)) {
+                sp = selectOrScope.value;
+            } else if ("scopePath" in selectOrScope) {
+                sp = toValue(selectOrScope.scopePath);
+            }
+        }
+        return engineRef.value.content(raw, sp);
     });
 
     const state = useExternalStoreWithSelector<ContentState, T>(
         () => controller.value,
         () =>
-            isSelector && selectOrScope !== undefined
+            isSelector
                 ? (selectOrScope as (state: ContentState) => T)
                 : (IDENTITY as unknown as (s: ContentState) => T),
         () => eq ?? Object.is,
@@ -516,29 +548,34 @@ export interface UseWizardResult {
 }
 
 export function useWizard(): UseWizardResult {
-    const engine = useFormEngine() as ReturnType<typeof useFormEngine> & {
-        wizard?: () => WizardController;
-    };
-    if (typeof engine.wizard !== "function") {
-        throw new Error(
-            "@formgraph/vue: useWizard() requires the wizard plugin to be installed on the engine.",
-        );
-    }
-    const controller = engine.wizard();
-    const steps = useReadable(controller.steps);
-    const current = useReadable(controller.current);
-    const canNext = useReadable(controller.canNext);
-    const canPrev = useReadable(controller.canPrev);
+    const engineRef = useFormEngineRef();
+    const controllerRef = computed<WizardController>(() => {
+        const engine = engineRef.value as FormEngine & {
+            wizard?: () => WizardController;
+        };
+        if (typeof engine.wizard !== "function") {
+            throw new Error(
+                "@formgraph/vue: useWizard() requires the wizard plugin to be installed on the engine.",
+            );
+        }
+        return engine.wizard();
+    });
+    const steps = useReadable(() => controllerRef.value.steps);
+    const current = useReadable(() => controllerRef.value.current);
+    const canNext = useReadable(() => controllerRef.value.canNext);
+    const canPrev = useReadable(() => controllerRef.value.canPrev);
 
     return {
         steps,
         current,
         canNext,
         canPrev,
-        next: (opts) => controller.next(opts),
-        prev: () => controller.prev(),
-        goTo: (step) => controller.goTo(step),
-        controller,
+        next: (opts) => controllerRef.value.next(opts),
+        prev: () => controllerRef.value.prev(),
+        goTo: (step) => controllerRef.value.goTo(step),
+        get controller() {
+            return controllerRef.value;
+        },
     };
 }
 

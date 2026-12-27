@@ -31,6 +31,7 @@ import {
     useField,
     useForm,
     useRegisterElement,
+    useScopeController,
     useTracked,
     type FieldRendererProps,
 } from "./index.js";
@@ -424,8 +425,188 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         expect(engine.field("tier").get().focused).toBe(false);
         expect(engine.field("tier").get().touched).toBe(true);
 
+        // 4. External number reset updates focused input draft
+        qtyInput.dispatchEvent(new FocusEvent("focus"));
+        qtyInput.value = "10";
+        qtyInput.dispatchEvent(new Event("input", { bubbles: true }));
+        await nextTick();
+        expect(engine.field("qty").get().value).toBe(10);
+        engine.reset({ qty: 5 });
+        await nextTick();
+        expect(qtyInput.value).toBe("5");
+
         app.unmount();
         container.remove();
         engine.dispose();
+    });
+
+    test("DateFieldRenderer handles badInput vs clear and UTC/IANA date-time timezone conversion", async () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "date-tz-test",
+            structure: [
+                {
+                    kind: "field",
+                    id: "atUtc",
+                    fieldType: "date-time",
+                    label: "UTC Time",
+                    granularity: "date-time",
+                    timezone: "utc",
+                } as FormSchema["structure"][number],
+            ],
+        };
+        const engine = createFormEngine({
+            schema,
+            values: { atUtc: "2026-10-21T07:00:00Z" },
+        });
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const app = createApp({
+            render: () =>
+                h(FormProvider, { engine }, { default: () => h(FormRenderer) }),
+        });
+        app.mount(container);
+        await nextTick();
+
+        const dtInput = container.querySelector<HTMLInputElement>(
+            'input[type="datetime-local"]',
+        )!;
+        expect(dtInput.value).toBe("2026-10-21T07:00");
+
+        // Update via datetime-local -> stores offset-bearing UTC string
+        dtInput.value = "2026-10-21T08:30";
+        dtInput.dispatchEvent(new Event("input", { bubbles: true }));
+        await nextTick();
+        expect(engine.field("atUtc").get().value).toBe("2026-10-21T08:30:00Z");
+
+        // Simulated incomplete edit (badInput === true, value === "") preserves stored value and sets input error
+        const origValidity = Object.getOwnPropertyDescriptor(
+            HTMLInputElement.prototype,
+            "validity",
+        );
+        Object.defineProperty(dtInput, "validity", {
+            configurable: true,
+            value: { badInput: true },
+        });
+        dtInput.value = "";
+        dtInput.dispatchEvent(new Event("input", { bubbles: true }));
+        await nextTick();
+        expect(engine.field("atUtc").get().value).toBe("2026-10-21T08:30:00Z");
+        expect(
+            engine
+                .field("atUtc")
+                .get()
+                .feedback.some((n) => n.source === "input"),
+        ).toBe(true);
+
+        // Explicit clear (badInput === false, value === "") clears error and sets null
+        if (origValidity) {
+            Object.defineProperty(dtInput, "validity", origValidity);
+        } else {
+            delete (dtInput as { validity?: unknown }).validity;
+        }
+        dtInput.value = "";
+        dtInput.dispatchEvent(new Event("input", { bubbles: true }));
+        await nextTick();
+        expect(engine.field("atUtc").get().value).toBeNull();
+        expect(
+            engine
+                .field("atUtc")
+                .get()
+                .feedback.some((n) => n.source === "input"),
+        ).toBe(false);
+
+        app.unmount();
+        container.remove();
+        engine.dispose();
+    });
+
+    test("FormProvider reactively propagates engine and scope switches and selector ref reads", async () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "reactive-provider",
+            structure: [
+                {
+                    kind: "group",
+                    id: "addr",
+                    dataScope: true,
+                    children: [
+                        { kind: "field", id: "city", fieldType: "text" },
+                    ],
+                },
+                { kind: "field", id: "title", fieldType: "text" },
+            ],
+        };
+        const engineA = createFormEngine({
+            schema,
+            values: { title: "From A", addr: { city: "Paris" } },
+        });
+        const engineB = createFormEngine({
+            schema,
+            values: { title: "From B", addr: { city: "Tokyo" } },
+        });
+
+        const { ref: vueRef, shallowRef } = await import("vue");
+        const activeEngine = shallowRef(engineA);
+        const activeScope = shallowRef<
+            ReturnType<typeof engineA.scope> | undefined
+        >(undefined);
+        const suffix = vueRef("!");
+        let latestScopePath = "";
+
+        const Probe = defineComponent({
+            setup() {
+                const { state } = useField(
+                    "title",
+                    (s) =>
+                        `${typeof s.value === "string" ? s.value : ""}${suffix.value}`,
+                );
+                const { controller: scopeCtrl } = useScopeController();
+                return () => {
+                    latestScopePath = scopeCtrl.value.path;
+                    return h("span", { "data-probe": "1" }, state.value);
+                };
+            },
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const app = createApp({
+            render: () =>
+                h(
+                    FormProvider,
+                    { engine: activeEngine.value, scope: activeScope.value },
+                    { default: () => h(Probe) },
+                ),
+        });
+        app.mount(container);
+        await nextTick();
+        expect(container.textContent).toBe("From A!");
+        expect(latestScopePath).toBe("");
+
+        // Selector reading a Vue ref updates when the ref changes
+        suffix.value = "?";
+        await nextTick();
+        expect(container.textContent).toBe("From A?");
+
+        // Switching FormProvider engine updates consumers without remounting
+        activeEngine.value = engineB;
+        await nextTick();
+        expect(container.textContent).toBe("From B?");
+
+        // Setting scope on FormProvider after initial undefined updates useScopeController
+        activeScope.value = engineB.scope("addr");
+        await nextTick();
+        expect(latestScopePath).toBe("addr");
+
+        // Clearing scope back to undefined restores root/parent scope
+        activeScope.value = undefined;
+        await nextTick();
+        expect(latestScopePath).toBe("");
+
+        app.unmount();
+        container.remove();
+        engineA.dispose();
+        engineB.dispose();
     });
 });

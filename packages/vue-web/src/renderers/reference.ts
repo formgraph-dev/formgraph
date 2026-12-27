@@ -3,6 +3,8 @@ import {
     decodeSelectOptionToken,
     describeBy,
     encodeSelectOptionToken,
+    formatDateInputValue,
+    parseDateInputValue,
     parseNumberInput,
     resolveDateInputType,
 } from "@formgraph/binding-web";
@@ -29,7 +31,7 @@ import {
     useContent,
     useDynamicGroup,
     useField,
-    useFormEngine,
+    useFormEngineRef,
     useRegisterElement,
     useScopeController,
     type RendererRegistry,
@@ -195,6 +197,8 @@ export const NumberFieldRenderer = defineComponent({
         const focused = ref(false);
         const hasInputError = (feedback: readonly Notice[]) =>
             feedback.some((n) => n.source === "input");
+        let hasLocalWrite = false;
+        let lastLocalWrite: number | null | undefined;
 
         watch(
             () =>
@@ -203,8 +207,15 @@ export const NumberFieldRenderer = defineComponent({
                     hasInputError(state.value.feedback),
                 ] as const,
             ([val, inputErr], prev) => {
+                const isOwnWrite =
+                    hasLocalWrite && Object.is(val, lastLocalWrite);
+                hasLocalWrite = false;
+                if (isOwnWrite) return;
                 const prevInputErr = prev?.[1] ?? false;
-                if (!inputErr && (!focused.value || prevInputErr)) {
+                if (
+                    !inputErr &&
+                    (!focused.value || prevInputErr || val !== prev?.[0])
+                ) {
                     draft.value =
                         val === null || val === undefined ? "" : String(val);
                 }
@@ -261,11 +272,15 @@ export const NumberFieldRenderer = defineComponent({
                         draft.value = raw;
                         const result = parseNumberInput(raw, isInteger);
                         if (result.kind === "empty") {
+                            hasLocalWrite = true;
+                            lastLocalWrite = null;
                             props.controller.setInputError(null);
                             setValue(null);
                         } else if (result.kind === "invalid") {
                             props.controller.setInputError(result.message);
                         } else {
+                            hasLocalWrite = true;
+                            lastLocalWrite = result.value;
                             props.controller.setInputError(null);
                             setValue(result.value);
                         }
@@ -599,7 +614,7 @@ export const DateFieldRenderer = defineComponent({
                     ref: inputRef,
                     type: inputType,
                     "data-testid": s.testId || undefined,
-                    value: s.value ?? "",
+                    value: formatDateInputValue(s.value, props.node),
                     disabled: s.disabled,
                     readonly: s.readOnly,
                     required: s.required,
@@ -607,8 +622,20 @@ export const DateFieldRenderer = defineComponent({
                     "aria-required": s.required ? "true" : undefined,
                     "aria-describedby": describedBy,
                     onInput: (e: Event) => {
-                        const raw = (e.target as HTMLInputElement).value;
-                        setValue(raw === "" ? null : raw);
+                        const input = e.target as HTMLInputElement;
+                        if (input.validity?.badInput) {
+                            props.controller.setInputError(
+                                "Invalid date or time value",
+                            );
+                            return;
+                        }
+                        const raw = input.value;
+                        props.controller.setInputError(null);
+                        if (raw === "") {
+                            setValue(null);
+                            return;
+                        }
+                        setValue(parseDateInputValue(raw, props.node));
                     },
                     onFocus,
                     onBlur,
@@ -638,11 +665,12 @@ export const GroupRenderer = defineComponent({
         },
     },
     setup(props, { slots }) {
-        const engine = useFormEngine();
+        const engineRef = useFormEngineRef();
         const { state } = useScopeController(() => props.controller);
         const refEl = useRegisterElement(() => props.controller);
 
         return () => {
+            const engine = engineRef.value;
             const s = state.value;
             const label = props.node.label
                 ? engine.resolveText(props.node.label, s.path)
@@ -696,13 +724,14 @@ export const ArrayRenderer = defineComponent({
         },
     },
     setup(props) {
-        const engine = useFormEngine();
+        const engineRef = useFormEngineRef();
         const { state, append, remove, move } = useArray(
             () => props.controller,
         );
         const refEl = useRegisterElement(() => props.controller);
 
         return () => {
+            const engine = engineRef.value;
             const s = state.value;
             const label = props.node.label
                 ? engine.resolveText(props.node.label, s.path)
@@ -821,13 +850,14 @@ export const DynamicGroupRenderer = defineComponent({
         },
     },
     setup(props, { slots }) {
-        const engine = useFormEngine();
+        const engineRef = useFormEngineRef();
         const { state: dynState } = useDynamicGroup(() => props.controller);
         const { state: scopeState, controller: scopeController } =
             useScopeController();
         const refEl = useRegisterElement(() => scopeController.value);
 
         return () => {
+            const engine = engineRef.value;
             const ds = dynState.value;
             const ss = scopeState.value;
             const label = props.node.label

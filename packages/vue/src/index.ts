@@ -11,6 +11,7 @@ export {
     useTracked,
     useWizard,
     type UseArrayResult,
+    type UseContentScopeOptions,
     type UseFieldResult,
     type UseWizardResult,
 } from "./composables.js";
@@ -18,6 +19,7 @@ export {
     FormProvider,
     ScopeProvider,
     useFormEngine,
+    useFormEngineRef,
     useScope,
     type FormProviderProps,
     type ScopeProviderProps,
