@@ -1,14 +1,22 @@
-import { createFormEngine } from "@formgraph/engine";
-import type { FormSchema } from "@formgraph/schema";
+import { createFormEngine, type FormEngine } from "@formgraph/engine";
+import type { EvalScope, FormSchema } from "@formgraph/schema";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 
 import { FormProvider } from "../context.js";
 import { FormRenderer } from "../FormRenderer.js";
-import { useField, useForm, useTracked } from "../hooks.js";
+import {
+    useArray,
+    useContent,
+    useField,
+    useForm,
+    useTracked,
+} from "../hooks.js";
 import {
     defineRenderers,
+    type ArrayRendererProps,
+    type ContentRendererProps,
     type FallbackRendererProps,
     type FieldRendererProps,
 } from "../registry.js";
@@ -92,6 +100,144 @@ describe("@formgraph/react platform-agnostic integration", () => {
             createElement(FormProvider, { engine }, createElement(Probe)),
         );
         expect(html).toContain("true:tracked-val");
+        engine.dispose();
+    });
+
+    test("keys static-array content state independently per array row and protects static IDs from graft collisions", async () => {
+        const arrayContentSchema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "row-content",
+            structure: [
+                {
+                    kind: "field",
+                    id: "trigger",
+                    fieldType: "text",
+                },
+                {
+                    kind: "content",
+                    id: "intro",
+                    label: "Static intro",
+                },
+                {
+                    kind: "dynamic-group",
+                    id: "extra",
+                    dataScope: true,
+                    schemaSourceId: "graftSrc",
+                    discriminator: "/trigger",
+                },
+                {
+                    kind: "array",
+                    id: "items",
+                    item: {
+                        kind: "group",
+                        id: "row",
+                        children: [
+                            { kind: "field", id: "show", fieldType: "boolean" },
+                            {
+                                kind: "content",
+                                id: "note",
+                                label: "Row note",
+                                conditions: {
+                                    visible: {
+                                        lang: "test-row-show",
+                                        expr: true,
+                                    },
+                                },
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({
+            schema: arrayContentSchema,
+            values: {
+                trigger: "v1",
+                items: [{ show: true }, { show: false }],
+            },
+            registry: {
+                evaluators: new Map([
+                    [
+                        "test-row-show",
+                        {
+                            id: "test-row-show",
+                            collectDeps: () => ["./show"],
+                            compile: () => (scope: EvalScope) =>
+                                typeof scope.row === "object" &&
+                                scope.row !== null &&
+                                !Array.isArray(scope.row) &&
+                                scope.row.show === true,
+                        },
+                    ],
+                ]),
+                schemaSources: new Map([
+                    [
+                        "graftSrc",
+                        async () => [
+                            {
+                                kind: "content" as const,
+                                id: "intro",
+                                label: "Grafted intro",
+                            },
+                        ],
+                    ],
+                ]),
+            },
+        }) as unknown as FormEngine;
+
+        await engine.ready;
+
+        // Fresh bare-ID lookup for static "intro" must still resolve the static node.
+        expect(engine.content("intro").get().label).toBe("Static intro");
+        // Grafted content remains reachable by its unique schemaPath.
+        const graftedPath = engine.dynamicGroup("extra").state.get()
+            .rootChildPaths[0]!;
+        expect(engine.content(graftedPath).get().label).toBe("Grafted intro");
+
+        function RowArray({ controller, renderRow }: ArrayRendererProps) {
+            const { state } = useArray(controller);
+            return createElement(
+                "x-array",
+                null,
+                state.rows.map((r) =>
+                    createElement(
+                        "x-row",
+                        { key: r.key, "data-row": String(r.index) },
+                        renderRow(r.index),
+                    ),
+                ),
+            );
+        }
+
+        function NoteContent({ controller }: ContentRendererProps) {
+            const { state } = useContent(controller);
+            return createElement("x-note", null, state.label);
+        }
+
+        const renderers = defineRenderers({
+            array: { default: RowArray },
+            content: { default: NoteContent },
+        });
+
+        const html = renderToStaticMarkup(
+            createElement(
+                FormProvider,
+                { engine },
+                createElement(FormRenderer, { renderers }),
+            ),
+        );
+        // Row 0 has show=true -> note visible; Row 1 has show=false -> note hidden.
+        expect(html).toContain(
+            '<x-row data-row="0"><x-note>Row note</x-note></x-row>',
+        );
+        expect(html).toContain('<x-row data-row="1"></x-row>');
+
+        // Removing row 0 must invalidate the row-scoped content snapshot at items[0].
+        const noteSp = engine.content("note").schemaPath;
+        expect(engine.content(noteSp, "items[0]").get().visible).toBe(true);
+        engine.array("items").remove(0);
+        expect(engine.content(noteSp, "items[0]").get().visible).toBe(false);
         engine.dispose();
     });
 });

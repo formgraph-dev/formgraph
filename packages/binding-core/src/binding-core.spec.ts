@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
     and,
+    createAdapterFormEngine,
     defineRenderers,
     emitMissingRendererWarning,
     formatReadOnlyFallbackValue,
@@ -220,5 +221,239 @@ describe("@formgraph/binding-core", () => {
             kind: "invalid",
             message: "Enter a valid number",
         });
+    });
+
+    it("ranks step group renderers above default and ordinary variant entries", () => {
+        const compiledRes = compileSchema({
+            schemaVersion: "1.0",
+            formId: "step-rank",
+            structure: [
+                {
+                    kind: "group",
+                    id: "stepPlain",
+                    dataScope: true,
+                    step: true,
+                    children: [{ kind: "field", id: "a", fieldType: "text" }],
+                },
+                {
+                    kind: "group",
+                    id: "stepCard",
+                    dataScope: true,
+                    step: true,
+                    ui: { variant: "card" },
+                    children: [{ kind: "field", id: "b", fieldType: "text" }],
+                },
+                {
+                    kind: "group",
+                    id: "plainGroup",
+                    dataScope: true,
+                    children: [{ kind: "field", id: "c", fieldType: "text" }],
+                },
+            ],
+        });
+        expect(compiledRes.ok).toBe(true);
+        if (!compiledRes.ok) return;
+
+        const StepComp = "StepComp";
+        const StepCardComp = "StepCardComp";
+        const CardComp = "CardComp";
+        const DefaultGroup = "DefaultGroup";
+        const registry = defineRenderers<string>({
+            group: {
+                step: StepComp,
+                "step:card": StepCardComp,
+                card: CardComp,
+                default: DefaultGroup,
+            },
+        });
+
+        expect(
+            registry.resolve(
+                compiledRes.schema.nodes.get(asSchemaPath("stepPlain"))!,
+            ).component,
+        ).toBe(StepComp);
+        expect(
+            registry.resolve(
+                compiledRes.schema.nodes.get(asSchemaPath("stepCard"))!,
+            ).component,
+        ).toBe(StepCardComp);
+        expect(
+            registry.resolve(
+                compiledRes.schema.nodes.get(asSchemaPath("plainGroup"))!,
+            ).component,
+        ).toBe(DefaultGroup);
+    });
+
+    it("focuses external validation failures and prefers focusable children of invalid groups", async () => {
+        const focused: string[] = [];
+        const driver = {
+            focus(el: unknown) {
+                if (typeof el === "string") {
+                    focused.push(el);
+                    return true;
+                }
+                return false;
+            },
+        };
+
+        // 1. Structured external validation failure focuses the invalid field,
+        //    whereas a thrown target error with no field notices is a no-op.
+        const extEngine = createAdapterFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "ext-fail",
+                submission: { targetId: "t1" },
+                structure: [{ kind: "field", id: "email", fieldType: "text" }],
+            },
+            focusDriver: driver,
+            registry: {
+                submitTargets: new Map([
+                    [
+                        "t1",
+                        async () => ({
+                            errors: [
+                                {
+                                    path: asDataPath("email"),
+                                    message: "Already taken",
+                                },
+                            ],
+                        }),
+                    ],
+                ]),
+            },
+        });
+        extEngine.field("email").registerElement("el:email");
+        const extRes = await extEngine.submit();
+        expect(extRes.status).toBe("error");
+        await Promise.resolve();
+        expect(focused).toEqual(["el:email"]);
+        extEngine.dispose();
+
+        focused.length = 0;
+        const throwEngine = createAdapterFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "throw-fail",
+                submission: { targetId: "t1" },
+                structure: [{ kind: "field", id: "email", fieldType: "text" }],
+            },
+            focusDriver: driver,
+            registry: {
+                submitTargets: new Map([
+                    [
+                        "t1",
+                        async () => {
+                            throw new Error("network down");
+                        },
+                    ],
+                ]),
+            },
+        });
+        throwEngine.field("email").registerElement("el:email");
+        const throwRes = await throwEngine.submit();
+        expect(throwRes.status).toBe("error");
+        await Promise.resolve();
+        expect(focused).toEqual([]);
+        throwEngine.dispose();
+
+        // 2. Group-level validation failure focuses first focusable child before container.
+        focused.length = 0;
+        const groupEngine = createAdapterFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "group-fail",
+                submission: { targetId: "t1" },
+                structure: [
+                    {
+                        kind: "group",
+                        id: "range",
+                        dataScope: true,
+                        children: [
+                            { kind: "field", id: "start", fieldType: "number" },
+                            { kind: "field", id: "end", fieldType: "number" },
+                        ],
+                    },
+                ],
+            },
+            focusDriver: driver,
+            registry: {
+                submitTargets: new Map([
+                    [
+                        "t1",
+                        async () => ({
+                            errors: [
+                                {
+                                    path: asDataPath("range"),
+                                    message: "Start must be before end",
+                                },
+                            ],
+                        }),
+                    ],
+                ]),
+            },
+        });
+        groupEngine.field("range.start").registerElement("el:range.start");
+        const groupRes = await groupEngine.submit();
+        expect(groupRes.status).toBe("error");
+        await new Promise((r) => setTimeout(r, 0));
+        expect(focused).toEqual(["el:range.start"]);
+        groupEngine.dispose();
+
+        // 3. Array-level failure with nested dataScope: false layout group focuses child field.
+        focused.length = 0;
+        const arrEngine = createAdapterFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "arr-layout-fail",
+                submission: { targetId: "t1" },
+                structure: [
+                    {
+                        kind: "array",
+                        id: "items",
+                        item: {
+                            kind: "group",
+                            id: "row",
+                            children: [
+                                {
+                                    kind: "group",
+                                    id: "layout",
+                                    dataScope: false,
+                                    children: [
+                                        {
+                                            kind: "field",
+                                            id: "start",
+                                            fieldType: "number",
+                                        },
+                                    ],
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            values: { items: [{ start: 1 }] },
+            focusDriver: driver,
+            registry: {
+                submitTargets: new Map([
+                    [
+                        "t1",
+                        async () => ({
+                            errors: [
+                                {
+                                    path: asDataPath("items"),
+                                    message: "Array invalid",
+                                },
+                            ],
+                        }),
+                    ],
+                ]),
+            },
+        });
+        arrEngine.field("items[0].start").registerElement("el:items[0].start");
+        const arrRes = await arrEngine.submit();
+        expect(arrRes.status).toBe("error");
+        await new Promise((r) => setTimeout(r, 0));
+        expect(focused).toEqual(["el:items[0].start"]);
+        arrEngine.dispose();
     });
 });

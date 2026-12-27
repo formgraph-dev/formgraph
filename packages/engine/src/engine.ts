@@ -889,6 +889,7 @@ export class FormEngine<
     private readonly _formSubs = new Set<EngineListener>();
     private readonly _fieldSnapshots = new Map<DataPath, FieldState>();
     private readonly _contentSnapshots = new Map<string, ContentState>();
+    private readonly _pendingContentSubKeys = new Set<string>();
     private readonly _scopeSnapshots = new Map<DataPath, ScopeState>();
     private readonly _arraySnapshots = new Map<DataPath, ArrayState>();
     private _formSnapshot: FormState | null = null;
@@ -3328,8 +3329,12 @@ export class FormEngine<
         return ctrl;
     }
 
-    content(idOrSchemaPath: string): ContentController {
-        let ctrl = this._contentControllers.get(idOrSchemaPath);
+    content(idOrSchemaPath: string, scopePath?: string): ContentController {
+        const cacheKey =
+            scopePath !== undefined && scopePath.length > 0
+                ? `${scopePath}::${idOrSchemaPath}`
+                : idOrSchemaPath;
+        let ctrl = this._contentControllers.get(cacheKey);
         if (ctrl) return ctrl;
         const compiled = this._contentById.get(idOrSchemaPath);
         if (!compiled) {
@@ -3339,7 +3344,7 @@ export class FormEngine<
             );
         }
         const key = compiled.node.id;
-        const subKey = idOrSchemaPath;
+        const subKey = cacheKey;
         let hiddenState: ContentState | null = null;
         ctrl = {
             id: key,
@@ -3363,7 +3368,11 @@ export class FormEngine<
                     }
                     return hiddenState;
                 }
-                return this._getContentState(live);
+                const evalPath =
+                    scopePath !== undefined && scopePath.length > 0
+                        ? asDataPath(`${scopePath}::${live.schemaPath}`)
+                        : asDataPath(live.schemaPath);
+                return this._getContentState(live, evalPath);
             },
             subscribe: (listener) => {
                 let set = this._contentSubs.get(subKey);
@@ -3378,8 +3387,8 @@ export class FormEngine<
                 };
             },
         };
-        this._contentControllers.set(idOrSchemaPath, ctrl);
-        if (idOrSchemaPath === key) {
+        this._contentControllers.set(cacheKey, ctrl);
+        if (cacheKey === key) {
             this._contentControllers.set(key, ctrl);
         }
         return ctrl;
@@ -3733,6 +3742,16 @@ export class FormEngine<
                 this._arraySnapshots.delete(key);
             }
         }
+        for (const key of Array.from(this._contentSnapshots.keys())) {
+            if (key.startsWith(prefix)) {
+                this._contentSnapshots.delete(key);
+            }
+        }
+        for (const key of this._contentSubs.keys()) {
+            if (key.startsWith(prefix)) {
+                this._pendingContentSubKeys.add(key);
+            }
+        }
         for (const key of this._fieldSubs.keys()) {
             if (key.startsWith(prefix)) {
                 onStalePath(key);
@@ -3990,7 +4009,10 @@ export class FormEngine<
             let steps = 0;
             const maxSteps = this.limits.tickSteps ?? DEFAULT_LIMITS.tickSteps;
             const touchedFields = new Set<DataPath>(changedPaths);
-            const touchedContent = new Map<SchemaPath, string>();
+            const touchedContent = new Map<
+                DataPath,
+                { readonly schemaPath: SchemaPath; readonly id: string }
+            >();
             const touchedArrays = new Set<DataPath>();
             const touchedScopes = new Set<DataPath>();
             const depValidate = new Set<DataPath>();
@@ -4034,7 +4056,10 @@ export class FormEngine<
                     if (node.kind === "content") {
                         const cNode = node as CompiledNode<Content>;
                         this._evaluateNodeFlags(cNode, target.dataPath);
-                        touchedContent.set(cNode.schemaPath, cNode.node.id);
+                        touchedContent.set(target.dataPath, {
+                            schemaPath: cNode.schemaPath,
+                            id: cNode.node.id,
+                        });
                         this._emitProbe({
                             type: "facet:eval",
                             tickId,
@@ -4395,8 +4420,20 @@ export class FormEngine<
             for (const dp of touchedScopes) {
                 this._invalidateScope(dp);
             }
-            for (const sp of touchedContent.keys()) {
-                this._contentSnapshots.delete(sp);
+            for (const [dp, info] of touchedContent) {
+                const suffix = `::${info.schemaPath}`;
+                this._contentSnapshots.delete(dp);
+                this._contentSnapshots.delete(info.schemaPath);
+                for (const key of Array.from(this._contentSnapshots.keys())) {
+                    if (key.endsWith(suffix)) {
+                        this._contentSnapshots.delete(key);
+                    }
+                }
+                for (const key of Array.from(this._flags.keys())) {
+                    if (key.endsWith(suffix)) {
+                        this._flags.delete(key);
+                    }
+                }
             }
             this._formSnapshot = null;
 
@@ -4414,9 +4451,31 @@ export class FormEngine<
                 this._notifyScope(dp);
             }
             const notifiedContentListeners = new Set<EngineListener>();
-            for (const [sp, id] of touchedContent) {
-                for (const key of [sp, id]) {
-                    const subs = this._contentSubs.get(key);
+            for (const [dp, info] of touchedContent) {
+                const suffix = `::${info.schemaPath}`;
+                const idSuffix = `::${info.id}`;
+                for (const [subKey, subs] of this._contentSubs) {
+                    if (
+                        subKey !== dp &&
+                        subKey !== info.schemaPath &&
+                        subKey !== info.id &&
+                        !subKey.endsWith(suffix) &&
+                        !subKey.endsWith(idSuffix)
+                    ) {
+                        continue;
+                    }
+                    for (const fn of Array.from(subs)) {
+                        if (notifiedContentListeners.has(fn)) continue;
+                        notifiedContentListeners.add(fn);
+                        fn();
+                    }
+                }
+            }
+            if (this._pendingContentSubKeys.size > 0) {
+                const pendingKeys = Array.from(this._pendingContentSubKeys);
+                this._pendingContentSubKeys.clear();
+                for (const subKey of pendingKeys) {
+                    const subs = this._contentSubs.get(subKey);
                     if (!subs) continue;
                     for (const fn of Array.from(subs)) {
                         if (notifiedContentListeners.has(fn)) continue;
@@ -5899,16 +5958,16 @@ export class FormEngine<
         return state;
     }
 
-    private _getContentState(compiled: CompiledNode<Content>): ContentState {
-        const key = compiled.schemaPath;
+    private _getContentState(
+        compiled: CompiledNode<Content>,
+        evalPath: DataPath = asDataPath(compiled.schemaPath),
+    ): ContentState {
+        const key = evalPath;
         const cached = this._contentSnapshots.get(key);
         if (cached) return cached;
 
-        const flags = this._getFlags(asDataPath(compiled.schemaPath), compiled);
-        const scope = this._buildEvalScope(
-            asDataPath(compiled.schemaPath),
-            compiled,
-        );
+        const flags = this._getFlags(evalPath, compiled);
+        const scope = this._buildEvalScope(evalPath, compiled);
         const state: ContentState = {
             id: compiled.node.id,
             schemaPath: compiled.schemaPath,
@@ -8292,20 +8351,40 @@ export class FormEngine<
         // reachable via engine.content(...) and removed/replaced ones are pruned.
         const prevContentById = new Map(this._contentById);
         this._contentById.clear();
-        for (const [sp, compiledNode] of this.schema.nodes) {
+        // Index static base-schema content nodes first so grafted content with
+        // a colliding bare authored ID can never hijack static ID lookups.
+        for (const [sp, compiledNode] of this._baseSchema.nodes) {
             if (compiledNode.kind === "content") {
                 const cNode = compiledNode as CompiledNode<Content>;
                 this._contentById.set(cNode.node.id, cNode);
                 this._contentById.set(sp, cNode);
             }
         }
-        for (const [lookupKey] of Array.from(
+        for (const [sp, compiledNode] of this.schema.nodes) {
+            if (
+                compiledNode.kind === "content" &&
+                !this._baseSchema.nodes.has(sp)
+            ) {
+                const cNode = compiledNode as CompiledNode<Content>;
+                this._contentById.set(sp, cNode);
+                if (!this._contentById.has(cNode.node.id)) {
+                    this._contentById.set(cNode.node.id, cNode);
+                }
+            }
+        }
+        for (const [cacheKey] of Array.from(
             this._contentControllers.entries(),
         )) {
+            const isDirectKey =
+                this._contentById.has(cacheKey) ||
+                prevContentById.has(cacheKey);
+            const sepIdx = isDirectKey ? -1 : cacheKey.indexOf("::");
+            const lookupKey =
+                sepIdx === -1 ? cacheKey : cacheKey.slice(sepIdx + 2);
             const nextNode = this._contentById.get(lookupKey);
             if (!nextNode || nextNode !== prevContentById.get(lookupKey)) {
-                this._contentControllers.delete(lookupKey);
-                this._contentSnapshots.delete(lookupKey);
+                this._contentControllers.delete(cacheKey);
+                this._contentSnapshots.delete(cacheKey);
             }
         }
 

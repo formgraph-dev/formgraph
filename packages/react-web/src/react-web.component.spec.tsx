@@ -406,7 +406,9 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
 
             // Blurring while inputError is active must preserve the invalid raw text.
             flushAct(() => {
-                qtyInput.dispatchEvent(new FocusEvent("blur"));
+                qtyInput.dispatchEvent(
+                    new FocusEvent("focusout", { bubbles: true }),
+                );
             });
             expect(qtyInput.value).toBe("12.5");
             expect(engine.field("qty").get().errors.length).toBeGreaterThan(0);

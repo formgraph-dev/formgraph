@@ -7,8 +7,8 @@ Includes:
 - Ranked-tester renderer registry (`defineRenderers`, `rankWith`, `and`, `or`, `not`, `isField`, `isFieldType`, `isKind`, `getNodeVariant`, `hasVariant`, `hasExt`) and generic base renderer prop contracts.
 - Relative and wildcard path resolution (`resolveRelativeDataPath`, `resolveDataPath`, `resolveScopedPath`).
 - Shared subscription multiplexing (`subscribeShared`) and `shallowEqual`.
-- Web platform helpers (`createWebFocusDriver`, `createDefaultOnSubmitFailed`, `createAdapterFormEngine`).
-- Fallback and accessibility utilities (`truncateJson`, `formatReadOnlyFallbackValue`, `describeBy`, `isDevRuntime`, `emitMissingRendererWarning`).
+- Platform-agnostic engine helpers (`createDefaultOnSubmitFailed`, `createAdapterFormEngine`) and numeric input parsing (`parseNumberInput`). Web/DOM helpers such as `createWebFocusDriver` and `describeBy` live in `@formgraph/binding-web`.
+- Fallback utilities (`truncateJson`, `formatReadOnlyFallbackValue`, `isDevRuntime`, `emitMissingRendererWarning`).
 
 In `src/`:
 
@@ -16,18 +16,21 @@ In `src/`:
 - `registry.ts`: generic ranked-tester renderer registry, predicates, and base renderer prop contracts.
 - `paths.ts`: relative and wildcard path helpers.
 - `subscribe.ts`: shared subscription multiplexing and `shallowEqual`.
-- `platform.ts`: web focus driver, default `onSubmitFailed`, and `createAdapterFormEngine`.
-- `fallback.ts`: fallback value formatting, ARIA `describeBy`, dev-mode detection, and `W_NO_RENDERER` deduplication.
+- `platform.ts`: default `onSubmitFailed` and `createAdapterFormEngine`.
+- `inputs.ts`: platform-agnostic numeric input parsing (`parseNumberInput`).
+- `fallback.ts`: fallback value formatting, dev-mode detection, and `W_NO_RENDERER` deduplication.
 
 ## Tasks
 
 Run them with omni, for example `omni run test -p @formgraph/binding-core`.
 
-| Task        | What it does                   |
-| ----------- | ------------------------------ |
-| `build`     | Vite build into `dist/`.       |
-| `check`     | Format, lint, and type checks. |
-| `test:unit` | Unit tests: `src/**/*.spec.*`. |
+| Task           | What it does                   |
+| -------------- | ------------------------------ |
+| `build`        | Vite build into `dist/`.       |
+| `check:format` | Formatting check with `oxfmt`. |
+| `check:lint`   | Lint check with `oxlint`.      |
+| `check:types`  | TypeScript type check (`tsc`). |
+| `test:unit`    | Unit tests: `src/**/*.spec.*`. |
 
 ## Release
 

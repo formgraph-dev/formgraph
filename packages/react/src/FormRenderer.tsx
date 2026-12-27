@@ -326,14 +326,21 @@ function DynamicGroupNodeView({
 function ContentNodeView({
     compiled,
     parent,
+    rowIndices,
     ctx,
 }: {
     readonly compiled: CompiledNode<Content>;
     readonly parent: CompiledNode | undefined;
+    readonly rowIndices: readonly number[];
     readonly ctx: WalkContext;
 }) {
+    const scopePath =
+        rowIndices.length > 0 && compiled.dataScope.includes("[*]")
+            ? resolveDataPath(compiled.dataScope, rowIndices)
+            : undefined;
     const controller: ContentController = ctx.engine.content(
         compiled.schemaPath,
+        scopePath,
     );
     const { state } = useContent(controller);
     const resolved = ctx.renderers.resolve(compiled, {
@@ -426,6 +433,7 @@ function renderNode(
                     key={compiled.id}
                     compiled={compiled as CompiledNode<Content>}
                     parent={parent}
+                    rowIndices={rowIndices}
                     ctx={ctx}
                 />
             );

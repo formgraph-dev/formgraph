@@ -16,11 +16,13 @@ Re-exports all items from `@formgraph/binding-core`, replacing `createAdapterFor
 
 Run them with omni, for example `omni run test -p @formgraph/binding-web`.
 
-| Task        | What it does                   |
-| ----------- | ------------------------------ |
-| `build`     | Vite build into `dist/`.       |
-| `check`     | Format, lint, and type checks. |
-| `test:unit` | Unit tests: `src/**/*.spec.*`. |
+| Task           | What it does                   |
+| -------------- | ------------------------------ |
+| `build`        | Vite build into `dist/`.       |
+| `check:format` | Formatting check with `oxfmt`. |
+| `check:lint`   | Lint check with `oxlint`.      |
+| `check:types`  | TypeScript type check (`tsc`). |
+| `test:unit`    | Unit tests: `src/**/*.spec.*`. |
 
 ## Release
 

@@ -342,7 +342,7 @@ const renderers = defineRenderers({
     - then the node's contract `fallback` field type, if any ([01 §3.5](./01-schema-contract.md#35-contract-fallbacks-for-custom-types));
     - then `fallback`.
 - **`fallback` is optional** and comes in two forms:
-    - **one component**, the catch-all for every node kind: `fallback: Unsupported`. It gets `{ controller, node, children? }` with `node` as the `CompiledNode` union, so it switches on `node.kind` (and must render `children` for containers);
+    - **one component**, the catch-all for every node kind: `fallback: Unsupported`. It gets `{ controller, node, compiled, children? }` where `node` is the contract `Node` union (so it switches on `node.kind` and must render `children` for containers) and `compiled` is the `CompiledNode` for compiled metadata such as `id`, `schemaPath`, and `isDataNode`;
     - **per kind**, more specific: `fallback: { field: UnknownField, group: Fragment, array?, 'dynamic-group'?, content?, '*'? }`. Each key gets props typed for that kind. `'*'` is the catch-all for kinds not listed; `dynamic-group` falls back to `group` first.
 
     Whatever isn't covered uses the adapter's built-in fallback (§4.2).

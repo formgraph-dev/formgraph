@@ -300,7 +300,7 @@ function buildEntriesFromConfig<Comp>(
         }
     }
 
-    // Group entries: `step:variant` = 10, `step` = 5, `variant` = 10, `default` = 5
+    // Group entries: `step:variant` = 12, `step` = 11, `variant` = 10, `default` = 5
     // Also serves as secondary lookup for `dynamic-group` at slightly lower rank (9 / 4).
     if (config.group) {
         for (const [key, comp] of Object.entries(config.group)) {
@@ -308,11 +308,11 @@ function buildEntriesFromConfig<Comp>(
                 const variant = key.slice(5);
                 push(comp, (node) =>
                     isStepGroup(node) && getNodeVariant(node) === variant
-                        ? 10
+                        ? 12
                         : -1,
                 );
             } else if (key === "step") {
-                push(comp, (node) => (isStepGroup(node) ? 5 : -1));
+                push(comp, (node) => (isStepGroup(node) ? 11 : -1));
             } else if (key === "default" || key === "*") {
                 push(
                     comp,

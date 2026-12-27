@@ -1,6 +1,6 @@
 import { createFormEngine } from "@formgraph/engine";
 import { compileSchema, type FormSchema } from "@formgraph/schema";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 
 import { resolveRelativeDataPath } from "./context.js";
 import { shallowEqual } from "./hooks.js";
