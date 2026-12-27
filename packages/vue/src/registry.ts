@@ -24,7 +24,7 @@ import type {
     Group,
     Json,
 } from "@formgraph/schema";
-import type { Component, VNodeChild } from "vue";
+import { shallowRef, type Component, type VNodeChild } from "vue";
 
 export {
     and,
@@ -92,13 +92,38 @@ export type RendererRegistry = BaseRendererRegistry<
     RendererRegistryConfig
 >;
 
+function wrapReactiveRegistry(base: RendererRegistry): RendererRegistry {
+    const version = shallowRef(0);
+    const wrapped: RendererRegistry = {
+        register(component, tester, opts) {
+            base.register(component, tester, opts);
+            version.value += 1;
+            return wrapped;
+        },
+        resolve(node, ctx) {
+            void version.value;
+            return base.resolve(node, ctx);
+        },
+        missing(schema, platform) {
+            void version.value;
+            return base.missing(schema, platform);
+        },
+        extend(overrides) {
+            return wrapReactiveRegistry(base.extend(overrides));
+        },
+    };
+    return wrapped;
+}
+
 /**
  * Defines a Vue ranked-tester renderer registry (`docs/design/11-rendering-and-adapters.md` §4).
  */
 export function defineRenderers(
     config: RendererRegistryConfig = {},
 ): RendererRegistry {
-    return defineBaseRenderers<AnyRendererComponent, RendererRegistryConfig>(
-        config,
+    return wrapReactiveRegistry(
+        defineBaseRenderers<AnyRendererComponent, RendererRegistryConfig>(
+            config,
+        ),
     );
 }

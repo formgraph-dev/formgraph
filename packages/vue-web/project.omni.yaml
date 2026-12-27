@@ -16,7 +16,17 @@ dependencies:
     - "@formgraph/vite-config"
     - "@formgraph/vitest-config"
 
+cache:
+  key:
+    files:
+      append:
+        - "./src/**/*.vue"
+
 tasks:
+  check:types:
+    exec: >-
+      sh -c 'node -e "require(\"vue-tsc\").run(require.resolve(\"@typescript/typescript6/lib/tsc\"))" -- --noEmit -p tsconfig.json && if [ -f tsconfig.node.json ]; then bun x tsc -p tsconfig.node.json; fi'
+
   test:unit:
     enabled: true
 

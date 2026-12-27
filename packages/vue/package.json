@@ -37,10 +37,12 @@
         "@formgraph/vite-config": "workspace:^",
         "@formgraph/vitest-config": "workspace:^",
         "@types/node": "catalog:",
+        "@vitejs/plugin-vue": "catalog:",
         "typescript": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:",
-        "vue": "catalog:peers"
+        "vue": "catalog:peers",
+        "vue-tsc": "catalog:"
     },
     "peerDependencies": {
         "@formgraph/engine": "workspace:^",

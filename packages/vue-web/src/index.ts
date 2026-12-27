@@ -51,7 +51,7 @@ export {
     type UseFieldResult,
     type UseWizardResult,
 } from "@formgraph/vue";
-export { FormRenderer } from "./FormRenderer.js";
+export { default as FormRenderer } from "./FormRenderer.vue";
 export {
     createVueWebFormEngine,
     createVueWebFormEngine as createVueFormEngine,

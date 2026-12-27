@@ -15,6 +15,7 @@ export default config;
 
 export type LibraryConfigOptions = BaseConfigOptions & {
     typesTsConfigPath?: string;
+    dtsProcessor?: Exclude<Parameters<typeof dts>["0"], undefined>["processor"];
     bundleTypes?: Exclude<
         Parameters<typeof dts>["0"],
         undefined
@@ -79,6 +80,9 @@ export function createConfig(options?: LibraryConfigOptions) {
             plugins: [
                 dts({
                     pathsToAliases: true,
+                    ...(options?.dtsProcessor !== undefined
+                        ? { processor: options.dtsProcessor }
+                        : {}),
                     bundleTypes:
                         typeof options?.bundleTypes === "boolean"
                             ? options.bundleTypes
