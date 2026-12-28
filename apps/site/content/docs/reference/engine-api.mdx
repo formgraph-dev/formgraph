@@ -197,7 +197,7 @@ interface ValidateResult {
 | `attachProbe` | `attachProbe(listener: (event: CoreProbeEvent) => void): EngineUnsubscribe` | Subscribes to low-level engine probe events. |
 | `getAssetStore` | `getAssetStore(id: string): unknown` | Looks up a registered asset store by ID. |
 | `dispose` | `dispose(): void` | Cancels async work, tears down plugins, and clears listeners. |
-| `[Symbol.dispose]` | `[Symbol.dispose](): void` | `Disposable` alias for `dispose()` (`using engine = createFormEngine(...)`). |
+| `[Symbol.dispose]` | `[Symbol.dispose](): void` | `Disposable` alias for `dispose()` (`using engine = createFormEngine(...)`). Attached at module load when `Symbol.dispose` exists (load any polyfill before importing `@formgraph/engine`). |
 
 ## State Shapes & Controllers
 
