@@ -1,10 +1,21 @@
 /* @formgraph/layout-web reference CSS Grid stylesheet */
 
+.fg-form,
+.fg-grid {
+    container: fg-form / inline-size;
+}
+
+.fg-form .fg-grid,
+.fg-grid .fg-grid {
+    container: normal;
+}
+
 .fg-grid {
     display: grid;
     grid-template-columns: repeat(var(--fg-grid-columns, 12), minmax(0, 1fr));
     gap: var(--fg-grid-gap, 0.75rem);
     align-items: start;
+    width: 100%;
 }
 
 .fg-item {
@@ -14,7 +25,7 @@
         var(--fg-span-xs, var(--fg-default-span-xs, var(--fg-grid-columns, 12)));
 }
 
-@media (min-width: 640px) {
+@container fg-form (min-width: 640px) {
     .fg-item {
         grid-column: var(
                 --fg-start-sm,
@@ -40,7 +51,7 @@
     }
 }
 
-@media (min-width: 768px) {
+@container fg-form (min-width: 768px) {
     .fg-item {
         grid-column: var(
                 --fg-start-md,
@@ -75,7 +86,7 @@
     }
 }
 
-@media (min-width: 1024px) {
+@container fg-form (min-width: 1024px) {
     .fg-item {
         grid-column: var(
                 --fg-start-lg,
@@ -119,7 +130,7 @@
     }
 }
 
-@media (min-width: 1280px) {
+@container fg-form (min-width: 1280px) {
     .fg-item {
         grid-column: var(
                 --fg-start-xl,

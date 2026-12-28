@@ -70,6 +70,8 @@ const formCardStyles = css({
     display: "flex",
     flexDirection: "column",
     gap: "1rem",
+    containerName: "fg-form",
+    containerType: "inline-size",
 });
 
 const formGridStyles = css({

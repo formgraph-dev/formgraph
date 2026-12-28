@@ -126,7 +126,7 @@ Reference CSS Grid web layout adapter (`packages/layout-web/src/index.ts` and `@
 | `resolveContainerColumnsStyle` | `(columns: ContainerColumns \| unknown, fallbackDefaultSpan?: number, options?: GridOptions) => Record<string, string> \| undefined` | Maps scalar or responsive `layout.columns` (and optional `gridColumns`) to `--fg-grid-columns`, `--fg-default-span`, and `--fg-default-span-{xs..xl}`. |
 | `shouldRenderRowBreak` | `(layout: LayoutHints \| undefined, options?: GridOptions) => boolean` | Alias for `needsRowBreak`; indicates when a renderer should insert a zero-height full-span row-break element before the item. |
 | `computeSpanFromPointer` | `(input: PointerSpanInput) => number` | Converts a horizontal pointer drag into a clamped grid column span (`1..gridColumns`). |
-| `@formgraph/layout-web/styles.css` | CSS subpath | Standalone reference stylesheet defining `.fg-grid`, `.fg-item`, and `.fg-row-break` with mobile-first media queries. |
+| `@formgraph/layout-web/styles.css` | CSS subpath | Standalone reference stylesheet defining `.fg-form`, `.fg-grid`, `.fg-item`, and `.fg-row-break` with mobile-first `@container fg-form` container queries derived from the form container width. |
 
 ## Framework Adapters & Web Renderer Kits
 
