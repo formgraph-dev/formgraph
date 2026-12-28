@@ -83,6 +83,7 @@ interface FormEngine<V = Json, Paths extends string = string, Payload = Json, Pa
   // lifecycle
   ready: Promise<void>;                                         // loads, sub-schemas, setup option fetches (09 §9)
   dispose(): void;                                              // aborts async work, drops subscriptions; later writes are no-ops
+  [Symbol.dispose](): void;                                     // Disposable alias for dispose() (`using engine = ...`)
   signal: AbortSignal;                                          // aborted on dispose; tie host async work to the engine
   form: Readable<FormState> & {                                 // phase, valid, validating, dirty, notices, severity, counts, conflictCount… (03 §5)
     select<K extends keyof FormState>(key: K, eq?: (a: FormState[K], b: FormState[K]) => boolean): Readable<FormState[K]>;
