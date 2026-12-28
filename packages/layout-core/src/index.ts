@@ -131,15 +131,20 @@ export function columnsToDefaultSpan(
 }
 
 /**
- * Normalizes a responsive breakpoint track map (`span` or `start`), clamping
- * each present breakpoint into `1..gridColumns`.
+ * Normalizes a responsive track value (`span` or `start`) — either a scalar
+ * number (applies to all breakpoints starting at `xs`) or a breakpoint map —
+ * clamping each present value into `1..gridColumns`.
  */
 export function normalizeResponsiveTracks(
     map: unknown,
     gridColumns = DEFAULT_GRID_COLUMNS,
 ): ResponsiveTrackMap | undefined {
-    if (!isPlainRecord(map)) return undefined;
     const total = clampGridColumns(gridColumns);
+    if (typeof map === "number") {
+        const clamped = clampTrack(map, total);
+        return clamped !== undefined ? { xs: clamped } : undefined;
+    }
+    if (!isPlainRecord(map)) return undefined;
     const out: ResponsiveTrackMap = {};
     let hasAny = false;
     for (const bp of LAYOUT_BREAKPOINTS) {
@@ -241,7 +246,13 @@ export function normalizeNodeLayout(
  * overridden by the explicit `start`).
  */
 export function needsRowBreak(layout: LayoutHints | undefined): boolean {
-    if (layout?.newRow !== true || !isPlainRecord(layout.start)) {
+    if (layout?.newRow !== true) {
+        return false;
+    }
+    if (typeof layout.start === "number") {
+        return Number.isFinite(layout.start) && Math.round(layout.start) > 1;
+    }
+    if (!isPlainRecord(layout.start)) {
         return false;
     }
     for (const bp of LAYOUT_BREAKPOINTS) {

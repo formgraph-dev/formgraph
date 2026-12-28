@@ -70,10 +70,26 @@ describe("generateFormJsonSchema", () => {
             string,
             Record<string, unknown>
         >;
-        expect(layoutProps["span"]?.["patternProperties"]).toEqual({
+        const spanBranches = layoutProps["span"]?.["anyOf"] as Array<
+            Record<string, unknown>
+        >;
+        expect(Array.isArray(spanBranches)).toBe(true);
+        expect(
+            spanBranches.find((b) => b["type"] === "object")?.[
+                "patternProperties"
+            ],
+        ).toEqual({
             "^x-": {},
         });
-        expect(layoutProps["start"]?.["patternProperties"]).toEqual({
+        const startBranches = layoutProps["start"]?.["anyOf"] as Array<
+            Record<string, unknown>
+        >;
+        expect(Array.isArray(startBranches)).toBe(true);
+        expect(
+            startBranches.find((b) => b["type"] === "object")?.[
+                "patternProperties"
+            ],
+        ).toEqual({
             "^x-": {},
         });
         expect(layoutProps["newRow"]?.["type"]).toBe("boolean");

@@ -31,6 +31,18 @@ describe("@formgraph/layout-web", () => {
             alignSelf: "center",
             order: 2,
         });
+
+        expect(
+            resolveNodeLayoutStyle({
+                span: 6,
+                start: 7,
+                newRow: true,
+            }),
+        ).toEqual({
+            "--fg-span-xs": "6",
+            "--fg-start-xs": "7",
+            "--fg-start-base": "1",
+        });
     });
 
     it("maps numeric and responsive layout.columns to container CSS vars", () => {

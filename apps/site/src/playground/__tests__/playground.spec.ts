@@ -786,5 +786,34 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             sm: 2,
             xl: 4,
         });
+
+        // Scalar ("all") span and start round-trip on fields and preserve scalar mode on drag-resize.
+        const field = createNewNode("text", []);
+        const fieldDraft = nodeToBuilderDraft(field)!;
+        const scalarField = builderDraftToNode(
+            {
+                ...fieldDraft,
+                layout: { spanAll: 6, startAll: 7, newRow: true },
+            },
+            field,
+        );
+        expect((scalarField as { layout?: unknown }).layout).toEqual({
+            span: 6,
+            start: 7,
+            newRow: true,
+        });
+        expect(nodeToBuilderDraft(scalarField)?.layout?.spanAll).toBe(6);
+        expect(nodeToBuilderDraft(scalarField)?.layout?.startAll).toBe(7);
+
+        const resized = resizeSchemaNodeSpan(
+            JSON.stringify({
+                schemaVersion: "1.0",
+                formId: "scalar-resize",
+                structure: [scalarField],
+            }),
+            [scalarField.id],
+            8,
+        );
+        expect(JSON.parse(resized!).structure[0].layout.span).toBe(8);
     });
 });

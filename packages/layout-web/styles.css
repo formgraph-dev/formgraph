@@ -24,10 +24,16 @@
             var(
                 --fg-span-sm,
                 var(
-                    --fg-default-span-sm,
+                    --fg-span-xs,
                     var(
-                        --fg-default-span,
-                        var(--fg-default-span-xs, var(--fg-grid-columns, 12))
+                        --fg-default-span-sm,
+                        var(
+                            --fg-default-span,
+                            var(
+                                --fg-default-span-xs,
+                                var(--fg-grid-columns, 12)
+                            )
+                        )
                     )
                 )
             );
@@ -49,14 +55,17 @@
                 var(
                     --fg-span-sm,
                     var(
-                        --fg-default-span-md,
+                        --fg-span-xs,
                         var(
-                            --fg-default-span-sm,
+                            --fg-default-span-md,
                             var(
-                                --fg-default-span,
+                                --fg-default-span-sm,
                                 var(
-                                    --fg-default-span-xs,
-                                    var(--fg-grid-columns, 12)
+                                    --fg-default-span,
+                                    var(
+                                        --fg-default-span-xs,
+                                        var(--fg-grid-columns, 12)
+                                    )
                                 )
                             )
                         )
@@ -86,16 +95,19 @@
                     var(
                         --fg-span-sm,
                         var(
-                            --fg-default-span-lg,
+                            --fg-span-xs,
                             var(
-                                --fg-default-span-md,
+                                --fg-default-span-lg,
                                 var(
-                                    --fg-default-span-sm,
+                                    --fg-default-span-md,
                                     var(
-                                        --fg-default-span,
+                                        --fg-default-span-sm,
                                         var(
-                                            --fg-default-span-xs,
-                                            var(--fg-grid-columns, 12)
+                                            --fg-default-span,
+                                            var(
+                                                --fg-default-span-xs,
+                                                var(--fg-grid-columns, 12)
+                                            )
                                         )
                                     )
                                 )
@@ -132,18 +144,24 @@
                         var(
                             --fg-span-sm,
                             var(
-                                --fg-default-span-xl,
+                                --fg-span-xs,
                                 var(
-                                    --fg-default-span-lg,
+                                    --fg-default-span-xl,
                                     var(
-                                        --fg-default-span-md,
+                                        --fg-default-span-lg,
                                         var(
-                                            --fg-default-span-sm,
+                                            --fg-default-span-md,
                                             var(
-                                                --fg-default-span,
+                                                --fg-default-span-sm,
                                                 var(
-                                                    --fg-default-span-xs,
-                                                    var(--fg-grid-columns, 12)
+                                                    --fg-default-span,
+                                                    var(
+                                                        --fg-default-span-xs,
+                                                        var(
+                                                            --fg-grid-columns,
+                                                            12
+                                                        )
+                                                    )
                                                 )
                                             )
                                         )

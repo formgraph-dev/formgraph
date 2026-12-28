@@ -65,7 +65,21 @@ describe("@formgraph/layout-core", () => {
             order: 2,
         });
 
+        expect(
+            normalizeNodeLayout({
+                span: 6,
+                start: 7,
+                newRow: true,
+            }),
+        ).toEqual({
+            span: { xs: 6 },
+            start: { xs: 7 },
+            newRow: true,
+        });
+
         expect(needsRowBreak({ newRow: true })).toBe(false);
+        expect(needsRowBreak({ newRow: true, start: 1 })).toBe(false);
+        expect(needsRowBreak({ newRow: true, start: 7 })).toBe(true);
         expect(needsRowBreak({ newRow: true, start: { sm: 1 } })).toBe(false);
         expect(needsRowBreak({ newRow: true, start: { sm: 7 } })).toBe(true);
         expect(needsRowBreak({ newRow: false, start: { sm: 7 } })).toBe(false);

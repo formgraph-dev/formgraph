@@ -53,8 +53,8 @@ Hints for 12-column grid placement and cell alignment. Renderers may ignore hint
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `span` | `Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number>>` | Responsive column span (`1..12`). |
-| `start` | `Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number>>` | Responsive explicit starting column (`1..12`, maps to `grid-column-start`). For example, `{ span: { md: 4 }, start: { md: 9 } }` right-aligns a 4-column field on a 12-column grid while stacking cleanly on `xs`. |
+| `span` | `number \| Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number>>` | Column span (`1..12`) across all breakpoints (scalar) or per breakpoint. |
+| `start` | `number \| Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number>>` | Explicit starting column (`1..12`, maps to `grid-column-start`) across all breakpoints (scalar) or per breakpoint. For example, `{ span: { md: 4 }, start: { md: 9 } }` right-aligns a 4-column field on a 12-column grid while stacking cleanly on `xs`. |
 | `newRow` | `boolean` | Forces the item onto a new row (fallback starting column `1` when no breakpoint `start` is set). |
 | `justify` | `"start" \| "center" \| "end" \| "stretch"` | Horizontal alignment within the item's grid track (`justify-self`). |
 | `align` | `"start" \| "center" \| "end" \| "stretch"` | Vertical alignment within the item's row (`align-self`). |

@@ -50,6 +50,7 @@ import type {
     PathRef,
     ProviderOptionsSchema,
     ProviderSourceSchema,
+    ResponsiveColumnsSchema,
     ScalarSchema,
     SchemaVersion,
     SelectOptionGroupSchema,
@@ -92,6 +93,8 @@ export interface SelectOption
 export interface AssetRef extends z.infer<typeof AssetRefSchema> {}
 
 export interface FieldPolicies extends z.infer<typeof FieldPoliciesSchema> {}
+
+export type ResponsiveColumns = z.infer<typeof ResponsiveColumnsSchema>;
 
 export type ContainerColumns = z.infer<typeof ContainerColumnsSchema>;
 

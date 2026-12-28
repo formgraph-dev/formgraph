@@ -375,6 +375,7 @@ export type ContentUi =
 /** Hints only. Renderers may ignore them (e.g. native stacks). Grid = 12 columns. */
 export type LayoutBreakpoint = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 export type LayoutAlignment  = 'start' | 'center' | 'end' | 'stretch';
+export type ResponsiveColumns = number | Partial<Record<LayoutBreakpoint, number>>;
 export type ContainerColumns = number | Partial<Record<LayoutBreakpoint, number>>;
 
 export interface FormLayoutHints {
@@ -382,8 +383,8 @@ export interface FormLayoutHints {
 }
 
 export interface LayoutHints {
-  span?: Partial<Record<LayoutBreakpoint, number>>;    // 1..12 column span
-  start?: Partial<Record<LayoutBreakpoint, number>>;   // 1..12 grid-column-start (e.g. span: { md: 4 }, start: { md: 9 } right-aligns)
+  span?: ResponsiveColumns;                            // 1..12 column span (scalar for all breakpoints, or per-breakpoint map)
+  start?: ResponsiveColumns;                           // 1..12 grid-column-start (scalar for all breakpoints, or per-breakpoint map)
   newRow?: boolean;                                    // force onto a new row (fallback column start = 1)
   justify?: LayoutAlignment;                           // horizontal alignment within its grid track (justify-self)
   align?: LayoutAlignment;                             // vertical alignment within its row (align-self)

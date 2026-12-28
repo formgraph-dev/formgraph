@@ -280,7 +280,8 @@ describe("validate & normalize", () => {
                         id: "g",
                         layout: {
                             columns: { sm: 2, xl: 3, futureBp: 6 },
-                            span: { sm: 12 },
+                            span: 12,
+                            start: 1,
                         },
                         children: [],
                     },

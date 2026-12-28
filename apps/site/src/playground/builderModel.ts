@@ -27,11 +27,13 @@ export interface BuilderOption {
 }
 
 export interface BuilderLayoutDraft {
+    readonly spanAll?: number | undefined;
     readonly spanXs?: number | undefined;
     readonly spanSm?: number | undefined;
     readonly spanMd?: number | undefined;
     readonly spanLg?: number | undefined;
     readonly spanXl?: number | undefined;
+    readonly startAll?: number | undefined;
     readonly startXs?: number | undefined;
     readonly startSm?: number | undefined;
     readonly startMd?: number | undefined;
@@ -310,20 +312,22 @@ function asLayoutAlignment(v: unknown): LayoutAlignment | undefined {
 
 function extractLayoutDraft(raw: Record<string, unknown>): BuilderLayoutDraft {
     const layout = isPlainObject(raw["layout"]) ? raw["layout"] : undefined;
-    const span =
-        layout && isPlainObject(layout["span"]) ? layout["span"] : undefined;
-    const start =
-        layout && isPlainObject(layout["start"]) ? layout["start"] : undefined;
+    const rawSpan = layout?.["span"];
+    const rawStart = layout?.["start"];
+    const span = isPlainObject(rawSpan) ? rawSpan : undefined;
+    const start = isPlainObject(rawStart) ? rawStart : undefined;
     const asCol = (v: unknown): number | undefined =>
         typeof v === "number" && Number.isFinite(v) && v >= 1 && v <= 12
             ? v
             : undefined;
     return {
+        spanAll: asCol(rawSpan),
         spanXs: asCol(span?.["xs"]),
         spanSm: asCol(span?.["sm"]),
         spanMd: asCol(span?.["md"]),
         spanLg: asCol(span?.["lg"]),
         spanXl: asCol(span?.["xl"]),
+        startAll: asCol(rawStart),
         startXs: asCol(start?.["xs"]),
         startSm: asCol(start?.["sm"]),
         startMd: asCol(start?.["md"]),
@@ -367,28 +371,42 @@ function applyLayoutDraft(
         }
     };
 
-    setColKey(existingSpan, "xs", draft.spanXs);
-    setColKey(existingSpan, "sm", draft.spanSm);
-    setColKey(existingSpan, "md", draft.spanMd);
-    setColKey(existingSpan, "lg", draft.spanLg);
-    setColKey(existingSpan, "xl", draft.spanXl);
-
-    if (Object.keys(existingSpan).length > 0) {
-        existingLayout["span"] = existingSpan;
+    if (typeof draft.spanAll === "number" && Number.isFinite(draft.spanAll)) {
+        existingLayout["span"] = Math.min(
+            12,
+            Math.max(1, Math.round(draft.spanAll)),
+        );
     } else {
-        delete existingLayout["span"];
+        setColKey(existingSpan, "xs", draft.spanXs);
+        setColKey(existingSpan, "sm", draft.spanSm);
+        setColKey(existingSpan, "md", draft.spanMd);
+        setColKey(existingSpan, "lg", draft.spanLg);
+        setColKey(existingSpan, "xl", draft.spanXl);
+
+        if (Object.keys(existingSpan).length > 0) {
+            existingLayout["span"] = existingSpan;
+        } else {
+            delete existingLayout["span"];
+        }
     }
 
-    setColKey(existingStart, "xs", draft.startXs);
-    setColKey(existingStart, "sm", draft.startSm);
-    setColKey(existingStart, "md", draft.startMd);
-    setColKey(existingStart, "lg", draft.startLg);
-    setColKey(existingStart, "xl", draft.startXl);
-
-    if (Object.keys(existingStart).length > 0) {
-        existingLayout["start"] = existingStart;
+    if (typeof draft.startAll === "number" && Number.isFinite(draft.startAll)) {
+        existingLayout["start"] = Math.min(
+            12,
+            Math.max(1, Math.round(draft.startAll)),
+        );
     } else {
-        delete existingLayout["start"];
+        setColKey(existingStart, "xs", draft.startXs);
+        setColKey(existingStart, "sm", draft.startSm);
+        setColKey(existingStart, "md", draft.startMd);
+        setColKey(existingStart, "lg", draft.startLg);
+        setColKey(existingStart, "xl", draft.startXl);
+
+        if (Object.keys(existingStart).length > 0) {
+            existingLayout["start"] = existingStart;
+        } else {
+            delete existingLayout["start"];
+        }
     }
 
     if (draft.newRow === true) {
@@ -1162,14 +1180,18 @@ export function resizeSchemaNodeSpan(
         const prevLayout = isPlainObject(raw["layout"])
             ? { ...raw["layout"] }
             : {};
-        const prevSpan = isPlainObject(prevLayout["span"])
-            ? { ...prevLayout["span"] }
-            : {};
-        prevSpan["sm"] = clamped;
-        if (typeof prevSpan["md"] === "number") prevSpan["md"] = clamped;
-        if (typeof prevSpan["lg"] === "number") prevSpan["lg"] = clamped;
-        if (typeof prevSpan["xl"] === "number") prevSpan["xl"] = clamped;
-        prevLayout["span"] = prevSpan;
+        if (typeof prevLayout["span"] === "number") {
+            prevLayout["span"] = clamped;
+        } else {
+            const prevSpan = isPlainObject(prevLayout["span"])
+                ? { ...prevLayout["span"] }
+                : {};
+            prevSpan["sm"] = clamped;
+            if (typeof prevSpan["md"] === "number") prevSpan["md"] = clamped;
+            if (typeof prevSpan["lg"] === "number") prevSpan["lg"] = clamped;
+            if (typeof prevSpan["xl"] === "number") prevSpan["xl"] = clamped;
+            prevLayout["span"] = prevSpan;
+        }
         raw["layout"] = prevLayout;
         list[idx] = raw as unknown as Node;
     });

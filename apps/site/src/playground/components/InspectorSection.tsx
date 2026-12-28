@@ -515,18 +515,38 @@ export function LayoutSection(props: {
     readonly columns?: ContainerColumns | undefined;
     readonly onChangeColumns?: (cols: ContainerColumns | undefined) => void;
 }): SolidElement {
-    const [activeBp, setActiveBp] = createSignal<BreakpointKey>("sm");
+    const initialBp = (): ColumnsScope => {
+        const cur = props.layout ?? {};
+        if (cur.spanAll !== undefined || cur.startAll !== undefined) {
+            return "all";
+        }
+        const firstSet = BREAKPOINTS.find(
+            (b) =>
+                cur[b.spanField] !== undefined ||
+                cur[b.startField] !== undefined,
+        );
+        return firstSet ? firstSet.key : "all";
+    };
+
+    const [activeBp, setActiveBp] = createSignal<ColumnsScope>(initialBp());
     const current = () => props.layout ?? {};
 
-    const activeBpConfig = () => BREAKPOINTS.find((b) => b.key === activeBp())!;
+    const activeBpConfig = () => {
+        const scope = activeBp();
+        return scope === "all"
+            ? undefined
+            : BREAKPOINTS.find((b) => b.key === scope);
+    };
 
-    const currentSpan = createMemo<number | undefined>(
-        () => current()[activeBpConfig().spanField],
-    );
+    const currentSpan = createMemo<number | undefined>(() => {
+        const cfg = activeBpConfig();
+        return cfg ? current()[cfg.spanField] : current().spanAll;
+    });
 
-    const currentStart = createMemo<number | undefined>(
-        () => current()[activeBpConfig().startField],
-    );
+    const currentStart = createMemo<number | undefined>(() => {
+        const cfg = activeBpConfig();
+        return cfg ? current()[cfg.startField] : current().startAll;
+    });
 
     const effectiveSpan = createMemo(() => currentSpan() ?? 12);
     const effectiveStart = createMemo(() => currentStart() ?? 1);
@@ -534,7 +554,26 @@ export function LayoutSection(props: {
 
     const setSpan = (val: number | undefined) => {
         const nextSpan = val;
-        const startField = activeBpConfig().startField;
+        const cfg = activeBpConfig();
+        if (!cfg) {
+            const curStart = current().startAll;
+            const clampedStart =
+                nextSpan !== undefined && curStart !== undefined
+                    ? Math.min(curStart, Math.max(1, 13 - nextSpan))
+                    : curStart;
+            props.onChange({
+                ...current(),
+                spanAll: nextSpan,
+                spanXs: undefined,
+                spanSm: undefined,
+                spanMd: undefined,
+                spanLg: undefined,
+                spanXl: undefined,
+                startAll: clampedStart,
+            });
+            return;
+        }
+        const startField = cfg.startField;
         const curStart = current()[startField];
         const clampedStart =
             nextSpan !== undefined && curStart !== undefined
@@ -542,15 +581,30 @@ export function LayoutSection(props: {
                 : curStart;
         props.onChange({
             ...current(),
-            [activeBpConfig().spanField]: nextSpan,
+            spanAll: undefined,
+            [cfg.spanField]: nextSpan,
             [startField]: clampedStart,
         });
     };
 
     const setStart = (val: number | undefined) => {
+        const cfg = activeBpConfig();
+        if (!cfg) {
+            props.onChange({
+                ...current(),
+                startAll: val,
+                startXs: undefined,
+                startSm: undefined,
+                startMd: undefined,
+                startLg: undefined,
+                startXl: undefined,
+            });
+            return;
+        }
         props.onChange({
             ...current(),
-            [activeBpConfig().startField]: val,
+            startAll: undefined,
+            [cfg.startField]: val,
         });
     };
 
@@ -591,6 +645,15 @@ export function LayoutSection(props: {
         const parts: string[] = [];
         const colsSummary = formatContainerColumnsSummary(props.columns);
         if (colsSummary) parts.push(colsSummary);
+        const allSp = current().spanAll;
+        const allSt = current().startAll;
+        if (typeof allSp === "number" && typeof allSt === "number") {
+            parts.push(`${allSt}+${allSp}/12`);
+        } else if (typeof allSp === "number") {
+            parts.push(`${allSp}/12`);
+        } else if (typeof allSt === "number") {
+            parts.push(`@${allSt}`);
+        }
         for (const bp of BREAKPOINTS) {
             const sp = current()[bp.spanField];
             const st = current()[bp.startField];
@@ -613,11 +676,13 @@ export function LayoutSection(props: {
 
     const resetLayout = () => {
         props.onChange({
+            spanAll: undefined,
             spanXs: undefined,
             spanSm: undefined,
             spanMd: undefined,
             spanLg: undefined,
             spanXl: undefined,
+            startAll: undefined,
             startXs: undefined,
             startSm: undefined,
             startMd: undefined,
@@ -654,6 +719,22 @@ export function LayoutSection(props: {
                     Breakpoint
                 </Text>
                 <div class={chipRowStyles}>
+                    <Chip
+                        type="button"
+                        density="-2"
+                        label={(() => {
+                            const sp = current().spanAll;
+                            const st = current().startAll;
+                            if (sp !== undefined && st !== undefined) {
+                                return `All · @${st}/${sp}`;
+                            }
+                            if (sp !== undefined) return `All · ${sp}`;
+                            if (st !== undefined) return `All · @${st}`;
+                            return "All";
+                        })()}
+                        selected={activeBp() === "all"}
+                        onSelectedChange={() => setActiveBp("all")}
+                    />
                     <For each={BREAKPOINTS} keyed={(b) => b.key}>
                         {(bp) => {
                             const badge = () => {

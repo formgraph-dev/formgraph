@@ -285,7 +285,7 @@ const built = (() => {
         "FieldPolicies",
     );
 
-    const ResponsiveColumnsSchema = extensible(
+    const ResponsiveColumnsMapSchema = extensible(
         z.object({
             xs: z.number().finite().min(1).max(12).optional(),
             sm: z.number().finite().min(1).max(12).optional(),
@@ -294,6 +294,11 @@ const built = (() => {
             xl: z.number().finite().min(1).max(12).optional(),
         }),
     );
+
+    const ResponsiveColumnsSchema = z.union([
+        z.number().finite().min(1).max(12),
+        ResponsiveColumnsMapSchema,
+    ]);
 
     const ResponsiveColumnCountSchema = extensible(
         z.object({
@@ -1131,6 +1136,7 @@ const built = (() => {
         SelectOptionSchema,
         AssetRefSchema,
         FieldPoliciesSchema,
+        ResponsiveColumnsSchema,
         ContainerColumnsSchema,
         FormLayoutHintsSchema,
         LayoutHintsSchema,
@@ -1214,6 +1220,7 @@ export const {
     SelectOptionSchema,
     AssetRefSchema,
     FieldPoliciesSchema,
+    ResponsiveColumnsSchema,
     ContainerColumnsSchema,
     FormLayoutHintsSchema,
     LayoutHintsSchema,
