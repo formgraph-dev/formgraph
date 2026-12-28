@@ -11,6 +11,28 @@
 }
 
 .fg-grid {
+    --fg-span-xs: initial;
+    --fg-span-sm: initial;
+    --fg-span-md: initial;
+    --fg-span-lg: initial;
+    --fg-span-xl: initial;
+    --fg-start-base: initial;
+    --fg-start-xs: initial;
+    --fg-start-sm: initial;
+    --fg-start-md: initial;
+    --fg-start-lg: initial;
+    --fg-start-xl: initial;
+    --fg-max-span-xs: initial;
+    --fg-max-span-sm: initial;
+    --fg-max-span-md: initial;
+    --fg-max-span-lg: initial;
+    --fg-max-span-xl: initial;
+    --fg-default-span: initial;
+    --fg-default-span-xs: initial;
+    --fg-default-span-sm: initial;
+    --fg-default-span-md: initial;
+    --fg-default-span-lg: initial;
+    --fg-default-span-xl: initial;
     display: grid;
     grid-template-columns: repeat(var(--fg-grid-columns, 12), minmax(0, 1fr));
     gap: var(--fg-grid-gap, 0.75rem);
@@ -22,7 +44,13 @@
     min-width: 0;
     max-width: 100%;
     grid-column: var(--fg-start-xs, var(--fg-start-base, auto)) / span
-        var(--fg-span-xs, var(--fg-default-span-xs, var(--fg-grid-columns, 12)));
+        min(
+            var(
+                --fg-span-xs,
+                var(--fg-default-span-xs, var(--fg-grid-columns, 12))
+            ),
+            var(--fg-max-span-xs, var(--fg-grid-columns, 12))
+        );
 }
 
 @container fg-form (min-width: 640px) {
@@ -32,20 +60,26 @@
                 var(--fg-start-xs, var(--fg-start-base, auto))
             ) /
             span
-            var(
-                --fg-span-sm,
+            min(
                 var(
-                    --fg-span-xs,
+                    --fg-span-sm,
                     var(
-                        --fg-default-span-sm,
+                        --fg-span-xs,
                         var(
-                            --fg-default-span,
+                            --fg-default-span-sm,
                             var(
-                                --fg-default-span-xs,
-                                var(--fg-grid-columns, 12)
+                                --fg-default-span,
+                                var(
+                                    --fg-default-span-xs,
+                                    var(--fg-grid-columns, 12)
+                                )
                             )
                         )
                     )
+                ),
+                var(
+                    --fg-max-span-sm,
+                    var(--fg-max-span-xs, var(--fg-grid-columns, 12))
                 )
             );
     }
@@ -61,25 +95,34 @@
                 )
             ) /
             span
-            var(
-                --fg-span-md,
+            min(
                 var(
-                    --fg-span-sm,
+                    --fg-span-md,
                     var(
-                        --fg-span-xs,
+                        --fg-span-sm,
                         var(
-                            --fg-default-span-md,
+                            --fg-span-xs,
                             var(
-                                --fg-default-span-sm,
+                                --fg-default-span-md,
                                 var(
-                                    --fg-default-span,
+                                    --fg-default-span-sm,
                                     var(
-                                        --fg-default-span-xs,
-                                        var(--fg-grid-columns, 12)
+                                        --fg-default-span,
+                                        var(
+                                            --fg-default-span-xs,
+                                            var(--fg-grid-columns, 12)
+                                        )
                                     )
                                 )
                             )
                         )
+                    )
+                ),
+                var(
+                    --fg-max-span-md,
+                    var(
+                        --fg-max-span-sm,
+                        var(--fg-max-span-xs, var(--fg-grid-columns, 12))
                     )
                 )
             );
@@ -99,30 +142,42 @@
                 )
             ) /
             span
-            var(
-                --fg-span-lg,
+            min(
                 var(
-                    --fg-span-md,
+                    --fg-span-lg,
                     var(
-                        --fg-span-sm,
+                        --fg-span-md,
                         var(
-                            --fg-span-xs,
+                            --fg-span-sm,
                             var(
-                                --fg-default-span-lg,
+                                --fg-span-xs,
                                 var(
-                                    --fg-default-span-md,
+                                    --fg-default-span-lg,
                                     var(
-                                        --fg-default-span-sm,
+                                        --fg-default-span-md,
                                         var(
-                                            --fg-default-span,
+                                            --fg-default-span-sm,
                                             var(
-                                                --fg-default-span-xs,
-                                                var(--fg-grid-columns, 12)
+                                                --fg-default-span,
+                                                var(
+                                                    --fg-default-span-xs,
+                                                    var(--fg-grid-columns, 12)
+                                                )
                                             )
                                         )
                                     )
                                 )
                             )
+                        )
+                    )
+                ),
+                var(
+                    --fg-max-span-lg,
+                    var(
+                        --fg-max-span-md,
+                        var(
+                            --fg-max-span-sm,
+                            var(--fg-max-span-xs, var(--fg-grid-columns, 12))
                         )
                     )
                 )
@@ -146,37 +201,55 @@
                 )
             ) /
             span
-            var(
-                --fg-span-xl,
+            min(
                 var(
-                    --fg-span-lg,
+                    --fg-span-xl,
                     var(
-                        --fg-span-md,
+                        --fg-span-lg,
                         var(
-                            --fg-span-sm,
+                            --fg-span-md,
                             var(
-                                --fg-span-xs,
+                                --fg-span-sm,
                                 var(
-                                    --fg-default-span-xl,
+                                    --fg-span-xs,
                                     var(
-                                        --fg-default-span-lg,
+                                        --fg-default-span-xl,
                                         var(
-                                            --fg-default-span-md,
+                                            --fg-default-span-lg,
                                             var(
-                                                --fg-default-span-sm,
+                                                --fg-default-span-md,
                                                 var(
-                                                    --fg-default-span,
+                                                    --fg-default-span-sm,
                                                     var(
-                                                        --fg-default-span-xs,
+                                                        --fg-default-span,
                                                         var(
-                                                            --fg-grid-columns,
-                                                            12
+                                                            --fg-default-span-xs,
+                                                            var(
+                                                                --fg-grid-columns,
+                                                                12
+                                                            )
                                                         )
                                                     )
                                                 )
                                             )
                                         )
                                     )
+                                )
+                            )
+                        )
+                    )
+                ),
+                var(
+                    --fg-max-span-xl,
+                    var(
+                        --fg-max-span-lg,
+                        var(
+                            --fg-max-span-md,
+                            var(
+                                --fg-max-span-sm,
+                                var(
+                                    --fg-max-span-xs,
+                                    var(--fg-grid-columns, 12)
                                 )
                             )
                         )
@@ -192,9 +265,4 @@
     height: 0;
     overflow: hidden;
     pointer-events: none;
-}
-
-.fg-row-break:first-child,
-[data-fg-row-break]:first-child {
-    display: none;
 }

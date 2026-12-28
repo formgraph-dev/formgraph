@@ -28,7 +28,7 @@ describe("@formgraph/layout-core", () => {
         expect(columnsToDefaultSpan(2)).toBe(6);
         expect(columnsToDefaultSpan(3)).toBe(4);
         expect(columnsToDefaultSpan(4, 16)).toBe(4);
-        expect(normalizeContainerColumns(2)).toEqual({ sm: 6 });
+        expect(normalizeContainerColumns(2)).toEqual({ xs: 6 });
         expect(normalizeContainerColumns({ xs: 1, sm: 2, lg: 4 })).toEqual({
             xs: 12,
             sm: 6,
@@ -70,11 +70,13 @@ describe("@formgraph/layout-core", () => {
                 span: 6,
                 start: 7,
                 newRow: true,
+                order: 1.6,
             }),
         ).toEqual({
             span: { xs: 6 },
             start: { xs: 7 },
             newRow: true,
+            order: 2,
         });
 
         expect(needsRowBreak({ newRow: true })).toBe(false);

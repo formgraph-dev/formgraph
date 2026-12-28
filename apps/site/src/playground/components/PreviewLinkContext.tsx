@@ -527,9 +527,6 @@ const rowBreakStyles = css({
     height: "0",
     overflow: "hidden",
     pointerEvents: "none",
-    "&:first-child": {
-        display: "none",
-    },
 });
 
 export interface PreviewNodeShellProps {
@@ -588,6 +585,7 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
         if (span === null) return base;
         return {
             ...base,
+            "--fg-span-xs": String(span),
             "--fg-span-sm": String(span),
             "--fg-span-md": String(span),
             "--fg-span-lg": String(span),
@@ -642,11 +640,19 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
         handle.addEventListener("pointercancel", onCancel);
     };
 
+    const rowBreakStyle = createMemo<
+        Record<string, string | number> | undefined
+    >(() => {
+        const order = props.style?.["order"];
+        return order !== undefined ? { order } : undefined;
+    });
+
     return (
         <>
             <Show when={props.newRow}>
                 <div
                     class={rowBreakStyles}
+                    style={rowBreakStyle()}
                     aria-hidden="true"
                     data-fg-row-break=""
                 />

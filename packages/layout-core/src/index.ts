@@ -161,8 +161,8 @@ export function normalizeResponsiveTracks(
  * Normalizes `layout.columns` (numeric shorthand or responsive breakpoint map)
  * into a responsive map of default item spans.
  *
- * Numeric shorthand (e.g. `columns: 2`) applies from `sm` upwards so mobile
- * (`xs`) stays full-width by default.
+ * Numeric shorthand (e.g. `columns: 2`) applies across all breakpoints (`xs`
+ * upwards), matching scalar `layout.span` and `layout.start`.
  */
 export function normalizeContainerColumns(
     columns: ContainerColumns | unknown,
@@ -171,7 +171,7 @@ export function normalizeContainerColumns(
     const total = clampGridColumns(gridColumns);
     if (typeof columns === "number") {
         const span = columnsToDefaultSpan(columns, total);
-        return span !== undefined ? { sm: span } : undefined;
+        return span !== undefined ? { xs: span } : undefined;
     }
     if (!isPlainRecord(columns)) return undefined;
     const out: ResponsiveTrackMap = {};
@@ -227,7 +227,7 @@ export function normalizeNodeLayout(
     const align = isLayoutAlignment(layout.align) ? layout.align : undefined;
     const order =
         typeof layout.order === "number" && Number.isFinite(layout.order)
-            ? layout.order
+            ? Math.round(layout.order)
             : undefined;
     return {
         ...(span ? { span } : {}),

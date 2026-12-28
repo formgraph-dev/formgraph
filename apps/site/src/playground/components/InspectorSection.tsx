@@ -548,21 +548,46 @@ export function LayoutSection(props: {
         return cfg ? current()[cfg.startField] : current().startAll;
     });
 
-    const effectiveSpan = createMemo(() => currentSpan() ?? 12);
-    const effectiveStart = createMemo(() => currentStart() ?? 1);
+    const effectiveSpan = createMemo(() => {
+        const cur = current();
+        const cfg = activeBpConfig();
+        if (!cfg) return cur.spanAll ?? 12;
+        let resolved: number | undefined = cur.spanAll;
+        for (const bp of BREAKPOINTS) {
+            const v = cur[bp.spanField];
+            if (v !== undefined) resolved = v;
+            if (bp.key === cfg.key) break;
+        }
+        return resolved ?? 12;
+    });
+
+    const effectiveStart = createMemo(() => {
+        const cur = current();
+        const cfg = activeBpConfig();
+        if (!cfg) return cur.startAll ?? 1;
+        let resolved: number | undefined = cur.startAll;
+        for (const bp of BREAKPOINTS) {
+            const v = cur[bp.startField];
+            if (v !== undefined) resolved = v;
+            if (bp.key === cfg.key) break;
+        }
+        return resolved ?? 1;
+    });
+
     const maxStart = createMemo(() => Math.max(1, 13 - effectiveSpan()));
 
     const setSpan = (val: number | undefined) => {
         const nextSpan = val;
+        const cur = current();
         const cfg = activeBpConfig();
         if (!cfg) {
-            const curStart = current().startAll;
+            const curStart = cur.startAll;
             const clampedStart =
                 nextSpan !== undefined && curStart !== undefined
                     ? Math.min(curStart, Math.max(1, 13 - nextSpan))
                     : curStart;
             props.onChange({
-                ...current(),
+                ...cur,
                 spanAll: nextSpan,
                 spanXs: undefined,
                 spanSm: undefined,
@@ -574,24 +599,40 @@ export function LayoutSection(props: {
             return;
         }
         const startField = cfg.startField;
-        const curStart = current()[startField];
-        const clampedStart =
-            nextSpan !== undefined && curStart !== undefined
-                ? Math.min(curStart, Math.max(1, 13 - nextSpan))
-                : curStart;
+        const explicitStart = cur[startField];
+        const inheritedStart = effectiveStart();
+        const maxAllowedStart =
+            nextSpan !== undefined ? Math.max(1, 13 - nextSpan) : 12;
+        const nextStart =
+            nextSpan !== undefined && inheritedStart > maxAllowedStart
+                ? maxAllowedStart
+                : explicitStart;
+        const preserveSpanBaseline =
+            cur.spanAll !== undefined && cfg.key !== "xs"
+                ? { spanXs: cur.spanXs ?? cur.spanAll }
+                : {};
+        const preserveStartBaseline =
+            nextStart !== explicitStart &&
+            cur.startAll !== undefined &&
+            cfg.key !== "xs"
+                ? { startAll: undefined, startXs: cur.startXs ?? cur.startAll }
+                : {};
         props.onChange({
-            ...current(),
+            ...cur,
+            ...preserveSpanBaseline,
+            ...preserveStartBaseline,
             spanAll: undefined,
             [cfg.spanField]: nextSpan,
-            [startField]: clampedStart,
+            [startField]: nextStart,
         });
     };
 
     const setStart = (val: number | undefined) => {
+        const cur = current();
         const cfg = activeBpConfig();
         if (!cfg) {
             props.onChange({
-                ...current(),
+                ...cur,
                 startAll: val,
                 startXs: undefined,
                 startSm: undefined,
@@ -601,8 +642,13 @@ export function LayoutSection(props: {
             });
             return;
         }
+        const preserveStartBaseline =
+            cur.startAll !== undefined && cfg.key !== "xs"
+                ? { startXs: cur.startXs ?? cur.startAll }
+                : {};
         props.onChange({
-            ...current(),
+            ...cur,
+            ...preserveStartBaseline,
             startAll: undefined,
             [cfg.startField]: val,
         });

@@ -421,6 +421,7 @@ export interface Group<N = Node> extends NodeBase {
   children: N[];
   validations?: ValidationRule[];   // cross-field; errors attach to the group path
   serializeAs?: string;         // only meaningful with dataScope: true
+  layout?: GroupLayoutHints;
   ui?: GroupUi;
 }
 
@@ -448,6 +449,7 @@ export interface DynamicGroup extends NodeBase {
   schemaCache?: number;                                 // cached sub-schemas per group, LRU; default 10 (08 §5)
   validations?: ValidationRule[];
   serializeAs?: string;                          // only meaningful with dataScope: true
+  layout?: GroupLayoutHints;
   ui?: GroupUi;
 }
 
@@ -499,6 +501,7 @@ export interface FormSchema extends Extensible {
   formId: string;
   title?: Text;
   meta?: Record<string, Json>;
+  layout?: FormLayoutHints;       // top-level responsive grid column defaults
   policies?: FieldPolicies;       // form-wide hidden/disabled defaults (07 §4)
   validation?: ValidationConfig;  // form-wide triggers (06 §3)
   load?: LoadConfig;         // 09

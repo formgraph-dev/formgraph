@@ -287,6 +287,21 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             arrayNode,
         );
         expect(nodeToGroupDraft(editedGroup)?.columns).toBe(2);
+
+        // Preserve x-* extension entries in layout.columns across unrelated group edits
+        const extGroup = {
+            ...groupNode,
+            layout: { columns: { sm: 2, "x-mode": "dense" } },
+        } as unknown as typeof groupNode;
+        const extDraft = nodeToGroupDraft(extGroup)!;
+        const extEdited = groupDraftToNode(
+            { ...extDraft, label: "Updated label" },
+            extGroup,
+        ) as unknown as { layout?: { columns?: Record<string, unknown> } };
+        expect(extEdited.layout?.columns).toEqual({
+            sm: 2,
+            "x-mode": "dense",
+        });
         expect(nodeToGroupDraft(editedGroup)?.layout).toEqual({
             spanXs: undefined,
             spanSm: 6,

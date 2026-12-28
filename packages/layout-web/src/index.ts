@@ -69,20 +69,44 @@ export function resolveNodeLayoutStyle(
     const normalized = normalizeNodeLayout(layout, gridColumns);
     const style: Record<string, string | number> = {};
 
-    if (normalized.span) {
-        for (const bp of LAYOUT_BREAKPOINTS) {
-            const v = normalized.span[bp];
-            if (v !== undefined) {
-                style[`--fg-span-${bp}`] = String(v);
-            }
-        }
-    }
-
     if (normalized.start) {
         for (const bp of LAYOUT_BREAKPOINTS) {
             const v = normalized.start[bp];
             if (v !== undefined) {
                 style[`--fg-start-${bp}`] = String(v);
+                style[`--fg-max-span-${bp}`] = String(
+                    Math.max(1, gridColumns - v + 1),
+                );
+            }
+        }
+    }
+
+    if (normalized.span) {
+        let inheritedStart: number | undefined;
+        let inheritedSpan: number | undefined;
+        let lastEmittedSpan: number | undefined;
+        for (const bp of LAYOUT_BREAKPOINTS) {
+            const startAtBp = normalized.start?.[bp];
+            if (startAtBp !== undefined) {
+                inheritedStart = startAtBp;
+            }
+            const spanAtBp = normalized.span[bp];
+            if (spanAtBp !== undefined) {
+                inheritedSpan = spanAtBp;
+            }
+            if (inheritedSpan !== undefined) {
+                const maxSpan =
+                    inheritedStart !== undefined
+                        ? Math.max(1, gridColumns - inheritedStart + 1)
+                        : gridColumns;
+                const clampedSpan = Math.min(inheritedSpan, maxSpan);
+                if (
+                    spanAtBp !== undefined ||
+                    (startAtBp !== undefined && clampedSpan !== lastEmittedSpan)
+                ) {
+                    style[`--fg-span-${bp}`] = String(clampedSpan);
+                    lastEmittedSpan = clampedSpan;
+                }
             }
         }
     }
@@ -165,4 +189,17 @@ export function computeSpanFromPointer(input: PointerSpanInput): number {
  */
 export function shouldRenderRowBreak(layout: LayoutHints | undefined): boolean {
     return needsRowBreak(layout);
+}
+
+/**
+ * Returns inline style declarations for a row-break element so it stays
+ * immediately before its associated node when CSS `order` is used.
+ */
+export function resolveRowBreakStyle(
+    layout: LayoutHints | undefined,
+): Record<string, number> | undefined {
+    const normalized = normalizeNodeLayout(layout);
+    return normalized.order !== undefined
+        ? { order: normalized.order }
+        : undefined;
 }

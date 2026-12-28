@@ -4,6 +4,7 @@ import {
     computeSpanFromPointer,
     resolveContainerColumnsStyle,
     resolveNodeLayoutStyle,
+    resolveRowBreakStyle,
     ROW_BREAK_ATTR,
     shouldRenderRowBreak,
 } from "./index.js";
@@ -26,6 +27,7 @@ describe("@formgraph/layout-web", () => {
             "--fg-span-sm": "6",
             "--fg-span-lg": "4",
             "--fg-start-sm": "7",
+            "--fg-max-span-sm": "6",
             "--fg-start-base": "1",
             justifySelf: "end",
             alignSelf: "center",
@@ -41,7 +43,46 @@ describe("@formgraph/layout-web", () => {
         ).toEqual({
             "--fg-span-xs": "6",
             "--fg-start-xs": "7",
+            "--fg-max-span-xs": "6",
             "--fg-start-base": "1",
+        });
+
+        // Clips overflowing start + span consistently with solveGridLayout
+        expect(
+            resolveNodeLayoutStyle({
+                start: 10,
+                span: 6,
+            }),
+        ).toEqual({
+            "--fg-start-xs": "10",
+            "--fg-max-span-xs": "3",
+            "--fg-span-xs": "3",
+        });
+
+        expect(
+            resolveNodeLayoutStyle({
+                start: 10,
+                span: 3,
+            }),
+        ).toEqual({
+            "--fg-start-xs": "10",
+            "--fg-max-span-xs": "3",
+            "--fg-span-xs": "3",
+        });
+
+        // Inherited start from earlier breakpoint also clips later span
+        expect(
+            resolveNodeLayoutStyle({
+                start: { xs: 10, lg: 1 },
+                span: { xs: 6 },
+            }),
+        ).toEqual({
+            "--fg-start-xs": "10",
+            "--fg-max-span-xs": "3",
+            "--fg-start-lg": "1",
+            "--fg-max-span-lg": "12",
+            "--fg-span-xs": "3",
+            "--fg-span-lg": "6",
         });
     });
 
@@ -51,8 +92,7 @@ describe("@formgraph/layout-web", () => {
             "--fg-default-span": "6",
         });
         expect(resolveContainerColumnsStyle(2)).toEqual({
-            "--fg-default-span-sm": "6",
-            "--fg-default-span": "6",
+            "--fg-default-span-xs": "6",
         });
         expect(resolveContainerColumnsStyle({ xs: 1, sm: 2, lg: 4 })).toEqual({
             "--fg-default-span-xs": "12",
@@ -62,17 +102,23 @@ describe("@formgraph/layout-web", () => {
         });
         expect(resolveContainerColumnsStyle(4, { gridColumns: 16 })).toEqual({
             "--fg-grid-columns": "16",
-            "--fg-default-span-sm": "4",
-            "--fg-default-span": "4",
+            "--fg-default-span-xs": "4",
         });
     });
 
-    it("detects row-break elements and computes pointer spans", () => {
+    it("detects row-break elements, resolves break order, and computes pointer spans", () => {
         expect(ROW_BREAK_ATTR).toBe("data-fg-row-break");
         expect(shouldRenderRowBreak({ newRow: true, start: { sm: 7 } })).toBe(
             true,
         );
         expect(shouldRenderRowBreak({ newRow: true })).toBe(false);
+        expect(resolveRowBreakStyle(undefined)).toBeUndefined();
+        expect(
+            resolveRowBreakStyle({ newRow: true, start: 7 }),
+        ).toBeUndefined();
+        expect(
+            resolveRowBreakStyle({ newRow: true, start: 7, order: -1.4 }),
+        ).toEqual({ order: -1 });
 
         expect(
             computeSpanFromPointer({

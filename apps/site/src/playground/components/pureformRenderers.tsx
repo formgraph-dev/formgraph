@@ -62,22 +62,22 @@ const layoutItemStyles = css({
     minWidth: "0",
     maxWidth: "100%",
     gridColumn:
-        "var(--fg-start-xs, var(--fg-start-base, auto)) / span var(--fg-span-xs, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))",
+        "var(--fg-start-xs, var(--fg-start-base, auto)) / span min(var(--fg-span-xs, var(--fg-default-span-xs, var(--fg-grid-columns, 12))), var(--fg-max-span-xs, var(--fg-grid-columns, 12)))",
     "@container fg-form (min-width: 640px)": {
         gridColumn:
-            "var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto))) / span var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12))))))",
+            "var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto))) / span min(var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))), var(--fg-max-span-sm, var(--fg-max-span-xs, var(--fg-grid-columns, 12))))",
     },
     "@container fg-form (min-width: 768px)": {
         gridColumn:
-            "var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto)))) / span var(--fg-span-md, var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12))))))))",
+            "var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto)))) / span min(var(--fg-span-md, var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))))), var(--fg-max-span-md, var(--fg-max-span-sm, var(--fg-max-span-xs, var(--fg-grid-columns, 12)))))",
     },
     "@container fg-form (min-width: 1024px)": {
         gridColumn:
-            "var(--fg-start-lg, var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto))))) / span var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-lg, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12))))))))))",
+            "var(--fg-start-lg, var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto))))) / span min(var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-lg, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))))))), var(--fg-max-span-lg, var(--fg-max-span-md, var(--fg-max-span-sm, var(--fg-max-span-xs, var(--fg-grid-columns, 12))))))",
     },
     "@container fg-form (min-width: 1280px)": {
         gridColumn:
-            "var(--fg-start-xl, var(--fg-start-lg, var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto)))))) / span var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-xl, var(--fg-default-span-lg, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12))))))))))))",
+            "var(--fg-start-xl, var(--fg-start-lg, var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto)))))) / span min(var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-xl, var(--fg-default-span-lg, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))))))))), var(--fg-max-span-xl, var(--fg-max-span-lg, var(--fg-max-span-md, var(--fg-max-span-sm, var(--fg-max-span-xs, var(--fg-grid-columns, 12)))))))",
     },
 });
 
@@ -88,26 +88,48 @@ const fieldWrapStyles = css({
     maxWidth: "100%",
     minWidth: "0",
     gridColumn:
-        "var(--fg-start-xs, var(--fg-start-base, auto)) / span var(--fg-span-xs, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))",
+        "var(--fg-start-xs, var(--fg-start-base, auto)) / span min(var(--fg-span-xs, var(--fg-default-span-xs, var(--fg-grid-columns, 12))), var(--fg-max-span-xs, var(--fg-grid-columns, 12)))",
     "@container fg-form (min-width: 640px)": {
         gridColumn:
-            "var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto))) / span var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12))))))",
+            "var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto))) / span min(var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))), var(--fg-max-span-sm, var(--fg-max-span-xs, var(--fg-grid-columns, 12))))",
     },
     "@container fg-form (min-width: 768px)": {
         gridColumn:
-            "var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto)))) / span var(--fg-span-md, var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12))))))))",
+            "var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto)))) / span min(var(--fg-span-md, var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))))), var(--fg-max-span-md, var(--fg-max-span-sm, var(--fg-max-span-xs, var(--fg-grid-columns, 12)))))",
     },
     "@container fg-form (min-width: 1024px)": {
         gridColumn:
-            "var(--fg-start-lg, var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto))))) / span var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-lg, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12))))))))))",
+            "var(--fg-start-lg, var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto))))) / span min(var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-lg, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))))))), var(--fg-max-span-lg, var(--fg-max-span-md, var(--fg-max-span-sm, var(--fg-max-span-xs, var(--fg-grid-columns, 12))))))",
     },
     "@container fg-form (min-width: 1280px)": {
         gridColumn:
-            "var(--fg-start-xl, var(--fg-start-lg, var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto)))))) / span var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-xl, var(--fg-default-span-lg, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12))))))))))))",
+            "var(--fg-start-xl, var(--fg-start-lg, var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto)))))) / span min(var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-span-xs, var(--fg-default-span-xl, var(--fg-default-span-lg, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))))))))), var(--fg-max-span-xl, var(--fg-max-span-lg, var(--fg-max-span-md, var(--fg-max-span-sm, var(--fg-max-span-xs, var(--fg-grid-columns, 12)))))))",
     },
 });
 
 const groupGridStyles = css({
+    "--fg-span-xs": "initial",
+    "--fg-span-sm": "initial",
+    "--fg-span-md": "initial",
+    "--fg-span-lg": "initial",
+    "--fg-span-xl": "initial",
+    "--fg-start-base": "initial",
+    "--fg-start-xs": "initial",
+    "--fg-start-sm": "initial",
+    "--fg-start-md": "initial",
+    "--fg-start-lg": "initial",
+    "--fg-start-xl": "initial",
+    "--fg-max-span-xs": "initial",
+    "--fg-max-span-sm": "initial",
+    "--fg-max-span-md": "initial",
+    "--fg-max-span-lg": "initial",
+    "--fg-max-span-xl": "initial",
+    "--fg-default-span": "initial",
+    "--fg-default-span-xs": "initial",
+    "--fg-default-span-sm": "initial",
+    "--fg-default-span-md": "initial",
+    "--fg-default-span-lg": "initial",
+    "--fg-default-span-xl": "initial",
     display: "grid",
     gridTemplateColumns: "repeat(var(--fg-grid-columns, 12), minmax(0, 1fr))",
     gap: "0.75rem",
@@ -245,6 +267,28 @@ const arrayRowActionsStyles = css({
 });
 
 const arrayItemGridStyles = css({
+    "--fg-span-xs": "initial",
+    "--fg-span-sm": "initial",
+    "--fg-span-md": "initial",
+    "--fg-span-lg": "initial",
+    "--fg-span-xl": "initial",
+    "--fg-start-base": "initial",
+    "--fg-start-xs": "initial",
+    "--fg-start-sm": "initial",
+    "--fg-start-md": "initial",
+    "--fg-start-lg": "initial",
+    "--fg-start-xl": "initial",
+    "--fg-max-span-xs": "initial",
+    "--fg-max-span-sm": "initial",
+    "--fg-max-span-md": "initial",
+    "--fg-max-span-lg": "initial",
+    "--fg-max-span-xl": "initial",
+    "--fg-default-span": "initial",
+    "--fg-default-span-xs": "initial",
+    "--fg-default-span-sm": "initial",
+    "--fg-default-span-md": "initial",
+    "--fg-default-span-lg": "initial",
+    "--fg-default-span-xl": "initial",
     display: "grid",
     gridTemplateColumns: "repeat(12, minmax(0, 1fr))",
     gap: "0.75rem",

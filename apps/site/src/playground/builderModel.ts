@@ -123,7 +123,7 @@ export function extractContainerColumns(
         return Math.round(cols);
     }
     if (isPlainObject(cols)) {
-        const result: Partial<Record<LayoutBreakpoint, number>> = {};
+        const result: Record<string, unknown> = {};
         let hasAny = false;
         for (const bp of LAYOUT_BREAKPOINT_KEYS) {
             const v = cols[bp];
@@ -132,7 +132,13 @@ export function extractContainerColumns(
                 hasAny = true;
             }
         }
-        return hasAny ? result : undefined;
+        for (const [k, v] of Object.entries(cols)) {
+            if (k.startsWith("x-")) {
+                result[k] = v;
+                hasAny = true;
+            }
+        }
+        return hasAny ? (result as ContainerColumns) : undefined;
     }
     return undefined;
 }
@@ -144,6 +150,14 @@ export function applyContainerColumns(
     const existingLayout = isPlainObject(target["layout"])
         ? { ...target["layout"] }
         : {};
+    const existingExtensions: Record<string, unknown> = {};
+    if (isPlainObject(existingLayout["columns"])) {
+        for (const [k, v] of Object.entries(existingLayout["columns"])) {
+            if (k.startsWith("x-")) {
+                existingExtensions[k] = v;
+            }
+        }
+    }
     if (
         typeof columns === "number" &&
         Number.isFinite(columns) &&
@@ -154,12 +168,18 @@ export function applyContainerColumns(
         return;
     }
     if (isPlainObject(columns)) {
-        const normalized: Partial<Record<LayoutBreakpoint, number>> = {};
+        const normalized: Record<string, unknown> = { ...existingExtensions };
         let hasAny = false;
         for (const bp of LAYOUT_BREAKPOINT_KEYS) {
             const v = (columns as Record<string, unknown>)[bp];
             if (typeof v === "number" && Number.isFinite(v) && v >= 1) {
                 normalized[bp] = Math.round(v);
+                hasAny = true;
+            }
+        }
+        for (const [k, v] of Object.entries(columns)) {
+            if (k.startsWith("x-")) {
+                normalized[k] = v;
                 hasAny = true;
             }
         }
