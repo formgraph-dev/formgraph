@@ -8,6 +8,11 @@ import {
     resolveDateInputType,
 } from "@formgraph/binding-web";
 import type { Notice, ResolvedOption } from "@formgraph/engine/core";
+import {
+    needsRowBreak,
+    resolveContainerColumnsStyle,
+    resolveNodeLayoutStyle,
+} from "@formgraph/layout-web";
 import type { Json, LayoutHints } from "@formgraph/schema";
 import {
     isFieldType,
@@ -55,12 +60,13 @@ import {
 
 const layoutItemStyles = css({
     minWidth: "0",
+    maxWidth: "100%",
     gridColumn: {
-        base: "span var(--fg-span-xs, 12) / span var(--fg-span-xs, 12)",
-        sm: "span var(--fg-span-sm, var(--fg-default-span, 12)) / span var(--fg-span-sm, var(--fg-default-span, 12))",
-        md: "span var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12))) / span var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12)))",
-        lg: "span var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12)))) / span var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12))))",
-        xl: "span var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12))))) / span var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12)))))",
+        base: "var(--fg-start-xs, var(--fg-start-base, auto)) / span var(--fg-span-xs, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))",
+        sm: "var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto))) / span var(--fg-span-sm, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))",
+        md: "var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto)))) / span var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))))",
+        lg: "var(--fg-start-lg, var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto))))) / span var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span-lg, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))))))",
+        xl: "var(--fg-start-xl, var(--fg-start-lg, var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto)))))) / span var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span-xl, var(--fg-default-span-lg, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))))))))",
     },
 });
 
@@ -68,20 +74,20 @@ const fieldWrapStyles = css({
     display: "flex",
     flexDirection: "column",
     gap: "0.35rem",
-    width: "100%",
+    maxWidth: "100%",
     minWidth: "0",
     gridColumn: {
-        base: "span var(--fg-span-xs, 12) / span var(--fg-span-xs, 12)",
-        sm: "span var(--fg-span-sm, var(--fg-default-span, 12)) / span var(--fg-span-sm, var(--fg-default-span, 12))",
-        md: "span var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12))) / span var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12)))",
-        lg: "span var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12)))) / span var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12))))",
-        xl: "span var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12))))) / span var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span, 12)))))",
+        base: "var(--fg-start-xs, var(--fg-start-base, auto)) / span var(--fg-span-xs, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))",
+        sm: "var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto))) / span var(--fg-span-sm, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))",
+        md: "var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto)))) / span var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))))",
+        lg: "var(--fg-start-lg, var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto))))) / span var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span-lg, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))))))",
+        xl: "var(--fg-start-xl, var(--fg-start-lg, var(--fg-start-md, var(--fg-start-sm, var(--fg-start-xs, var(--fg-start-base, auto)))))) / span var(--fg-span-xl, var(--fg-span-lg, var(--fg-span-md, var(--fg-span-sm, var(--fg-default-span-xl, var(--fg-default-span-lg, var(--fg-default-span-md, var(--fg-default-span-sm, var(--fg-default-span, var(--fg-default-span-xs, var(--fg-grid-columns, 12)))))))))))",
     },
 });
 
 const groupGridStyles = css({
     display: "grid",
-    gridTemplateColumns: "repeat(12, minmax(0, 1fr))",
+    gridTemplateColumns: "repeat(var(--fg-grid-columns, 12), minmax(0, 1fr))",
     gap: "0.75rem",
     alignItems: "start",
 });
@@ -89,51 +95,18 @@ const groupGridStyles = css({
 function nodeLayoutStyle(node: {
     readonly layout?: LayoutHints;
 }): Record<string, string | number> | undefined {
-    const layout = node.layout;
-    if (!layout) return undefined;
-    const style: Record<string, string | number> = {};
-    const clampSpan = (v: unknown): number | undefined =>
-        typeof v === "number" && Number.isFinite(v)
-            ? Math.min(12, Math.max(1, Math.round(v)))
-            : undefined;
-    const span = layout.span;
-    if (span) {
-        const xs = clampSpan(span.xs);
-        const sm = clampSpan(span.sm);
-        const md = clampSpan(span.md);
-        const lg = clampSpan(span.lg);
-        const xl = clampSpan(span.xl);
-        if (xs !== undefined) style["--fg-span-xs"] = String(xs);
-        if (sm !== undefined) style["--fg-span-sm"] = String(sm);
-        if (md !== undefined) style["--fg-span-md"] = String(md);
-        if (lg !== undefined) style["--fg-span-lg"] = String(lg);
-        if (xl !== undefined) style["--fg-span-xl"] = String(xl);
-    }
-    if (typeof layout.order === "number" && Number.isFinite(layout.order)) {
-        style["order"] = layout.order;
-    }
-    return Object.keys(style).length > 0 ? style : undefined;
+    return resolveNodeLayoutStyle(node.layout);
+}
+
+function nodeNeedsRowBreak(node: { readonly layout?: LayoutHints }): boolean {
+    return needsRowBreak(node.layout);
 }
 
 function columnsGridStyle(
     columns: unknown,
     fallbackDefaultSpan?: number,
 ): Record<string, string> | undefined {
-    if (
-        typeof columns === "number" &&
-        Number.isFinite(columns) &&
-        columns >= 1
-    ) {
-        const defaultSpan = Math.max(
-            1,
-            Math.min(12, Math.floor(12 / Math.round(columns))),
-        );
-        return { "--fg-default-span": String(defaultSpan) };
-    }
-    if (fallbackDefaultSpan !== undefined) {
-        return { "--fg-default-span": String(fallbackDefaultSpan) };
-    }
-    return undefined;
+    return resolveContainerColumnsStyle(columns, fallbackDefaultSpan);
 }
 
 const toggleRowStyles = css({
@@ -362,6 +335,7 @@ function PureformTextRenderer(
             nodeId={props.node.id}
             class={fieldWrapStyles}
             style={nodeLayoutStyle(props.node)}
+            newRow={nodeNeedsRowBreak(props.node)}
         >
             <Show
                 when={isMultiline()}
@@ -456,6 +430,7 @@ function PureformNumberRenderer(
             nodeId={props.node.id}
             class={fieldWrapStyles}
             style={nodeLayoutStyle(props.node)}
+            newRow={nodeNeedsRowBreak(props.node)}
         >
             <NumberField
                 variant="outlined"
@@ -518,6 +493,7 @@ function PureformBooleanRenderer(
             nodeId={props.node.id}
             class={fieldWrapStyles}
             style={nodeLayoutStyle(props.node)}
+            newRow={nodeNeedsRowBreak(props.node)}
         >
             <div class={toggleRowStyles}>
                 <div class={toggleLeftStyles}>
@@ -643,6 +619,7 @@ function PureformDateRenderer(
             nodeId={props.node.id}
             class={fieldWrapStyles}
             style={nodeLayoutStyle(props.node)}
+            newRow={nodeNeedsRowBreak(props.node)}
         >
             <Show
                 when={inputType() === "date"}
@@ -781,6 +758,7 @@ function PureformChoiceRenderer(
             nodeId={props.node.id}
             class={fieldWrapStyles}
             style={nodeLayoutStyle(props.node)}
+            newRow={nodeNeedsRowBreak(props.node)}
         >
             <Select
                 variant="outlined"
@@ -851,6 +829,7 @@ function PureformMultiChoiceRenderer(
             nodeId={props.node.id}
             class={fieldWrapStyles}
             style={nodeLayoutStyle(props.node)}
+            newRow={nodeNeedsRowBreak(props.node)}
         >
             <Show when={state().label}>
                 {(label) => (
@@ -922,10 +901,7 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
         return typeof raw === "string" ? raw : undefined;
     });
     const gridStyle = createMemo(() =>
-        columnsGridStyle(
-            (props.node.ui as { readonly columns?: unknown } | undefined)
-                ?.columns,
-        ),
+        columnsGridStyle(props.node.layout?.columns),
     );
 
     return (
@@ -933,6 +909,7 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
             nodeId={props.node.id}
             class={layoutItemStyles}
             style={nodeLayoutStyle(props.node)}
+            newRow={nodeNeedsRowBreak(props.node)}
         >
             <Card.Root variant="outlined">
                 <div class={groupCardStyles}>
@@ -994,11 +971,7 @@ function PureformArrayItemGroupRenderer(
             childCount > 1
                 ? Math.max(3, Math.floor(12 / Math.min(4, childCount)))
                 : 12;
-        return columnsGridStyle(
-            (props.node.ui as { readonly columns?: unknown } | undefined)
-                ?.columns,
-            autoSpan,
-        );
+        return columnsGridStyle(props.node.layout?.columns, autoSpan);
     });
 
     return (
@@ -1041,6 +1014,7 @@ function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
             nodeId={props.node.id}
             class={layoutItemStyles}
             style={nodeLayoutStyle(props.node)}
+            newRow={nodeNeedsRowBreak(props.node)}
         >
             <PreviewNodePathProvider segment={props.node.id}>
                 <Card.Root variant="outlined">
@@ -1241,6 +1215,7 @@ function PureformContentRenderer(props: ContentRendererProps): SolidElement {
                     nodeId={props.node.id}
                     class={cx(layoutItemStyles, bannerStyles({ tone: tone() }))}
                     style={nodeLayoutStyle(props.node)}
+                    newRow={nodeNeedsRowBreak(props.node)}
                 >
                     <Show when={state().label}>
                         {(title) => (

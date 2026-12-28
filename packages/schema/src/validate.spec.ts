@@ -256,14 +256,33 @@ describe("validate & normalize", () => {
             {
                 schemaVersion: "0.2",
                 formId: "nested-minor",
+                layout: {
+                    columns: { xs: 1, sm: 2, lg: 4, futureBp: 6 },
+                    futureFormLayout: true,
+                },
                 structure: [
                     {
                         kind: "field",
                         id: "f",
                         fieldType: "text",
-                        layout: { span: { md: 6, futureBp: 4 } },
+                        layout: {
+                            span: { md: 6, futureBp: 4 },
+                            start: { md: 7, futureStartBp: 1 },
+                            newRow: true,
+                            justify: "end",
+                            align: "center",
+                        },
                         conditions: { visible: true, futureCond: true },
                         validations: [{ type: "required", futureRule: 1 }],
+                    },
+                    {
+                        kind: "group",
+                        id: "g",
+                        layout: {
+                            columns: { sm: 2, xl: 3, futureBp: 6 },
+                            span: { sm: 12 },
+                        },
+                        children: [],
                     },
                 ],
             },
@@ -275,6 +294,14 @@ describe("validate & normalize", () => {
                 (d) => d.code === "W_UNKNOWN_PROPERTY_NEWER_MINOR",
             ),
         ).toBe(true);
+        expect(sanitized.layout).toEqual({
+            columns: { xs: 1, sm: 2, lg: 4 },
+        });
+        const g = sanitized.structure[1] as unknown as Record<string, unknown>;
+        expect((g["layout"] as Record<string, unknown>)["columns"]).toEqual({
+            sm: 2,
+            xl: 3,
+        });
         const f = sanitized.structure[0] as unknown as Record<string, unknown>;
         expect(
             "futureCond" in (f["conditions"] as Record<string, unknown>),
@@ -289,6 +316,17 @@ describe("validate & normalize", () => {
                     "span"
                 ] ?? {}),
         ).toBe(false);
+        expect(
+            "futureStartBp" in
+                ((f["layout"] as Record<string, Record<string, unknown>>)[
+                    "start"
+                ] ?? {}),
+        ).toBe(false);
+        expect((f["layout"] as Record<string, unknown>)["newRow"]).toBe(true);
+        expect((f["layout"] as Record<string, unknown>)["justify"]).toBe("end");
+        expect((f["layout"] as Record<string, unknown>)["align"]).toBe(
+            "center",
+        );
     });
 
     test("prevents prototype pollution via __proto__ on root and options.map", () => {

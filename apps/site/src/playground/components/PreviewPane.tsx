@@ -4,6 +4,7 @@ import type {
     HistoryApi,
     WizardController,
 } from "@formgraph/engine";
+import { resolveContainerColumnsStyle } from "@formgraph/layout-web";
 import {
     FormProvider,
     useForm,
@@ -245,7 +246,12 @@ function PreviewInner(props: {
                         )}
                     </Show>
 
-                    <div class={formGridStyles}>
+                    <div
+                        class={formGridStyles}
+                        style={resolveContainerColumnsStyle(
+                            props.engine.schema.schema.layout?.columns,
+                        )}
+                    >
                         <FormRenderer renderers={playgroundRenderers} />
                     </div>
 

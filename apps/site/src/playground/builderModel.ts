@@ -1,4 +1,10 @@
-import type { FormSchema, Node } from "@formgraph/schema";
+import type {
+    ContainerColumns,
+    FormSchema,
+    LayoutAlignment,
+    LayoutBreakpoint,
+    Node,
+} from "@formgraph/schema";
 
 export type BuilderFieldType =
     | "text"
@@ -26,6 +32,14 @@ export interface BuilderLayoutDraft {
     readonly spanMd?: number | undefined;
     readonly spanLg?: number | undefined;
     readonly spanXl?: number | undefined;
+    readonly startXs?: number | undefined;
+    readonly startSm?: number | undefined;
+    readonly startMd?: number | undefined;
+    readonly startLg?: number | undefined;
+    readonly startXl?: number | undefined;
+    readonly newRow?: boolean | undefined;
+    readonly justify?: LayoutAlignment | undefined;
+    readonly align?: LayoutAlignment | undefined;
     readonly order?: number | undefined;
 }
 
@@ -57,7 +71,7 @@ export interface BuilderGroupDraft {
     readonly label: string;
     readonly step: boolean;
     readonly dataScope: boolean;
-    readonly columns?: number | undefined;
+    readonly columns?: ContainerColumns | undefined;
     readonly visibleWhenPath: string;
     readonly visibleWhenValue: string;
     readonly layout?: BuilderLayoutDraft | undefined;
@@ -86,7 +100,79 @@ export interface BuilderArrayDraft {
 export interface BuilderSchemaState {
     readonly formId: string;
     readonly title: string;
+    readonly columns?: ContainerColumns | undefined;
     readonly nodes: readonly Node[];
+}
+
+const LAYOUT_BREAKPOINT_KEYS: readonly LayoutBreakpoint[] = [
+    "xs",
+    "sm",
+    "md",
+    "lg",
+    "xl",
+];
+
+export function extractContainerColumns(
+    rawLayout: unknown,
+): ContainerColumns | undefined {
+    if (!isPlainObject(rawLayout)) return undefined;
+    const cols = rawLayout["columns"];
+    if (typeof cols === "number" && Number.isFinite(cols) && cols >= 1) {
+        return Math.round(cols);
+    }
+    if (isPlainObject(cols)) {
+        const result: Partial<Record<LayoutBreakpoint, number>> = {};
+        let hasAny = false;
+        for (const bp of LAYOUT_BREAKPOINT_KEYS) {
+            const v = cols[bp];
+            if (typeof v === "number" && Number.isFinite(v) && v >= 1) {
+                result[bp] = Math.round(v);
+                hasAny = true;
+            }
+        }
+        return hasAny ? result : undefined;
+    }
+    return undefined;
+}
+
+export function applyContainerColumns(
+    target: Record<string, unknown>,
+    columns: ContainerColumns | undefined,
+): void {
+    const existingLayout = isPlainObject(target["layout"])
+        ? { ...target["layout"] }
+        : {};
+    if (
+        typeof columns === "number" &&
+        Number.isFinite(columns) &&
+        columns >= 1
+    ) {
+        existingLayout["columns"] = Math.round(columns);
+        target["layout"] = existingLayout;
+        return;
+    }
+    if (isPlainObject(columns)) {
+        const normalized: Partial<Record<LayoutBreakpoint, number>> = {};
+        let hasAny = false;
+        for (const bp of LAYOUT_BREAKPOINT_KEYS) {
+            const v = (columns as Record<string, unknown>)[bp];
+            if (typeof v === "number" && Number.isFinite(v) && v >= 1) {
+                normalized[bp] = Math.round(v);
+                hasAny = true;
+            }
+        }
+        if (hasAny) {
+            existingLayout["columns"] = normalized;
+            target["layout"] = existingLayout;
+            return;
+        }
+    }
+    delete existingLayout["columns"];
+    if (Object.keys(existingLayout).length > 0) {
+        target["layout"] = existingLayout;
+    } else {
+        delete target["layout"];
+    }
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -164,6 +250,7 @@ export function parseSchemaForBuilder(
         return {
             formId: typeof parsed.formId === "string" ? parsed.formId : "",
             title: typeof parsed.title === "string" ? parsed.title : "",
+            columns: extractContainerColumns(parsed.layout),
             nodes: parsed.structure as readonly Node[],
         };
     } catch {
@@ -215,20 +302,36 @@ function extractSimpleVisibleCondition(
     return null;
 }
 
+function asLayoutAlignment(v: unknown): LayoutAlignment | undefined {
+    return v === "start" || v === "center" || v === "end" || v === "stretch"
+        ? v
+        : undefined;
+}
+
 function extractLayoutDraft(raw: Record<string, unknown>): BuilderLayoutDraft {
     const layout = isPlainObject(raw["layout"]) ? raw["layout"] : undefined;
     const span =
         layout && isPlainObject(layout["span"]) ? layout["span"] : undefined;
-    const asSpan = (v: unknown): number | undefined =>
+    const start =
+        layout && isPlainObject(layout["start"]) ? layout["start"] : undefined;
+    const asCol = (v: unknown): number | undefined =>
         typeof v === "number" && Number.isFinite(v) && v >= 1 && v <= 12
             ? v
             : undefined;
     return {
-        spanXs: asSpan(span?.["xs"]),
-        spanSm: asSpan(span?.["sm"]),
-        spanMd: asSpan(span?.["md"]),
-        spanLg: asSpan(span?.["lg"]),
-        spanXl: asSpan(span?.["xl"]),
+        spanXs: asCol(span?.["xs"]),
+        spanSm: asCol(span?.["sm"]),
+        spanMd: asCol(span?.["md"]),
+        spanLg: asCol(span?.["lg"]),
+        spanXl: asCol(span?.["xl"]),
+        startXs: asCol(start?.["xs"]),
+        startSm: asCol(start?.["sm"]),
+        startMd: asCol(start?.["md"]),
+        startLg: asCol(start?.["lg"]),
+        startXl: asCol(start?.["xl"]),
+        newRow: layout?.["newRow"] === true ? true : undefined,
+        justify: asLayoutAlignment(layout?.["justify"]),
+        align: asLayoutAlignment(layout?.["align"]),
         order:
             typeof layout?.["order"] === "number" &&
             Number.isFinite(layout["order"])
@@ -248,28 +351,62 @@ function applyLayoutDraft(
     const existingSpan = isPlainObject(existingLayout["span"])
         ? { ...existingLayout["span"] }
         : {};
+    const existingStart = isPlainObject(existingLayout["start"])
+        ? { ...existingLayout["start"] }
+        : {};
 
-    const setSpanKey = (
+    const setColKey = (
+        target: Record<string, unknown>,
         key: "xs" | "sm" | "md" | "lg" | "xl",
         val: number | undefined,
     ) => {
         if (typeof val === "number" && Number.isFinite(val)) {
-            existingSpan[key] = Math.min(12, Math.max(1, Math.round(val)));
+            target[key] = Math.min(12, Math.max(1, Math.round(val)));
         } else {
-            delete existingSpan[key];
+            delete target[key];
         }
     };
 
-    setSpanKey("xs", draft.spanXs);
-    setSpanKey("sm", draft.spanSm);
-    setSpanKey("md", draft.spanMd);
-    setSpanKey("lg", draft.spanLg);
-    setSpanKey("xl", draft.spanXl);
+    setColKey(existingSpan, "xs", draft.spanXs);
+    setColKey(existingSpan, "sm", draft.spanSm);
+    setColKey(existingSpan, "md", draft.spanMd);
+    setColKey(existingSpan, "lg", draft.spanLg);
+    setColKey(existingSpan, "xl", draft.spanXl);
 
     if (Object.keys(existingSpan).length > 0) {
         existingLayout["span"] = existingSpan;
     } else {
         delete existingLayout["span"];
+    }
+
+    setColKey(existingStart, "xs", draft.startXs);
+    setColKey(existingStart, "sm", draft.startSm);
+    setColKey(existingStart, "md", draft.startMd);
+    setColKey(existingStart, "lg", draft.startLg);
+    setColKey(existingStart, "xl", draft.startXl);
+
+    if (Object.keys(existingStart).length > 0) {
+        existingLayout["start"] = existingStart;
+    } else {
+        delete existingLayout["start"];
+    }
+
+    if (draft.newRow === true) {
+        existingLayout["newRow"] = true;
+    } else {
+        delete existingLayout["newRow"];
+    }
+
+    if (asLayoutAlignment(draft.justify)) {
+        existingLayout["justify"] = draft.justify;
+    } else {
+        delete existingLayout["justify"];
+    }
+
+    if (asLayoutAlignment(draft.align)) {
+        existingLayout["align"] = draft.align;
+    } else {
+        delete existingLayout["align"];
     }
 
     if (typeof draft.order === "number" && Number.isFinite(draft.order)) {
@@ -809,18 +946,13 @@ function applySimpleVisibility(
 export function nodeToGroupDraft(node: Node): BuilderGroupDraft | null {
     if (node.kind !== "group") return null;
     const raw = node as unknown as Record<string, unknown>;
-    const ui = isPlainObject(raw["ui"]) ? raw["ui"] : undefined;
     const simpleVisible = extractSimpleVisibleCondition(raw);
     return {
         id: node.id,
         label: typeof raw["label"] === "string" ? raw["label"] : "",
         step: raw["step"] === true,
         dataScope: raw["dataScope"] === true,
-        columns:
-            typeof ui?.["columns"] === "number" &&
-            Number.isFinite(ui["columns"])
-                ? ui["columns"]
-                : undefined,
+        columns: extractContainerColumns(raw["layout"]),
         visibleWhenPath: simpleVisible ? simpleVisible.path : "",
         visibleWhenValue: simpleVisible
             ? simpleVisible.operand === null
@@ -843,19 +975,6 @@ export function groupDraftToNode(
     else delete base["step"];
     if (draft.dataScope) base["dataScope"] = true;
     else delete base["dataScope"];
-    const existingUi = isPlainObject(base["ui"]) ? { ...base["ui"] } : {};
-    if (
-        typeof draft.columns === "number" &&
-        Number.isFinite(draft.columns) &&
-        draft.columns >= 1
-    ) {
-        existingUi["columns"] = Math.round(draft.columns);
-        base["ui"] = existingUi;
-    } else {
-        delete existingUi["columns"];
-        if (Object.keys(existingUi).length > 0) base["ui"] = existingUi;
-        else delete base["ui"];
-    }
     applySimpleVisibility(
         base,
         existingRaw,
@@ -863,6 +982,7 @@ export function groupDraftToNode(
         draft.visibleWhenValue,
     );
     applyLayoutDraft(base, draft.layout);
+    applyContainerColumns(base, draft.columns);
     return base as unknown as Node;
 }
 

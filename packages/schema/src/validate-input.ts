@@ -34,7 +34,9 @@ import {
     ExpressionSchema,
     FieldFallbackSchemasByType,
     FieldPoliciesSchema,
+    FormLayoutHintsSchema,
     FormSchemaInputValidator,
+    GroupLayoutHintsSchema,
     GroupUiSchema,
     InputArrayNodeSchema,
     InputChoiceFieldSchema,
@@ -85,8 +87,10 @@ const ARRAY_KEYS = new Set(Object.keys(InputArrayNodeSchema.shape));
 const DYNAMIC_GROUP_KEYS = new Set(Object.keys(DynamicGroupNodeSchema.shape));
 const CONDITIONS_KEYS = new Set(Object.keys(ConditionsSchema.shape));
 const CONTENT_CONDITIONS_KEYS = new Set(["visible"]);
+const FORM_LAYOUT_KEYS = new Set(Object.keys(FormLayoutHintsSchema.shape));
 const LAYOUT_KEYS = new Set(Object.keys(LayoutHintsSchema.shape));
-const LAYOUT_SPAN_KEYS = new Set(["xs", "sm", "md", "lg", "xl"]);
+const GROUP_LAYOUT_KEYS = new Set(Object.keys(GroupLayoutHintsSchema.shape));
+const LAYOUT_BREAKPOINT_KEYS = new Set(["xs", "sm", "md", "lg", "xl"]);
 const EXPRESSION_KEYS = new Set(Object.keys(ExpressionSchema.shape));
 const LOCALIZABLE_STRING_KEYS = new Set(
     Object.keys(LocalizableStringSchema.shape),
@@ -903,9 +907,12 @@ function sanitizeNodeCommonSubfields(
         }
     }
     if (isRecord(sanitized["layout"])) {
+        const nodeKind = sanitized["kind"];
+        const isGroupLayout =
+            nodeKind === "group" || nodeKind === "dynamic-group";
         const lOut = filterObjectKeys(
             sanitized["layout"],
-            LAYOUT_KEYS,
+            isGroupLayout ? GROUP_LAYOUT_KEYS : LAYOUT_KEYS,
             ptr(pointer, "layout"),
             ctx,
             ancestors,
@@ -913,8 +920,26 @@ function sanitizeNodeCommonSubfields(
         if (isRecord(lOut["span"])) {
             lOut["span"] = filterObjectKeys(
                 lOut["span"],
-                LAYOUT_SPAN_KEYS,
+                LAYOUT_BREAKPOINT_KEYS,
                 ptr(ptr(pointer, "layout"), "span"),
+                ctx,
+                ancestors,
+            );
+        }
+        if (isRecord(lOut["start"])) {
+            lOut["start"] = filterObjectKeys(
+                lOut["start"],
+                LAYOUT_BREAKPOINT_KEYS,
+                ptr(ptr(pointer, "layout"), "start"),
+                ctx,
+                ancestors,
+            );
+        }
+        if (isGroupLayout && isRecord(lOut["columns"])) {
+            lOut["columns"] = filterObjectKeys(
+                lOut["columns"],
+                LAYOUT_BREAKPOINT_KEYS,
+                ptr(ptr(pointer, "layout"), "columns"),
                 ctx,
                 ancestors,
             );
@@ -1702,6 +1727,25 @@ export function validateSchemaInputWithValidators(
     const ancestors = new Set<object>([input]);
     const sanitized = filterObjectKeys(input, ROOT_KEYS, "", ctx, ancestors);
 
+    if (isRecord(sanitized["layout"])) {
+        const formLayoutOut = filterObjectKeys(
+            sanitized["layout"],
+            FORM_LAYOUT_KEYS,
+            "/layout",
+            ctx,
+            ancestors,
+        );
+        if (isRecord(formLayoutOut["columns"])) {
+            formLayoutOut["columns"] = filterObjectKeys(
+                formLayoutOut["columns"],
+                LAYOUT_BREAKPOINT_KEYS,
+                "/layout/columns",
+                ctx,
+                ancestors,
+            );
+        }
+        sanitized["layout"] = formLayoutOut;
+    }
     if (isRecord(sanitized["policies"])) {
         sanitized["policies"] = filterObjectKeys(
             sanitized["policies"],

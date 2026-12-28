@@ -1,0 +1,171 @@
+/* @formgraph/layout-web reference CSS Grid stylesheet */
+
+.fg-grid {
+    display: grid;
+    grid-template-columns: repeat(var(--fg-grid-columns, 12), minmax(0, 1fr));
+    gap: var(--fg-grid-gap, 0.75rem);
+    align-items: start;
+}
+
+.fg-item {
+    min-width: 0;
+    max-width: 100%;
+    grid-column: var(--fg-start-xs, var(--fg-start-base, auto)) / span
+        var(--fg-span-xs, var(--fg-default-span-xs, var(--fg-grid-columns, 12)));
+}
+
+@media (min-width: 640px) {
+    .fg-item {
+        grid-column: var(
+                --fg-start-sm,
+                var(--fg-start-xs, var(--fg-start-base, auto))
+            ) /
+            span
+            var(
+                --fg-span-sm,
+                var(
+                    --fg-default-span-sm,
+                    var(
+                        --fg-default-span,
+                        var(--fg-default-span-xs, var(--fg-grid-columns, 12))
+                    )
+                )
+            );
+    }
+}
+
+@media (min-width: 768px) {
+    .fg-item {
+        grid-column: var(
+                --fg-start-md,
+                var(
+                    --fg-start-sm,
+                    var(--fg-start-xs, var(--fg-start-base, auto))
+                )
+            ) /
+            span
+            var(
+                --fg-span-md,
+                var(
+                    --fg-span-sm,
+                    var(
+                        --fg-default-span-md,
+                        var(
+                            --fg-default-span-sm,
+                            var(
+                                --fg-default-span,
+                                var(
+                                    --fg-default-span-xs,
+                                    var(--fg-grid-columns, 12)
+                                )
+                            )
+                        )
+                    )
+                )
+            );
+    }
+}
+
+@media (min-width: 1024px) {
+    .fg-item {
+        grid-column: var(
+                --fg-start-lg,
+                var(
+                    --fg-start-md,
+                    var(
+                        --fg-start-sm,
+                        var(--fg-start-xs, var(--fg-start-base, auto))
+                    )
+                )
+            ) /
+            span
+            var(
+                --fg-span-lg,
+                var(
+                    --fg-span-md,
+                    var(
+                        --fg-span-sm,
+                        var(
+                            --fg-default-span-lg,
+                            var(
+                                --fg-default-span-md,
+                                var(
+                                    --fg-default-span-sm,
+                                    var(
+                                        --fg-default-span,
+                                        var(
+                                            --fg-default-span-xs,
+                                            var(--fg-grid-columns, 12)
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            );
+    }
+}
+
+@media (min-width: 1280px) {
+    .fg-item {
+        grid-column: var(
+                --fg-start-xl,
+                var(
+                    --fg-start-lg,
+                    var(
+                        --fg-start-md,
+                        var(
+                            --fg-start-sm,
+                            var(--fg-start-xs, var(--fg-start-base, auto))
+                        )
+                    )
+                )
+            ) /
+            span
+            var(
+                --fg-span-xl,
+                var(
+                    --fg-span-lg,
+                    var(
+                        --fg-span-md,
+                        var(
+                            --fg-span-sm,
+                            var(
+                                --fg-default-span-xl,
+                                var(
+                                    --fg-default-span-lg,
+                                    var(
+                                        --fg-default-span-md,
+                                        var(
+                                            --fg-default-span-sm,
+                                            var(
+                                                --fg-default-span,
+                                                var(
+                                                    --fg-default-span-xs,
+                                                    var(--fg-grid-columns, 12)
+                                                )
+                                            )
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                    )
+                )
+            );
+    }
+}
+
+.fg-row-break,
+[data-fg-row-break] {
+    grid-column: 1 / -1;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.fg-row-break:first-child,
+[data-fg-row-break]:first-child {
+    display: none;
+}

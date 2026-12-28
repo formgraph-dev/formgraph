@@ -518,7 +518,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     id: "applicantStep",
                     label: "1. Applicant & Location",
                     step: true,
-                    ui: { columns: 2 },
+                    layout: { columns: 2 },
                     children: [
                         {
                             kind: "content",
@@ -674,7 +674,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     id: "programStep",
                     label: "2. Program & Schedule",
                     step: true,
-                    ui: { columns: 2 },
+                    layout: { columns: 2 },
                     children: [
                         {
                             kind: "content",
@@ -902,8 +902,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                             id: "schedule",
                             label: "Event Schedule (dataScope)",
                             dataScope: true,
-                            ui: { columns: 3 },
-                            layout: { span: { sm: 12 } },
+                            layout: { span: { sm: 12 }, columns: 3 },
                             children: [
                                 {
                                     kind: "field",
@@ -966,7 +965,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     id: "budgetStep",
                     label: "3. Budget & Payment",
                     step: true,
-                    ui: { columns: 2 },
+                    layout: { columns: 2 },
                     children: [
                         {
                             kind: "content",
@@ -1147,8 +1146,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                             id: "payment",
                             label: "Disbursement Account (dataScope)",
                             dataScope: true,
-                            ui: { columns: 2 },
-                            layout: { span: { sm: 12 } },
+                            layout: { span: { sm: 12 }, columns: 2 },
                             children: [
                                 {
                                     kind: "field",

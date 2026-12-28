@@ -18,6 +18,7 @@ Reference for the `@formgraph/schema` data model (`FormSchema` and `FormSchemaIn
 | `formId` | `string` | Yes | Stable form identifier used in snapshots and resume checks. |
 | `title` | `Text` | No | Form title. |
 | `meta` | `Record<string, Json>` | No | Arbitrary JSON metadata. |
+| `layout` | `FormLayoutHints` | No | Top-level container layout hints (`{ columns?: ContainerColumns }` where `ContainerColumns` is `number` (`>= 1`) or `Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number>>`). |
 | `policies` | `FieldPolicies` | No | Form-wide defaults for hidden/disabled value and validation policies. |
 | `validation` | `ValidationConfig` | No | Default validation timing and bail behavior. |
 | `load` | `LoadConfig` | No | Remote entity loading configuration. |
@@ -39,12 +40,25 @@ Inherited by `field`, `group`, `array`, and `dynamic-group` (`content` supports 
 | `id` | `string` | Required. Node identifier within its parent scope. |
 | `label` | `Text` | Display label. |
 | `description` | `Text` | Help or description text. |
-| `layout` | `LayoutHints` | `{ span?: { xs?, sm?, md?, lg?, xl?: 1..12 }, order?: number }`. |
+| `layout` | `LayoutHints` | `{ span?: { xs..xl?: 1..12 }, start?: { xs..xl?: 1..12 }, newRow?: boolean, justify?: LayoutAlignment, align?: LayoutAlignment, order?: number }`. |
 | `conditions` | `Conditions` | `{ visible?, disabled?, readOnly?, required?: Condition }`. |
 | `whenHidden` | `"keep" \| "exclude" \| "clear"` | Policy override for hidden value retention/serialization. |
 | `whenDisabled` | `"keep" \| "exclude"` | Policy override for disabled value serialization. |
 | `validateHidden` | `boolean` | Whether hidden nodes are validated. |
 | `validateDisabled` | `boolean` | Whether disabled nodes are validated. |
+
+#### `LayoutHints`
+
+Hints for 12-column grid placement and cell alignment. Renderers may ignore hints that do not apply to their target platform (for example, single-column native stacks).
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `span` | `Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number>>` | Responsive column span (`1..12`). |
+| `start` | `Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number>>` | Responsive explicit starting column (`1..12`, maps to `grid-column-start`). For example, `{ span: { md: 4 }, start: { md: 9 } }` right-aligns a 4-column field on a 12-column grid while stacking cleanly on `xs`. |
+| `newRow` | `boolean` | Forces the item onto a new row (fallback starting column `1` when no breakpoint `start` is set). |
+| `justify` | `"start" \| "center" \| "end" \| "stretch"` | Horizontal alignment within the item's grid track (`justify-self`). |
+| `align` | `"start" \| "center" \| "end" \| "stretch"` | Vertical alignment within the item's row (`align-self`). |
+| `order` | `number` | Visual ordering hint. |
 
 ### `field`
 
@@ -72,7 +86,8 @@ Inherited by `field`, `group`, `array`, and `dynamic-group` (`content` supports 
 | `dataScope` | `boolean` | When `false`, flattens child keys into the parent data scope (default `true`). |
 | `validations` | `ValidationRule[]` | Group-level validation rules. |
 | `serializeAs` | `string` | Wire key override. |
-| `ui` | `GroupUi` | `variant`: `"section" \| "card" \| "fieldset" \| "tabs" \| "none" \| "x-*"`; `collapsible?`, `defaultCollapsed?`, `columns?`. |
+| `layout` | `GroupLayoutHints` | Extends `LayoutHints` with `columns?: ContainerColumns` (`number >= 1` or per-breakpoint map) for default child column flow. |
+| `ui` | `GroupUi` | `variant`: `"section" \| "card" \| "fieldset" \| "tabs" \| "none" \| "x-*"`; `collapsible?`, `defaultCollapsed?`. |
 
 ### `array`
 

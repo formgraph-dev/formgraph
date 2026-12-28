@@ -1,4 +1,9 @@
 import { css, cva } from "$css";
+import type {
+    ContainerColumns,
+    LayoutAlignment,
+    LayoutBreakpoint,
+} from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Chip } from "@pureform/solid-web/chip";
 import { IconButton } from "@pureform/solid-web/icon-button";
@@ -321,15 +326,19 @@ export function InspectorSection(props: InspectorSectionProps): SolidElement {
 
 type BreakpointKey = "xs" | "sm" | "md" | "lg" | "xl";
 
+type SpanFieldKey = "spanXs" | "spanSm" | "spanMd" | "spanLg" | "spanXl";
+type StartFieldKey = "startXs" | "startSm" | "startMd" | "startLg" | "startXl";
+
 const BREAKPOINTS: readonly {
     readonly key: BreakpointKey;
-    readonly field: keyof BuilderLayoutDraft;
+    readonly spanField: SpanFieldKey;
+    readonly startField: StartFieldKey;
 }[] = [
-    { key: "xs", field: "spanXs" },
-    { key: "sm", field: "spanSm" },
-    { key: "md", field: "spanMd" },
-    { key: "lg", field: "spanLg" },
-    { key: "xl", field: "spanXl" },
+    { key: "xs", spanField: "spanXs", startField: "startXs" },
+    { key: "sm", spanField: "spanSm", startField: "startSm" },
+    { key: "md", spanField: "spanMd", startField: "startMd" },
+    { key: "lg", spanField: "spanLg", startField: "startLg" },
+    { key: "xl", spanField: "spanXl", startField: "startXl" },
 ];
 
 const SPAN_PRESETS: readonly {
@@ -344,30 +353,225 @@ const SPAN_PRESETS: readonly {
     { value: 3, label: "¼" },
 ];
 
+const ALIGNMENT_OPTIONS: readonly {
+    readonly value: LayoutAlignment | undefined;
+    readonly label: string;
+}[] = [
+    { value: undefined, label: "Auto" },
+    { value: "start", label: "Start" },
+    { value: "center", label: "Center" },
+    { value: "end", label: "End" },
+    { value: "stretch", label: "Stretch" },
+];
+
 const TWELVE_CELLS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+
+type ColumnsScope = "all" | BreakpointKey;
+
+const COLUMN_CHOICES = [undefined, 1, 2, 3, 4] as const;
+
+export function formatContainerColumnsSummary(
+    columns: ContainerColumns | undefined,
+): string | undefined {
+    if (columns === undefined) return undefined;
+    if (typeof columns === "number") return `${columns} cols`;
+    const parts: string[] = [];
+    for (const bp of BREAKPOINTS) {
+        const v = columns[bp.key];
+        if (typeof v === "number") parts.push(`${bp.key}:${v}`);
+    }
+    return parts.length > 0 ? `cols ${parts.join(" ")}` : undefined;
+}
+
+export function ContainerColumnsControl(props: {
+    readonly label?: string;
+    readonly columns: ContainerColumns | undefined;
+    readonly onChange: (next: ContainerColumns | undefined) => void;
+}): SolidElement {
+    const initialScope = (): ColumnsScope => {
+        if (props.columns && typeof props.columns === "object") {
+            const first = BREAKPOINTS.find(
+                (bp) =>
+                    typeof (
+                        props.columns as Partial<
+                            Record<LayoutBreakpoint, number>
+                        >
+                    )[bp.key] === "number",
+            );
+            return first ? first.key : "sm";
+        }
+        return "all";
+    };
+
+    const [scope, setScope] = createSignal<ColumnsScope>(initialScope());
+
+    const activeValue = createMemo<number | undefined>(() => {
+        const cols = props.columns;
+        const s = scope();
+        if (s === "all") {
+            return typeof cols === "number" ? cols : undefined;
+        }
+        if (cols && typeof cols === "object") {
+            return cols[s];
+        }
+        return undefined;
+    });
+
+    const selectColumns = (val: number | undefined) => {
+        const s = scope();
+        if (s === "all") {
+            props.onChange(val);
+            return;
+        }
+        const prev = props.columns;
+        const nextMap: Partial<Record<LayoutBreakpoint, number>> =
+            prev && typeof prev === "object"
+                ? { ...prev }
+                : typeof prev === "number" && s !== "sm"
+                  ? { sm: prev }
+                  : {};
+        if (val === undefined) {
+            delete nextMap[s];
+        } else {
+            nextMap[s] = val;
+        }
+        const hasAny = BREAKPOINTS.some(
+            (bp) => typeof nextMap[bp.key] === "number",
+        );
+        props.onChange(hasAny ? nextMap : undefined);
+    };
+
+    return (
+        <>
+            <div class={rowBetweenStyles}>
+                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
+                    {props.label ?? "Columns"}
+                </Text>
+                <div class={chipRowStyles}>
+                    <Chip
+                        type="button"
+                        density="-2"
+                        label={
+                            typeof props.columns === "number"
+                                ? `All · ${props.columns}`
+                                : "All"
+                        }
+                        selected={scope() === "all"}
+                        onSelectedChange={() => setScope("all")}
+                    />
+                    <For each={BREAKPOINTS} keyed={(b) => b.key}>
+                        {(bp) => {
+                            const bpVal = () =>
+                                props.columns &&
+                                typeof props.columns === "object"
+                                    ? props.columns[bp().key]
+                                    : undefined;
+                            return (
+                                <Chip
+                                    type="button"
+                                    density="-2"
+                                    label={
+                                        bpVal() !== undefined
+                                            ? `${bp().key} · ${bpVal()}`
+                                            : bp().key
+                                    }
+                                    selected={scope() === bp().key}
+                                    onSelectedChange={() => setScope(bp().key)}
+                                />
+                            );
+                        }}
+                    </For>
+                </div>
+            </div>
+            <div class={rowBetweenStyles}>
+                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
+                    {scope() === "all"
+                        ? "Default columns"
+                        : `Columns (${scope()})`}
+                </Text>
+                <div class={chipRowStyles}>
+                    <For each={COLUMN_CHOICES} keyed={false}>
+                        {(col) => (
+                            <Chip
+                                type="button"
+                                density="-2"
+                                label={
+                                    col() === undefined ? "Auto" : `${col()}`
+                                }
+                                selected={activeValue() === col()}
+                                onSelectedChange={() => selectColumns(col())}
+                            />
+                        )}
+                    </For>
+                </div>
+            </div>
+        </>
+    );
+}
 
 export function LayoutSection(props: {
     readonly layout: BuilderLayoutDraft | undefined;
     readonly onChange: (next: BuilderLayoutDraft) => void;
-    readonly columns?: number | undefined;
-    readonly onChangeColumns?: (cols: number | undefined) => void;
+    readonly columns?: ContainerColumns | undefined;
+    readonly onChangeColumns?: (cols: ContainerColumns | undefined) => void;
 }): SolidElement {
     const [activeBp, setActiveBp] = createSignal<BreakpointKey>("sm");
     const current = () => props.layout ?? {};
 
-    const bpField = (bp: BreakpointKey): keyof BuilderLayoutDraft =>
-        BREAKPOINTS.find((b) => b.key === bp)!.field;
+    const activeBpConfig = () => BREAKPOINTS.find((b) => b.key === activeBp())!;
 
     const currentSpan = createMemo<number | undefined>(
-        () => current()[bpField(activeBp())],
+        () => current()[activeBpConfig().spanField],
+    );
+
+    const currentStart = createMemo<number | undefined>(
+        () => current()[activeBpConfig().startField],
     );
 
     const effectiveSpan = createMemo(() => currentSpan() ?? 12);
+    const effectiveStart = createMemo(() => currentStart() ?? 1);
+    const maxStart = createMemo(() => Math.max(1, 13 - effectiveSpan()));
 
     const setSpan = (val: number | undefined) => {
+        const nextSpan = val;
+        const startField = activeBpConfig().startField;
+        const curStart = current()[startField];
+        const clampedStart =
+            nextSpan !== undefined && curStart !== undefined
+                ? Math.min(curStart, Math.max(1, 13 - nextSpan))
+                : curStart;
         props.onChange({
             ...current(),
-            [bpField(activeBp())]: val,
+            [activeBpConfig().spanField]: nextSpan,
+            [startField]: clampedStart,
+        });
+    };
+
+    const setStart = (val: number | undefined) => {
+        props.onChange({
+            ...current(),
+            [activeBpConfig().startField]: val,
+        });
+    };
+
+    const setNewRow = (val: boolean | undefined) => {
+        props.onChange({
+            ...current(),
+            newRow: val ? true : undefined,
+        });
+    };
+
+    const setJustify = (val: LayoutAlignment | undefined) => {
+        props.onChange({
+            ...current(),
+            justify: val,
+        });
+    };
+
+    const setAlign = (val: LayoutAlignment | undefined) => {
+        props.onChange({
+            ...current(),
+            align: val,
         });
     };
 
@@ -378,13 +582,29 @@ export function LayoutSection(props: {
         });
     };
 
+    const centerStart = createMemo(() =>
+        Math.max(1, Math.floor((12 - effectiveSpan()) / 2) + 1),
+    );
+    const rightStart = createMemo(() => Math.max(1, 13 - effectiveSpan()));
+
     const summary = createMemo(() => {
         const parts: string[] = [];
-        if (props.columns !== undefined) parts.push(`${props.columns} cols`);
+        const colsSummary = formatContainerColumnsSummary(props.columns);
+        if (colsSummary) parts.push(colsSummary);
         for (const bp of BREAKPOINTS) {
-            const v = current()[bp.field];
-            if (typeof v === "number") parts.push(`${bp.key}:${v}/12`);
+            const sp = current()[bp.spanField];
+            const st = current()[bp.startField];
+            if (typeof sp === "number" && typeof st === "number") {
+                parts.push(`${bp.key}:${st}+${sp}/12`);
+            } else if (typeof sp === "number") {
+                parts.push(`${bp.key}:${sp}/12`);
+            } else if (typeof st === "number") {
+                parts.push(`${bp.key}:@${st}`);
+            }
         }
+        if (current().newRow) parts.push("new row");
+        if (current().justify) parts.push(`justify:${current().justify}`);
+        if (current().align) parts.push(`align:${current().align}`);
         if (typeof current().order === "number") {
             parts.push(`#${current().order}`);
         }
@@ -398,6 +618,14 @@ export function LayoutSection(props: {
             spanMd: undefined,
             spanLg: undefined,
             spanXl: undefined,
+            startXs: undefined,
+            startSm: undefined,
+            startMd: undefined,
+            startLg: undefined,
+            startXl: undefined,
+            newRow: undefined,
+            justify: undefined,
+            align: undefined,
             order: undefined,
         });
         props.onChangeColumns?.(undefined);
@@ -413,35 +641,11 @@ export function LayoutSection(props: {
         >
             <Show when={props.onChangeColumns}>
                 {(onCols) => (
-                    <div class={rowBetweenStyles}>
-                        <Text
-                            as="span"
-                            textStyle="labelSmall"
-                            class={mutedLabelStyles}
-                        >
-                            Child columns
-                        </Text>
-                        <div class={chipRowStyles}>
-                            <For
-                                each={[undefined, 1, 2, 3, 4] as const}
-                                keyed={false}
-                            >
-                                {(col) => (
-                                    <Chip
-                                        type="button"
-                                        density="-2"
-                                        label={
-                                            col() === undefined
-                                                ? "Auto"
-                                                : `${col()}`
-                                        }
-                                        selected={props.columns === col()}
-                                        onSelectedChange={() => onCols()(col())}
-                                    />
-                                )}
-                            </For>
-                        </div>
-                    </div>
+                    <ContainerColumnsControl
+                        label="Child columns"
+                        columns={props.columns}
+                        onChange={(next) => onCols()(next)}
+                    />
                 )}
             </Show>
 
@@ -452,16 +656,25 @@ export function LayoutSection(props: {
                 <div class={chipRowStyles}>
                     <For each={BREAKPOINTS} keyed={(b) => b.key}>
                         {(bp) => {
-                            const val = () => current()[bp().field];
+                            const badge = () => {
+                                const sp = current()[bp().spanField];
+                                const st = current()[bp().startField];
+                                if (sp !== undefined && st !== undefined) {
+                                    return `${bp().key} · @${st}/${sp}`;
+                                }
+                                if (sp !== undefined) {
+                                    return `${bp().key} · ${sp}`;
+                                }
+                                if (st !== undefined) {
+                                    return `${bp().key} · @${st}`;
+                                }
+                                return bp().key;
+                            };
                             return (
                                 <Chip
                                     type="button"
                                     density="-2"
-                                    label={
-                                        val() !== undefined
-                                            ? `${bp().key} · ${val()}`
-                                            : bp().key
-                                    }
+                                    label={badge()}
                                     selected={activeBp() === bp().key}
                                     onSelectedChange={() =>
                                         setActiveBp(bp().key)
@@ -501,7 +714,10 @@ export function LayoutSection(props: {
                     {(cell) => (
                         <div
                             class={gridCellStyles({
-                                filled: cell() <= effectiveSpan(),
+                                filled:
+                                    cell() >= effectiveStart() &&
+                                    cell() <=
+                                        effectiveStart() + effectiveSpan() - 1,
                             })}
                         />
                     )}
@@ -521,6 +737,140 @@ export function LayoutSection(props: {
                     }
                 }}
             />
+
+            <div class={rowBetweenStyles}>
+                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
+                    Start column ({activeBp()}:{" "}
+                    {currentStart() !== undefined
+                        ? `col ${currentStart()}`
+                        : "auto"}
+                    )
+                </Text>
+                <div class={chipRowStyles}>
+                    <Chip
+                        type="button"
+                        density="-2"
+                        label="Auto"
+                        selected={currentStart() === undefined}
+                        onSelectedChange={() => setStart(undefined)}
+                    />
+                    <Chip
+                        type="button"
+                        density="-2"
+                        label="Left"
+                        selected={currentStart() === 1}
+                        onSelectedChange={() => setStart(1)}
+                    />
+                    <Chip
+                        type="button"
+                        density="-2"
+                        label="Center"
+                        selected={
+                            currentStart() !== undefined &&
+                            currentStart() === centerStart() &&
+                            centerStart() !== 1 &&
+                            centerStart() !== rightStart()
+                        }
+                        onSelectedChange={() => setStart(centerStart())}
+                    />
+                    <Chip
+                        type="button"
+                        density="-2"
+                        label="Right"
+                        selected={
+                            currentStart() !== undefined &&
+                            currentStart() === rightStart() &&
+                            rightStart() !== 1
+                        }
+                        onSelectedChange={() => setStart(rightStart())}
+                    />
+                </div>
+            </div>
+
+            <Show when={maxStart() > 1}>
+                {(_canSlideStart) => (
+                    <Slider
+                        aria-label={`Start column for ${activeBp()}`}
+                        min={1}
+                        max={maxStart()}
+                        step={1}
+                        value={Math.min(effectiveStart(), maxStart())}
+                        onValueChange={(ev) => {
+                            const n = Array.isArray(ev.value)
+                                ? ev.value[0]
+                                : ev.value;
+                            if (typeof n === "number" && Number.isFinite(n)) {
+                                setStart(
+                                    Math.min(
+                                        maxStart(),
+                                        Math.max(1, Math.round(n)),
+                                    ),
+                                );
+                            }
+                        }}
+                    />
+                )}
+            </Show>
+
+            <div class={rowBetweenStyles}>
+                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
+                    Row flow
+                </Text>
+                <div class={chipRowStyles}>
+                    <Chip
+                        type="button"
+                        density="-2"
+                        label="Auto"
+                        selected={!current().newRow}
+                        onSelectedChange={() => setNewRow(undefined)}
+                    />
+                    <Chip
+                        type="button"
+                        density="-2"
+                        label="New row"
+                        selected={current().newRow === true}
+                        onSelectedChange={() => setNewRow(true)}
+                    />
+                </div>
+            </div>
+
+            <div class={rowBetweenStyles}>
+                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
+                    Horizontal align
+                </Text>
+                <div class={chipRowStyles}>
+                    <For each={ALIGNMENT_OPTIONS} keyed={(o) => o.label}>
+                        {(opt) => (
+                            <Chip
+                                type="button"
+                                density="-2"
+                                label={opt().label}
+                                selected={current().justify === opt().value}
+                                onSelectedChange={() => setJustify(opt().value)}
+                            />
+                        )}
+                    </For>
+                </div>
+            </div>
+
+            <div class={rowBetweenStyles}>
+                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
+                    Vertical align
+                </Text>
+                <div class={chipRowStyles}>
+                    <For each={ALIGNMENT_OPTIONS} keyed={(o) => o.label}>
+                        {(opt) => (
+                            <Chip
+                                type="button"
+                                density="-2"
+                                label={opt().label}
+                                selected={current().align === opt().value}
+                                onSelectedChange={() => setAlign(opt().value)}
+                            />
+                        )}
+                    </For>
+                </div>
+            </div>
 
             <div class={rowBetweenStyles}>
                 <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>

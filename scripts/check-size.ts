@@ -68,6 +68,16 @@ const BUDGETS: readonly SizeBudget[] = [
         maxBytes: 3 * KB,
     },
     {
+        name: "@formgraph/layout-core",
+        file: "packages/layout-core/dist/index.mjs",
+        maxBytes: 3 * KB,
+    },
+    {
+        name: "@formgraph/layout-web",
+        file: "packages/layout-web/dist/index.mjs",
+        maxBytes: 2 * KB,
+    },
+    {
         name: "@formgraph/react",
         file: "packages/react/dist/index.mjs",
         maxBytes: 3.5 * KB,

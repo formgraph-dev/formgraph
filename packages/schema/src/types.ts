@@ -21,6 +21,7 @@ import type {
     ComputedConfigSchema,
     ConditionSchema,
     ConditionsSchema,
+    ContainerColumnsSchema,
     ContentNodeSchema,
     ContentUiSchema,
     DateTimeConfigSchema,
@@ -30,6 +31,8 @@ import type {
     ExpressionSchema,
     Extensible,
     FieldPoliciesSchema,
+    FormLayoutHintsSchema,
+    GroupLayoutHintsSchema,
     GroupUiSchema,
     LayoutHintsSchema,
     LimitsSchema,
@@ -90,8 +93,16 @@ export interface AssetRef extends z.infer<typeof AssetRefSchema> {}
 
 export interface FieldPolicies extends z.infer<typeof FieldPoliciesSchema> {}
 
+export type ContainerColumns = z.infer<typeof ContainerColumnsSchema>;
+
+export interface FormLayoutHints
+    extends z.infer<typeof FormLayoutHintsSchema>, Extensible {}
+
 export interface LayoutHints
     extends z.infer<typeof LayoutHintsSchema>, Extensible {}
+
+export interface GroupLayoutHints
+    extends z.infer<typeof GroupLayoutHintsSchema>, Extensible {}
 
 export interface Conditions
     extends z.infer<typeof ConditionsSchema>, Extensible {}
@@ -271,13 +282,14 @@ export interface GroupUi
 export interface ArrayUi
     extends UiBase, Omit<z.infer<typeof ArrayUiSchema>, keyof UiBase> {}
 
-export interface Group<N = Node> extends NodeBase {
+export interface Group<N = Node> extends Omit<NodeBase, "layout"> {
     kind: "group";
     step?: boolean;
     dataScope?: boolean;
     children: N[];
     validations?: ValidationRule[];
     serializeAs?: string;
+    layout?: GroupLayoutHints;
     ui?: GroupUi;
 }
 
@@ -296,7 +308,10 @@ export interface ArrayNode<N = Node> extends NodeBase {
 }
 
 export interface DynamicGroup
-    extends Omit<z.infer<typeof DynamicGroupNodeSchema>, "ui">, Extensible {
+    extends
+        Omit<z.infer<typeof DynamicGroupNodeSchema>, "layout" | "ui">,
+        Extensible {
+    layout?: GroupLayoutHints;
     ui?: GroupUi;
 }
 
@@ -333,6 +348,7 @@ export interface FormSchema extends Extensible {
     formId: string;
     title?: Text;
     meta?: Record<string, Json>;
+    layout?: FormLayoutHints;
     policies?: FieldPolicies;
     validation?: ValidationConfig;
     load?: LoadConfig;

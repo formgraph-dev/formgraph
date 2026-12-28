@@ -3,12 +3,14 @@ import { createFormEngine } from "@formgraph/engine";
 import { describe, expect, it } from "vitest";
 
 import {
+    applyContainerColumns,
     arrayDraftToNode,
     builderDraftToNode,
     contentDraftToNode,
     createNewFieldDraft,
     createNewNode,
     duplicateNode,
+    extractContainerColumns,
     groupDraftToNode,
     nodeToArrayDraft,
     nodeToBuilderDraft,
@@ -597,6 +599,63 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         expect(resizedNode.layout?.span?.sm).toBe(6);
     });
 
+    it("round-trips LayoutHints placement and alignment fields in the visual builder", () => {
+        const order = parseSchemaForBuilder(
+            formatPresetSchema(getPresetById("order-form").schema),
+        )!;
+        const nameNode = order.nodes.find((n) => n.id === "customerName")!;
+        const draft = nodeToBuilderDraft(nameNode)!;
+
+        const updated = builderDraftToNode(
+            {
+                ...draft,
+                layout: {
+                    spanSm: 4,
+                    startSm: 9,
+                    newRow: true,
+                    justify: "end",
+                    align: "center",
+                    order: 2,
+                },
+            },
+            nameNode,
+        );
+        expect(
+            (updated as unknown as Record<string, unknown>)["layout"],
+        ).toEqual({
+            span: { sm: 4 },
+            start: { sm: 9 },
+            newRow: true,
+            justify: "end",
+            align: "center",
+            order: 2,
+        });
+
+        const roundTripped = nodeToBuilderDraft(updated)!;
+        expect(roundTripped.layout).toEqual({
+            spanXs: undefined,
+            spanSm: 4,
+            spanMd: undefined,
+            spanLg: undefined,
+            spanXl: undefined,
+            startXs: undefined,
+            startSm: 9,
+            startMd: undefined,
+            startLg: undefined,
+            startXl: undefined,
+            newRow: true,
+            justify: "end",
+            align: "center",
+            order: 2,
+        });
+
+        const cleared = builderDraftToNode(
+            { ...roundTripped, layout: {} },
+            updated,
+        ) as unknown as Record<string, unknown>;
+        expect(cleared["layout"]).toBeUndefined();
+    });
+
     it("strips incompatible properties when changing a field type to date-time", () => {
         const order = parseSchemaForBuilder(
             formatPresetSchema(getPresetById("order-form").schema),
@@ -689,5 +748,43 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
 
         session.disconnect();
         engine.dispose();
+    });
+
+    it("round-trips scalar and responsive layout.columns for forms and groups", () => {
+        const parsedResponsive = parseSchemaForBuilder(
+            JSON.stringify({
+                schemaVersion: "1.0",
+                formId: "grid-demo",
+                layout: { columns: { xs: 1, md: 3 } },
+                structure: [],
+            }),
+        );
+        expect(parsedResponsive?.columns).toEqual({ xs: 1, md: 3 });
+
+        const root: Record<string, unknown> = { formId: "grid-demo" };
+        applyContainerColumns(root, { xs: 1, lg: 4 });
+        expect(root["layout"]).toEqual({ columns: { xs: 1, lg: 4 } });
+        expect(extractContainerColumns(root["layout"])).toEqual({
+            xs: 1,
+            lg: 4,
+        });
+
+        applyContainerColumns(root, 2);
+        expect(root["layout"]).toEqual({ columns: 2 });
+
+        applyContainerColumns(root, undefined);
+        expect(root["layout"]).toBeUndefined();
+
+        const group = createNewNode("group", []);
+        const draft = nodeToGroupDraft(group)!;
+        const updatedGroup = groupDraftToNode(
+            { ...draft, columns: { xs: 1, sm: 2, xl: 4 } },
+            group,
+        );
+        expect(nodeToGroupDraft(updatedGroup)?.columns).toEqual({
+            xs: 1,
+            sm: 2,
+            xl: 4,
+        });
     });
 });

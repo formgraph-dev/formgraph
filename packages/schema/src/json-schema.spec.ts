@@ -73,6 +73,37 @@ describe("generateFormJsonSchema", () => {
         expect(layoutProps["span"]?.["patternProperties"]).toEqual({
             "^x-": {},
         });
+        expect(layoutProps["start"]?.["patternProperties"]).toEqual({
+            "^x-": {},
+        });
+        expect(layoutProps["newRow"]?.["type"]).toBe("boolean");
+        expect(layoutProps["justify"]?.["enum"]).toEqual([
+            "start",
+            "center",
+            "end",
+            "stretch",
+        ]);
+        expect(layoutProps["align"]?.["enum"]).toEqual([
+            "start",
+            "center",
+            "end",
+            "stretch",
+        ]);
+        const formLayoutProps = defs["FormLayoutHints"]?.[
+            "properties"
+        ] as Record<string, Record<string, unknown>>;
+        expect(Array.isArray(formLayoutProps["columns"]?.["anyOf"])).toBe(true);
+        const groupLayoutProps = defs["GroupLayoutHints"]?.[
+            "properties"
+        ] as Record<string, Record<string, unknown>>;
+        expect(Array.isArray(groupLayoutProps["columns"]?.["anyOf"])).toBe(
+            true,
+        );
+        const groupUiProps = defs["GroupUi"]?.["properties"] as Record<
+            string,
+            Record<string, unknown>
+        >;
+        expect(groupUiProps["columns"]).toBeUndefined();
         expect(defs["ProviderCache"]?.["patternProperties"]).toEqual({
             "^x-": {},
         });
