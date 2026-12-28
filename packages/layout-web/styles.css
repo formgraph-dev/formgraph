@@ -1,4 +1,10 @@
-/* @formgraph/layout-web reference CSS Grid stylesheet */
+/* @formgraph/layout-web reference CSS Grid stylesheet
+ *
+ * When nesting grids, place `.fg-item` (with `resolveNodeLayoutStyle`) on the
+ * outer wrapper and `.fg-grid` (with `resolveContainerColumnsStyle`) on an
+ * inner container element so the outer item reads its parent grid's
+ * `--fg-default-span*` while the inner grid isolates defaults for its children.
+ */
 
 .fg-form,
 .fg-grid {
