@@ -373,9 +373,26 @@ export type ContentUi =
 
 ```ts
 /** Hints only. Renderers may ignore them (e.g. native stacks). Grid = 12 columns. */
+export type LayoutBreakpoint = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+export type LayoutAlignment  = 'start' | 'center' | 'end' | 'stretch';
+export type ResponsiveColumns = number | Partial<Record<LayoutBreakpoint, number>>;
+export type ContainerColumns = number | Partial<Record<LayoutBreakpoint, number>>;
+
+export interface FormLayoutHints {
+  columns?: ContainerColumns;                          // default equal-width columns per row at top level (≥ 1, or per-breakpoint map)
+}
+
 export interface LayoutHints {
-  span?: Partial<Record<'xs' | 'sm' | 'md' | 'lg' | 'xl', number>>;
+  span?: ResponsiveColumns;                            // 1..12 column span (scalar for all breakpoints, or per-breakpoint map)
+  start?: ResponsiveColumns;                           // 1..12 grid-column-start (scalar for all breakpoints, or per-breakpoint map)
+  newRow?: boolean;                                    // force onto a new row (fallback column start = 1)
+  justify?: LayoutAlignment;                           // horizontal alignment within its grid track (justify-self)
+  align?: LayoutAlignment;                             // vertical alignment within its row (align-self)
   order?: number;
+}
+
+export interface GroupLayoutHints extends LayoutHints {
+  columns?: ContainerColumns;                          // default equal-width columns per row for group children (≥ 1, or per-breakpoint map)
 }
 
 /** Behavior. The engine evaluates these. Renderers only read the results. */
@@ -404,6 +421,7 @@ export interface Group<N = Node> extends NodeBase {
   children: N[];
   validations?: ValidationRule[];   // cross-field; errors attach to the group path
   serializeAs?: string;         // only meaningful with dataScope: true
+  layout?: GroupLayoutHints;
   ui?: GroupUi;
 }
 
@@ -431,13 +449,14 @@ export interface DynamicGroup extends NodeBase {
   schemaCache?: number;                                 // cached sub-schemas per group, LRU; default 10 (08 §5)
   validations?: ValidationRule[];
   serializeAs?: string;                          // only meaningful with dataScope: true
+  layout?: GroupLayoutHints;
   ui?: GroupUi;
 }
 
 /** Renderer-only hints for containers. Mergeable like field ui (§3.4). */
 export interface GroupUi extends UiBase {
   variant?: 'section' | 'card' | 'fieldset' | 'tabs' | 'none' | `x-${string}`;
-  collapsible?: boolean; defaultCollapsed?: boolean; columns?: number;
+  collapsible?: boolean; defaultCollapsed?: boolean;
 }
 export interface ArrayUi extends UiBase {
   variant?: 'stack' | 'table' | 'accordion' | 'carousel' | `x-${string}`;
@@ -482,6 +501,7 @@ export interface FormSchema extends Extensible {
   formId: string;
   title?: Text;
   meta?: Record<string, Json>;
+  layout?: FormLayoutHints;       // top-level responsive grid column defaults
   policies?: FieldPolicies;       // form-wide hidden/disabled defaults (07 §4)
   validation?: ValidationConfig;  // form-wide triggers (06 §3)
   load?: LoadConfig;         // 09

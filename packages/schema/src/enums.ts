@@ -319,6 +319,15 @@ export const LayoutBreakpointSchema = z.enum(["xs", "sm", "md", "lg", "xl"]);
 export const LAYOUT_BREAKPOINTS = LayoutBreakpointSchema.options;
 export type LayoutBreakpoint = z.infer<typeof LayoutBreakpointSchema>;
 
+export const LayoutAlignmentSchema = z.enum([
+    "start",
+    "center",
+    "end",
+    "stretch",
+]);
+export const LAYOUT_ALIGNMENTS = LayoutAlignmentSchema.options;
+export type LayoutAlignment = z.infer<typeof LayoutAlignmentSchema>;
+
 export const DiagnosticPhaseSchema = z.enum([
     "detect",
     "migrate",

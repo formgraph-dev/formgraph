@@ -20,6 +20,7 @@
         "@formgraph/engine": "workspace:*",
         "@formgraph/expr-fn": "workspace:*",
         "@formgraph/expr-jsonlogic": "workspace:*",
+        "@formgraph/layout-web": "workspace:*",
         "@formgraph/schema": "workspace:*",
         "@formgraph/solid": "workspace:*",
         "@formgraph/solid-web": "workspace:*",

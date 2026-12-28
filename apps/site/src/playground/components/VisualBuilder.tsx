@@ -1,5 +1,5 @@
 import { css, cx } from "$css";
-import type { Node } from "@formgraph/schema";
+import type { ContainerColumns, Node } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Button } from "@pureform/solid-web/button";
 import { Card } from "@pureform/solid-web/card";
@@ -42,8 +42,10 @@ import {
 } from "solid-js";
 
 import {
+    applyContainerColumns,
     createNewNode,
     duplicateNode,
+    extractContainerColumns,
     parseSchemaForBuilder,
     validateBuilderId,
     type BuilderAddKind,
@@ -51,7 +53,12 @@ import {
 import { ActionTooltip } from "./ActionTooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { createFlipAnimator } from "./flip";
-import { Collapsible, InspectorSection } from "./InspectorSection";
+import {
+    Collapsible,
+    ContainerColumnsControl,
+    formatContainerColumnsSummary,
+    InspectorSection,
+} from "./InspectorSection";
 import {
     ArrayInspector,
     ContentInspector,
@@ -1382,6 +1389,7 @@ interface InternalBuilderState {
     readonly raw: Record<string, unknown>;
     readonly formId: string;
     readonly title: string;
+    readonly columns?: ContainerColumns | undefined;
     readonly nodes: readonly Node[];
 }
 
@@ -1396,6 +1404,7 @@ function parseInternalBuilderState(
             raw,
             formId: summary.formId,
             title: summary.title,
+            columns: summary.columns,
             nodes: Array.isArray(raw["structure"])
                 ? (raw["structure"] as readonly Node[])
                 : summary.nodes,
@@ -1434,6 +1443,7 @@ export function VisualBuilder(props: VisualBuilderProps): SolidElement {
             formId:
                 typeof nextRaw["formId"] === "string" ? nextRaw["formId"] : "",
             title: typeof nextRaw["title"] === "string" ? nextRaw["title"] : "",
+            columns: extractContainerColumns(nextRaw["layout"]),
             nodes: nextStructure,
         };
         const nextText = `${JSON.stringify(nextRaw, null, 2)}\n`;
@@ -1457,65 +1467,85 @@ export function VisualBuilder(props: VisualBuilderProps): SolidElement {
                     </Card.Root>
                 }
             >
-                {(state) => (
-                    <>
-                        <InspectorSection
-                            title="Form settings"
-                            icon={Settings}
-                            summary={
-                                state().title
-                                    ? `${state().title} · ${state().formId}`
-                                    : state().formId
-                            }
-                        >
-                            <div class={metaGridStyles}>
-                                <TextField
-                                    variant="outlined"
-                                    label="Form title"
-                                    value={state().title}
-                                    onValueChange={(ev) =>
+                {(state) => {
+                    const formSummary = () => {
+                        const parts: string[] = [];
+                        if (state().title) parts.push(state().title);
+                        if (state().formId) parts.push(state().formId);
+                        const cols = formatContainerColumnsSummary(
+                            state().columns,
+                        );
+                        if (cols) parts.push(cols);
+                        return parts.join(" · ");
+                    };
+                    return (
+                        <>
+                            <InspectorSection
+                                title="Form settings"
+                                icon={Settings}
+                                summary={formSummary()}
+                            >
+                                <div class={metaGridStyles}>
+                                    <TextField
+                                        variant="outlined"
+                                        label="Form title"
+                                        value={state().title}
+                                        onValueChange={(ev) =>
+                                            updateSchema((schema) => {
+                                                if (ev.value.length > 0) {
+                                                    schema["title"] = ev.value;
+                                                } else {
+                                                    delete schema["title"];
+                                                }
+                                            })
+                                        }
+                                    />
+                                    <TextField
+                                        variant="outlined"
+                                        label="Form ID"
+                                        value={state().formId}
+                                        error={validateBuilderId(
+                                            state().formId,
+                                            {
+                                                label: "Form ID",
+                                            },
+                                        )}
+                                        onValueChange={(ev) =>
+                                            updateSchema((schema) => {
+                                                schema["formId"] = ev.value;
+                                            })
+                                        }
+                                    />
+                                </div>
+                                <ContainerColumnsControl
+                                    label="Form columns"
+                                    columns={state().columns}
+                                    onChange={(next) =>
                                         updateSchema((schema) => {
-                                            if (ev.value.length > 0) {
-                                                schema["title"] = ev.value;
-                                            } else {
-                                                delete schema["title"];
-                                            }
+                                            applyContainerColumns(schema, next);
                                         })
                                     }
                                 />
-                                <TextField
-                                    variant="outlined"
-                                    label="Form ID"
-                                    value={state().formId}
-                                    error={validateBuilderId(state().formId, {
-                                        label: "Form ID",
-                                    })}
-                                    onValueChange={(ev) =>
-                                        updateSchema((schema) => {
-                                            schema["formId"] = ev.value;
-                                        })
-                                    }
-                                />
-                            </div>
-                        </InspectorSection>
+                            </InspectorSection>
 
-                        <NodeListEditor
-                            nodes={state().nodes}
-                            activePath={props.activePath}
-                            focusRequest={props.focusRequest}
-                            onActivePathChange={props.onActivePathChange}
-                            onChangeNodes={(nextNodes) =>
-                                updateSchema((_schema, structure) => {
-                                    structure.splice(
-                                        0,
-                                        structure.length,
-                                        ...nextNodes,
-                                    );
-                                })
-                            }
-                        />
-                    </>
-                )}
+                            <NodeListEditor
+                                nodes={state().nodes}
+                                activePath={props.activePath}
+                                focusRequest={props.focusRequest}
+                                onActivePathChange={props.onActivePathChange}
+                                onChangeNodes={(nextNodes) =>
+                                    updateSchema((_schema, structure) => {
+                                        structure.splice(
+                                            0,
+                                            structure.length,
+                                            ...nextNodes,
+                                        );
+                                    })
+                                }
+                            />
+                        </>
+                    );
+                }}
             </Show>
         </div>
     );

@@ -11,6 +11,7 @@ dependencies:
     - "@formgraph/expr-fn"
     - "@formgraph/engine"
     - "@formgraph/binding-web"
+    - "@formgraph/layout-web"
     - "@formgraph/solid"
     - "@formgraph/solid-web"
     - "@formgraph/devtools"

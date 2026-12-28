@@ -29,6 +29,7 @@ import {
     GranularitySchema,
     GroupUiVariantSchema,
     HiddenPolicySchema,
+    LayoutAlignmentSchema,
     LoadMissingPolicySchema,
     LoadingBehaviorSchema,
     NumberFormatSchema,
@@ -284,20 +285,59 @@ const built = (() => {
         "FieldPolicies",
     );
 
-    const LayoutHintsSchema = extensible(
+    const ResponsiveColumnsMapSchema = extensible(
         z.object({
-            span: extensible(
-                z.object({
-                    xs: z.number().finite().min(1).max(12).optional(),
-                    sm: z.number().finite().min(1).max(12).optional(),
-                    md: z.number().finite().min(1).max(12).optional(),
-                    lg: z.number().finite().min(1).max(12).optional(),
-                    xl: z.number().finite().min(1).max(12).optional(),
-                }),
-            ).optional(),
-            order: z.number().finite().optional(),
+            xs: z.number().finite().min(1).max(12).optional(),
+            sm: z.number().finite().min(1).max(12).optional(),
+            md: z.number().finite().min(1).max(12).optional(),
+            lg: z.number().finite().min(1).max(12).optional(),
+            xl: z.number().finite().min(1).max(12).optional(),
         }),
-        "LayoutHints",
+    );
+
+    const ResponsiveColumnsSchema = z.union([
+        z.number().finite().min(1).max(12),
+        ResponsiveColumnsMapSchema,
+    ]);
+
+    const ResponsiveColumnCountSchema = extensible(
+        z.object({
+            xs: z.number().finite().min(1).optional(),
+            sm: z.number().finite().min(1).optional(),
+            md: z.number().finite().min(1).optional(),
+            lg: z.number().finite().min(1).optional(),
+            xl: z.number().finite().min(1).optional(),
+        }),
+    );
+
+    const ContainerColumnsSchema = z.union([
+        z.number().finite().min(1),
+        ResponsiveColumnCountSchema,
+    ]);
+
+    const FormLayoutHintsSchema = extensible(
+        z.object({
+            columns: ContainerColumnsSchema.optional(),
+        }),
+        "FormLayoutHints",
+    );
+
+    const LayoutHintsRawSchema = z.object({
+        span: ResponsiveColumnsSchema.optional(),
+        start: ResponsiveColumnsSchema.optional(),
+        newRow: z.boolean().optional(),
+        justify: LayoutAlignmentSchema.optional(),
+        align: LayoutAlignmentSchema.optional(),
+        order: z.number().finite().optional(),
+    });
+
+    const LayoutHintsSchema = extensible(LayoutHintsRawSchema, "LayoutHints");
+
+    const GroupLayoutHintsSchema = extensible(
+        LayoutHintsRawSchema.extend({
+            columns: ContainerColumnsSchema.optional(),
+        }),
+        "GroupLayoutHints",
     );
 
     const ConditionsSchema = extensible(
@@ -569,7 +609,6 @@ const built = (() => {
             variant: GroupUiVariantSchema.optional(),
             collapsible: z.boolean().optional(),
             defaultCollapsed: z.boolean().optional(),
-            columns: z.number().finite().min(1).optional(),
         }),
         "GroupUi",
         { openUi: true },
@@ -935,6 +974,7 @@ const built = (() => {
             schemaCache: z.number().finite().min(0).optional(),
             validations: z.array(ValidationRuleSchema).optional(),
             serializeAs: z.string().min(1).optional(),
+            layout: GroupLayoutHintsSchema.optional(),
             ui: GroupUiSchema.optional(),
         }),
         "DynamicGroup",
@@ -976,6 +1016,7 @@ const built = (() => {
             children: z.array(NodeSchema),
             validations: z.array(ValidationRuleSchema).optional(),
             serializeAs: z.string().min(1).optional(),
+            layout: GroupLayoutHintsSchema.optional(),
             ui: GroupUiSchema.optional(),
         }),
         "Group",
@@ -1027,6 +1068,7 @@ const built = (() => {
             children: z.array(InputNodeSchema),
             validations: z.array(ValidationRuleSchema).optional(),
             serializeAs: z.string().min(1).optional(),
+            layout: GroupLayoutHintsSchema.optional(),
             ui: GroupUiSchema.optional(),
         }),
     );
@@ -1053,6 +1095,7 @@ const built = (() => {
         formId: z.string().min(1),
         title: TextSchema.optional(),
         meta: z.record(z.string(), JsonValueSchema).optional(),
+        layout: FormLayoutHintsSchema.optional(),
         policies: FieldPoliciesSchema.optional(),
         validation: ValidationConfigSchema.optional(),
         load: LoadConfigSchema.optional(),
@@ -1093,7 +1136,11 @@ const built = (() => {
         SelectOptionSchema,
         AssetRefSchema,
         FieldPoliciesSchema,
+        ResponsiveColumnsSchema,
+        ContainerColumnsSchema,
+        FormLayoutHintsSchema,
         LayoutHintsSchema,
+        GroupLayoutHintsSchema,
         ConditionsSchema,
         ValidationRuleSchema,
         AsyncValidationRuleSchema,
@@ -1173,7 +1220,11 @@ export const {
     SelectOptionSchema,
     AssetRefSchema,
     FieldPoliciesSchema,
+    ResponsiveColumnsSchema,
+    ContainerColumnsSchema,
+    FormLayoutHintsSchema,
     LayoutHintsSchema,
+    GroupLayoutHintsSchema,
     ConditionsSchema,
     ValidationRuleSchema,
     AsyncValidationRuleSchema,

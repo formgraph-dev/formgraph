@@ -28,6 +28,7 @@ const CORE_PACKAGES = [
     "packages/expr-jsonlogic",
     "packages/expr-fn",
     "packages/engine",
+    "packages/layout-core",
 ] as const;
 
 const FORBIDDEN_GLOBALS: ReadonlySet<string> = new Set([

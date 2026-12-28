@@ -4,6 +4,7 @@ import type {
     HistoryApi,
     WizardController,
 } from "@formgraph/engine";
+import { resolveContainerColumnsStyle } from "@formgraph/layout-web";
 import {
     FormProvider,
     useForm,
@@ -69,9 +70,33 @@ const formCardStyles = css({
     display: "flex",
     flexDirection: "column",
     gap: "1rem",
+    containerName: "fg-form",
+    containerType: "inline-size",
 });
 
 const formGridStyles = css({
+    "--fg-span-xs": "initial",
+    "--fg-span-sm": "initial",
+    "--fg-span-md": "initial",
+    "--fg-span-lg": "initial",
+    "--fg-span-xl": "initial",
+    "--fg-start-base": "initial",
+    "--fg-start-xs": "initial",
+    "--fg-start-sm": "initial",
+    "--fg-start-md": "initial",
+    "--fg-start-lg": "initial",
+    "--fg-start-xl": "initial",
+    "--fg-max-span-xs": "initial",
+    "--fg-max-span-sm": "initial",
+    "--fg-max-span-md": "initial",
+    "--fg-max-span-lg": "initial",
+    "--fg-max-span-xl": "initial",
+    "--fg-default-span": "initial",
+    "--fg-default-span-xs": "initial",
+    "--fg-default-span-sm": "initial",
+    "--fg-default-span-md": "initial",
+    "--fg-default-span-lg": "initial",
+    "--fg-default-span-xl": "initial",
     display: "grid",
     gridTemplateColumns: "repeat(12, minmax(0, 1fr))",
     gap: "1rem",
@@ -245,7 +270,12 @@ function PreviewInner(props: {
                         )}
                     </Show>
 
-                    <div class={formGridStyles}>
+                    <div
+                        class={formGridStyles}
+                        style={resolveContainerColumnsStyle(
+                            props.engine.schema.schema.layout?.columns,
+                        )}
+                    >
                         <FormRenderer renderers={playgroundRenderers} />
                     </div>
 

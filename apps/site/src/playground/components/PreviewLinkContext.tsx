@@ -1,4 +1,5 @@
 import { css, cva, cx } from "$css";
+import { computeSpanFromPointer } from "@formgraph/layout-web";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { IconButton } from "@pureform/solid-web/icon-button";
 import { GripVertical, Pencil, X } from "lucide";
@@ -521,10 +522,18 @@ export function usePreviewSnapshot(): () => void {
     return () => link?.snapshotRects();
 }
 
+const rowBreakStyles = css({
+    gridColumn: "1 / -1",
+    height: "0",
+    overflow: "hidden",
+    pointerEvents: "none",
+});
+
 export interface PreviewNodeShellProps {
     readonly nodeId: string;
     readonly class?: string;
     readonly style?: Record<string, string | number>;
+    readonly newRow?: boolean;
     readonly children: SolidElement;
 }
 
@@ -576,6 +585,7 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
         if (span === null) return base;
         return {
             ...base,
+            "--fg-span-xs": String(span),
             "--fg-span-sm": String(span),
             "--fg-span-md": String(span),
             "--fg-span-lg": String(span),
@@ -597,13 +607,12 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
         const startLeft = itemRect.left;
         const gridWidth = Math.max(1, gridRect.width);
 
-        const computeSpan = (clientX: number): number => {
-            const widthPx = Math.max(1, clientX - startLeft);
-            return Math.min(
-                12,
-                Math.max(1, Math.round((widthPx / gridWidth) * 12)),
-            );
-        };
+        const computeSpan = (clientX: number): number =>
+            computeSpanFromPointer({
+                clientX,
+                itemLeft: startLeft,
+                gridWidth,
+            });
 
         let latestSpan = computeSpan(e.clientX);
         setLiveSpan(latestSpan);
@@ -631,142 +640,166 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
         handle.addEventListener("pointercancel", onCancel);
     };
 
+    const rowBreakStyle = createMemo<
+        Record<string, string | number> | undefined
+    >(() => {
+        const order = props.style?.["order"];
+        return order !== undefined ? { order } : undefined;
+    });
+
     return (
-        <div
-            ref={(el) => {
-                shellEl = el;
-                unregisterShell?.();
-                const key = untrack(schemaPath).join("/");
-                unregisterShell = link?.registerShell(key, el);
-            }}
-            data-preview-node={props.nodeId}
-            data-preview-active={isActive() ? "true" : undefined}
-            data-preview-resizing={liveSpan() !== null ? "true" : undefined}
-            class={cx(shellStyles({ state: visualState() }), props.class)}
-            style={mergedStyle()}
-            onDragOver={(e) => {
-                if (!canAcceptDrop()) return;
-                e.preventDefault();
-                e.stopPropagation();
-                if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-                if (!isDropOver()) setIsDropOver(true);
-            }}
-            onDragLeave={(e) => {
-                if (
-                    shellEl &&
-                    e.relatedTarget instanceof Node &&
-                    shellEl.contains(e.relatedTarget)
-                ) {
-                    return;
-                }
-                setIsDropOver(false);
-            }}
-            onDrop={(e) => {
-                if (!canAcceptDrop()) return;
-                e.preventDefault();
-                e.stopPropagation();
-                const d = link?.dragging();
-                setIsDropOver(false);
-                link?.setDragging(null);
-                if (d) {
-                    link?.onReorderNode?.(d.parentPath, d.nodeId, props.nodeId);
-                }
-            }}
-        >
-            {props.children}
-            <Show when={liveSpan() !== null}>
-                {(_resizing) => (
-                    <span class={resizeBadgeStyles}>{liveSpan()} / 12</span>
-                )}
+        <>
+            <Show when={props.newRow}>
+                <div
+                    class={rowBreakStyles}
+                    style={rowBreakStyle()}
+                    aria-hidden="true"
+                    data-fg-row-break=""
+                />
             </Show>
-            <Show when={link}>
-                {(ctx) => (
-                    <>
-                        <div
-                            class={floatingControlsStyles}
-                            data-preview-controls=""
-                        >
-                            <span
-                                class={dragGripStyles}
-                                draggable="true"
-                                role="button"
-                                tabindex={-1}
-                                title={`Drag to reorder ${props.nodeId}`}
-                                aria-label={`Drag ${props.nodeId} to reorder`}
-                                onDragStart={(e) => {
-                                    e.stopPropagation();
-                                    ctx().setDragging({
-                                        parentPath: parentPath(),
-                                        nodeId: props.nodeId,
-                                    });
-                                    if (e.dataTransfer) {
-                                        e.dataTransfer.effectAllowed = "move";
-                                        e.dataTransfer.setData(
-                                            "text/plain",
-                                            props.nodeId,
-                                        );
-                                        if (shellEl) {
-                                            e.dataTransfer.setDragImage(
-                                                shellEl,
-                                                24,
-                                                24,
-                                            );
-                                        }
-                                    }
-                                }}
-                                onDragEnd={() => {
-                                    ctx().setDragging(null);
-                                    setIsDropOver(false);
-                                }}
+            <div
+                ref={(el) => {
+                    shellEl = el;
+                    unregisterShell?.();
+                    const key = untrack(schemaPath).join("/");
+                    unregisterShell = link?.registerShell(key, el);
+                }}
+                data-preview-node={props.nodeId}
+                data-preview-active={isActive() ? "true" : undefined}
+                data-preview-resizing={liveSpan() !== null ? "true" : undefined}
+                class={cx(shellStyles({ state: visualState() }), props.class)}
+                style={mergedStyle()}
+                onDragOver={(e) => {
+                    if (!canAcceptDrop()) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+                    if (!isDropOver()) setIsDropOver(true);
+                }}
+                onDragLeave={(e) => {
+                    if (
+                        shellEl &&
+                        e.relatedTarget instanceof Node &&
+                        shellEl.contains(e.relatedTarget)
+                    ) {
+                        return;
+                    }
+                    setIsDropOver(false);
+                }}
+                onDrop={(e) => {
+                    if (!canAcceptDrop()) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const d = link?.dragging();
+                    setIsDropOver(false);
+                    link?.setDragging(null);
+                    if (d) {
+                        link?.onReorderNode?.(
+                            d.parentPath,
+                            d.nodeId,
+                            props.nodeId,
+                        );
+                    }
+                }}
+            >
+                {props.children}
+                <Show when={liveSpan() !== null}>
+                    {(_resizing) => (
+                        <span class={resizeBadgeStyles}>{liveSpan()} / 12</span>
+                    )}
+                </Show>
+                <Show when={link}>
+                    {(ctx) => (
+                        <>
+                            <div
+                                class={floatingControlsStyles}
+                                data-preview-controls=""
                             >
-                                <LucideIcon icon={GripVertical} size={13} />
-                            </span>
-                            <ActionTooltip
-                                text={
-                                    isActive()
-                                        ? "Exit edit mode"
-                                        : `Edit ${props.nodeId} in Visual Builder`
-                                }
-                            >
-                                <IconButton
-                                    type="button"
-                                    size="xsmall"
-                                    variant={isActive() ? "filled" : "tonal"}
-                                    color={isActive() ? "error" : undefined}
-                                    aria-label={
-                                        isActive()
-                                            ? `Exit editing ${props.nodeId}`
-                                            : `Edit ${props.nodeId} in Visual Builder`
-                                    }
-                                    icon={
-                                        <LucideIcon
-                                            icon={isActive() ? X : Pencil}
-                                            size={13}
-                                        />
-                                    }
-                                    onClick={(e) => {
+                                <span
+                                    class={dragGripStyles}
+                                    draggable="true"
+                                    role="button"
+                                    tabindex={-1}
+                                    title={`Drag to reorder ${props.nodeId}`}
+                                    aria-label={`Drag ${props.nodeId} to reorder`}
+                                    onDragStart={(e) => {
                                         e.stopPropagation();
-                                        if (isActive()) {
-                                            ctx().onExitEdit?.();
-                                        } else {
-                                            ctx().onEditNode(schemaPath());
+                                        ctx().setDragging({
+                                            parentPath: parentPath(),
+                                            nodeId: props.nodeId,
+                                        });
+                                        if (e.dataTransfer) {
+                                            e.dataTransfer.effectAllowed =
+                                                "move";
+                                            e.dataTransfer.setData(
+                                                "text/plain",
+                                                props.nodeId,
+                                            );
+                                            if (shellEl) {
+                                                e.dataTransfer.setDragImage(
+                                                    shellEl,
+                                                    24,
+                                                    24,
+                                                );
+                                            }
                                         }
                                     }}
-                                />
-                            </ActionTooltip>
-                        </div>
-                        <div
-                            class={resizeHandleStyles}
-                            data-preview-resize=""
-                            role="separator"
-                            aria-orientation="vertical"
-                            aria-label={`Resize ${props.nodeId} width`}
-                            title="Drag to resize column span (1–12)"
-                            onPointerDown={startResize}
-                        />
-                    </>
-                )}
-            </Show>
-        </div>
+                                    onDragEnd={() => {
+                                        ctx().setDragging(null);
+                                        setIsDropOver(false);
+                                    }}
+                                >
+                                    <LucideIcon icon={GripVertical} size={13} />
+                                </span>
+                                <ActionTooltip
+                                    text={
+                                        isActive()
+                                            ? "Exit edit mode"
+                                            : `Edit ${props.nodeId} in Visual Builder`
+                                    }
+                                >
+                                    <IconButton
+                                        type="button"
+                                        size="xsmall"
+                                        variant={
+                                            isActive() ? "filled" : "tonal"
+                                        }
+                                        color={isActive() ? "error" : undefined}
+                                        aria-label={
+                                            isActive()
+                                                ? `Exit editing ${props.nodeId}`
+                                                : `Edit ${props.nodeId} in Visual Builder`
+                                        }
+                                        icon={
+                                            <LucideIcon
+                                                icon={isActive() ? X : Pencil}
+                                                size={13}
+                                            />
+                                        }
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (isActive()) {
+                                                ctx().onExitEdit?.();
+                                            } else {
+                                                ctx().onEditNode(schemaPath());
+                                            }
+                                        }}
+                                    />
+                                </ActionTooltip>
+                            </div>
+                            <div
+                                class={resizeHandleStyles}
+                                data-preview-resize=""
+                                role="separator"
+                                aria-orientation="vertical"
+                                aria-label={`Resize ${props.nodeId} width`}
+                                title="Drag to resize column span (1–12)"
+                                onPointerDown={startResize}
+                            />
+                        </>
+                    )}
+                </Show>
+            </div>
+        </>
     );
 }

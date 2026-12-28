@@ -30,6 +30,7 @@
         "@formgraph/engine": "workspace:*",
         "@formgraph/expr-fn": "workspace:*",
         "@formgraph/expr-jsonlogic": "workspace:*",
+        "@formgraph/layout-web": "workspace:*",
         "@formgraph/schema": "workspace:*",
         "@formgraph/solid": "workspace:*",
         "@formgraph/solid-web": "workspace:*",
@@ -189,6 +190,43 @@
         "typescript": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:",
+      },
+    },
+    "packages/layout-core": {
+      "name": "@formgraph/layout-core",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@formgraph/schema": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+      "peerDependencies": {
+        "@formgraph/schema": "workspace:^",
+      },
+    },
+    "packages/layout-web": {
+      "name": "@formgraph/layout-web",
+      "version": "0.0.0",
+      "dependencies": {
+        "@formgraph/layout-core": "workspace:^",
+      },
+      "devDependencies": {
+        "@formgraph/schema": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+      "peerDependencies": {
+        "@formgraph/schema": "workspace:^",
       },
     },
     "packages/macros": {
@@ -688,6 +726,10 @@
     "@formgraph/expr-fn": ["@formgraph/expr-fn@workspace:packages/expr-fn"],
 
     "@formgraph/expr-jsonlogic": ["@formgraph/expr-jsonlogic@workspace:packages/expr-jsonlogic"],
+
+    "@formgraph/layout-core": ["@formgraph/layout-core@workspace:packages/layout-core"],
+
+    "@formgraph/layout-web": ["@formgraph/layout-web@workspace:packages/layout-web"],
 
     "@formgraph/macros": ["@formgraph/macros@workspace:packages/macros"],
 

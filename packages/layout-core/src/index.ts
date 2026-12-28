@@ -1,0 +1,369 @@
+import type {
+    ContainerColumns,
+    LayoutAlignment,
+    LayoutBreakpoint,
+    LayoutHints,
+} from "@formgraph/schema";
+
+export const DEFAULT_GRID_COLUMNS = 12;
+
+export const LAYOUT_BREAKPOINTS: readonly LayoutBreakpoint[] = [
+    "xs",
+    "sm",
+    "md",
+    "lg",
+    "xl",
+];
+
+export const LAYOUT_ALIGNMENTS: readonly LayoutAlignment[] = [
+    "start",
+    "center",
+    "end",
+    "stretch",
+];
+
+const ALIGNMENT_SET = new Set<string>(LAYOUT_ALIGNMENTS);
+
+export type ResponsiveTrackMap = Partial<Record<LayoutBreakpoint, number>>;
+
+export interface NormalizedNodeLayout {
+    readonly span?: ResponsiveTrackMap;
+    readonly start?: ResponsiveTrackMap;
+    readonly newRow: boolean;
+    readonly justify?: LayoutAlignment;
+    readonly align?: LayoutAlignment;
+    readonly order?: number;
+}
+
+export interface GridLayoutInputItem {
+    readonly id: string;
+    readonly layout?: LayoutHints;
+}
+
+export interface GridSolveOptions {
+    readonly breakpoint?: LayoutBreakpoint;
+    readonly columns?: ContainerColumns;
+    readonly defaultSpan?: number;
+    readonly gridColumns?: number;
+}
+
+export interface SolvedGridItem<
+    T extends GridLayoutInputItem = GridLayoutInputItem,
+> {
+    readonly id: string;
+    readonly item: T;
+    readonly row: number;
+    readonly colStart: number;
+    readonly colSpan: number;
+    readonly colEnd: number;
+    readonly justify?: LayoutAlignment;
+    readonly align?: LayoutAlignment;
+    readonly order: number;
+}
+
+export interface SolvedGridLayout<
+    T extends GridLayoutInputItem = GridLayoutInputItem,
+> {
+    readonly gridColumns: number;
+    readonly breakpoint: LayoutBreakpoint;
+    readonly defaultSpan: number;
+    readonly rowCount: number;
+    readonly items: readonly SolvedGridItem<T>[];
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Normalizes a total grid column count (default `12`, minimum `1`).
+ */
+export function clampGridColumns(gridColumns?: unknown): number {
+    if (
+        typeof gridColumns === "number" &&
+        Number.isFinite(gridColumns) &&
+        gridColumns >= 1
+    ) {
+        return Math.max(1, Math.round(gridColumns));
+    }
+    return DEFAULT_GRID_COLUMNS;
+}
+
+/**
+ * Clamps a numeric track value (span or column start) into `1..gridColumns`.
+ */
+export function clampTrack(
+    value: unknown,
+    gridColumns = DEFAULT_GRID_COLUMNS,
+): number | undefined {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+        return undefined;
+    }
+    const max = clampGridColumns(gridColumns);
+    return Math.min(max, Math.max(1, Math.round(value)));
+}
+
+/**
+ * Validates whether a value is a supported `LayoutAlignment`.
+ */
+export function isLayoutAlignment(value: unknown): value is LayoutAlignment {
+    return typeof value === "string" && ALIGNMENT_SET.has(value);
+}
+
+/**
+ * Converts a container column count (e.g. `2` columns per row) to an equal-width
+ * default track span within `gridColumns` (e.g. `6` in a 12-column grid).
+ */
+export function columnsToDefaultSpan(
+    columns: unknown,
+    gridColumns = DEFAULT_GRID_COLUMNS,
+): number | undefined {
+    if (
+        typeof columns !== "number" ||
+        !Number.isFinite(columns) ||
+        columns < 1
+    ) {
+        return undefined;
+    }
+    const total = clampGridColumns(gridColumns);
+    const count = Math.max(1, Math.round(columns));
+    return Math.max(1, Math.min(total, Math.floor(total / count)));
+}
+
+/**
+ * Normalizes a responsive track value (`span` or `start`) — either a scalar
+ * number (applies to all breakpoints starting at `xs`) or a breakpoint map —
+ * clamping each present value into `1..gridColumns`.
+ */
+export function normalizeResponsiveTracks(
+    map: unknown,
+    gridColumns = DEFAULT_GRID_COLUMNS,
+): ResponsiveTrackMap | undefined {
+    const total = clampGridColumns(gridColumns);
+    if (typeof map === "number") {
+        const clamped = clampTrack(map, total);
+        return clamped !== undefined ? { xs: clamped } : undefined;
+    }
+    if (!isPlainRecord(map)) return undefined;
+    const out: ResponsiveTrackMap = {};
+    let hasAny = false;
+    for (const bp of LAYOUT_BREAKPOINTS) {
+        const clamped = clampTrack(map[bp], total);
+        if (clamped !== undefined) {
+            out[bp] = clamped;
+            hasAny = true;
+        }
+    }
+    return hasAny ? out : undefined;
+}
+
+/**
+ * Normalizes `layout.columns` (numeric shorthand or responsive breakpoint map)
+ * into a responsive map of default item spans.
+ *
+ * Numeric shorthand (e.g. `columns: 2`) applies across all breakpoints (`xs`
+ * upwards), matching scalar `layout.span` and `layout.start`.
+ */
+export function normalizeContainerColumns(
+    columns: ContainerColumns | unknown,
+    gridColumns = DEFAULT_GRID_COLUMNS,
+): ResponsiveTrackMap | undefined {
+    const total = clampGridColumns(gridColumns);
+    if (typeof columns === "number") {
+        const span = columnsToDefaultSpan(columns, total);
+        return span !== undefined ? { xs: span } : undefined;
+    }
+    if (!isPlainRecord(columns)) return undefined;
+    const out: ResponsiveTrackMap = {};
+    let hasAny = false;
+    for (const bp of LAYOUT_BREAKPOINTS) {
+        const span = columnsToDefaultSpan(columns[bp], total);
+        if (span !== undefined) {
+            out[bp] = span;
+            hasAny = true;
+        }
+    }
+    return hasAny ? out : undefined;
+}
+
+/**
+ * Resolves a mobile-first cascading value at `breakpoint` (`xs -> sm -> md -> lg -> xl`).
+ */
+export function resolveBreakpointValue<T>(
+    map: Partial<Record<LayoutBreakpoint, T>> | undefined,
+    breakpoint: LayoutBreakpoint,
+    fallback: T,
+): T {
+    if (!map) return fallback;
+    let resolved: T = fallback;
+    for (const bp of LAYOUT_BREAKPOINTS) {
+        const v = map[bp];
+        if (v !== undefined) {
+            resolved = v;
+        }
+        if (bp === breakpoint) {
+            break;
+        }
+    }
+    return resolved;
+}
+
+/**
+ * Normalizes raw `LayoutHints` into canonical clamped values.
+ */
+export function normalizeNodeLayout(
+    layout: LayoutHints | undefined,
+    gridColumns = DEFAULT_GRID_COLUMNS,
+): NormalizedNodeLayout {
+    if (!layout) {
+        return { newRow: false };
+    }
+    const total = clampGridColumns(gridColumns);
+    const span = normalizeResponsiveTracks(layout.span, total);
+    const start = normalizeResponsiveTracks(layout.start, total);
+    const justify = isLayoutAlignment(layout.justify)
+        ? layout.justify
+        : undefined;
+    const align = isLayoutAlignment(layout.align) ? layout.align : undefined;
+    const order =
+        typeof layout.order === "number" && Number.isFinite(layout.order)
+            ? Math.round(layout.order)
+            : undefined;
+    return {
+        ...(span ? { span } : {}),
+        ...(start ? { start } : {}),
+        newRow: layout.newRow === true,
+        ...(justify ? { justify } : {}),
+        ...(align ? { align } : {}),
+        ...(order !== undefined ? { order } : {}),
+    };
+}
+
+/**
+ * Returns `true` when CSS Grid renderers need an explicit full-row break
+ * element before the item — specifically when `newRow: true` is combined with
+ * a `start` column greater than `1` (since `grid-column-start: 1` alone is
+ * overridden by the explicit `start`).
+ */
+export function needsRowBreak(layout: LayoutHints | undefined): boolean {
+    if (layout?.newRow !== true) {
+        return false;
+    }
+    if (typeof layout.start === "number") {
+        return Number.isFinite(layout.start) && Math.round(layout.start) > 1;
+    }
+    if (!isPlainRecord(layout.start)) {
+        return false;
+    }
+    for (const bp of LAYOUT_BREAKPOINTS) {
+        const v = layout.start[bp];
+        if (typeof v === "number" && Number.isFinite(v) && Math.round(v) > 1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Deterministic 2D grid placement solver for non-CSS-Grid targets (React Native,
+ * PDF, TUI, visual-builder geometry) and cross-platform layout verification.
+ */
+export function solveGridLayout<T extends GridLayoutInputItem>(
+    items: readonly T[],
+    options: GridSolveOptions = {},
+): SolvedGridLayout<T> {
+    const gridColumns = clampGridColumns(options.gridColumns);
+    const breakpoint = options.breakpoint ?? "sm";
+    const containerSpans = normalizeContainerColumns(
+        options.columns,
+        gridColumns,
+    );
+    const baseFallback =
+        clampTrack(options.defaultSpan, gridColumns) ?? gridColumns;
+    const defaultSpan = resolveBreakpointValue(
+        containerSpans,
+        breakpoint,
+        breakpoint === "xs" ? gridColumns : baseFallback,
+    );
+
+    const indexed = items.map((item, sourceIndex) => {
+        const normalized = normalizeNodeLayout(item.layout, gridColumns);
+        return {
+            item,
+            sourceIndex,
+            normalized,
+            order: normalized.order ?? 0,
+        };
+    });
+
+    indexed.sort((a, b) =>
+        a.order !== b.order ? a.order - b.order : a.sourceIndex - b.sourceIndex,
+    );
+
+    const placed: SolvedGridItem<T>[] = [];
+    let row = 1;
+    let cursorCol = 1;
+
+    for (const entry of indexed) {
+        const { item, normalized, order } = entry;
+        const requestedSpan = resolveBreakpointValue(
+            normalized.span,
+            breakpoint,
+            defaultSpan,
+        );
+        const explicitStart = resolveBreakpointValue<number | undefined>(
+            normalized.start,
+            breakpoint,
+            undefined,
+        );
+
+        if (normalized.newRow && cursorCol > 1) {
+            row += 1;
+            cursorCol = 1;
+        }
+
+        let colStart: number;
+        if (explicitStart !== undefined) {
+            if (explicitStart < cursorCol) {
+                row += 1;
+            }
+            colStart = Math.min(explicitStart, gridColumns);
+        } else {
+            if (cursorCol > 1 && cursorCol + requestedSpan - 1 > gridColumns) {
+                row += 1;
+                cursorCol = 1;
+            }
+            colStart = cursorCol;
+        }
+
+        const colSpan = Math.max(
+            1,
+            Math.min(requestedSpan, gridColumns - colStart + 1),
+        );
+        const colEnd = colStart + colSpan - 1;
+
+        placed.push({
+            id: item.id,
+            item,
+            row,
+            colStart,
+            colSpan,
+            colEnd,
+            ...(normalized.justify ? { justify: normalized.justify } : {}),
+            ...(normalized.align ? { align: normalized.align } : {}),
+            order,
+        });
+
+        cursorCol = colEnd + 1;
+    }
+
+    const rowCount = placed.length > 0 ? placed[placed.length - 1]!.row : 0;
+
+    return {
+        gridColumns,
+        breakpoint,
+        defaultSpan,
+        rowCount,
+        items: placed,
+    };
+}

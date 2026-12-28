@@ -70,9 +70,56 @@ describe("generateFormJsonSchema", () => {
             string,
             Record<string, unknown>
         >;
-        expect(layoutProps["span"]?.["patternProperties"]).toEqual({
+        const spanBranches = layoutProps["span"]?.["anyOf"] as Array<
+            Record<string, unknown>
+        >;
+        expect(Array.isArray(spanBranches)).toBe(true);
+        expect(
+            spanBranches.find((b) => b["type"] === "object")?.[
+                "patternProperties"
+            ],
+        ).toEqual({
             "^x-": {},
         });
+        const startBranches = layoutProps["start"]?.["anyOf"] as Array<
+            Record<string, unknown>
+        >;
+        expect(Array.isArray(startBranches)).toBe(true);
+        expect(
+            startBranches.find((b) => b["type"] === "object")?.[
+                "patternProperties"
+            ],
+        ).toEqual({
+            "^x-": {},
+        });
+        expect(layoutProps["newRow"]?.["type"]).toBe("boolean");
+        expect(layoutProps["justify"]?.["enum"]).toEqual([
+            "start",
+            "center",
+            "end",
+            "stretch",
+        ]);
+        expect(layoutProps["align"]?.["enum"]).toEqual([
+            "start",
+            "center",
+            "end",
+            "stretch",
+        ]);
+        const formLayoutProps = defs["FormLayoutHints"]?.[
+            "properties"
+        ] as Record<string, Record<string, unknown>>;
+        expect(Array.isArray(formLayoutProps["columns"]?.["anyOf"])).toBe(true);
+        const groupLayoutProps = defs["GroupLayoutHints"]?.[
+            "properties"
+        ] as Record<string, Record<string, unknown>>;
+        expect(Array.isArray(groupLayoutProps["columns"]?.["anyOf"])).toBe(
+            true,
+        );
+        const groupUiProps = defs["GroupUi"]?.["properties"] as Record<
+            string,
+            Record<string, unknown>
+        >;
+        expect(groupUiProps["columns"]).toBeUndefined();
         expect(defs["ProviderCache"]?.["patternProperties"]).toEqual({
             "^x-": {},
         });
