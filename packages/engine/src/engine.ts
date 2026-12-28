@@ -643,6 +643,12 @@ function setNestedDefault(
     }
 }
 
+declare const DISPOSE_SYMBOL: typeof Symbol extends {
+    readonly dispose: infer S extends symbol;
+}
+    ? S
+    : never;
+
 export class FormEngine<
     V = Json,
     Paths extends string = string,
@@ -9099,6 +9105,13 @@ export class FormEngine<
         }
     }
 
+    /**
+     * Explicit Resource Management (`using engine = createFormEngine(...)`).
+     * Attached conditionally on `FormEngine.prototype` when `Symbol.dispose`
+     * exists at runtime; delegates to `this.dispose()`.
+     */
+    declare [DISPOSE_SYMBOL]: () => void;
+
     get [INTERNAL_ENGINE](): EngineInternals {
         // oxlint-disable-next-line typescript/no-this-alias
         const engine = this;
@@ -9580,6 +9593,18 @@ export class FormEngine<
         }
         this._notifyForm();
     }
+}
+
+// Guard prototype attachment so runtimes without `Symbol.dispose` do not
+// define a stray `"undefined"` method on `FormEngine.prototype`.
+if (typeof Symbol.dispose === "symbol") {
+    Object.defineProperty(FormEngine.prototype, Symbol.dispose, {
+        value(this: FormEngine): void {
+            this.dispose();
+        },
+        writable: true,
+        configurable: true,
+    });
 }
 
 export function createFormEngine<

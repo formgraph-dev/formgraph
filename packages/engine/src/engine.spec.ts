@@ -825,4 +825,50 @@ describe("FormEngine (Phase 5 core)", () => {
         engine.setValue("show", false);
         expect(engine.getValue("scheduledAt")).toBe("");
     });
+
+    it("implements Disposable via [Symbol.dispose] for `using` and `await using`", async () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "disposable-form",
+            structure: [{ kind: "field", id: "name", fieldType: "text" }],
+        };
+
+        let escaped!: ReturnType<typeof createFormEngine>;
+        let calls = 0;
+        {
+            using engine = createFormEngine({ schema });
+            const disposable: Disposable = engine;
+            expect(disposable).toBe(engine);
+            escaped = engine;
+            engine.subscribeForm(() => {
+                calls += 1;
+            });
+            engine.setValue("name", "before");
+            expect(engine.getValue("name")).toBe("before");
+            expect(calls).toBeGreaterThan(0);
+        }
+
+        const callsAfterDispose = calls;
+        escaped.setValue("name", "after");
+        expect(escaped.getValue("name")).toBe("before");
+        expect(calls).toBe(callsAfterDispose);
+
+        // `await using` falls back to Symbol.dispose cleanly.
+        let asyncEscaped!: ReturnType<typeof createFormEngine>;
+        {
+            await using engine = createFormEngine({ schema });
+            asyncEscaped = engine;
+            engine.setValue("name", "async-before");
+        }
+        asyncEscaped.setValue("name", "async-after");
+        expect(asyncEscaped.getValue("name")).toBe("async-before");
+
+        // Descriptor is non-enumerable and no stray "undefined" property exists.
+        const proto = Object.getPrototypeOf(escaped);
+        const desc = Object.getOwnPropertyDescriptor(proto, Symbol.dispose);
+        expect(desc?.enumerable).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(proto, "undefined")).toBe(
+            false,
+        );
+    });
 });
