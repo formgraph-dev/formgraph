@@ -11,6 +11,7 @@ import {
     createMemo,
     createSignal,
     Show,
+    untrack,
     type Element as SolidElement,
 } from "solid-js";
 
@@ -156,7 +157,7 @@ const scaledStageBoxStyles = css({
     marginInline: "auto",
     flexShrink: 0,
     transition:
-        "width 260ms cubic-bezier(0.2, 0, 0, 1), height 260ms cubic-bezier(0.2, 0, 0, 1), transform 260ms cubic-bezier(0.2, 0, 0, 1)",
+        "width 260ms cubic-bezier(0.2, 0, 0, 1), height 260ms cubic-bezier(0.2, 0, 0, 1), left 260ms cubic-bezier(0.2, 0, 0, 1), top 260ms cubic-bezier(0.2, 0, 0, 1)",
     "@media (prefers-reduced-motion: reduce)": {
         transition: "none",
     },
@@ -175,7 +176,17 @@ const logicalFrameStyles = css({
     containerName: "fg-form",
     containerType: "inline-size",
     transition:
-        "width 260ms cubic-bezier(0.2, 0, 0, 1), transform 260ms cubic-bezier(0.2, 0, 0, 1)",
+        "width 260ms cubic-bezier(0.2, 0, 0, 1), transform 220ms cubic-bezier(0.2, 0, 0, 1)",
+    // Counter-zoom fixed positioners so viewport coordinates from
+    // getBoundingClientRect() land directly under their trigger, then re-apply
+    // the builder zoom to the popover content so its size scales with the form.
+    "& [data-part='positioner'], & [style*='position: fixed'], & [style*='position:fixed']":
+        {
+            zoom: "calc(1 / var(--builder-zoom, 1))",
+            "& > *": {
+                zoom: "var(--builder-zoom, 1)",
+            },
+        },
     "@media (prefers-reduced-motion: reduce)": {
         transition: "none",
     },
@@ -262,6 +273,10 @@ function isEditableElement(target: EventTarget | null): boolean {
 export function BuilderViewport(props: BuilderViewportProps): SolidElement {
     const [viewportWidth, setViewportWidth] = createSignal(960);
     const [contentHeight, setContentHeight] = createSignal(480);
+    const [settledZoom, setSettledZoom] = createSignal(
+        untrack(() => props.zoom),
+    );
+    const [isSettlingZoom, setIsSettlingZoom] = createSignal(false);
     const [panOffset, setPanOffset] = createSignal<{
         readonly x: number;
         readonly y: number;
@@ -271,6 +286,38 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
     let didPanDrag = false;
     let scrollEl: HTMLDivElement | undefined;
     let frameEl: HTMLDivElement | undefined;
+
+    createEffect(
+        () => props.zoom,
+        (targetZoom) => {
+            if (Math.abs(targetZoom - untrack(settledZoom)) < 0.0005) return;
+            let rafId = 0;
+            const timer = setTimeout(() => {
+                setIsSettlingZoom(true);
+                setSettledZoom(targetZoom);
+                if (typeof requestAnimationFrame === "function") {
+                    rafId = requestAnimationFrame(() => {
+                        setIsSettlingZoom(false);
+                    });
+                } else {
+                    setIsSettlingZoom(false);
+                }
+            }, 250);
+            return () => {
+                clearTimeout(timer);
+                if (rafId) cancelAnimationFrame(rafId);
+            };
+        },
+    );
+
+    const relativeScale = createMemo(() => {
+        const base = settledZoom();
+        return base > 0 ? props.zoom / base : 1;
+    });
+
+    const isZoomAnimating = createMemo(
+        () => Math.abs(relativeScale() - 1) > 0.0005,
+    );
 
     const emitMetrics = (w: number, h: number, ch: number) => {
         props.onViewportMetricsChange?.({
@@ -534,9 +581,8 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                     style={{
                         width: `${scaledWidth()}px`,
                         height: `${scaledHeight()}px`,
-                        transform: isPanned()
-                            ? `translate3d(${panOffset().x}px, ${panOffset().y}px, 0)`
-                            : "translate3d(0, 0, 0)",
+                        left: `${panOffset().x}px`,
+                        top: `${panOffset().y}px`,
                     }}
                 >
                     <div
@@ -545,11 +591,20 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                         }}
                         class={cx(
                             logicalFrameStyles,
-                            isPanning() ? noTransitionStyles : undefined,
+                            isPanning() || isSettlingZoom()
+                                ? noTransitionStyles
+                                : undefined,
                         )}
                         style={{
                             width: `${logicalWidth()}px`,
-                            transform: `scale(${props.zoom})`,
+                            zoom: settledZoom(),
+                            "--builder-zoom": String(settledZoom()),
+                            transform: isZoomAnimating()
+                                ? `scale(${relativeScale()})`
+                                : undefined,
+                            "will-change": isZoomAnimating()
+                                ? "transform"
+                                : undefined,
                         }}
                         onClick={(e) => e.stopPropagation()}
                     >
