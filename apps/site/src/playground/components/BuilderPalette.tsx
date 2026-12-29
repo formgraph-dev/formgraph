@@ -1,13 +1,21 @@
-import { css, cva } from "$css";
+import { css, cva, cx } from "$css";
 import type { Node } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { IconButton } from "@pureform/solid-web/icon-button";
+import { Menu } from "@pureform/solid-web/menu";
 import { Tabs } from "@pureform/solid-web/tabs";
 import { Text } from "@pureform/solid-web/text";
 import {
+    ArrowDown,
+    ArrowUp,
     Calendar,
     CheckSquare,
+    ChevronDown,
+    ChevronRight,
+    ChevronsDownUp,
+    ChevronsUpDown,
     Copy,
+    EllipsisVertical,
     Folder,
     GripVertical,
     Hash,
@@ -15,6 +23,7 @@ import {
     Layers,
     List,
     MessageSquare,
+    Plus,
     Repeat,
     ToggleLeft,
     Trash2,
@@ -207,28 +216,92 @@ const helperTextStyles = css({
 const outlineListStyles = css({
     display: "flex",
     flexDirection: "column",
-    gap: "0.2rem",
+    gap: "0.15rem",
+});
+
+const outlineHeaderBarStyles = css({
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "0.35rem",
+    paddingInline: "0.15rem",
+});
+
+const outlineChildrenBranchStyles = css({
+    position: "relative",
+    marginInlineStart: "0.92rem",
+    paddingInlineStart: "0.65rem",
+    borderInlineStartWidth: "1px",
+    borderInlineStartStyle: "solid",
+    borderInlineStartColor: "outlineVariant",
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.15rem",
+});
+
+const outlineNodeWrapperStyles = css({
+    position: "relative",
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.15rem",
+});
+
+const outlineRowConnectorStyles = cva({
+    base: {
+        _before: {
+            content: '""',
+            position: "absolute",
+            insetInlineStart: "-0.65rem",
+            top: "50%",
+            transform: "translateY(-50%)",
+            height: "1px",
+            backgroundColor: "outlineVariant",
+            pointerEvents: "none",
+            zIndex: 1,
+        },
+    },
+    variants: {
+        kind: {
+            container: {
+                _before: {
+                    width: "0.65rem",
+                },
+            },
+            leaf: {
+                _before: {
+                    width: "1.6rem",
+                },
+            },
+        },
+    },
 });
 
 const outlineRowStyles = cva({
     base: {
+        position: "relative",
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: "0.35rem",
-        paddingBlock: "0.3rem",
-        paddingInline: "0.45rem",
+        gap: "0.25rem",
+        minHeight: "1.9rem",
+        paddingBlock: "0.2rem",
+        paddingInline: "0.35rem",
         borderRadius: "small",
-        cursor: "pointer",
-        transition: "background-color 120ms ease",
+        cursor: "grab",
+        userSelect: "none",
+        transition:
+            "background-color 120ms ease, outline-color 120ms ease, opacity 120ms ease",
         "& > [data-outline-actions]": {
             opacity: 0,
             transition: "opacity 120ms ease",
         },
-        "&:hover > [data-outline-actions], &[data-selected='true'] > [data-outline-actions]":
+        "&:hover > [data-outline-actions], &:focus-within > [data-outline-actions], &[data-selected='true'] > [data-outline-actions]":
             {
                 opacity: 1,
             },
+        _active: {
+            cursor: "grabbing",
+        },
     },
     variants: {
         selected: {
@@ -244,7 +317,102 @@ const outlineRowStyles = cva({
                 },
             },
         },
+        dropZone: {
+            none: {},
+            into: {
+                outlineWidth: "1.5px",
+                outlineStyle: "dashed",
+                outlineColor: "primary",
+                backgroundColor:
+                    "color-mix(in srgb, var(--colors-primary) 10%, transparent)",
+            },
+        },
+        dragging: {
+            true: {
+                opacity: 0.4,
+            },
+            false: {},
+        },
     },
+});
+
+const outlineDropLineStyles = cva({
+    base: {
+        position: "absolute",
+        insetInlineStart: "0.2rem",
+        insetInlineEnd: "0.2rem",
+        height: "2px",
+        borderRadius: "full",
+        backgroundColor: "primary",
+        pointerEvents: "none",
+        zIndex: 4,
+    },
+    variants: {
+        edge: {
+            before: {
+                top: "-1px",
+            },
+            after: {
+                bottom: "-1px",
+            },
+        },
+    },
+});
+
+const outlineToggleBtnStyles = css({
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: "1.15rem",
+    height: "1.15rem",
+    padding: "0",
+    border: "none",
+    borderRadius: "small",
+    backgroundColor: "transparent",
+    color: "onSurfaceVariant",
+    cursor: "pointer",
+    flexShrink: 0,
+    _hover: {
+        backgroundColor: "surfaceContainerHighest",
+        color: "onSurface",
+    },
+});
+
+const outlineToggleSpacerStyles = css({
+    width: "1.15rem",
+    height: "1.15rem",
+    flexShrink: 0,
+});
+
+const outlineCountBadgeStyles = css({
+    paddingInline: "0.35rem",
+    borderRadius: "full",
+    backgroundColor: "surfaceContainerHigh",
+    color: "onSurfaceVariant",
+    textStyle: "labelSmall",
+    fontSize: "0.68rem",
+    lineHeight: "1.1rem",
+    flexShrink: 0,
+});
+
+const menuIconMoveStyles = css({
+    color: "secondary",
+});
+
+const menuIconAddStyles = css({
+    color: "primary",
+});
+
+const menuIconDuplicateStyles = css({
+    color: "tertiary",
+});
+
+const menuIconDeleteStyles = css({
+    color: "error",
+});
+
+const dangerMenuItemStyles = css({
+    color: "error",
 });
 
 const outlineLabelStyles = css({
@@ -319,30 +487,279 @@ function countNodes(nodes: readonly Node[]): number {
     return total;
 }
 
+function isContainerNode(node: Node): boolean {
+    return node.kind === "group" || node.kind === "array";
+}
+
+function collectContainerKeys(
+    nodes: readonly Node[],
+    parentPath: readonly string[] = [],
+): string[] {
+    const keys: string[] = [];
+    for (const node of nodes) {
+        const path = [...parentPath, node.id];
+        if (isContainerNode(node)) {
+            keys.push(path.join("/"));
+            keys.push(...collectContainerKeys(getChildNodes(node), path));
+        }
+    }
+    return keys;
+}
+
+function isDescendantPath(
+    candidate: readonly string[],
+    ancestor: readonly string[],
+): boolean {
+    if (candidate.length < ancestor.length) return false;
+    for (let i = 0; i < ancestor.length; i += 1) {
+        if (candidate[i] !== ancestor[i]) return false;
+    }
+    return true;
+}
+
+type OutlineDropZone = "before" | "after" | "into" | null;
+
+function OutlineRowMenu(props: {
+    readonly nodeId: string;
+    readonly isContainer: boolean;
+    readonly canMoveUp: boolean;
+    readonly canMoveDown: boolean;
+    readonly onMoveUp: () => void;
+    readonly onMoveDown: () => void;
+    readonly onAddFieldInside: () => void;
+    readonly onDuplicate: () => void;
+    readonly onDelete: () => void;
+}): SolidElement {
+    const [mounted, setMounted] = createSignal(false);
+
+    return (
+        <Show
+            when={mounted()}
+            fallback={
+                <ActionTooltip text="Node actions">
+                    <IconButton
+                        type="button"
+                        size="xsmall"
+                        variant="standard"
+                        aria-label={`Actions for ${props.nodeId}`}
+                        icon={<LucideIcon icon={EllipsisVertical} size={13} />}
+                        onClick={() => setMounted(true)}
+                    />
+                </ActionTooltip>
+            }
+        >
+            {(_open) => (
+                <Menu.Root
+                    defaultOpen
+                    onSelect={(details) => {
+                        if (details.value === "move-up") {
+                            props.onMoveUp();
+                        } else if (details.value === "move-down") {
+                            props.onMoveDown();
+                        } else if (details.value === "add-field") {
+                            props.onAddFieldInside();
+                        } else if (details.value === "duplicate") {
+                            props.onDuplicate();
+                        } else if (details.value === "delete") {
+                            props.onDelete();
+                        }
+                    }}
+                >
+                    <ActionTooltip text="Node actions">
+                        <Menu.Trigger
+                            as={IconButton}
+                            type="button"
+                            size="xsmall"
+                            variant="standard"
+                            aria-label={`Actions for ${props.nodeId}`}
+                            icon={
+                                <LucideIcon icon={EllipsisVertical} size={13} />
+                            }
+                        />
+                    </ActionTooltip>
+                    <Menu.Positioner>
+                        <Menu.Content>
+                            <Menu.Item
+                                value="move-up"
+                                disabled={!props.canMoveUp}
+                            >
+                                <Menu.ItemLeading class={menuIconMoveStyles}>
+                                    <LucideIcon icon={ArrowUp} size={14} />
+                                </Menu.ItemLeading>
+                                <Menu.ItemContent>
+                                    <Menu.ItemLabel>Move up</Menu.ItemLabel>
+                                </Menu.ItemContent>
+                            </Menu.Item>
+                            <Menu.Item
+                                value="move-down"
+                                disabled={!props.canMoveDown}
+                            >
+                                <Menu.ItemLeading class={menuIconMoveStyles}>
+                                    <LucideIcon icon={ArrowDown} size={14} />
+                                </Menu.ItemLeading>
+                                <Menu.ItemContent>
+                                    <Menu.ItemLabel>Move down</Menu.ItemLabel>
+                                </Menu.ItemContent>
+                            </Menu.Item>
+                            <Show when={props.isContainer}>
+                                <Menu.Item value="add-field">
+                                    <Menu.ItemLeading class={menuIconAddStyles}>
+                                        <LucideIcon icon={Plus} size={14} />
+                                    </Menu.ItemLeading>
+                                    <Menu.ItemContent>
+                                        <Menu.ItemLabel>
+                                            Add field inside
+                                        </Menu.ItemLabel>
+                                    </Menu.ItemContent>
+                                </Menu.Item>
+                            </Show>
+                            <Menu.Item value="duplicate">
+                                <Menu.ItemLeading
+                                    class={menuIconDuplicateStyles}
+                                >
+                                    <LucideIcon icon={Copy} size={14} />
+                                </Menu.ItemLeading>
+                                <Menu.ItemContent>
+                                    <Menu.ItemLabel>Duplicate</Menu.ItemLabel>
+                                </Menu.ItemContent>
+                            </Menu.Item>
+                            <Menu.Item
+                                value="delete"
+                                class={dangerMenuItemStyles}
+                            >
+                                <Menu.ItemLeading class={menuIconDeleteStyles}>
+                                    <LucideIcon icon={Trash2} size={14} />
+                                </Menu.ItemLeading>
+                                <Menu.ItemContent>
+                                    <Menu.ItemLabel>Delete</Menu.ItemLabel>
+                                </Menu.ItemContent>
+                            </Menu.Item>
+                        </Menu.Content>
+                    </Menu.Positioner>
+                </Menu.Root>
+            )}
+        </Show>
+    );
+}
+
 function OutlineBranch(props: {
     readonly nodes: readonly Node[];
     readonly parentPath: readonly string[];
     readonly depth: number;
     readonly activePath: readonly string[] | null;
+    readonly collapsedKeys: () => ReadonlySet<string>;
+    readonly onToggleCollapse: (key: string) => void;
+    readonly onExpandKey: (key: string) => void;
+    readonly dragging: () => PreviewDragState | null;
     readonly onDragStateChange: (next: PreviewDragState | null) => void;
+    readonly onDropOnNode: (
+        targetParentPath: readonly string[],
+        targetNodeId: string,
+        edge: "before" | "after",
+        payload: PreviewDragState,
+    ) => void;
+    readonly onDropOnContainer: (
+        targetParentPath: readonly string[],
+        payload: PreviewDragState,
+    ) => void;
+    readonly onReorderNode: (
+        parentPath: readonly string[],
+        fromId: string,
+        toId: string,
+    ) => void;
+    readonly onAddKindInto: (
+        parentPath: readonly string[],
+        kind: BuilderAddKind,
+    ) => void;
     readonly onSelectNode: (path: readonly string[]) => void;
     readonly onDuplicateNode: (path: readonly string[]) => void;
     readonly onDeleteNode: (path: readonly string[]) => void;
 }): SolidElement {
     return (
         <For each={props.nodes}>
-            {(node) => {
+            {(node, index) => {
                 const path = () => [...props.parentPath, node.id];
+                const pathKey = () => path().join("/");
                 const isSelected = () => pathsEqual(props.activePath, path());
+                const container = () => isContainerNode(node);
                 const children = () => getChildNodes(node);
+                const isCollapsed = () => props.collapsedKeys().has(pathKey());
+                const [dropZone, setDropZone] =
+                    createSignal<OutlineDropZone>(null);
+                let rowEl: HTMLDivElement | undefined;
+
+                const isDraggingSelf = createMemo(() => {
+                    const d = props.dragging();
+                    return Boolean(
+                        d &&
+                        d.kind === "node" &&
+                        d.nodeId === node.id &&
+                        pathsEqual(d.parentPath, props.parentPath),
+                    );
+                });
+
+                const canAcceptDrop = (
+                    payload: PreviewDragState | null,
+                ): boolean => {
+                    if (!payload) return false;
+                    if (payload.kind === "palette") return true;
+                    if (
+                        payload.nodeId === node.id &&
+                        pathsEqual(payload.parentPath, props.parentPath)
+                    ) {
+                        return false;
+                    }
+                    const draggedPath = [...payload.parentPath, payload.nodeId];
+                    return !isDescendantPath(path(), draggedPath);
+                };
+
+                const computeZone = (e: DragEvent): OutlineDropZone => {
+                    if (!rowEl) return "after";
+                    const rect = rowEl.getBoundingClientRect();
+                    const ratio =
+                        rect.height > 0
+                            ? (e.clientY - rect.top) / rect.height
+                            : 0.5;
+                    if (container()) {
+                        if (ratio < 0.28) return "before";
+                        if (ratio > 0.72) return "after";
+                        return "into";
+                    }
+                    return ratio < 0.5 ? "before" : "after";
+                };
+
+                const readPayload = (
+                    dt: DataTransfer | null,
+                ): PreviewDragState | null => {
+                    const active = props.dragging();
+                    if (active) return active;
+                    const raw = dt?.getData(PALETTE_DRAG_MIME);
+                    return raw
+                        ? { kind: "palette", addKind: raw as BuilderAddKind }
+                        : null;
+                };
 
                 return (
-                    <>
+                    <div class={outlineNodeWrapperStyles}>
                         <div
-                            class={outlineRowStyles({ selected: isSelected() })}
-                            style={{
-                                "padding-inline-start": `${0.45 + props.depth * 0.85}rem`,
+                            ref={(el) => {
+                                rowEl = el;
                             }}
+                            class={cx(
+                                outlineRowStyles({
+                                    selected: isSelected(),
+                                    dropZone:
+                                        dropZone() === "into" ? "into" : "none",
+                                    dragging: isDraggingSelf(),
+                                }),
+                                props.depth > 0
+                                    ? outlineRowConnectorStyles({
+                                          kind: container()
+                                              ? "container"
+                                              : "leaf",
+                                      })
+                                    : undefined,
+                            )}
                             draggable="true"
                             data-selected={isSelected() ? "true" : undefined}
                             onClick={() => props.onSelectNode(path())}
@@ -361,9 +778,111 @@ function OutlineBranch(props: {
                                     );
                                 }
                             }}
-                            onDragEnd={() => props.onDragStateChange(null)}
+                            onDragEnd={() => {
+                                setDropZone(null);
+                                props.onDragStateChange(null);
+                            }}
+                            onDragOver={(e) => {
+                                const payload = readPayload(e.dataTransfer);
+                                if (!canAcceptDrop(payload)) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (e.dataTransfer) {
+                                    e.dataTransfer.dropEffect =
+                                        payload?.kind === "palette"
+                                            ? "copy"
+                                            : "move";
+                                }
+                                setDropZone(computeZone(e));
+                            }}
+                            onDragLeave={(e) => {
+                                if (
+                                    rowEl &&
+                                    e.relatedTarget instanceof Node &&
+                                    rowEl.contains(e.relatedTarget)
+                                ) {
+                                    return;
+                                }
+                                setDropZone(null);
+                            }}
+                            onDrop={(e) => {
+                                const payload = readPayload(e.dataTransfer);
+                                const zone = dropZone();
+                                setDropZone(null);
+                                props.onDragStateChange(null);
+                                if (
+                                    !payload ||
+                                    !zone ||
+                                    !canAcceptDrop(payload)
+                                )
+                                    return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (zone === "into") {
+                                    props.onExpandKey(pathKey());
+                                    props.onDropOnContainer(path(), payload);
+                                } else {
+                                    props.onDropOnNode(
+                                        props.parentPath,
+                                        node.id,
+                                        zone,
+                                        payload,
+                                    );
+                                }
+                            }}
                         >
+                            <Show
+                                when={
+                                    dropZone() === "before" ||
+                                    dropZone() === "after"
+                                }
+                            >
+                                <div
+                                    class={outlineDropLineStyles({
+                                        edge:
+                                            dropZone() === "before"
+                                                ? "before"
+                                                : "after",
+                                    })}
+                                    aria-hidden="true"
+                                />
+                            </Show>
                             <div class={outlineLabelStyles}>
+                                <Show
+                                    when={container()}
+                                    fallback={
+                                        <span
+                                            class={outlineToggleSpacerStyles}
+                                            aria-hidden="true"
+                                        />
+                                    }
+                                >
+                                    <button
+                                        type="button"
+                                        class={outlineToggleBtnStyles}
+                                        aria-label={
+                                            isCollapsed()
+                                                ? `Expand ${nodeDisplayLabel(node)}`
+                                                : `Collapse ${nodeDisplayLabel(node)}`
+                                        }
+                                        aria-expanded={
+                                            isCollapsed() ? "false" : "true"
+                                        }
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            props.onToggleCollapse(pathKey());
+                                        }}
+                                    >
+                                        <LucideIcon
+                                            icon={
+                                                isCollapsed()
+                                                    ? ChevronRight
+                                                    : ChevronDown
+                                            }
+                                            size={13}
+                                        />
+                                    </button>
+                                </Show>
                                 <LucideIcon icon={nodeIcon(node)} size={14} />
                                 <Text
                                     as="span"
@@ -372,59 +891,90 @@ function OutlineBranch(props: {
                                 >
                                     {nodeDisplayLabel(node)}
                                 </Text>
+                                <Show
+                                    when={
+                                        container() &&
+                                        isCollapsed() &&
+                                        children().length > 0
+                                    }
+                                >
+                                    <span class={outlineCountBadgeStyles}>
+                                        {children().length}
+                                    </span>
+                                </Show>
                             </div>
                             <div
                                 class={outlineActionsStyles}
                                 data-outline-actions=""
                                 onClick={(e) => e.stopPropagation()}
                             >
-                                <ActionTooltip text="Duplicate">
-                                    <IconButton
-                                        type="button"
-                                        size="xsmall"
-                                        variant="standard"
-                                        aria-label={`Duplicate ${node.id}`}
-                                        icon={
-                                            <LucideIcon icon={Copy} size={12} />
+                                <OutlineRowMenu
+                                    nodeId={node.id}
+                                    isContainer={container()}
+                                    canMoveUp={index() > 0}
+                                    canMoveDown={
+                                        index() < props.nodes.length - 1
+                                    }
+                                    onMoveUp={() => {
+                                        const prev = props.nodes[index() - 1];
+                                        if (prev) {
+                                            props.onReorderNode(
+                                                props.parentPath,
+                                                node.id,
+                                                prev.id,
+                                            );
                                         }
-                                        onClick={() =>
-                                            props.onDuplicateNode(path())
+                                    }}
+                                    onMoveDown={() => {
+                                        const next = props.nodes[index() + 1];
+                                        if (next) {
+                                            props.onReorderNode(
+                                                props.parentPath,
+                                                node.id,
+                                                next.id,
+                                            );
                                         }
-                                    />
-                                </ActionTooltip>
-                                <ActionTooltip text="Delete">
-                                    <IconButton
-                                        type="button"
-                                        size="xsmall"
-                                        variant="standard"
-                                        color="error"
-                                        aria-label={`Delete ${node.id}`}
-                                        icon={
-                                            <LucideIcon
-                                                icon={Trash2}
-                                                size={12}
-                                            />
-                                        }
-                                        onClick={() =>
-                                            props.onDeleteNode(path())
-                                        }
-                                    />
-                                </ActionTooltip>
+                                    }}
+                                    onAddFieldInside={() => {
+                                        props.onExpandKey(pathKey());
+                                        props.onAddKindInto(path(), "text");
+                                    }}
+                                    onDuplicate={() =>
+                                        props.onDuplicateNode(path())
+                                    }
+                                    onDelete={() => props.onDeleteNode(path())}
+                                />
                             </div>
                         </div>
-                        <Show when={children().length > 0}>
-                            <OutlineBranch
-                                nodes={children()}
-                                parentPath={path()}
-                                depth={props.depth + 1}
-                                activePath={props.activePath}
-                                onDragStateChange={props.onDragStateChange}
-                                onSelectNode={props.onSelectNode}
-                                onDuplicateNode={props.onDuplicateNode}
-                                onDeleteNode={props.onDeleteNode}
-                            />
+                        <Show
+                            when={
+                                container() &&
+                                !isCollapsed() &&
+                                children().length > 0
+                            }
+                        >
+                            <div class={outlineChildrenBranchStyles}>
+                                <OutlineBranch
+                                    nodes={children()}
+                                    parentPath={path()}
+                                    depth={props.depth + 1}
+                                    activePath={props.activePath}
+                                    collapsedKeys={props.collapsedKeys}
+                                    onToggleCollapse={props.onToggleCollapse}
+                                    onExpandKey={props.onExpandKey}
+                                    dragging={props.dragging}
+                                    onDragStateChange={props.onDragStateChange}
+                                    onDropOnNode={props.onDropOnNode}
+                                    onDropOnContainer={props.onDropOnContainer}
+                                    onReorderNode={props.onReorderNode}
+                                    onAddKindInto={props.onAddKindInto}
+                                    onSelectNode={props.onSelectNode}
+                                    onDuplicateNode={props.onDuplicateNode}
+                                    onDeleteNode={props.onDeleteNode}
+                                />
+                            </div>
                         </Show>
-                    </>
+                    </div>
                 );
             }}
         </For>
@@ -434,8 +984,28 @@ function OutlineBranch(props: {
 export interface BuilderPaletteProps {
     readonly nodes: readonly Node[];
     readonly activePath: readonly string[] | null;
+    readonly dragging: () => PreviewDragState | null;
     readonly onAddKind: (kind: BuilderAddKind) => void;
+    readonly onAddKindInto: (
+        parentPath: readonly string[],
+        kind: BuilderAddKind,
+    ) => void;
     readonly onDragStateChange: (next: PreviewDragState | null) => void;
+    readonly onDropOnNode: (
+        targetParentPath: readonly string[],
+        targetNodeId: string,
+        edge: "before" | "after",
+        payload: PreviewDragState,
+    ) => void;
+    readonly onDropOnContainer: (
+        targetParentPath: readonly string[],
+        payload: PreviewDragState,
+    ) => void;
+    readonly onReorderNode: (
+        parentPath: readonly string[],
+        fromId: string,
+        toId: string,
+    ) => void;
     readonly onSelectNode: (path: readonly string[]) => void;
     readonly onDuplicateNode: (path: readonly string[]) => void;
     readonly onDeleteNode: (path: readonly string[]) => void;
@@ -443,7 +1013,45 @@ export interface BuilderPaletteProps {
 
 export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
     const [tab, setTab] = createSignal("components");
+    const [collapsedKeys, setCollapsedKeys] = createSignal<ReadonlySet<string>>(
+        new Set(),
+    );
     const nodeCount = createMemo(() => countNodes(props.nodes));
+    const allContainerKeys = createMemo(() =>
+        collectContainerKeys(props.nodes),
+    );
+    const allCollapsed = createMemo(() => {
+        const keys = allContainerKeys();
+        if (keys.length === 0) return false;
+        const collapsed = collapsedKeys();
+        return keys.every((k) => collapsed.has(k));
+    });
+
+    const toggleCollapse = (key: string) => {
+        setCollapsedKeys((prev) => {
+            const next = new Set(prev);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+        });
+    };
+
+    const expandKey = (key: string) => {
+        setCollapsedKeys((prev) => {
+            if (!prev.has(key)) return prev;
+            const next = new Set(prev);
+            next.delete(key);
+            return next;
+        });
+    };
+
+    const toggleAllContainers = () => {
+        if (allCollapsed()) {
+            setCollapsedKeys(new Set<string>());
+        } else {
+            setCollapsedKeys(new Set<string>(allContainerKeys()));
+        }
+    };
 
     const renderTile = (item: PaletteItemDef) => (
         <button
@@ -535,6 +1143,46 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
 
             <Show when={tab() === "outline"}>
                 <div class={scrollBodyStyles}>
+                    <Show when={allContainerKeys().length > 0}>
+                        <div class={outlineHeaderBarStyles}>
+                            <Text
+                                as="span"
+                                textStyle="bodySmall"
+                                class={helperTextStyles}
+                            >
+                                Drag to rearrange or drop into groups
+                            </Text>
+                            <ActionTooltip
+                                text={
+                                    allCollapsed()
+                                        ? "Expand all groups"
+                                        : "Collapse all groups"
+                                }
+                            >
+                                <IconButton
+                                    type="button"
+                                    size="xsmall"
+                                    variant="standard"
+                                    aria-label={
+                                        allCollapsed()
+                                            ? "Expand all groups"
+                                            : "Collapse all groups"
+                                    }
+                                    icon={
+                                        <LucideIcon
+                                            icon={
+                                                allCollapsed()
+                                                    ? ChevronsUpDown
+                                                    : ChevronsDownUp
+                                            }
+                                            size={14}
+                                        />
+                                    }
+                                    onClick={toggleAllContainers}
+                                />
+                            </ActionTooltip>
+                        </div>
+                    </Show>
                     <Show
                         when={props.nodes.length > 0}
                         fallback={
@@ -554,7 +1202,15 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
                                 parentPath={[]}
                                 depth={0}
                                 activePath={props.activePath}
+                                collapsedKeys={collapsedKeys}
+                                onToggleCollapse={toggleCollapse}
+                                onExpandKey={expandKey}
+                                dragging={props.dragging}
                                 onDragStateChange={props.onDragStateChange}
+                                onDropOnNode={props.onDropOnNode}
+                                onDropOnContainer={props.onDropOnContainer}
+                                onReorderNode={props.onReorderNode}
+                                onAddKindInto={props.onAddKindInto}
                                 onSelectNode={props.onSelectNode}
                                 onDuplicateNode={props.onDuplicateNode}
                                 onDeleteNode={props.onDeleteNode}

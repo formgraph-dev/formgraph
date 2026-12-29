@@ -557,8 +557,25 @@ function FormBuilderPage(): SolidElement {
                         <BuilderPalette
                             nodes={parsedBuilderState()?.nodes ?? []}
                             activePath={activeNodePath()}
+                            dragging={dragging}
                             onAddKind={handleAddKind}
+                            onAddKindInto={(parentPath, kind) => {
+                                const res = insertSchemaNode(
+                                    schemaText(),
+                                    parentPath,
+                                    null,
+                                    kind,
+                                );
+                                if (res) {
+                                    commitSchemaEdit(res.schemaText);
+                                    handleSelectNode(res.insertedPath);
+                                    if (mode() !== "edit") setMode("edit");
+                                }
+                            }}
                             onDragStateChange={setDragging}
+                            onDropOnNode={handleDropOnNode}
+                            onDropOnContainer={handleDropOnContainer}
+                            onReorderNode={handleReorderNode}
                             onSelectNode={handleSelectNode}
                             onDuplicateNode={handleDuplicateNode}
                             onDeleteNode={handleDeleteNode}
