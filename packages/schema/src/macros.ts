@@ -18,6 +18,7 @@ import type {
     DynamicGroup,
     FormSchema,
     FormSchemaInput,
+    ArrayItemNode,
     Group,
     InputField,
     InputNode,
@@ -1216,7 +1217,7 @@ export function expandSchema(
                     // Leave a placeholder-free failure; diagnostics already recorded
                     return {
                         ...node,
-                        item: node.item as unknown as Node,
+                        item: node.item as unknown as ArrayItemNode<Node>,
                     };
                 }
                 if (expanded.length !== 1) {
@@ -1242,7 +1243,8 @@ export function expandSchema(
                     );
                     return {
                         ...node,
-                        item: (expanded[0] ?? node.item) as unknown as Node,
+                        item: (expanded[0] ??
+                            node.item) as unknown as ArrayItemNode<Node>,
                     };
                 }
                 const single = expanded[0]!;
@@ -1256,7 +1258,7 @@ export function expandSchema(
                 );
                 return {
                     ...node,
-                    item: single,
+                    item: single as ArrayItemNode<Node>,
                 };
             }
 
@@ -1267,7 +1269,7 @@ export function expandSchema(
             );
             return {
                 ...node,
-                item: expandedItem,
+                item: expandedItem as ArrayItemNode<Node>,
             };
         }
 

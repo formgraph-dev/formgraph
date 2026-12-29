@@ -15,8 +15,12 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
+import type { NodeNoticeSummary } from "../notices";
 import {
+    clampViewportWidth,
     clampZoom,
+    MAX_VIEWPORT_WIDTH,
+    MIN_VIEWPORT_WIDTH,
     resolveActiveLayoutBreakpoint,
     resolveLogicalWidth,
     type ViewportBreakpointId,
@@ -96,7 +100,7 @@ const modePillStyles = cva({
                 backgroundColor: "secondaryContainer",
                 color: "onSecondaryContainer",
             },
-            active: {
+            live: {
                 backgroundColor: "primaryContainer",
                 color: "onPrimaryContainer",
             },
@@ -226,12 +230,53 @@ const resetPanBtnStyles = css({
     },
 });
 
+const viewportResizeHandleStyles = cva({
+    base: {
+        position: "absolute",
+        top: "0",
+        bottom: "0",
+        width: "14px",
+        zIndex: 15,
+        cursor: "ew-resize",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        touchAction: "none",
+        userSelect: "none",
+        "& > span": {
+            width: "4px",
+            height: "2.5rem",
+            borderRadius: "full",
+            backgroundColor: "outlineVariant",
+            transition:
+                "background-color 140ms ease, height 140ms ease, width 140ms ease",
+        },
+        "&:hover > span, &[data-resizing='true'] > span": {
+            backgroundColor: "primary",
+            height: "3.5rem",
+            width: "5px",
+        },
+    },
+    variants: {
+        side: {
+            start: {
+                insetInlineStart: "-16px",
+            },
+            end: {
+                insetInlineEnd: "-16px",
+            },
+        },
+    },
+});
+
 export interface BuilderViewportProps {
     readonly engine: BuilderEngine | null;
     readonly targetId: string;
     readonly presetId: string;
     readonly mode: BuilderMode;
     readonly breakpoint: ViewportBreakpointId;
+    readonly customWidth?: number | null;
+    readonly onCustomWidthChange?: (width: number | null) => void;
     readonly zoom: number;
     readonly resetViewSeq?: number;
     readonly focusNodeRequest?: ViewportFocusRequest | null;
@@ -263,7 +308,8 @@ export interface BuilderViewportProps {
     ) => void;
     readonly onResizeNode: (nodePath: readonly string[], span: number) => void;
     readonly trackGuidePath?: () => readonly string[] | null;
-    readonly onOpenJsonInspector: () => void;
+    readonly nodeNotices?: ReadonlyMap<string, NodeNoticeSummary>;
+    readonly onOpenNotices: () => void;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -289,6 +335,9 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
         readonly y: number;
     }>({ x: 0, y: 0 });
     const [isPanning, setIsPanning] = createSignal(false);
+    const [resizingSide, setResizingSide] = createSignal<
+        "start" | "end" | null
+    >(null);
     const [spaceHeld, setSpaceHeld] = createSignal(false);
     let didPanDrag = false;
     let scrollEl: HTMLDivElement | undefined;
@@ -493,7 +542,7 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                     }
                 }
                 if (frameEl) {
-                    const ch = Math.max(200, frameEl.offsetHeight);
+                    const ch = Math.max(48, Math.round(frameEl.offsetHeight));
                     if (Math.abs(ch - lastCh) > 1) {
                         lastCh = ch;
                         setContentHeight(ch);
@@ -584,9 +633,45 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
         props.onZoomChange?.(nextZoom);
     };
 
-    const logicalWidth = createMemo(() =>
-        resolveLogicalWidth(props.breakpoint, viewportWidth()),
+    const logicalWidth = createMemo(
+        () =>
+            props.customWidth ??
+            resolveLogicalWidth(props.breakpoint, viewportWidth()),
     );
+
+    const startWidthResize = (side: "start" | "end", e: PointerEvent) => {
+        if (e.button !== 0 || !props.onCustomWidthChange) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        const handleEl = e.currentTarget as HTMLElement;
+        handleEl.setPointerCapture?.(e.pointerId);
+
+        const startX = e.clientX;
+        const startW = logicalWidth();
+        const currentZoom = Math.max(0.1, props.zoom);
+        const dir = side === "end" ? 1 : -1;
+        setResizingSide(side);
+
+        const onMove = (ev: PointerEvent) => {
+            const dx = (ev.clientX - startX) * dir;
+            // Frame is horizontally centered, so moving one edge by dx
+            // changes total scaled width by 2 * dx.
+            const nextW = clampViewportWidth(startW + (dx * 2) / currentZoom);
+            props.onCustomWidthChange?.(nextW);
+        };
+
+        const cleanup = () => {
+            setResizingSide(null);
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", cleanup);
+            window.removeEventListener("pointercancel", cleanup);
+        };
+
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", cleanup);
+        window.addEventListener("pointercancel", cleanup);
+    };
 
     const activeBp = createMemo(() =>
         resolveActiveLayoutBreakpoint(logicalWidth()).toUpperCase(),
@@ -624,17 +709,17 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                         <span>
                             {props.mode === "edit"
                                 ? "Edit Mode · Logic Paused"
-                                : "Active Mode · Live FormGraph"}
+                                : "Live Mode · FormGraph Running"}
                         </span>
                     </span>
                     <Show when={props.hasSchemaErrors}>
                         <button
                             type="button"
                             class={errorPillBtnStyles}
-                            onClick={() => props.onOpenJsonInspector()}
+                            onClick={() => props.onOpenNotices()}
                         >
                             <LucideIcon icon={AlertTriangle} size={12} />
-                            <span>Schema error — open JSON inspector</span>
+                            <span>Schema error — view notices</span>
                         </button>
                     </Show>
                 </div>
@@ -649,6 +734,16 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                         >
                             <LucideIcon icon={Hand} size={12} />
                             <span>Center canvas</span>
+                        </button>
+                    </Show>
+                    <Show when={props.customWidth != null}>
+                        <button
+                            type="button"
+                            class={resetPanBtnStyles}
+                            title="Reset custom width to active breakpoint"
+                            onClick={() => props.onCustomWidthChange?.(null)}
+                        >
+                            <span>Reset width</span>
                         </button>
                     </Show>
                     <span class={metaPillStyles}>
@@ -680,7 +775,9 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                 <div
                     class={cx(
                         scaledStageBoxStyles,
-                        isPanning() ? noTransitionStyles : undefined,
+                        isPanning() || resizingSide() !== null
+                            ? noTransitionStyles
+                            : undefined,
                     )}
                     style={{
                         width: `${scaledWidth()}px`,
@@ -689,13 +786,61 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                         top: `${panOffset().y}px`,
                     }}
                 >
+                    <Show when={props.onCustomWidthChange}>
+                        <div
+                            class={viewportResizeHandleStyles({
+                                side: "start",
+                            })}
+                            role="separator"
+                            aria-orientation="vertical"
+                            aria-label="Resize viewport width (left edge)"
+                            aria-valuemin={MIN_VIEWPORT_WIDTH}
+                            aria-valuemax={MAX_VIEWPORT_WIDTH}
+                            aria-valuenow={logicalWidth()}
+                            data-resizing={
+                                resizingSide() === "start" ? "true" : undefined
+                            }
+                            title="Drag to resize form width (double-click to reset)"
+                            onPointerDown={(e) => startWidthResize("start", e)}
+                            onDblClick={(e) => {
+                                e.stopPropagation();
+                                props.onCustomWidthChange?.(null);
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <span aria-hidden="true" />
+                        </div>
+                        <div
+                            class={viewportResizeHandleStyles({ side: "end" })}
+                            role="separator"
+                            aria-orientation="vertical"
+                            aria-label="Resize viewport width (right edge)"
+                            aria-valuemin={MIN_VIEWPORT_WIDTH}
+                            aria-valuemax={MAX_VIEWPORT_WIDTH}
+                            aria-valuenow={logicalWidth()}
+                            data-resizing={
+                                resizingSide() === "end" ? "true" : undefined
+                            }
+                            title="Drag to resize form width (double-click to reset)"
+                            onPointerDown={(e) => startWidthResize("end", e)}
+                            onDblClick={(e) => {
+                                e.stopPropagation();
+                                props.onCustomWidthChange?.(null);
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <span aria-hidden="true" />
+                        </div>
+                    </Show>
                     <div
                         ref={(el) => {
                             frameEl = el;
                         }}
                         class={cx(
                             logicalFrameStyles,
-                            isPanning() || isSettlingZoom()
+                            isPanning() ||
+                                isSettlingZoom() ||
+                                resizingSide() !== null
                                 ? noTransitionStyles
                                 : undefined,
                         )}
@@ -730,6 +875,7 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                             onReorderNode={props.onReorderNode}
                             onResizeNode={props.onResizeNode}
                             trackGuidePath={props.trackGuidePath}
+                            nodeNotices={props.nodeNotices}
                         />
                         <Show when={spaceHeld() || isPanning()}>
                             <div

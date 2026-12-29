@@ -1046,6 +1046,26 @@ const built = (() => {
         "Group",
     );
 
+    const checkArrayItemGroupDataScope = (
+        arr: { readonly item?: unknown },
+        ctx: z.RefinementCtx,
+    ) => {
+        if (
+            arr.item &&
+            typeof arr.item === "object" &&
+            !Array.isArray(arr.item) &&
+            (arr.item as Record<string, unknown>)["kind"] === "group" &&
+            (arr.item as Record<string, unknown>)["dataScope"] === false
+        ) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["item", "dataScope"],
+                message:
+                    "Array item groups always create a row data scope; 'dataScope: false' is not allowed.",
+            });
+        }
+    };
+
     const ArrayNodeSchema = extensible(
         NodeBaseSchema.extend({
             kind: z.literal("array"),
@@ -1061,7 +1081,7 @@ const built = (() => {
             ui: ArrayUiSchema.optional(),
         }),
         "ArrayNode",
-    );
+    ).superRefine(checkArrayItemGroupDataScope);
 
     const InputNodeSchema: z.ZodType<unknown> = z
         .lazy(() =>
@@ -1111,7 +1131,7 @@ const built = (() => {
             serializeAs: z.string().min(1).optional(),
             ui: ArrayUiSchema.optional(),
         }),
-    );
+    ).superRefine(checkArrayItemGroupDataScope);
 
     const FormSchemaBaseShape = {
         $schema: z.string().optional(),

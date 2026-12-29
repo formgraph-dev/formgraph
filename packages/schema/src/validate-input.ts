@@ -1592,6 +1592,24 @@ function validateNode(
                     ),
                 );
             }
+            if (
+                isRecord(raw["item"]) &&
+                raw["item"]["kind"] === "group" &&
+                raw["item"]["dataScope"] === false
+            ) {
+                ctx.diagnostics.push(
+                    createDiagnostic(
+                        "E_SCHEMA",
+                        "validate-input",
+                        "Array item groups always create a row data scope; 'dataScope: false' is not allowed.",
+                        {
+                            location: {
+                                pointer: ptr(ptr(pointer, "item"), "dataScope"),
+                            },
+                        },
+                    ),
+                );
+            }
             sanitized["item"] = validateNode(
                 raw["item"],
                 ptr(pointer, "item"),

@@ -96,6 +96,9 @@ export interface BuilderArrayDraft {
     readonly label: string;
     readonly minItems?: number | undefined;
     readonly maxItems?: number | undefined;
+    readonly itemIsGroup: boolean;
+    readonly itemTracks?: number | undefined;
+    readonly itemColumns?: ContainerColumns | undefined;
     readonly visibleWhenPath: string;
     readonly visibleWhenValue: string;
     readonly layout?: BuilderLayoutDraft | undefined;
@@ -1205,6 +1208,8 @@ export function nodeToArrayDraft(node: Node): BuilderArrayDraft | null {
     if (node.kind !== "array") return null;
     const raw = node as unknown as Record<string, unknown>;
     const simpleVisible = extractSimpleVisibleCondition(raw);
+    const rawItem = isPlainObject(raw["item"]) ? raw["item"] : null;
+    const itemIsGroup = rawItem !== null && rawItem["kind"] === "group";
     return {
         id: node.id,
         label: typeof raw["label"] === "string" ? raw["label"] : "",
@@ -1212,6 +1217,13 @@ export function nodeToArrayDraft(node: Node): BuilderArrayDraft | null {
             typeof raw["minItems"] === "number" ? raw["minItems"] : undefined,
         maxItems:
             typeof raw["maxItems"] === "number" ? raw["maxItems"] : undefined,
+        itemIsGroup,
+        itemTracks: itemIsGroup
+            ? extractContainerTracks(rawItem["layout"])
+            : undefined,
+        itemColumns: itemIsGroup
+            ? extractContainerColumns(rawItem["layout"])
+            : undefined,
         visibleWhenPath: simpleVisible ? simpleVisible.path : "",
         visibleWhenValue: simpleVisible
             ? simpleVisible.operand === null
@@ -1241,6 +1253,18 @@ export function arrayDraftToNode(
         draft.visibleWhenValue,
     );
     applyLayoutDraft(base, draft.layout);
+    if (
+        draft.itemIsGroup &&
+        isPlainObject(existingRaw["item"]) &&
+        existingRaw["item"]["kind"] === "group"
+    ) {
+        const itemClone: Record<string, unknown> = structuredClone(
+            existingRaw["item"],
+        );
+        applyContainerTracks(itemClone, draft.itemTracks);
+        applyContainerColumns(itemClone, draft.itemColumns);
+        base["item"] = itemClone;
+    }
     return base as unknown as Node;
 }
 
@@ -1817,6 +1841,40 @@ export interface DesignSchemaResult {
     readonly conditionalPaths: ReadonlySet<string>;
 }
 
+function isExpressionObject(value: unknown): boolean {
+    return (
+        isPlainObject(value) &&
+        typeof value["lang"] === "string" &&
+        "expr" in value
+    );
+}
+
+function stripLocalizableExpressions(raw: Record<string, unknown>): void {
+    for (const key of [
+        "label",
+        "description",
+        "placeholder",
+        "helperText",
+        "addLabel",
+        "removeLabel",
+        "emptyMessage",
+    ]) {
+        const val = raw[key];
+        if (isPlainObject(val) && isPlainObject(val["params"])) {
+            const hasExpr = Object.values(val["params"]).some(
+                isExpressionObject,
+            );
+            if (hasExpr) {
+                if (typeof val["default"] === "string") {
+                    raw[key] = val["default"];
+                } else {
+                    delete val["params"];
+                }
+            }
+        }
+    }
+}
+
 function stripLogicFromNode(
     raw: Record<string, unknown>,
     parentPath: readonly string[],
@@ -1845,6 +1903,12 @@ function stripLogicFromNode(
     delete raw["effects"];
     delete raw["onSelect"];
     delete raw["onChange"];
+    delete raw["selectedResolverId"];
+    delete raw["cascade"];
+
+    if (isExpressionObject(raw["min"])) delete raw["min"];
+    if (isExpressionObject(raw["max"])) delete raw["max"];
+    stripLocalizableExpressions(raw);
 
     if (raw["kind"] === "field" && isPlainObject(raw["options"])) {
         const opts = raw["options"];
@@ -1862,6 +1926,9 @@ function stripLogicFromNode(
                     },
                 ],
             };
+        } else {
+            delete opts["disableWhen"];
+            delete opts["filterWhen"];
         }
     }
 
@@ -2003,6 +2070,8 @@ export function createDesignSchema(schema: FormSchema): DesignSchemaResult {
     delete cloned["rules"];
     delete cloned["submission"];
     delete cloned["effects"];
+    delete cloned["load"];
+    delete cloned["localeSourceId"];
     if (Array.isArray(cloned["nodes"])) {
         for (const node of cloned["nodes"]) {
             if (isPlainObject(node)) {

@@ -368,6 +368,16 @@ type CustomFieldNodeFor<E extends RegistryEntries> = {
         Record<string, unknown>;
 }[CustomFieldKeys<E>];
 
+type ArrayItemNodeFor<E extends RegistryEntries> =
+    | Exclude<NodeFor<E>, { readonly kind: "group" }>
+    | ({
+          readonly kind: "group";
+          readonly id: string;
+          readonly dataScope?: true;
+          readonly nodes: readonly NodeFor<E>[];
+      } & NodeCommonFor<E> &
+          Record<string, unknown>);
+
 type NodeFor<E extends RegistryEntries> =
     | ({
           readonly kind: "field";
@@ -390,7 +400,7 @@ type NodeFor<E extends RegistryEntries> =
     | ({
           readonly kind: "array";
           readonly id: string;
-          readonly item: NodeFor<E>;
+          readonly item: ArrayItemNodeFor<E>;
       } & NodeCommonFor<E> &
           Record<string, unknown>)
     | ({

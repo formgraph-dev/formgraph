@@ -17,9 +17,10 @@ import {
 } from "solid-js";
 
 import type { BuilderAddKind, CanvasDropPayload } from "../builderModel";
+import type { NodeNoticeSummary } from "../notices";
 import { ActionTooltip } from "./ActionTooltip";
 
-export type BuilderMode = "edit" | "active";
+export type BuilderMode = "edit" | "live";
 
 export type PreviewDragState = CanvasDropPayload;
 
@@ -29,10 +30,12 @@ export interface PreviewLinkValue {
     readonly mode: () => BuilderMode;
     readonly activePath: () => readonly string[] | null;
     readonly conditionalPaths: () => ReadonlySet<string>;
+    readonly nodeNotices: () => ReadonlyMap<string, NodeNoticeSummary>;
     readonly dragging: () => PreviewDragState | null;
     readonly setDragging: (next: PreviewDragState | null) => void;
     readonly registerShell: (key: string, el: HTMLElement) => () => void;
     readonly snapshotRects: () => void;
+    readonly suppressNextTransition: () => void;
     readonly animateLayoutChange: () => void;
     readonly onEditNode: (path: readonly string[]) => void;
     readonly onExitEdit?: () => void;
@@ -178,6 +181,7 @@ export function PreviewLinkProvider(props: {
     ) => void;
     readonly onResizeNode?: (nodePath: readonly string[], span: number) => void;
     readonly trackGuidePath?: () => readonly string[] | null;
+    readonly nodeNotices?: () => ReadonlyMap<string, NodeNoticeSummary>;
     readonly children: SolidElement;
 }): SolidElement {
     const [localDragging, setLocalDragging] =
@@ -192,6 +196,7 @@ export function PreviewLinkProvider(props: {
         else setLocalDragging(next);
     };
     const emptyConditional = new Set<string>();
+    const emptyNotices: ReadonlyMap<string, NodeNoticeSummary> = new Map();
     const elements = new Map<
         string,
         { readonly el: HTMLElement; readonly gen: number }
@@ -200,14 +205,21 @@ export function PreviewLinkProvider(props: {
     const newlyMounted = new Set<string>();
     let armed = false;
     let suppressExitGhosts = false;
+    let ghostsThisFrame = 0;
     let preservedScrollY: number | null = null;
     let generation = 0;
     let lastEngineKey: unknown = untrack(() => props.engineKey);
     let rafId = 0;
 
+    const suppressNextTransition = () => {
+        suppressExitGhosts = true;
+        prevRects.clear();
+        newlyMounted.clear();
+    };
+
     const snapshotRects = () => {
         for (const [key, entry] of elements) {
-            if (entry.el.isConnected) {
+            if (entry.el.isConnected && entry.el.offsetParent !== null) {
                 prevRects.set(key, getDocRect(entry.el));
             }
         }
@@ -229,7 +241,9 @@ export function PreviewLinkProvider(props: {
         const rawDeltas = new Map<string, { dx: number; dy: number }>();
 
         for (const [key, entry] of elements) {
-            if (!entry.el.isConnected) continue;
+            if (!entry.el.isConnected || entry.el.offsetParent === null) {
+                continue;
+            }
             const nextRect = getDocRect(entry.el);
             nextRects.set(key, nextRect);
             const prevRect = prevRects.get(key);
@@ -321,6 +335,7 @@ export function PreviewLinkProvider(props: {
 
         newlyMounted.clear();
         suppressExitGhosts = false;
+        ghostsThisFrame = 0;
         armed = true;
     };
 
@@ -378,13 +393,19 @@ export function PreviewLinkProvider(props: {
             elements.delete(key);
             const isEngineSwap =
                 untrack(() => props.engineKey) !== lastEngineKey;
-            if (armed && !suppressExitGhosts && !isEngineSwap) {
+            if (
+                armed &&
+                !suppressExitGhosts &&
+                !isEngineSwap &&
+                ghostsThisFrame < 3
+            ) {
                 const rect = prevRects.get(key);
                 if (rect) {
                     const parentPreview = el.parentElement?.closest(
                         "[data-preview-node]",
                     );
                     if (!parentPreview || parentPreview.isConnected) {
+                        ghostsThisFrame += 1;
                         spawnExitGhost(el, rect);
                     }
                 }
@@ -396,14 +417,16 @@ export function PreviewLinkProvider(props: {
     return (
         <PreviewLinkContext
             value={{
-                mode: () => props.mode?.() ?? "active",
+                mode: () => props.mode?.() ?? "live",
                 activePath: () => props.activePath(),
                 conditionalPaths: () =>
                     props.conditionalPaths?.() ?? emptyConditional,
+                nodeNotices: () => props.nodeNotices?.() ?? emptyNotices,
                 dragging,
                 setDragging,
                 registerShell,
                 snapshotRects,
+                suppressNextTransition,
                 animateLayoutChange: () => {
                     snapshotRects();
                     scheduleFlip();
@@ -643,6 +666,25 @@ const shellStyles = cva({
                 outlineOffset: "4px",
             },
         },
+        notice: {
+            none: {},
+            error: {
+                outlineWidth: "2px",
+                outlineStyle: "solid",
+                outlineColor: "error",
+                outlineOffset: "4px",
+                boxShadow:
+                    "0 0 0 5px color-mix(in srgb, var(--colors-error) 14%, transparent)",
+            },
+            warning: {
+                outlineWidth: "2px",
+                outlineStyle: "solid",
+                outlineColor: "warning",
+                outlineOffset: "4px",
+                boxShadow:
+                    "0 0 0 5px color-mix(in srgb, var(--colors-warning) 14%, transparent)",
+            },
+        },
     },
 });
 
@@ -717,6 +759,11 @@ const resizeBadgeStyles = css({
 export function usePreviewSnapshot(): () => void {
     const link = useContext(PreviewLinkContext);
     return () => link?.snapshotRects();
+}
+
+export function useSuppressPreviewTransition(): () => void {
+    const link = useContext(PreviewLinkContext);
+    return () => link?.suppressNextTransition();
 }
 
 const rowBreakStyles = css({
@@ -974,6 +1021,7 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
         readonly visual: "top" | "bottom" | "start" | "end";
     } | null>(null);
     const [liveSpan, setLiveSpan] = createSignal<number | null>(null);
+    const [controlsEngaged, setControlsEngaged] = createSignal(false);
     let shellEl: HTMLDivElement | undefined;
     let unregisterShell: (() => void) | undefined;
     let cancelActiveResize: (() => void) | undefined;
@@ -1034,10 +1082,21 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
     };
 
     const visualState = createMemo(() => {
+        if (!isEditMode()) return "idle" as const;
         if (isDraggingSelf()) return "dragging" as const;
         if (dropEdge() !== null) return "dropTarget" as const;
         if (isActive() || liveSpan() !== null) return "active" as const;
         return "idle" as const;
+    });
+
+    const noticeState = createMemo<"none" | "error" | "warning">(() => {
+        if (isDraggingSelf() || dropEdge() !== null) return "none";
+        const sev = link
+            ?.nodeNotices()
+            .get(schemaPath().join("/"))?.highestSeverity;
+        if (sev === "error") return "error";
+        if (sev === "warning") return "warning";
+        return "none";
     });
 
     const mergedStyle = createMemo<Record<string, string | number>>(() => {
@@ -1187,14 +1246,25 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                 }
                 data-preview-node={props.nodeId}
                 data-preview-path={schemaPath().join("/")}
-                data-preview-active={isActive() ? "true" : undefined}
+                data-preview-active={
+                    isEditMode() && isActive() ? "true" : undefined
+                }
                 data-preview-resizing={liveSpan() !== null ? "true" : undefined}
                 class={cx(
-                    shellStyles({ state: visualState() }),
+                    shellStyles({
+                        state: visualState(),
+                        notice: noticeState(),
+                    }),
                     isEditMode() ? editShellCursorStyles : undefined,
                     props.class,
                 )}
                 style={mergedStyle()}
+                onPointerEnter={() => {
+                    if (isEditMode()) setControlsEngaged(true);
+                }}
+                onFocusIn={() => {
+                    if (isEditMode()) setControlsEngaged(true);
+                }}
                 onClick={(e) => {
                     if (!isEditMode() || !link) return;
                     e.stopPropagation();
@@ -1289,7 +1359,13 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                         </span>
                     )}
                 </Show>
-                <Show when={link}>
+                <Show
+                    when={
+                        isEditMode() && (controlsEngaged() || isActive())
+                            ? link
+                            : null
+                    }
+                >
                     {(ctx) => (
                         <>
                             <div

@@ -4,10 +4,13 @@ import { createSignal, Show, type Element as SolidElement } from "solid-js";
 
 const tooltipTriggerWrapStyles = css({
     display: "inline-flex",
+    minWidth: "0",
+    maxWidth: "100%",
 });
 
 export interface ActionTooltipProps {
     readonly text: string;
+    readonly disabled?: boolean;
     readonly children: SolidElement;
 }
 
@@ -16,6 +19,7 @@ export function ActionTooltip(props: ActionTooltipProps): SolidElement {
     let triggerHost: HTMLSpanElement | undefined;
 
     const engage = (restoreFocus: boolean) => {
+        if (props.disabled) return;
         setEngaged(true);
         if (restoreFocus) {
             queueMicrotask(() => {
@@ -29,7 +33,7 @@ export function ActionTooltip(props: ActionTooltipProps): SolidElement {
 
     return (
         <Show
-            when={engaged()}
+            when={engaged() && !props.disabled}
             fallback={
                 <span
                     class={tooltipTriggerWrapStyles}

@@ -41,7 +41,10 @@ import {
     BuilderInspector,
     type InspectorTabId,
 } from "../playground/components/BuilderInspector";
-import { BuilderPalette } from "../playground/components/BuilderPalette";
+import {
+    BuilderPalette,
+    type PaletteTabId,
+} from "../playground/components/BuilderPalette";
 import { BuilderToolbar } from "../playground/components/BuilderToolbar";
 import {
     BuilderViewport,
@@ -50,10 +53,12 @@ import {
 } from "../playground/components/BuilderViewport";
 import { DataSourcesPanel } from "../playground/components/DataSourcesPanel";
 import { DebuggerPanel } from "../playground/components/DebuggerPanel";
+import { NoticesPanel } from "../playground/components/NoticesPanel";
 import type {
     BuilderMode,
     PreviewDragState,
 } from "../playground/components/PreviewLinkContext";
+import { SubmissionsInspector } from "../playground/components/SubmissionsInspector";
 import {
     buildPlaygroundRegistry,
     DEFAULT_PROVIDERS,
@@ -64,6 +69,11 @@ import {
     type MockValidationSourceConfig,
     type SubmissionRecord,
 } from "../playground/dataSources";
+import {
+    buildSchemaNotices,
+    getHighestSeverity,
+    summarizeNoticesByNode,
+} from "../playground/notices";
 import {
     formatPresetSchema,
     getPresetById,
@@ -153,6 +163,7 @@ function FormBuilderPage(): SolidElement {
     const [mode, setMode] = createSignal<BuilderMode>("edit");
     const [breakpoint, setBreakpoint] =
         createSignal<ViewportBreakpointId>("auto");
+    const [customWidth, setCustomWidth] = createSignal<number | null>(null);
     const [zoom, setZoom] = createSignal(1);
     const [resetViewSeq, setResetViewSeq] = createSignal(0);
     let viewportMetrics: ViewportMetrics = {
@@ -163,11 +174,19 @@ function FormBuilderPage(): SolidElement {
 
     const [leftPanelOpen, setLeftPanelOpen] = createSignal(true);
     const [rightPanelOpen, setRightPanelOpen] = createSignal(true);
+    const [paletteTab, setPaletteTab] =
+        createSignal<PaletteTabId>("components");
     const [inspectorTab, setInspectorTab] =
         createSignal<InspectorTabId>("inspector");
     const [dataSourcesDialogOpen, setDataSourcesDialogOpen] =
         createSignal(false);
     const [debuggerDialogOpen, setDebuggerDialogOpen] = createSignal(false);
+    const [noticesDialogOpen, setNoticesDialogOpen] = createSignal(false);
+    const [submissionsDialogOpen, setSubmissionsDialogOpen] =
+        createSignal(false);
+    const [noticesFilterNodeKey, setNoticesFilterNodeKey] = createSignal<
+        string | null
+    >(null);
 
     const [activeNodePath, setActiveNodePath] = createSignal<
         readonly string[] | null
@@ -340,6 +359,21 @@ function FormBuilderPage(): SolidElement {
         validatePlaygroundSchema(debouncedSchemaText(), registry()),
     );
 
+    const schemaNotices = createMemo(() =>
+        buildSchemaNotices(validation(), parsedBuilderState()?.nodes ?? []),
+    );
+    const nodeNoticeMap = createMemo(() =>
+        summarizeNoticesByNode(schemaNotices()),
+    );
+    const highestNoticeSeverity = createMemo(() =>
+        getHighestSeverity(schemaNotices()),
+    );
+
+    const openNoticesDialog = (nodePathKey: string | null = null) => {
+        setNoticesFilterNodeKey(nodePathKey);
+        setNoticesDialogOpen(true);
+    };
+
     let prevValidSchema = initialPreset.schema;
     const lastValidSchema = createMemo(() => {
         const res = validation();
@@ -371,8 +405,18 @@ function FormBuilderPage(): SolidElement {
     });
 
     let prevEngine: BuilderEngine | null = null;
+    let prevEnginePresetId = initialPreset.id;
     const activeEngine = createMemo<BuilderEngine | null>(() => {
         const currentMode = mode();
+        const currentPresetId = untrack(presetId);
+        const samePreset = prevEnginePresetId === currentPresetId;
+        let prevStepId: string | undefined;
+        let prevStepIdx = 0;
+        if (samePreset && prevEngine?.wizard) {
+            const prevWiz = prevEngine.wizard();
+            prevStepIdx = prevWiz.current.get();
+            prevStepId = prevWiz.steps.get()[prevStepIdx]?.id;
+        }
         try {
             const next = (currentMode === "edit"
                 ? createSolidWebFormEngine({
@@ -396,7 +440,24 @@ function FormBuilderPage(): SolidElement {
                           },
                       },
                   })) as unknown as BuilderEngine;
+            if (samePreset && next.wizard && (prevStepId || prevStepIdx > 0)) {
+                const nextWiz = next.wizard();
+                const nextSteps = nextWiz.steps.get();
+                if (nextSteps.length > 0) {
+                    const matchedIdx = prevStepId
+                        ? nextSteps.findIndex((s) => s.id === prevStepId)
+                        : -1;
+                    const targetIdx =
+                        matchedIdx >= 0
+                            ? matchedIdx
+                            : Math.min(prevStepIdx, nextSteps.length - 1);
+                    if (targetIdx > 0) {
+                        nextWiz.goTo(targetIdx);
+                    }
+                }
+            }
             prevEngine = next;
+            prevEnginePresetId = currentPresetId;
             return next;
         } catch {
             return prevEngine;
@@ -564,6 +625,7 @@ function FormBuilderPage(): SolidElement {
     };
 
     const handleChangeBreakpoint = (bp: ViewportBreakpointId) => {
+        setCustomWidth(null);
         setBreakpoint(bp);
         setResetViewSeq((s) => s + 1);
         if (bp === "auto") {
@@ -576,10 +638,9 @@ function FormBuilderPage(): SolidElement {
     };
 
     const handleFitZoom = () => {
-        const logicalW = resolveLogicalWidth(
-            breakpoint(),
-            viewportMetrics.viewportWidth,
-        );
+        const logicalW =
+            customWidth() ??
+            resolveLogicalWidth(breakpoint(), viewportMetrics.viewportWidth);
         setZoom(
             computeFitToScreenZoom(
                 viewportMetrics.viewportWidth,
@@ -605,11 +666,15 @@ function FormBuilderPage(): SolidElement {
                     presetId={presetId()}
                     mode={mode()}
                     breakpoint={breakpoint()}
+                    isCustomWidth={customWidth() !== null}
                     zoom={zoom()}
                     leftPanelOpen={leftPanelOpen()}
                     rightPanelOpen={rightPanelOpen()}
                     canUndoSchema={undoStack().length > 0}
                     canRedoSchema={redoStack().length > 0}
+                    noticeCount={schemaNotices().length}
+                    highestNoticeSeverity={highestNoticeSeverity()}
+                    submissionCount={submissions().length}
                     onSelectPreset={handleSelectPreset}
                     onChangeMode={setMode}
                     onChangeBreakpoint={handleChangeBreakpoint}
@@ -620,6 +685,8 @@ function FormBuilderPage(): SolidElement {
                     onFitZoom={handleFitZoom}
                     onUndoSchema={handleUndoSchema}
                     onRedoSchema={handleRedoSchema}
+                    onOpenNotices={() => openNoticesDialog(null)}
+                    onOpenSubmissions={() => setSubmissionsDialogOpen(true)}
                     onOpenDataSources={() => setDataSourcesDialogOpen(true)}
                     onOpenDebugger={() => setDebuggerDialogOpen(true)}
                     onToggleLeftPanel={() => setLeftPanelOpen((o) => !o)}
@@ -629,6 +696,8 @@ function FormBuilderPage(): SolidElement {
                 <div class={workspaceStyles}>
                     <Show when={leftPanelOpen()}>
                         <BuilderPalette
+                            tab={paletteTab()}
+                            onChangeTab={setPaletteTab}
                             nodes={parsedBuilderState()?.nodes ?? []}
                             activePath={activeNodePath()}
                             dragging={dragging}
@@ -654,6 +723,10 @@ function FormBuilderPage(): SolidElement {
                             onSelectNode={handleSelectNode}
                             onDuplicateNode={handleDuplicateNode}
                             onDeleteNode={handleDeleteNode}
+                            nodeNotices={nodeNoticeMap()}
+                            onOpenNodeNotices={(nodePathKey) =>
+                                openNoticesDialog(nodePathKey)
+                            }
                         />
                     </Show>
 
@@ -663,6 +736,8 @@ function FormBuilderPage(): SolidElement {
                         presetId={presetId()}
                         mode={mode()}
                         breakpoint={breakpoint()}
+                        customWidth={customWidth()}
+                        onCustomWidthChange={setCustomWidth}
                         zoom={zoom()}
                         resetViewSeq={resetViewSeq()}
                         focusNodeRequest={focusNodeRequest()}
@@ -684,10 +759,8 @@ function FormBuilderPage(): SolidElement {
                         onReorderNode={handleReorderNode}
                         onResizeNode={handleResizeNode}
                         trackGuidePath={activeTrackGuidePath}
-                        onOpenJsonInspector={() => {
-                            setRightPanelOpen(true);
-                            setInspectorTab("json");
-                        }}
+                        nodeNotices={nodeNoticeMap()}
+                        onOpenNotices={() => openNoticesDialog(null)}
                     />
 
                     <Show when={rightPanelOpen()}>
@@ -699,8 +772,6 @@ function FormBuilderPage(): SolidElement {
                             parsedState={parsedBuilderState()}
                             validation={validation()}
                             activePath={activeNodePath()}
-                            submitConfig={submitConfig()}
-                            submissions={submissions()}
                             onChangeSchemaText={(text) =>
                                 commitSchemaEdit(text, false)
                             }
@@ -712,11 +783,6 @@ function FormBuilderPage(): SolidElement {
                             onClearSelection={handleClearSelection}
                             onTracksChange={triggerTrackGuide}
                             onTracksHoldChange={handleTracksHoldChange}
-                            onChangeSubmitConfig={(next) => {
-                                setSubmitConfig(next);
-                                activeEngine()?.setExternalErrors([]);
-                            }}
-                            onClearSubmissions={() => setSubmissions([])}
                         />
                     </Show>
                 </div>
@@ -785,7 +851,7 @@ function FormBuilderPage(): SolidElement {
                                         <div class={debugPausedBannerStyles}>
                                             <Text as="p" textStyle="bodySmall">
                                                 FormGraph logic is paused in
-                                                Edit mode. Switch to Active mode
+                                                Edit mode. Switch to Live mode
                                                 to inspect live DAG state and
                                                 events.
                                             </Text>
@@ -793,16 +859,14 @@ function FormBuilderPage(): SolidElement {
                                                 type="button"
                                                 variant="filled"
                                                 size="small"
-                                                label="Switch to Active mode"
-                                                onClick={() =>
-                                                    setMode("active")
-                                                }
+                                                label="Switch to Live mode"
+                                                onClick={() => setMode("live")}
                                             />
                                         </div>
                                     </Show>
                                     <DebuggerPanel
                                         debugApi={
-                                            mode() === "active"
+                                            mode() === "live"
                                                 ? (activeEngine()?.debug ??
                                                   null)
                                                 : null
@@ -818,6 +882,92 @@ function FormBuilderPage(): SolidElement {
                                         label="Close"
                                         onClick={() =>
                                             setDebuggerDialogOpen(false)
+                                        }
+                                    />
+                                </Dialog.Actions>
+                            </Dialog.Content>
+                        </Dialog.Positioner>
+                    </Dialog.Root>
+                )}
+            </Show>
+
+            <Show when={noticesDialogOpen()}>
+                {(_open) => (
+                    <Dialog.Root
+                        defaultOpen
+                        onOpenChange={(d) => {
+                            if (!d.open) setNoticesDialogOpen(false);
+                        }}
+                    >
+                        <Dialog.Backdrop />
+                        <Dialog.Positioner>
+                            <Dialog.Content class={wideDialogContentStyles}>
+                                <Dialog.Headline>
+                                    Schema Notices ({schemaNotices().length})
+                                </Dialog.Headline>
+                                <Dialog.Body class={wideDialogBodyStyles}>
+                                    <NoticesPanel
+                                        notices={schemaNotices()}
+                                        initialNodePathKey={noticesFilterNodeKey()}
+                                        onSelectNode={(path) => {
+                                            setNoticesDialogOpen(false);
+                                            setLeftPanelOpen(true);
+                                            setPaletteTab("outline");
+                                            handleSelectNode(path);
+                                            requestFocusNode(path);
+                                        }}
+                                    />
+                                </Dialog.Body>
+                                <Dialog.Actions>
+                                    <Button
+                                        type="button"
+                                        variant="filled"
+                                        label="Close"
+                                        onClick={() =>
+                                            setNoticesDialogOpen(false)
+                                        }
+                                    />
+                                </Dialog.Actions>
+                            </Dialog.Content>
+                        </Dialog.Positioner>
+                    </Dialog.Root>
+                )}
+            </Show>
+
+            <Show when={submissionsDialogOpen()}>
+                {(_open) => (
+                    <Dialog.Root
+                        defaultOpen
+                        onOpenChange={(d) => {
+                            if (!d.open) setSubmissionsDialogOpen(false);
+                        }}
+                    >
+                        <Dialog.Backdrop />
+                        <Dialog.Positioner>
+                            <Dialog.Content class={wideDialogContentStyles}>
+                                <Dialog.Headline>
+                                    Submissions ({submissions().length})
+                                </Dialog.Headline>
+                                <Dialog.Body class={wideDialogBodyStyles}>
+                                    <SubmissionsInspector
+                                        config={submitConfig()}
+                                        submissions={submissions()}
+                                        onChangeConfig={(next) => {
+                                            setSubmitConfig(next);
+                                            activeEngine()?.setExternalErrors(
+                                                [],
+                                            );
+                                        }}
+                                        onClear={() => setSubmissions([])}
+                                    />
+                                </Dialog.Body>
+                                <Dialog.Actions>
+                                    <Button
+                                        type="button"
+                                        variant="filled"
+                                        label="Close"
+                                        onClick={() =>
+                                            setSubmissionsDialogOpen(false)
                                         }
                                     />
                                 </Dialog.Actions>

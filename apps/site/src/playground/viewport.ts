@@ -23,6 +23,16 @@ export const ZOOM_PRESETS: readonly number[] = [0.5, 0.75, 0.85, 1, 1.25, 1.5];
 export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 2;
 
+export const MIN_VIEWPORT_WIDTH = 320;
+export const MAX_VIEWPORT_WIDTH = 1920;
+
+export function clampViewportWidth(value: number): number {
+    if (!Number.isFinite(value)) return MIN_VIEWPORT_WIDTH;
+    return Math.round(
+        Math.min(MAX_VIEWPORT_WIDTH, Math.max(MIN_VIEWPORT_WIDTH, value)),
+    );
+}
+
 export function clampZoom(value: number): number {
     if (!Number.isFinite(value)) return 1;
     return (

@@ -25,7 +25,6 @@ import {
     validateBuilderId,
     type BuilderSchemaState,
 } from "../builderModel";
-import type { MockSubmitConfig, SubmissionRecord } from "../dataSources";
 import type { SchemaValidationResult } from "../validateSchema";
 import { ActionTooltip } from "./ActionTooltip";
 import {
@@ -40,9 +39,8 @@ import {
     GroupInspector,
 } from "./NodeInspectors";
 import { SchemaEditor } from "./SchemaEditor";
-import { SubmissionsInspector } from "./SubmissionsInspector";
 
-export type InspectorTabId = "inspector" | "json" | "submissions";
+export type InspectorTabId = "inspector" | "json";
 
 const railStyles = css({
     width: { base: "100%", lg: "25rem" },
@@ -127,8 +125,6 @@ export interface BuilderInspectorProps {
     readonly parsedState?: BuilderSchemaState | null;
     readonly validation: SchemaValidationResult;
     readonly activePath: readonly string[] | null;
-    readonly submitConfig: MockSubmitConfig;
-    readonly submissions: readonly SubmissionRecord[];
     readonly onChangeSchemaText: (text: string) => void;
     readonly onFormatSchema: () => void;
     readonly onResetSchema: () => void;
@@ -140,8 +136,6 @@ export interface BuilderInspectorProps {
     readonly onTracksHoldChange?: (
         containerPath: readonly string[] | null,
     ) => void;
-    readonly onChangeSubmitConfig: (next: MockSubmitConfig) => void;
-    readonly onClearSubmissions: () => void;
 }
 
 export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
@@ -224,12 +218,6 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                     </Tabs.Tab>
                     <Tabs.Tab value="json" controls>
                         <Tabs.Label>JSON</Tabs.Label>
-                        <Tabs.Indicator />
-                    </Tabs.Tab>
-                    <Tabs.Tab value="submissions" controls>
-                        <Tabs.Label>
-                            Submits ({props.submissions.length})
-                        </Tabs.Label>
                         <Tabs.Indicator />
                     </Tabs.Tab>
                 </Tabs.List>
@@ -504,6 +492,20 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                                     node={info().node}
                                                     idError={selectedIdError()}
                                                     containerTracks={selectedContainerTracks()}
+                                                    onTracksChange={() =>
+                                                        props.onTracksChange?.(
+                                                            currentPath(),
+                                                        )
+                                                    }
+                                                    onTracksHoldChange={(
+                                                        holding,
+                                                    ) =>
+                                                        props.onTracksHoldChange?.(
+                                                            holding
+                                                                ? currentPath()
+                                                                : null,
+                                                        )
+                                                    }
                                                     onUpdate={(next) =>
                                                         props.onUpdateNode(
                                                             currentPath(),
@@ -529,17 +531,6 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                             onChangeSchemaText={props.onChangeSchemaText}
                             onFormat={props.onFormatSchema}
                             onReset={props.onResetSchema}
-                        />
-                    </div>
-                </Match>
-
-                <Match when={props.tab === "submissions"}>
-                    <div class={tabScrollStyles}>
-                        <SubmissionsInspector
-                            config={props.submitConfig}
-                            submissions={props.submissions}
-                            onChangeConfig={props.onChangeSubmitConfig}
-                            onClear={props.onClearSubmissions}
                         />
                     </div>
                 </Match>

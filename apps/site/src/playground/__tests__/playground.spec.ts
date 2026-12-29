@@ -41,6 +41,11 @@ import {
     type SubmissionRecord,
 } from "../dataSources";
 import {
+    buildSchemaNotices,
+    getHighestSeverity,
+    summarizeNoticesByNode,
+} from "../notices";
+import {
     formatPresetSchema,
     getPresetById,
     PLAYGROUND_PRESETS,
@@ -71,6 +76,15 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             expect(
                 result.diagnostics.filter((d) => d.code.startsWith("E_")),
             ).toHaveLength(0);
+        }
+    });
+
+    it("compiles every built-in preset in Edit mode via createDesignSchema without a registry", () => {
+        for (const preset of PLAYGROUND_PRESETS) {
+            const design = createDesignSchema(preset.schema);
+            const engine = createFormEngine({ schema: design.schema });
+            expect(engine.schema.formId).toBe(preset.schema.formId);
+            engine.dispose();
         }
     });
 
@@ -1264,5 +1278,73 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const engine = createFormEngine({ schema: design.schema });
         expect(engine.field("rows.0.title").get().visible).toBe(true);
         engine.dispose();
+    });
+
+    it("maps schema diagnostics to node paths and aggregates per-node severity", () => {
+        const orderNodes = getPresetById("order-form").schema.nodes;
+        const notices = buildSchemaNotices(
+            {
+                ok: false,
+                diagnostics: [
+                    {
+                        code: "E_UNKNOWN_REGISTRY_ID",
+                        phase: "compile",
+                        message: "Unknown provider",
+                        location: { pointer: "/nodes/4/nodes/0/options" },
+                    },
+                    {
+                        code: "W_X_DEPRECATED",
+                        phase: "validate-input",
+                        message: "Deprecated hint",
+                        location: {
+                            pointer: "",
+                            schemaPath: "/items[*]/qty",
+                        },
+                    },
+                    {
+                        code: "W_X_DEPRECATED",
+                        phase: "validate-input",
+                        message: "Another warning on same node",
+                        location: { pointer: "/nodes/4/nodes/0/label" },
+                    },
+                ],
+            },
+            orderNodes,
+        );
+
+        expect(notices).toHaveLength(3);
+        expect(notices[0]!.nodePathKey).toBe("shipping/street");
+        expect(notices[0]!.severity).toBe("error");
+        expect(notices[1]!.nodePathKey).toBe("items/qty");
+        expect(notices[1]!.severity).toBe("warning");
+        expect(notices[2]!.nodePathKey).toBe("shipping/street");
+
+        const byNode = summarizeNoticesByNode(notices);
+        expect(byNode.get("shipping/street")).toEqual({
+            count: 2,
+            highestSeverity: "error",
+        });
+        expect(byNode.get("items/qty")).toEqual({
+            count: 1,
+            highestSeverity: "warning",
+        });
+        expect(getHighestSeverity(notices)).toBe("error");
+        expect(getHighestSeverity([notices[1]!])).toBe("warning");
+        expect(getHighestSeverity([])).toBeNull();
+    });
+
+    it("round-trips item group layout tracks and columns in nodeToArrayDraft / arrayDraftToNode", () => {
+        const orderNodes = getPresetById("order-form").schema.nodes;
+        const itemsNode = orderNodes.find((n) => n.id === "items")!;
+        const draft = nodeToArrayDraft(itemsNode)!;
+        expect(draft.itemIsGroup).toBe(true);
+
+        const updated = arrayDraftToNode(
+            { ...draft, itemTracks: 6, itemColumns: { xs: 1, md: 3 } },
+            itemsNode,
+        );
+        const updatedDraft = nodeToArrayDraft(updated)!;
+        expect(updatedDraft.itemTracks).toBe(6);
+        expect(updatedDraft.itemColumns).toEqual({ xs: 1, md: 3 });
     });
 });

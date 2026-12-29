@@ -833,6 +833,32 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
                 ),
             ).toBe(true);
         }
+
+        // 7. Array item group with dataScope: false is rejected at compile time
+        const badItemScope = makeSchema([
+            {
+                kind: "array",
+                id: "rows",
+                item: {
+                    kind: "group",
+                    id: "row",
+                    // @ts-expect-error Array item groups disallow dataScope: false
+                    dataScope: false,
+                    nodes: [{ kind: "field", id: "name", fieldType: "text" }],
+                },
+            },
+        ]);
+        const badItemScopeRes = compileSchema(badItemScope);
+        expect(badItemScopeRes.ok).toBe(false);
+        if (!badItemScopeRes.ok) {
+            expect(
+                badItemScopeRes.diagnostics.some(
+                    (d) =>
+                        d.code === "E_SCHEMA" &&
+                        d.location?.pointer === "/nodes/0/item/dataScope",
+                ),
+            ).toBe(true);
+        }
     });
 
     it("reports E_AMBIGUOUS_OPTION, W_ARRAY_IN_KEY, and W_CASCADE_UNVERIFIABLE for option sources", () => {

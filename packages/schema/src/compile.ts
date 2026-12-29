@@ -675,6 +675,22 @@ export function compileSchema(
         }
 
         if (node.kind === "group") {
+            if (arrayItemPath !== undefined && node.dataScope === false) {
+                diagnostics.push(
+                    createDiagnostic(
+                        "E_SCHEMA",
+                        "compile",
+                        "Array item groups always create a row data scope; 'dataScope: false' is not allowed.",
+                        {
+                            location: {
+                                pointer: `${mappedPtr}/dataScope`,
+                                schemaPath: arrayItemPath,
+                                ...(source ? { source } : {}),
+                            },
+                        },
+                    ),
+                );
+            }
             const createsScope = node.dataScope === true;
             const groupPath = createsScope
                 ? (arrayItemPath ?? joinSchemaPath(dataScope, node.id))

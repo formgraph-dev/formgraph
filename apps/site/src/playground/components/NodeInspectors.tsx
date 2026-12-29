@@ -872,6 +872,8 @@ export function ArrayInspector(props: {
     readonly node: Node;
     readonly idError?: string;
     readonly containerTracks?: number;
+    readonly onTracksChange?: () => void;
+    readonly onTracksHoldChange?: (holding: boolean) => void;
     readonly onUpdate: (next: Node) => void;
     readonly itemChildrenEditor?: SolidElement;
 }): SolidElement {
@@ -957,6 +959,26 @@ export function ArrayInspector(props: {
                         layout={d().layout}
                         containerTracks={props.containerTracks}
                         onChange={(layout) => commit({ layout })}
+                        tracks={d().itemIsGroup ? d().itemTracks : undefined}
+                        onChangeTracks={
+                            d().itemIsGroup
+                                ? (itemTracks) => {
+                                      commit({ itemTracks });
+                                      props.onTracksChange?.();
+                                  }
+                                : undefined
+                        }
+                        onTracksHoldChange={
+                            d().itemIsGroup
+                                ? props.onTracksHoldChange
+                                : undefined
+                        }
+                        columns={d().itemIsGroup ? d().itemColumns : undefined}
+                        onChangeColumns={
+                            d().itemIsGroup
+                                ? (itemColumns) => commit({ itemColumns })
+                                : undefined
+                        }
                     />
                     <VisibilitySection
                         path={d().visibleWhenPath}

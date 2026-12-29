@@ -27,6 +27,7 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
+import type { NodeNoticeSummary } from "../notices";
 import { ActionTooltip } from "./ActionTooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
 import {
@@ -34,7 +35,7 @@ import {
     ContainerTracksProvider,
     PreviewLinkProvider,
     TrackGuideOverlay,
-    usePreviewSnapshot,
+    useSuppressPreviewTransition,
     type BuilderMode,
     type PreviewDragState,
 } from "./PreviewLinkContext";
@@ -152,7 +153,7 @@ function PreviewInner(props: {
 }): SolidElement {
     const form = useForm();
     const wiz = useWizard();
-    const snapshotRects = usePreviewSnapshot();
+    const suppressTransition = useSuppressPreviewTransition();
     const isEditMode = () => props.mode === "edit";
     const canUndo = useReadable(() => props.engine.history.canUndo);
     const canRedo = useReadable(() => props.engine.history.canRedo);
@@ -169,12 +170,14 @@ function PreviewInner(props: {
         setStepMsg(null);
         setErrorStep(null);
         if (isEditMode()) {
+            suppressTransition();
             const nextStep =
                 targetStep !== undefined ? targetStep : wiz.current() + 1;
             wiz.goTo(nextStep);
             return;
         }
         const fromStep = wiz.current();
+        suppressTransition();
         void wiz.next({ confirm: true }).then((res) => {
             if (!res.ok) {
                 setErrorStep(fromStep);
@@ -184,6 +187,7 @@ function PreviewInner(props: {
                 return;
             }
             if (targetStep !== undefined && targetStep > wiz.current()) {
+                suppressTransition();
                 wiz.goTo(targetStep);
             }
         });
@@ -204,11 +208,11 @@ function PreviewInner(props: {
         const result = await props.engine.submit();
         if (result.status === "ok") {
             setSubmitStatus(
-                "Submitted! Open the Submits inspector tab to inspect the recorded payload and response.",
+                "Submitted! Open the Submits window to inspect the recorded payload and response.",
             );
         } else {
             setSubmitStatus(
-                `Submission blocked or rejected (${result.status}). Check field errors or the Submits tab.`,
+                `Submission blocked or rejected (${result.status}). Check field errors or the Submits window.`,
             );
         }
     };
@@ -276,8 +280,6 @@ function PreviewInner(props: {
                     onClick={() => {
                         if (isEditMode()) props.onClearSelection?.();
                     }}
-                    onPointerDown={snapshotRects}
-                    onKeyDown={snapshotRects}
                     onSubmit={(e) => void handleSubmit(e)}
                 >
                     <Show when={hasSteps()}>
@@ -300,6 +302,7 @@ function PreviewInner(props: {
                                             ) {
                                                 setStepMsg(null);
                                                 setErrorStep(null);
+                                                suppressTransition();
                                                 wiz.goTo(d.step);
                                             } else {
                                                 advanceNext(d.step);
@@ -343,119 +346,120 @@ function PreviewInner(props: {
                         />
                     </div>
 
-                    <Separator />
+                    <Show when={!isEditMode() || hasSteps()}>
+                        <Separator />
 
-                    <div
-                        class={actionsRowStyles}
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div class={buttonGroupStyles}>
-                            <ActionTooltip
-                                text={
-                                    isEditMode()
-                                        ? "Switch to Active mode to test submission"
-                                        : hasSteps() && wiz.canNext()
-                                          ? "Advance to the last step to submit"
-                                          : "Submit form"
-                                }
-                            >
-                                <Button
-                                    type="submit"
-                                    variant="filled"
-                                    label={
-                                        form().submitting
-                                            ? "Submitting…"
-                                            : "Submit"
-                                    }
-                                    disabled={
-                                        isEditMode() ||
-                                        form().submitting ||
-                                        (hasSteps() && wiz.canNext())
-                                    }
-                                />
-                            </ActionTooltip>
-                            <ActionTooltip
-                                text={
-                                    isEditMode()
-                                        ? "Switch to Active mode to reset form values"
-                                        : form().dirty
-                                          ? "Reset form"
-                                          : "Nothing to reset"
-                                }
-                            >
-                                <Button
-                                    type="button"
-                                    variant="outlined"
-                                    color="error"
-                                    label="Reset"
-                                    disabled={
-                                        isEditMode() ||
-                                        form().submitting ||
-                                        !form().dirty
-                                    }
-                                    onClick={() => setConfirmResetOpen(true)}
-                                />
-                            </ActionTooltip>
-                        </div>
-                        <Show when={hasSteps()}>
-                            {(_shown) => (
+                        <div
+                            class={actionsRowStyles}
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <Show when={!isEditMode()} fallback={<span />}>
                                 <div class={buttonGroupStyles}>
                                     <ActionTooltip
                                         text={
-                                            wiz.canPrev()
-                                                ? "Previous step"
-                                                : "Already on the first step"
+                                            hasSteps() && wiz.canNext()
+                                                ? "Advance to the last step to submit"
+                                                : "Submit form"
                                         }
                                     >
-                                        <IconButton
-                                            type="button"
-                                            variant="outlined"
-                                            aria-label="Previous step"
+                                        <Button
+                                            type="submit"
+                                            variant="filled"
+                                            label={
+                                                form().submitting
+                                                    ? "Submitting…"
+                                                    : "Submit"
+                                            }
                                             disabled={
                                                 form().submitting ||
-                                                !wiz.canPrev()
+                                                (hasSteps() && wiz.canNext())
                                             }
-                                            icon={
-                                                <LucideIcon
-                                                    icon={ArrowLeft}
-                                                    size={18}
-                                                />
-                                            }
-                                            onClick={() => {
-                                                setStepMsg(null);
-                                                setErrorStep(null);
-                                                wiz.prev();
-                                            }}
                                         />
                                     </ActionTooltip>
                                     <ActionTooltip
                                         text={
-                                            wiz.canNext()
-                                                ? "Next step"
-                                                : "Already on the last step"
+                                            form().dirty
+                                                ? "Reset form"
+                                                : "Nothing to reset"
                                         }
                                     >
-                                        <IconButton
+                                        <Button
                                             type="button"
-                                            variant="tonal"
-                                            aria-label="Next step"
+                                            variant="outlined"
+                                            color="error"
+                                            label="Reset"
                                             disabled={
                                                 form().submitting ||
-                                                !wiz.canNext()
+                                                !form().dirty
                                             }
-                                            icon={
-                                                <LucideIcon
-                                                    icon={ArrowRight}
-                                                    size={18}
-                                                />
+                                            onClick={() =>
+                                                setConfirmResetOpen(true)
                                             }
-                                            onClick={() => advanceNext()}
                                         />
                                     </ActionTooltip>
                                 </div>
-                            )}
-                        </Show>
-                    </div>
+                            </Show>
+                            <Show when={hasSteps()}>
+                                {(_shown) => (
+                                    <div class={buttonGroupStyles}>
+                                        <ActionTooltip
+                                            text={
+                                                wiz.canPrev()
+                                                    ? "Previous step"
+                                                    : "Already on the first step"
+                                            }
+                                        >
+                                            <IconButton
+                                                type="button"
+                                                variant="outlined"
+                                                aria-label="Previous step"
+                                                disabled={
+                                                    form().submitting ||
+                                                    !wiz.canPrev()
+                                                }
+                                                icon={
+                                                    <LucideIcon
+                                                        icon={ArrowLeft}
+                                                        size={18}
+                                                    />
+                                                }
+                                                onClick={() => {
+                                                    setStepMsg(null);
+                                                    setErrorStep(null);
+                                                    suppressTransition();
+                                                    wiz.prev();
+                                                }}
+                                            />
+                                        </ActionTooltip>
+                                        <ActionTooltip
+                                            text={
+                                                wiz.canNext()
+                                                    ? "Next step"
+                                                    : "Already on the last step"
+                                            }
+                                        >
+                                            <IconButton
+                                                type="button"
+                                                variant="tonal"
+                                                aria-label="Next step"
+                                                disabled={
+                                                    form().submitting ||
+                                                    !wiz.canNext()
+                                                }
+                                                icon={
+                                                    <LucideIcon
+                                                        icon={ArrowRight}
+                                                        size={18}
+                                                    />
+                                                }
+                                                onClick={() => advanceNext()}
+                                            />
+                                        </ActionTooltip>
+                                    </div>
+                                )}
+                            </Show>
+                        </div>
+                    </Show>
 
                     <Show when={!isEditMode() && stepMsg()}>
                         {(msg) => (
@@ -529,6 +533,7 @@ export interface PreviewPaneProps {
     ) => void;
     readonly onResizeNode?: (nodePath: readonly string[], span: number) => void;
     readonly trackGuidePath?: () => readonly string[] | null;
+    readonly nodeNotices?: ReadonlyMap<string, NodeNoticeSummary>;
 }
 
 export function PreviewPane(props: PreviewPaneProps): SolidElement {
@@ -536,8 +541,9 @@ export function PreviewPane(props: PreviewPaneProps): SolidElement {
         <PreviewLinkProvider
             resetKey={props.presetId}
             engineKey={props.engine}
-            mode={() => props.mode ?? "active"}
+            mode={() => props.mode ?? "live"}
             conditionalPaths={() => props.conditionalPaths ?? new Set<string>()}
+            nodeNotices={() => props.nodeNotices ?? new Map()}
             dragging={props.dragging}
             setDragging={props.setDragging}
             activePath={() => props.activeNodePath ?? null}
@@ -569,7 +575,7 @@ export function PreviewPane(props: PreviewPaneProps): SolidElement {
                         <PreviewInner
                             engine={engine()}
                             targetId={props.targetId}
-                            mode={props.mode ?? "active"}
+                            mode={props.mode ?? "live"}
                             onClearSelection={props.onExitEdit}
                         />
                     </FormProvider>
