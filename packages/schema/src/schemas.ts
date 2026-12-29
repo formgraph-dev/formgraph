@@ -25,6 +25,7 @@ import {
     DisabledPolicySchema,
     EffectActionSchema,
     EffectEventSchema,
+    type ExpressionLang,
     GatePolicySchema,
     GranularitySchema,
     GroupUiVariantSchema,
@@ -215,7 +216,7 @@ const built = (() => {
 
     const ExpressionSchema = z
         .strictObject({
-            lang: z.string().min(1),
+            lang: z.string().min(1) as z.ZodType<ExpressionLang>,
             expr: JsonValueSchema,
         })
         .meta({ id: "Expression" });

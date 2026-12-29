@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { createDiagnostic } from "./diagnostics";
 import {
+    defineMigration,
     MigrationRegistry,
     parseSchemaVersion,
     runMigrations,
@@ -21,6 +22,24 @@ describe("migrations", () => {
         });
         expect(parseSchemaVersion("1.0.0")).toBeNull();
         expect(parseSchemaVersion(1)).toBeNull();
+    });
+
+    test("defineMigration validates sequential major step", () => {
+        const m = defineMigration({
+            from: 1,
+            to: 2,
+            migrate: (json) => json,
+        });
+        expect(m.from).toBe(1);
+        expect(m.to).toBe(2);
+
+        expect(() =>
+            defineMigration({
+                from: 1,
+                to: 3,
+                migrate: (json) => json,
+            }),
+        ).toThrow("'to' must equal 'from + 1'");
     });
 
     test("chains migrations one major at a time and collects diagnostics", () => {

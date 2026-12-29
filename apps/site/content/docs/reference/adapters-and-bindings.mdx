@@ -63,12 +63,12 @@ Platform-agnostic adapter helpers, renderer registry, path resolution, and fallb
 | `defineRenderers` | function | `defineRenderers<Comp, Config>(config: Config): RendererRegistry<Comp, Config>` |
 | `rankWith` | function | `(rank: number, predicate: NodePredicate) => Tester` — returns `rank` when `predicate` matches, `-1` otherwise. |
 | `and` / `or` / `not` | functions | Boolean combinators over `NodePredicate`. |
-| `isField` | function | `(node: CompiledNode, fieldType?: string) => node is CompiledNode<Field>` |
-| `isFieldType` | function | `(fieldType: string) => NodePredicate` |
+| `isField` | function | `(node: CompiledNode, fieldType?: FieldTypeQuery) => node is CompiledNode<Field>` (`BuiltinFieldType \| (string & {})`) |
+| `isFieldType` | function | `(fieldType: FieldTypeQuery) => NodePredicate` (`BuiltinFieldType \| (string & {})`) |
 | `isKind` | function | `(kind: Node["kind"]) => NodePredicate` |
 | `getNodeVariant` | function | `(node: CompiledNode) => string \| undefined` — reads `node.ui.variant`. |
-| `hasVariant` | function | `(variant: string) => NodePredicate` |
-| `hasExt` | function | `(key: string, value?: unknown) => NodePredicate` — checks extension key presence (and `Object.is` equality when `value` is given). |
+| `hasVariant` | function | `(variant: UiVariantQuery) => NodePredicate` (`BuiltinUiVariant \| (string & {})`) |
+| `hasExt` | function | `(key: ExtKeyQuery, value?: unknown) => NodePredicate` — checks extension key presence (and `Object.is` equality when `value` is given). |
 
 Default ranks assigned by `defineRenderers(config)`:
 
@@ -83,7 +83,7 @@ Default ranks assigned by `defineRenderers(config)`:
 
 `RendererRegistry` methods: `register(component, tester, opts?)`, `resolve(node, ctx?)`, `missing(schema, platform?)`, `extend(overrides)`. Ties in rank break by later registration order.
 
-Exported prop and registry types: `BaseFieldRendererProps`, `BaseGroupRendererProps`, `BaseArrayRendererProps`, `BaseDynamicGroupRendererProps`, `BaseContentRendererProps`, `BaseFallbackRendererProps`, `BaseFormRendererProps`, `TesterContext`, `Tester`, `NodePredicate`, `PerKindFallbackConfig`, `RendererRegistryConfig`, `RegisterRendererOptions`, `ResolvedRenderer`, `MissingRendererEntry`, `RendererRegistry`.
+Exported prop and registry types: `BaseFieldRendererProps`, `BaseGroupRendererProps`, `BaseArrayRendererProps`, `BaseDynamicGroupRendererProps`, `BaseContentRendererProps`, `BaseFallbackRendererProps`, `BaseFormRendererProps`, `TesterContext`, `Tester`, `NodePredicate`, `FieldTypeQuery`, `UiVariantQuery`, `PlatformQuery`, `ExtKeyQuery`, `FieldRendererKey`, `GroupRendererKey`, `ArrayRendererKey`, `DynamicGroupRendererKey`, `ContentRendererKey`, `OpenRendererMap`, `PerKindFallbackConfig`, `RendererRegistryConfig`, `RegisterRendererOptions`, `ResolvedRenderer`, `MissingRendererEntry`, `RendererRegistry`.
 
 ## `@formgraph/binding-web`
 

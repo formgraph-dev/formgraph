@@ -63,6 +63,7 @@ export type ValidatorValidateFn = (
 export interface ValidatorRegistration {
     readonly validate: ValidatorValidateFn;
     readonly message?: Text;
+    readonly paramSchema?: StandardSchemaV1;
 }
 
 export interface StandardSchemaIssue {

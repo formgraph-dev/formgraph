@@ -7,13 +7,18 @@ import type {
 } from "@formgraph/engine/core";
 import type {
     ArrayNode,
+    ArrayUiVariant,
+    BuiltinFieldType,
+    BuiltinUiVariant,
     CompiledNode,
     CompiledSchema,
     Content,
+    ContentUiVariant,
     DataPath,
     DynamicGroup,
     Field,
     Group,
+    GroupUiVariant,
     Json,
     Node,
 } from "@formgraph/schema";
@@ -76,11 +81,16 @@ export interface BaseFallbackRendererProps<Child = unknown> {
     readonly renderRow?: (index: number) => Child;
 }
 
+export type FieldTypeQuery = BuiltinFieldType | (string & {});
+export type UiVariantQuery = BuiltinUiVariant | (string & {});
+export type PlatformQuery = "web" | "native" | "pdf" | (string & {});
+export type ExtKeyQuery = `x-${string}` | (string & {});
+
 export interface BaseFormRendererProps<Reg> {
     /** Ranked renderer registry; defaults to the adapter's reference renderers. */
     readonly renderers?: Reg | undefined;
     /** Platform label passed to renderer testers (default: `"web"`). */
-    readonly platform?: string | undefined;
+    readonly platform?: PlatformQuery | undefined;
     /** Optional dev-mode override for the built-in field fallback. */
     readonly dev?: boolean | undefined;
     /** Optional callback invoked when a field falls back to a fallback renderer (`W_NO_RENDERER`). */
@@ -90,7 +100,7 @@ export interface BaseFormRendererProps<Reg> {
 // ─── Tester Types & Helpers (docs/design/11-rendering-and-adapters.md §4.1) ──
 
 export interface TesterContext {
-    readonly platform: string;
+    readonly platform: PlatformQuery;
     readonly parent?: CompiledNode | undefined;
 }
 
@@ -115,14 +125,14 @@ export function not(predicate: NodePredicate): NodePredicate {
 
 export function isField(
     node: CompiledNode,
-    fieldType?: string,
+    fieldType?: FieldTypeQuery,
 ): node is CompiledNode<Field> {
     if (node.kind !== "field") return false;
     if (fieldType === undefined) return true;
     return (node.fieldType ?? (node.node as Field).fieldType) === fieldType;
 }
 
-export function isFieldType(fieldType: string): NodePredicate {
+export function isFieldType(fieldType: FieldTypeQuery): NodePredicate {
     return (node) => isField(node, fieldType);
 }
 
@@ -135,11 +145,11 @@ export function getNodeVariant(node: CompiledNode): string | undefined {
     return typeof raw.ui?.variant === "string" ? raw.ui.variant : undefined;
 }
 
-export function hasVariant(variant: string): NodePredicate {
+export function hasVariant(variant: UiVariantQuery): NodePredicate {
     return (node) => getNodeVariant(node) === variant;
 }
 
-export function hasExt(key: string, value?: unknown): NodePredicate {
+export function hasExt(key: ExtKeyQuery, value?: unknown): NodePredicate {
     return (node) => {
         const record = node.node as unknown as Record<string, unknown>;
         if (!(key in record)) return false;
@@ -148,6 +158,22 @@ export function hasExt(key: string, value?: unknown): NodePredicate {
 }
 
 // ─── Generic Registry Configuration & Resolution ─────────────────────────────
+
+export type FieldRendererKey =
+    | BuiltinFieldType
+    | `${BuiltinFieldType}:${BuiltinUiVariant}`;
+export type GroupRendererKey =
+    | "default"
+    | "*"
+    | "step"
+    | `step:${BuiltinUiVariant}`
+    | GroupUiVariant;
+export type ArrayRendererKey = "default" | "*" | ArrayUiVariant;
+export type DynamicGroupRendererKey = "default" | "*" | GroupUiVariant;
+export type ContentRendererKey = "default" | "*" | ContentUiVariant;
+
+export type OpenRendererMap<K extends string, Comp> = Partial<Record<K, Comp>> &
+    Readonly<Record<string, Comp | undefined>>;
 
 export interface PerKindFallbackConfig<Comp = unknown> {
     readonly field?: Comp;
@@ -159,11 +185,11 @@ export interface PerKindFallbackConfig<Comp = unknown> {
 }
 
 export interface RendererRegistryConfig<Comp = unknown> {
-    readonly field?: Readonly<Record<string, Comp>>;
-    readonly group?: Readonly<Record<string, Comp>>;
-    readonly array?: Readonly<Record<string, Comp>>;
-    readonly "dynamic-group"?: Readonly<Record<string, Comp>>;
-    readonly content?: Readonly<Record<string, Comp>>;
+    readonly field?: OpenRendererMap<FieldRendererKey, Comp>;
+    readonly group?: OpenRendererMap<GroupRendererKey, Comp>;
+    readonly array?: OpenRendererMap<ArrayRendererKey, Comp>;
+    readonly "dynamic-group"?: OpenRendererMap<DynamicGroupRendererKey, Comp>;
+    readonly content?: OpenRendererMap<ContentRendererKey, Comp>;
     readonly fallback?: Comp | PerKindFallbackConfig<Comp>;
 }
 
@@ -209,7 +235,7 @@ export interface RendererRegistry<
     ): ResolvedRenderer<Comp>;
     missing(
         schema: CompiledSchema,
-        platform?: string,
+        platform?: PlatformQuery,
     ): readonly MissingRendererEntry[];
     extend(overrides: Config): RendererRegistry<Comp, Config>;
 }
@@ -281,6 +307,7 @@ function buildEntriesFromConfig<Comp>(
     // Field entries: exact `fieldType:variant` = 10, `fieldType` = 5, contract fallback = 2
     if (config.field) {
         for (const [key, comp] of Object.entries(config.field)) {
+            if (comp === undefined) continue;
             const colon = key.indexOf(":");
             if (colon !== -1) {
                 const ft = key.slice(0, colon);
@@ -304,6 +331,7 @@ function buildEntriesFromConfig<Comp>(
     // Also serves as secondary lookup for `dynamic-group` at slightly lower rank (9 / 4).
     if (config.group) {
         for (const [key, comp] of Object.entries(config.group)) {
+            if (comp === undefined) continue;
             if (key.startsWith("step:")) {
                 const variant = key.slice(5);
                 push(comp, (node) =>
@@ -352,6 +380,7 @@ function buildEntriesFromConfig<Comp>(
     // Dynamic-group entries: `variant` = 10, `default` = 5
     if (config["dynamic-group"]) {
         for (const [key, comp] of Object.entries(config["dynamic-group"])) {
+            if (comp === undefined) continue;
             if (key === "default" || key === "*") {
                 push(comp, (node) => (node.kind === "dynamic-group" ? 5 : -1));
             } else {
@@ -368,6 +397,7 @@ function buildEntriesFromConfig<Comp>(
     // Array entries: `variant` = 10, `default` = 5
     if (config.array) {
         for (const [key, comp] of Object.entries(config.array)) {
+            if (comp === undefined) continue;
             if (key === "default" || key === "*") {
                 push(comp, (node) => (node.kind === "array" ? 5 : -1));
             } else {
@@ -383,6 +413,7 @@ function buildEntriesFromConfig<Comp>(
     // Content entries: `variant` = 10, `default` = 5
     if (config.content) {
         for (const [key, comp] of Object.entries(config.content)) {
+            if (comp === undefined) continue;
             if (key === "default" || key === "*") {
                 push(comp, (node) => (node.kind === "content" ? 5 : -1));
             } else {

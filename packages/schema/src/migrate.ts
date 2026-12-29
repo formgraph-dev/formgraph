@@ -27,6 +27,19 @@ export function parseSchemaVersion(value: unknown): ParsedSchemaVersion | null {
     return { major, minor, raw: value };
 }
 
+export function defineMigration(migration: Migration): Migration {
+    if (
+        !Number.isSafeInteger(migration.from) ||
+        migration.from < 0 ||
+        migration.to !== migration.from + 1
+    ) {
+        throw new Error(
+            `Invalid migration step ${String(migration.from)} -> ${String(migration.to)}: 'to' must equal 'from + 1'.`,
+        );
+    }
+    return migration;
+}
+
 export class MigrationRegistry {
     private readonly steps = new Map<number, Migration>();
 

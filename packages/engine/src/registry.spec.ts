@@ -5,8 +5,13 @@ import {
     createFormEngine,
     createFormEngineFrom,
     createRegistry,
+    defineEvaluator,
+    defineFieldType,
+    defineOptionsProvider,
     definePlugin,
     defineSchema,
+    defineValidationSource,
+    defineValidator,
     EngineDiagnosticError,
     loadSchema,
     SchemaLoadError,
@@ -25,6 +30,67 @@ function makeStandardSchema<Out, In = Out>(): StandardSchemaV1<In, Out> {
 }
 
 describe("Registry & typed schema loading (Phase 6)", () => {
+    it("infers types through defineFieldType, defineValidator, defineEvaluator, defineOptionsProvider, and defineValidationSource", () => {
+        const rating = defineFieldType({
+            value: makeStandardSchema<number>(),
+            config: makeStandardSchema<{ max: number }>(),
+            empty: 0,
+            equals: (a, b) => a === b,
+            isEmpty: (v) => v === 0,
+        });
+        expectTypeOf(rating.empty).toEqualTypeOf<number>();
+
+        const rangeValidator = defineValidator({
+            paramSchema: makeStandardSchema<{ min: number; max: number }>(),
+            validate(value, param) {
+                expectTypeOf(param).toEqualTypeOf<{
+                    min: number;
+                    max: number;
+                }>();
+                return (
+                    typeof value === "number" &&
+                    value >= param.min &&
+                    value <= param.max
+                );
+            },
+        });
+
+        const simpleValidator = defineValidator({
+            validate(value) {
+                return value !== null;
+            },
+        });
+
+        const customEval = defineEvaluator({
+            id: "x-const",
+            compile: (expr) => () => expr,
+            collectDeps: () => [],
+        });
+
+        const provider = defineOptionsProvider({
+            fn: () => [],
+        });
+        expect(provider.varies).toEqual(["locale", "context"]);
+
+        const validationSource = defineValidationSource({
+            fn: () => true,
+            cacheTtlMs: 5_000,
+        });
+        expect(validationSource.cacheSize).toBe(100);
+        expect(validationSource.cacheTtlMs).toBe(5_000);
+
+        const reg = createRegistry()
+            .fieldType("x-rating", rating)
+            .validator("x-range", rangeValidator)
+            .validator("x-simple", simpleValidator)
+            .evaluator("x-const", customEval);
+
+        expect(reg.fieldTypes.has("x-rating")).toBe(true);
+        expect(reg.validators.has("x-range")).toBe(true);
+        expect(reg.validators.has("x-simple")).toBe(true);
+        expect(reg.evaluators.has("x-const")).toBe(true);
+    });
+
     it("supports fluent registration, parent-chain extend, and duplicate rejection", () => {
         const parent = createRegistry()
             .validator("v1", { validate: () => [] })

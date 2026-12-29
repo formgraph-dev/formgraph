@@ -13,6 +13,7 @@ import {
     type RegistryLike,
     type schemaTypes,
     type StandardSchemaV1,
+    type Text,
     type ValidatorEntry,
 } from "@formgraph/schema";
 
@@ -46,7 +47,11 @@ import type {
     InboundTransformer,
     SubmitTarget,
 } from "./serialization.js";
-import type { ValidatorRegistration } from "./validation.js";
+import type {
+    ValidatorContext,
+    ValidatorRegistration,
+    ValidatorReturn,
+} from "./validation.js";
 
 // ---------------------------------------------------------------------------
 // Standard Schema inference helpers (21 §1)
@@ -120,6 +125,87 @@ export type OutboundTransformerFn<P = Json, O = Json> = (input: {
     readonly mode: "full" | "patch";
     readonly confirmed: readonly string[];
 }) => O | Promise<O>;
+
+export interface TypedValidatorRegistration<
+    P extends StandardSchemaV1<any, any> | undefined = undefined,
+> {
+    readonly paramSchema?: P;
+    readonly validate: (
+        value: Json,
+        param: P extends StandardSchemaV1<any, infer POut>
+            ? POut
+            : Json | undefined,
+        ctx: ValidatorContext,
+    ) => ValidatorReturn;
+    readonly message?: Text;
+}
+
+/**
+ * Defines a typed custom field type, inferring `empty`, `equals`, `isEmpty`,
+ * `pending`, and `toSnapshot` directly from `value` while preserving `config`
+ * and `ui` schemas for `Registry` type inference.
+ */
+export function defineFieldType<
+    V extends StandardSchemaV1<any, any>,
+    C extends StandardSchemaV1<any, any> | undefined = undefined,
+    U extends StandardSchemaV1<any, any> | undefined = undefined,
+>(def: FieldTypeDef<V, C, U>): FieldTypeDef<V, C, U> {
+    return def;
+}
+
+/**
+ * Defines a typed sync validator, inferring the `param` argument of `validate`
+ * from `paramSchema` when provided and preserving `paramSchema` for `Registry`
+ * type inference.
+ */
+export function defineValidator<
+    P extends StandardSchemaV1<any, any> | undefined = undefined,
+>(
+    def: TypedValidatorRegistration<P>,
+): ValidatorRegistration &
+    (P extends StandardSchemaV1<any, any>
+        ? { readonly paramSchema: P }
+        : Record<never, never>) {
+    return def as unknown as ValidatorRegistration &
+        (P extends StandardSchemaV1<any, any>
+            ? { readonly paramSchema: P }
+            : Record<never, never>);
+}
+
+/**
+ * Defines a typed expression `Evaluator`.
+ */
+export function defineEvaluator<E extends Evaluator>(evaluator: E): E {
+    return evaluator;
+}
+
+/**
+ * Defines an options provider registration with default `varies` fallback.
+ */
+export function defineOptionsProvider(def: {
+    readonly fn: OptionsProvider;
+    readonly varies?: ProviderVaries;
+}): ProviderRegistration {
+    return {
+        fn: def.fn,
+        varies: def.varies ?? DEFAULT_PROVIDER_VARIES,
+    };
+}
+
+/**
+ * Defines an async validation source registration with default `cacheSize` fallback.
+ */
+export function defineValidationSource(def: {
+    readonly fn: ValidationSource;
+    readonly cacheSize?: number;
+    readonly cacheTtlMs?: number;
+}): ValidationSourceRegistration {
+    return {
+        fn: def.fn,
+        cacheSize: def.cacheSize ?? DEFAULT_VALIDATION_CACHE_SIZE,
+        ...(def.cacheTtlMs !== undefined ? { cacheTtlMs: def.cacheTtlMs } : {}),
+    };
+}
 
 // ---------------------------------------------------------------------------
 // Keyed sub-registry with parent-chain lookup & append-only duplicate guard
