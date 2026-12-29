@@ -12,7 +12,7 @@ import {
 const ssrSchema: FormSchema = {
     schemaVersion: "1.0",
     formId: "svelte-ssr",
-    structure: [
+    nodes: [
         {
             id: "name",
             kind: "field",
@@ -39,7 +39,7 @@ const ssrSchema: FormSchema = {
             label: "Profile Details",
             description: "About you",
             dataScope: true,
-            children: [
+            nodes: [
                 {
                     id: "city",
                     kind: "field",
@@ -128,7 +128,7 @@ describe("@formgraph/svelte-web Node SSR (svelte/server)", () => {
             schema: {
                 schemaVersion: "1.0",
                 formId: "fallback-ssr",
-                structure: [
+                nodes: [
                     {
                         id: "mystery",
                         kind: "field",
@@ -168,7 +168,7 @@ describe("@formgraph/svelte-web Node SSR (svelte/server)", () => {
             schema: {
                 schemaVersion: "1.0",
                 formId: "default-renderers-ssr",
-                structure: [
+                nodes: [
                     {
                         id: "title",
                         kind: "field",
@@ -195,7 +195,7 @@ describe("@formgraph/svelte-web Node SSR (svelte/server)", () => {
             schema: {
                 schemaVersion: "1.0",
                 formId: "localized-fallback-ssr",
-                structure: [
+                nodes: [
                     {
                         id: "mystery",
                         kind: "field",

@@ -359,7 +359,9 @@ function formatDateTime(
         typeof raw === "number" || typeof raw === "string"
             ? new Date(raw)
             : new Date(NaN);
-    if (Number.isNaN(d.getTime())) return String(raw);
+    if (Number.isNaN(d.getTime())) {
+        return typeof raw === "object" ? JSON.stringify(raw) : String(raw);
+    }
     try {
         if (
             typeof Intl !== "undefined" &&
@@ -412,7 +414,12 @@ function evalNodes(
                     out += `{${node.name}}`;
                 } else {
                     const v = params[node.name];
-                    out += v === null || v === undefined ? "" : String(v);
+                    out +=
+                        v === null || v === undefined
+                            ? ""
+                            : typeof v === "object"
+                              ? JSON.stringify(v)
+                              : String(v);
                 }
                 break;
             }
@@ -423,7 +430,9 @@ function evalNodes(
                     ? formatNumber(n, locale, node.style)
                     : raw === null || raw === undefined
                       ? ""
-                      : String(raw);
+                      : typeof raw === "object"
+                        ? JSON.stringify(raw)
+                        : String(raw);
                 break;
             }
             case "date":
@@ -472,7 +481,11 @@ function evalNodes(
             case "select": {
                 const raw = params[node.name];
                 const key =
-                    raw === null || raw === undefined ? "other" : String(raw);
+                    raw === null || raw === undefined
+                        ? "other"
+                        : typeof raw === "object"
+                          ? JSON.stringify(raw)
+                          : String(raw);
                 const branch =
                     node.branches.get(key) ?? node.branches.get("other")!;
                 out += evalNodes(branch, params, locale, poundVal);

@@ -28,14 +28,14 @@ describe("compileSchema + @formgraph/expr-jsonlogic integration", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "invoice",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "items",
                     item: {
                         kind: "group",
                         id: "row",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "qty", fieldType: "number" },
                             { kind: "field", id: "price", fieldType: "number" },
                         ],

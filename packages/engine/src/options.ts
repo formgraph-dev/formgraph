@@ -38,11 +38,6 @@ import { createAbortController, type AbortControllerLike } from "./utils.js";
 
 type TimerHandle = unknown;
 
-const runtimeGlobals = globalThis as {
-    setTimeout?: (cb: () => void, delay: number) => TimerHandle;
-    clearTimeout?: (id: TimerHandle) => void;
-};
-
 // ─── Shared Function Shapes (08 §1.1, §2) ────────────────────────────────────
 
 export interface SourceCtx {
@@ -321,7 +316,7 @@ interface OptionRuntimeEntry {
     query: string | undefined;
     generation: number;
     openCount: number;
-    debounceTimer: TimerHandle | null;
+    debounceTimer: TimerHandle;
     activeSharedKey: string | null;
     activeSharedSubId: number | null;
     validityAbort: AbortControllerLike | null;
@@ -1607,7 +1602,9 @@ export class OptionsManager {
 
         const keyStr =
             keyValue !== null && keyValue !== undefined
-                ? String(keyValue)
+                ? typeof keyValue === "object"
+                    ? JSON.stringify(keyValue)
+                    : String(keyValue)
                 : null;
         const list =
             keyStr !== null &&

@@ -67,10 +67,10 @@ detect → migrate → validate input → normalize → expand macros (+ normali
 ## 5. Rules
 
 1. **Core output only.** `expand` returns core nodes. Output that contains `macro` nodes is an error (`E_MACRO_NESTED`). Expansion is one pass, with no fixpoint. Macros reuse other macros only by calling them explicitly (§5.1).
-   **Single-item slots.** Expansion splices sibling nodes only into node-list slots (`structure` or `children`). In `ArrayNode.item`, it must return exactly one node (`E_MACRO_ITEM_ARITY` for zero/multiple outputs), which must satisfy the ordinary item restrictions (not `content`, otherwise `E_SCHEMA`). There is no implicit group wrapping: it would change scalar-vs-object row semantics. Put a multi-node macro such as `hierarchy` inside an explicit item's group `children`, or write a wrapper macro that returns one group. This context check applies after nested macro calls and output normalization; `InputNode` allows a macro there, not arbitrary output arity.
+   **Single-item slots.** Expansion splices sibling nodes only into node-list slots (`nodes`). In `ArrayNode.item`, it must return exactly one node (`E_MACRO_ITEM_ARITY` for zero/multiple outputs), which must satisfy the ordinary item restrictions (not `content`, otherwise `E_SCHEMA`). There is no implicit group wrapping: it would change scalar-vs-object row semantics. Put a multi-node macro such as `hierarchy` inside an explicit item's group `nodes`, or write a wrapper macro that returns one group. This context check applies after nested macro calls and output normalization; `InputNode` allows a macro there, not arbitrary output arity.
 2. **Pure and synchronous.** No I/O, no randomness, no clock, no access to `context` or to the rest of the contract. The same input always gives the same output, so expansions are cached by `hash(macro node, macro id including @MAJOR, macro package version)`.
 3. **Scoped ids.** Every node an expansion returns needs an id that is unique in its data scope. Ids can come from arguments (like `hierarchy`'s `levels[].id`) or be derived with `ctx.uniqueId(hint)`, which is deterministic: `${node.id}__${hint}` from the macro node's own `id` (for example `source__other`). Collisions **within one expansion** (including `ctx.expand` calls, and the same hint used twice) are `E_MACRO_ID_COLLISION`. Collisions with nodes outside the expansion are caught by the compiler as `E_DUPLICATE_DATA_KEY`, whose `location.source` names the macro. When no output node reuses the macro's own `id`, that id is only used in error messages, origins, and `uniqueId`.
-4. **Errors point to the source.** Expansion records where each generated node came from in a **side map** (§8), never on the node itself, so expanded contracts stay valid, clean JSON. Diagnostics on those nodes use it to refer to the macro ("in macro `choice-with-other` at /structure/3"), not to generated ids ([17 §1](./17-diagnostics.md#1-shape)).
+4. **Errors point to the source.** Expansion records where each generated node came from in a **side map** (§8), never on the node itself, so expanded contracts stay valid, clean JSON. Diagnostics on those nodes use it to refer to the macro ("in macro `choice-with-other` at /nodes/3"), not to generated ids ([17 §1](./17-diagnostics.md#1-shape)).
 5. **Data shape is part of the macro's contract.** A macro's documentation must state the data paths it produces, because they appear in submitted data and in `toPayloadSchema` ([09 §6](./09-loading-and-submission.md#6-json-schema-export-of-the-submitted-data)). Changing them is a breaking change to the macro.
 6. **Versioned ids.** Breaking changes ship as a new id with an `@MAJOR` suffix (`choice-with-other@2`). Old ids keep working.
 
@@ -86,7 +86,7 @@ const address: Macro = {
     const location = ctx.expand({ macro: 'hierarchy', id: ctx.uniqueId('location'), levels: …, tree: node.regions });
     const street   = { kind: 'field', id: 'street',   fieldType: 'text', label: 'Street' };
     const postcode = { kind: 'field', id: 'postcode', fieldType: 'text', label: 'Postcode' };
-    return [{ kind: 'group', id: node.id, dataScope: true, children: [street, ...location, postcode] }];
+    return [{ kind: 'group', id: node.id, dataScope: true, nodes: [street, ...location, postcode] }];
   },
 };
 ```

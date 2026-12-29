@@ -134,7 +134,7 @@ const registry = new MigrationRegistry().register(v0ToV1);
 // Option A: run migrations directly
 const parsed = parseSchemaVersion("0.9");
 const migrated = runMigrations(
-    { schemaVersion: "0.9", formId: "legacy", structure: [] },
+    { schemaVersion: "0.9", formId: "legacy", nodes: [] },
     parsed!.major,
     1,
     registry.list(),
@@ -142,7 +142,7 @@ const migrated = runMigrations(
 
 // Option B: run the full schema load pipeline (detect -> migrate -> validate -> normalize -> expand)
 const loaded = await runSchemaPipeline(
-    { schemaVersion: "0.9", formId: "legacy", structure: [] },
+    { schemaVersion: "0.9", formId: "legacy", nodes: [] },
     { registry: { migrations: registry.list() } },
 );
 ```

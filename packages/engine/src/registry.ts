@@ -893,6 +893,7 @@ export class Registry<
 
     macro<const Id extends string, Out = Json>(
         id: Id,
+        // oxlint-disable-next-line typescript/no-redundant-type-constituents -- keep Macro in signature for IDE docs while accepting untrusted macro objects
         macro: Macro | unknown,
     ): Registry<
         MergeEntryField<

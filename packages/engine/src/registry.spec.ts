@@ -34,17 +34,16 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         expect(parent.severities.has("x-info-custom")).toBe(true);
 
         // Duplicate on the same level throws E_REGISTRY_DUPLICATE.
-        expect(() =>
-            parent.validator("v1", { validate: () => [] }),
-        ).toThrowError(EngineDiagnosticError);
+        let caught: unknown;
         try {
             parent.validator("v1", { validate: () => [] });
         } catch (err) {
-            expect(err).toBeInstanceOf(EngineDiagnosticError);
-            expect((err as EngineDiagnosticError).diagnostic.code).toBe(
-                "E_REGISTRY_DUPLICATE",
-            );
+            caught = err;
         }
+        expect(caught).toBeInstanceOf(EngineDiagnosticError);
+        expect((caught as EngineDiagnosticError).diagnostic.code).toBe(
+            "E_REGISTRY_DUPLICATE",
+        );
 
         // Child overrides parent without mutating parent.
         const child = parent
@@ -81,7 +80,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
                 targetId: "api",
                 transformerId: "to-cents",
             },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "email",
@@ -99,7 +98,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
                     item: {
                         kind: "group",
                         id: "item",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "qty", fieldType: "number" },
                         ],
                     },
@@ -139,7 +138,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         const json = JSON.stringify({
             schemaVersion: "1.0",
             formId: "runtime-form",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "name",
@@ -178,7 +177,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "plain-reg",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "title",
@@ -200,7 +199,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "plain-reg-sev-only",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "title",
@@ -220,7 +219,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "unknown-submit",
-                structure: [{ kind: "field", id: "a", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "a", fieldType: "text" }],
                 submit: { target: "missing-target" },
             },
             { registry: typedReg },
@@ -283,7 +282,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         const json = JSON.stringify({
             schemaVersion: "1.0",
             formId: "from-req",
-            structure: [{ kind: "field", id: "a", fieldType: "text" }],
+            nodes: [{ kind: "field", id: "a", fieldType: "text" }],
         });
         const engine = await createFormEngineFrom(json, {
             registry: reg,

@@ -38,7 +38,7 @@ async function flushMicrotasks(): Promise<void> {
 const singleAssetSchema: FormSchema = {
     schemaVersion: "1.0",
     formId: "asset-form",
-    structure: [
+    nodes: [
         {
             kind: "field",
             id: "avatar",
@@ -401,7 +401,7 @@ describe("assets plugin", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "assets-retry-hidden",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "showAvatar",
@@ -545,7 +545,7 @@ describe("assets plugin", () => {
         const gallerySchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "gallery-form",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "gallery",
@@ -618,7 +618,7 @@ describe("assets plugin", () => {
         const gallerySchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "gallery-cancel-form",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "gallery",
@@ -778,7 +778,7 @@ describe("assets plugin", () => {
             formId: "submit-race-form",
             validation: { mode: "change" },
             submission: { targetId: "save" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -877,7 +877,7 @@ describe("assets plugin", () => {
             formId: "submit-after-initial-wait-form",
             validation: { mode: "change" },
             submission: { targetId: "save" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -968,7 +968,7 @@ describe("assets plugin", () => {
                 schemaVersion: "1.0",
                 formId: `submit-comp-validator-race-${mode}`,
                 submission: { targetId: "save" },
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "avatar",

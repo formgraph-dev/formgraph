@@ -41,11 +41,11 @@ const baseRegistry = {
     evaluators: new Map([["json-logic", stubJsonLogic]]),
 };
 
-function makeSchema(structure: FormSchema["structure"]): FormSchema {
+function makeSchema(nodes: FormSchema["nodes"]): FormSchema {
     return {
         schemaVersion: "0.1",
         formId: "test-form",
-        structure,
+        nodes,
     };
 }
 
@@ -60,13 +60,13 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
             {
                 kind: "group",
                 id: "layoutSection",
-                children: [{ kind: "field", id: "email", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "email", fieldType: "text" }],
             },
             {
                 kind: "group",
                 id: "address",
                 dataScope: true,
-                children: [{ kind: "field", id: "city", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "city", fieldType: "text" }],
             },
             {
                 kind: "array",
@@ -76,7 +76,7 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
                 item: {
                     kind: "group",
                     id: "row",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "qty",
@@ -131,12 +131,12 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
             {
                 kind: "group",
                 id: "sec1",
-                children: [{ kind: "field", id: "name", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "name", fieldType: "text" }],
             },
             {
                 kind: "group",
                 id: "sec2",
-                children: [{ kind: "field", id: "name", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "name", fieldType: "text" }],
             },
         ]);
 
@@ -499,7 +499,7 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
                 kind: "group",
                 id: "g",
                 validations: [{ type: "custom-group-val" }],
-                children: [],
+                nodes: [],
             },
             {
                 kind: "array",
@@ -508,7 +508,7 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
                     kind: "group",
                     id: "row",
                     dataScope: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "code",
@@ -562,7 +562,7 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
 
     it("handles deep linear dependency chains without overflowing the call stack", () => {
         const count = 4_000;
-        const fields: FormSchema["structure"] = [];
+        const fields: FormSchema["nodes"] = [];
         for (let i = 0; i < count; i++) {
             fields.push({
                 kind: "field",

@@ -303,7 +303,7 @@ function FormBuilderPage(): SolidElement {
             if (
                 parsed &&
                 typeof parsed === "object" &&
-                Array.isArray(parsed["structure"])
+                Array.isArray(parsed["nodes"])
             ) {
                 return createDesignSchema(
                     parsed as unknown as typeof initialPreset.schema,

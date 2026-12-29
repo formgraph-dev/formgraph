@@ -12,7 +12,7 @@ interface Diagnostic {
   phase: DiagnosticPhase;               // call = thrown by a method host code called
   message: string;                       // English, for developers (not localized)
   location?: {
-    pointer: string;                     // JSON Pointer into the input contract after migration, e.g. /structure/2/options/key
+    pointer: string;                     // JSON Pointer into the input contract after migration, e.g. /nodes/2/options/key
     schemaPath?: SchemaPath;             // after compile, e.g. addresses[*].city (04 §1)
     source?: MacroSource;                // { pointer, chain } when a macro generated the node (15 §8)
     subSchema?: {                        // set when the node comes from a dynamic sub-schema (04 §5.4); pointer is then the dynamic-group

@@ -25,7 +25,7 @@ const CompFallback = () => null;
 const testSchema: FormSchema = {
     schemaVersion: "1.0",
     formId: "registry-unit",
-    structure: [
+    nodes: [
         {
             kind: "field",
             id: "alpha",
@@ -61,7 +61,7 @@ const testSchema: FormSchema = {
             id: "step1",
             step: true,
             label: "Step 1",
-            children: [],
+            nodes: [],
         },
     ],
 };
@@ -173,7 +173,7 @@ describe("shallowEqual & platform helpers", () => {
             schema: {
                 schemaVersion: "1.0",
                 formId: "submit-fail",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "name",

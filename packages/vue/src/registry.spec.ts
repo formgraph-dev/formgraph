@@ -42,7 +42,7 @@ describe("@formgraph/vue renderer registry", () => {
         const compiled = compile({
             schemaVersion: "1.0",
             formId: "reg-test",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "country",
@@ -105,12 +105,12 @@ describe("@formgraph/vue renderer registry", () => {
         const compiled = compile({
             schemaVersion: "1.0",
             formId: "wizard-test",
-            structure: [
+            nodes: [
                 {
                     kind: "group",
                     id: "s1",
                     step: true,
-                    children: [{ kind: "field", id: "a", fieldType: "text" }],
+                    nodes: [{ kind: "field", id: "a", fieldType: "text" }],
                 },
             ],
         });
@@ -134,7 +134,7 @@ describe("@formgraph/vue renderer registry", () => {
         const compiled = compile({
             schemaVersion: "1.0",
             formId: "missing-test",
-            structure: [
+            nodes: [
                 { kind: "field", id: "a", fieldType: "text" },
                 { kind: "field", id: "b", fieldType: "x-signature" },
             ],
@@ -152,7 +152,7 @@ describe("@formgraph/vue renderer registry", () => {
         const compiled = compile({
             schemaVersion: "1.0",
             formId: "reactive-reg-test",
-            structure: [{ kind: "field", id: "a", fieldType: "text" }],
+            nodes: [{ kind: "field", id: "a", fieldType: "text" }],
         });
         const node = compiled.nodes.get("a" as SchemaPath)!;
         const reg = defineRenderers({ field: { text: DummyA } });

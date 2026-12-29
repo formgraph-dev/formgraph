@@ -16,7 +16,7 @@ import { referenceRenderers } from "./renderers/reference.js";
 const ssrSchema: FormSchema = {
     schemaVersion: "1.0",
     formId: "ssr-integration",
-    structure: [
+    nodes: [
         {
             kind: "field",
             id: "alpha",
@@ -30,7 +30,7 @@ const ssrSchema: FormSchema = {
             item: {
                 kind: "group",
                 id: "item",
-                children: [
+                nodes: [
                     {
                         kind: "field",
                         id: "name",
@@ -144,7 +144,7 @@ describe("@formgraph/react SSR integration", () => {
         const dynSchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "dyn-group-test",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "mode",
@@ -164,7 +164,7 @@ describe("@formgraph/react SSR integration", () => {
                     item: {
                         kind: "group",
                         id: "vehicle",
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "kind",
@@ -198,7 +198,7 @@ describe("@formgraph/react SSR integration", () => {
                                   kind: "group",
                                   id: "sub",
                                   label: "Sub Group",
-                                  children: [
+                                  nodes: [
                                       {
                                           kind: "field",
                                           id: "zip",
@@ -294,7 +294,7 @@ describe("@formgraph/react SSR integration", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "hetero-and-content",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "mode",
@@ -313,7 +313,7 @@ describe("@formgraph/react SSR integration", () => {
                     item: {
                         kind: "group",
                         id: "row",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "kind", fieldType: "text" },
                             {
                                 kind: "field",

@@ -27,7 +27,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "bcp47-test",
-            structure: [{ kind: "field", id: "name", fieldType: "text" }],
+            nodes: [{ kind: "field", id: "name", fieldType: "text" }],
         };
 
         expect(() =>
@@ -128,7 +128,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
                         },
                     },
                 },
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -175,7 +175,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
         const icuSchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "icu-gating",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "count",
@@ -228,9 +228,14 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
     it("enforces formatter precedence and revalidates messages when engine formatter overrides load formatter", async () => {
         const customFormat: TextFormat = {
             format: (template, params) =>
-                template.replace(/%\((\w+)\)s/g, (_, k: string) =>
-                    String(params[k] ?? ""),
-                ),
+                template.replace(/%\((\w+)\)s/g, (_, k: string) => {
+                    const v = params[k];
+                    return v === null || v === undefined
+                        ? ""
+                        : typeof v === "object"
+                          ? JSON.stringify(v)
+                          : String(v);
+                }),
             validate: (template) => {
                 if (template.includes("BAD_TOKEN")) {
                     throw new EngineDiagnosticError(
@@ -244,7 +249,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "fmt-precedence",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",
@@ -289,7 +294,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
         const badSchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "reval-test",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",
@@ -324,7 +329,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
         let resolveEs!: (b: LocaleBundle) => void;
         const probes: CoreProbeEvent[] = [];
 
-        const source: LocaleSource = vi.fn(({ locale }) => {
+        const source: LocaleSource = vi.fn<LocaleSource>(({ locale }) => {
             if (locale === "en") {
                 return {
                     translations: {
@@ -355,7 +360,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
                 schemaVersion: "1.0",
                 formId: "atomic-switch",
                 localeSourceId: "i18n",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "name",
@@ -473,7 +478,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
             schemaVersion: "1.0",
             formId: "runtime-bundle-diag",
             localeSourceId: "src",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",
@@ -533,7 +538,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
             schema: {
                 schemaVersion: "1.0",
                 formId: "expr-params",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "count",
@@ -571,7 +576,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
                 schemaVersion: "1.0",
                 formId: "locale-error",
                 localeSourceId: "broken",
-                structure: [{ kind: "field", id: "x", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "x", fieldType: "text" }],
             },
         });
         engine.attachProbe((e) => probes.push(e));
@@ -624,7 +629,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
                         },
                     },
                 },
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -682,7 +687,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
             formId: "reentrant-locale",
             localeSourceId: "loc",
             locales: { en: { translations: { "field.a": "Hello" } } },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",
@@ -713,6 +718,7 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
 
         await engine.setLocale("fr");
         expect(nested).not.toBeNull();
+        // oxlint-disable-next-line typescript/await-thenable -- nested is reassigned inside subscribe callback
         await nested;
         unsub();
         expect(engine.locale).toBe("es");

@@ -26,7 +26,7 @@ You should see `@formgraph/engine` listed under `dependencies` in `package.json`
 
 ## Step 2: Define the form schema
 
-Create a file named `contact-form.ts` and define a schema with `schemaVersion: "1.0"`, a `formId`, and three fields inside `structure`:
+Create a file named `contact-form.ts` and define a schema with `schemaVersion: "1.0"`, a `formId`, and three fields inside `nodes`:
 
 ```ts
 import {
@@ -41,7 +41,7 @@ const schema = defineSchema(registry, {
     schemaVersion: "1.0",
     formId: "contact",
     title: "Contact Us",
-    structure: [
+    nodes: [
         {
             kind: "field",
             id: "name",

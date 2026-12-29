@@ -47,7 +47,7 @@ const schema = defineSchema(registry, {
     schemaVersion: "1.0",
     formId: "expense-report",
     title: "Expense Report",
-    structure: [
+    nodes: [
         {
             kind: "array",
             id: "items",
@@ -58,7 +58,7 @@ const schema = defineSchema(registry, {
             item: {
                 kind: "group",
                 id: "lineItem",
-                children: [
+                nodes: [
                     {
                         kind: "field",
                         id: "description",
@@ -111,7 +111,7 @@ Passing `registry` as the first argument to `defineSchema` tells TypeScript whic
 
 ## Step 3: Add a computed grand total and a conditional field
 
-Replace the comment inside `structure` with two more fields:
+Replace the comment inside `nodes` with two more fields:
 
 - `total`, which sums every row's `lineTotal` using the wildcard path `/items[*].lineTotal`
 - `justification`, which becomes visible and required only when `/total` is greater than `500`

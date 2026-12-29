@@ -499,17 +499,17 @@ function nodeDisplayLabel(node: Node): string {
 
 function getChildNodes(node: Node): readonly Node[] {
     const raw = node as unknown as Record<string, unknown>;
-    if (raw["kind"] === "group" && Array.isArray(raw["children"])) {
-        return raw["children"] as readonly Node[];
+    if (raw["kind"] === "group" && Array.isArray(raw["nodes"])) {
+        return raw["nodes"] as readonly Node[];
     }
     if (
         raw["kind"] === "array" &&
         raw["item"] &&
         typeof raw["item"] === "object" &&
-        Array.isArray((raw["item"] as Record<string, unknown>)["children"])
+        Array.isArray((raw["item"] as Record<string, unknown>)["nodes"])
     ) {
         return (raw["item"] as Record<string, unknown>)[
-            "children"
+            "nodes"
         ] as readonly Node[];
     }
     return [];

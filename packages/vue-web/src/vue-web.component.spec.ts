@@ -202,7 +202,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "readonly-controls",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "agree",
@@ -291,7 +291,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "focus-submit",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "first",
@@ -334,7 +334,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "interactive-controls",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "color",
@@ -444,7 +444,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "date-tz-test",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "atUtc",
@@ -452,7 +452,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
                     label: "UTC Time",
                     granularity: "date-time",
                     timezone: "utc",
-                } as FormSchema["structure"][number],
+                } as FormSchema["nodes"][number],
                 {
                     kind: "field",
                     id: "atBerlin",
@@ -460,7 +460,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
                     label: "Berlin Time",
                     granularity: "date-time",
                     timezone: "Europe/Berlin",
-                } as FormSchema["structure"][number],
+                } as FormSchema["nodes"][number],
             ],
         };
         const engine = createFormEngine({
@@ -561,14 +561,12 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "reactive-provider",
-            structure: [
+            nodes: [
                 {
                     kind: "group",
                     id: "addr",
                     dataScope: true,
-                    children: [
-                        { kind: "field", id: "city", fieldType: "text" },
-                    ],
+                    nodes: [{ kind: "field", id: "city", fieldType: "text" }],
                 },
                 { kind: "field", id: "title", fieldType: "text" },
             ],
@@ -650,7 +648,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         const schemaA: FormSchema = {
             schemaVersion: "1.0",
             formId: "vue-swap-preserve",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -668,7 +666,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         const schemaB: FormSchema = {
             schemaVersion: "1.0",
             formId: "vue-swap-preserve",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -758,7 +756,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         const schema1: FormSchema = {
             schemaVersion: "1.0",
             formId: "vue-swap-regressions",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "morph",
@@ -770,7 +768,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
                     id: "sec",
                     label: "Section",
                     dataScope: false,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -790,7 +788,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         const schema2: FormSchema = {
             schemaVersion: "1.0",
             formId: "vue-swap-regressions",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "morph",
@@ -809,7 +807,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
                     id: "sec",
                     label: "Section",
                     dataScope: false,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -829,7 +827,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         const schema3: FormSchema = {
             schemaVersion: "1.0",
             formId: "vue-swap-regressions",
-            structure: [
+            nodes: [
                 {
                     kind: "content",
                     id: "morph",
@@ -841,7 +839,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
                     id: "sec",
                     label: "Scoped Section",
                     dataScope: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -855,7 +853,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         const schema4: FormSchema = {
             schemaVersion: "1.0",
             formId: "vue-swap-disjoint",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "other",

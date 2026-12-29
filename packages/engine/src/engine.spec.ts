@@ -20,7 +20,7 @@ describe("FormEngine (Phase 5 core)", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "cond-form",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "type",
@@ -122,7 +122,7 @@ describe("FormEngine (Phase 5 core)", () => {
             schemaVersion: "1.0",
             formId: "val-form",
             validation: { mode: "touched", bail: true },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "coupon",
@@ -182,7 +182,7 @@ describe("FormEngine (Phase 5 core)", () => {
             schema: {
                 schemaVersion: "1.0",
                 formId: "regex-cap-form",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "code",
@@ -232,7 +232,7 @@ describe("FormEngine (Phase 5 core)", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "ctrl-form",
-            structure: [
+            nodes: [
                 { kind: "field", id: "price", fieldType: "number" },
                 { kind: "field", id: "note", fieldType: "text" },
             ],
@@ -317,7 +317,7 @@ describe("FormEngine (Phase 5 core)", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "review-fixes",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "toggle",
@@ -350,9 +350,7 @@ describe("FormEngine (Phase 5 core)", () => {
                             expr: { "==": [{ var: "$context.locked" }, true] },
                         },
                     },
-                    children: [
-                        { kind: "field", id: "note", fieldType: "text" },
-                    ],
+                    nodes: [{ kind: "field", id: "note", fieldType: "text" }],
                 },
                 {
                     kind: "array",
@@ -360,7 +358,7 @@ describe("FormEngine (Phase 5 core)", () => {
                     item: {
                         kind: "group",
                         id: "row",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "kind", fieldType: "text" },
                             {
                                 kind: "field",
@@ -429,7 +427,7 @@ describe("FormEngine (Phase 5 core)", () => {
                 schema: {
                     schemaVersion: "1.0",
                     formId: "unsafe-re",
-                    structure: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "bad",
@@ -454,12 +452,12 @@ describe("FormEngine (Phase 5 core)", () => {
             schema: {
                 schemaVersion: "1.0",
                 formId: "cr-fixes",
-                structure: [
+                nodes: [
                     {
                         kind: "group",
                         id: "billing",
                         dataScope: true,
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "city",
@@ -504,7 +502,7 @@ describe("FormEngine (Phase 5 core)", () => {
                         item: {
                             kind: "group",
                             id: "row",
-                            children: [
+                            nodes: [
                                 {
                                     kind: "field",
                                     id: "name",
@@ -579,7 +577,7 @@ describe("FormEngine (Phase 5 core)", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "nested-defaults",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "orders",
@@ -587,7 +585,7 @@ describe("FormEngine (Phase 5 core)", () => {
                     item: {
                         kind: "group",
                         id: "orderRow",
-                        children: [
+                        nodes: [
                             {
                                 kind: "array",
                                 id: "lines",
@@ -595,7 +593,7 @@ describe("FormEngine (Phase 5 core)", () => {
                                 item: {
                                     kind: "group",
                                     id: "lineRow",
-                                    children: [
+                                    nodes: [
                                         {
                                             kind: "field",
                                             id: "sku",
@@ -618,21 +616,21 @@ describe("FormEngine (Phase 5 core)", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "nested-array-empty",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "orders",
                     item: {
                         kind: "group",
                         id: "orderRow",
-                        children: [
+                        nodes: [
                             {
                                 kind: "array",
                                 id: "items",
                                 item: {
                                     kind: "group",
                                     id: "itemRow",
-                                    children: [
+                                    nodes: [
                                         {
                                             kind: "field",
                                             id: "qty",
@@ -689,14 +687,14 @@ describe("FormEngine (Phase 5 core)", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "aggregate-validation",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "items",
                     item: {
                         kind: "group",
                         id: "itemRow",
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "qty",
@@ -747,7 +745,7 @@ describe("FormEngine (Phase 5 core)", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "report-confirm-meta",
-            structure: [{ kind: "field", id: "amount", fieldType: "number" }],
+            nodes: [{ kind: "field", id: "amount", fieldType: "number" }],
         };
         const severities = new SeverityRegistry();
         severities.register("x-warn", {
@@ -796,7 +794,7 @@ describe("FormEngine (Phase 5 core)", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "datetime-clear",
-            structure: [
+            nodes: [
                 { kind: "field", id: "show", fieldType: "boolean" },
                 {
                     kind: "field",
@@ -830,7 +828,7 @@ describe("FormEngine (Phase 5 core)", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "disposable-form",
-            structure: [{ kind: "field", id: "name", fieldType: "text" }],
+            nodes: [{ kind: "field", id: "name", fieldType: "text" }],
         };
 
         let escaped!: ReturnType<typeof createFormEngine>;
@@ -856,6 +854,7 @@ describe("FormEngine (Phase 5 core)", () => {
         // `await using` falls back to Symbol.dispose cleanly.
         let asyncEscaped!: ReturnType<typeof createFormEngine>;
         {
+            // oxlint-disable-next-line typescript/await-thenable -- verifying await using fallback to Symbol.dispose
             await using engine = createFormEngine({ schema });
             asyncEscaped = engine;
             engine.setValue("name", "async-before");

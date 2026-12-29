@@ -517,41 +517,41 @@ export class DynamicGroupManager {
 
         // Build a synthetic FormSchema placing rawNodes under the group's effective dataScope.
         const scopeStr = entry.dataScope as string;
-        let structure: Node[];
+        let nodes: Node[];
         let wrapperPath: SchemaPath | undefined;
         if (scopeStr === "") {
-            structure = [...rawNodes];
+            nodes = [...rawNodes];
             wrapperPath = undefined;
         } else {
             const segments = scopeStr.split(".");
-            let children: Node[] = [...rawNodes];
+            let nestedNodes: Node[] = [...rawNodes];
             for (let i = segments.length - 1; i >= 0; i--) {
                 const seg = segments[i]!;
                 if (seg.endsWith("[*]")) {
                     const arrId = seg.slice(0, -3);
-                    children = [
+                    nestedNodes = [
                         {
                             kind: "array",
                             id: arrId,
                             item: {
                                 kind: "group",
                                 id: "__dg_item__",
-                                children,
+                                nodes: nestedNodes,
                             },
                         },
                     ];
                 } else {
-                    children = [
+                    nestedNodes = [
                         {
                             kind: "group",
                             id: seg,
                             dataScope: true,
-                            children,
+                            nodes: nestedNodes,
                         },
                     ];
                 }
             }
-            structure = children;
+            nodes = nestedNodes;
             wrapperPath = entry.dataScope;
         }
 
@@ -579,7 +579,7 @@ export class DynamicGroupManager {
             ...(base.schema.validation !== undefined
                 ? { validation: base.schema.validation }
                 : {}),
-            structure,
+            nodes,
         };
 
         const textFormatChecker = this.#host.getTextFormatChecker?.();
@@ -1030,7 +1030,6 @@ export class DynamicGroupManager {
         if (entry.controller) return entry.controller;
 
         const targetEntry = entry;
-        const entryDp = asDataPath(targetEntry.schemaPath);
         const stateReadable = createMemoReadable<DynamicGroupState>(
             () => ({
                 path: dp,

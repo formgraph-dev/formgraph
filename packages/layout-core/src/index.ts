@@ -165,6 +165,7 @@ export function normalizeResponsiveTracks(
  * upwards), matching scalar `layout.span` and `layout.start`.
  */
 export function normalizeContainerColumns(
+    // oxlint-disable-next-line typescript/no-redundant-type-constituents -- keep ContainerColumns in signature for IDE docs while accepting untrusted runtime input
     columns: ContainerColumns | unknown,
     gridColumns = DEFAULT_GRID_COLUMNS,
 ): ResponsiveTrackMap | undefined {

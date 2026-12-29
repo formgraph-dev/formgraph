@@ -24,7 +24,7 @@ describe("@formgraph/vue-web public surface", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "ref-coverage",
-            structure: [
+            nodes: [
                 { kind: "field", id: "t", fieldType: "text" },
                 { kind: "field", id: "n", fieldType: "number" },
                 { kind: "field", id: "b", fieldType: "boolean" },

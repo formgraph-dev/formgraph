@@ -13,14 +13,14 @@ function makeWizardSchema(): FormSchema {
     return {
         formId: "wizard-test",
         schemaVersion: "1.0.0",
-        structure: [
+        nodes: [
             {
                 kind: "group",
                 id: "step1",
                 dataScope: true,
                 step: true,
                 label: "Account",
-                children: [
+                nodes: [
                     {
                         kind: "field",
                         id: "name",
@@ -48,7 +48,7 @@ function makeWizardSchema(): FormSchema {
                         expr: { "==": [{ var: "/step1.includeExtra" }, true] },
                     },
                 },
-                children: [
+                nodes: [
                     {
                         kind: "field",
                         id: "details",
@@ -64,7 +64,7 @@ function makeWizardSchema(): FormSchema {
                 dataScope: true,
                 step: true,
                 label: "Review",
-                children: [
+                nodes: [
                     {
                         kind: "field",
                         id: "email",
@@ -83,7 +83,7 @@ describe("wizard plugin", () => {
             schema: {
                 formId: "slim-wiz",
                 schemaVersion: "1.0.0",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -201,15 +201,13 @@ describe("wizard plugin", () => {
         const schema: FormSchema = {
             formId: "wizard-context-test",
             schemaVersion: "1.0.0",
-            structure: [
+            nodes: [
                 {
                     kind: "group",
                     id: "step1",
                     dataScope: true,
                     step: true,
-                    children: [
-                        { kind: "field", id: "name", fieldType: "text" },
-                    ],
+                    nodes: [{ kind: "field", id: "name", fieldType: "text" }],
                 },
                 {
                     kind: "group",
@@ -224,9 +222,7 @@ describe("wizard plugin", () => {
                             },
                         },
                     },
-                    children: [
-                        { kind: "field", id: "extra", fieldType: "text" },
-                    ],
+                    nodes: [{ kind: "field", id: "extra", fieldType: "text" }],
                 },
             ],
         };
@@ -302,13 +298,13 @@ describe("wizard plugin", () => {
         const schema: FormSchema = {
             formId: "wizard-datascope-async-test",
             schemaVersion: "1.0.0",
-            structure: [
+            nodes: [
                 {
                     kind: "group",
                     id: "step1",
                     dataScope: false,
                     step: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "firstName",
@@ -323,7 +319,7 @@ describe("wizard plugin", () => {
                     id: "step2",
                     dataScope: false,
                     step: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "lastName",

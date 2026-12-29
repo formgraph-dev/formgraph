@@ -48,7 +48,7 @@ describe("fromJsonSchema", () => {
 
         expect(res.unsupported).toEqual([]);
         expect(res.schema.formId).toBe("imported");
-        expect(res.schema.structure).toHaveLength(5);
+        expect(res.schema.nodes).toHaveLength(5);
 
         const pipeRes = await runSchemaPipeline(res.schema);
         expect(pipeRes.ok).toBe(true);
@@ -70,7 +70,7 @@ describe("fromJsonSchema", () => {
                 phone: { $ref: "#/$defs/Phone" },
             },
         });
-        const phoneNode = okRes.schema.structure.find(
+        const phoneNode = okRes.schema.nodes.find(
             (n) => "id" in n && n.id === "phone",
         );
         expect(phoneNode).toBeDefined();
@@ -143,9 +143,12 @@ describe("fromJsonSchema", () => {
             },
         );
 
-        expect(
-            res.schema.structure.map((n) => ("id" in n ? n.id : "")),
-        ).toEqual(["country", "zip", "cardNumber", "cvv"]);
+        expect(res.schema.nodes.map((n) => ("id" in n ? n.id : ""))).toEqual([
+            "country",
+            "zip",
+            "cardNumber",
+            "cvv",
+        ]);
         const pipeRes = await runSchemaPipeline(res.schema);
         expect(pipeRes.ok).toBe(true);
     });
@@ -165,8 +168,8 @@ describe("fromJsonSchema", () => {
                 },
             },
         });
-        expect(chained.schema.structure).toHaveLength(1);
-        const qty = chained.schema.structure[0];
+        expect(chained.schema.nodes).toHaveLength(1);
+        const qty = chained.schema.nodes[0];
         expect(qty && "fieldType" in qty ? qty.fieldType : "").toBe("number");
         expect(chained.unsupported.some((u) => u.keyword === "not")).toBe(true);
 
@@ -214,7 +217,7 @@ describe("fromJsonSchema", () => {
         });
 
         const byId = new Map(
-            res.schema.structure.map((n) => ["id" in n ? n.id : "", n]),
+            res.schema.nodes.map((n) => ["id" in n ? n.id : "", n]),
         );
         // Scalar const -> single-option choice
         const country = byId.get("country");

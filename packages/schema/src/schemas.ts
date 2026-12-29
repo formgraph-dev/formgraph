@@ -1013,7 +1013,7 @@ const built = (() => {
             kind: z.literal("group"),
             step: z.boolean().optional(),
             dataScope: z.boolean().optional(),
-            children: z.array(NodeSchema),
+            nodes: z.array(NodeSchema),
             validations: z.array(ValidationRuleSchema).optional(),
             serializeAs: z.string().min(1).optional(),
             layout: GroupLayoutHintsSchema.optional(),
@@ -1065,7 +1065,7 @@ const built = (() => {
             kind: z.literal("group"),
             step: z.boolean().optional(),
             dataScope: z.boolean().optional(),
-            children: z.array(InputNodeSchema),
+            nodes: z.array(InputNodeSchema),
             validations: z.array(ValidationRuleSchema).optional(),
             serializeAs: z.string().min(1).optional(),
             layout: GroupLayoutHintsSchema.optional(),
@@ -1107,7 +1107,7 @@ const built = (() => {
     const FormSchemaValidator = extensible(
         z.object({
             ...FormSchemaBaseShape,
-            structure: z.array(NodeSchema),
+            nodes: z.array(NodeSchema),
         }),
         "FormSchema",
         { title: "FormSchema" },
@@ -1116,7 +1116,7 @@ const built = (() => {
     const FormSchemaInputValidator = extensible(
         z.object({
             ...FormSchemaBaseShape,
-            structure: z.array(InputNodeSchema),
+            nodes: z.array(InputNodeSchema),
         }),
         undefined,
         { title: "FormSchemaInput" },

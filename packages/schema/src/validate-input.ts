@@ -1538,30 +1538,30 @@ function validateNode(
                 { isUi: true },
             );
         }
-        if (safeIsArray(sanitized["children"])) {
-            sanitized["children"] = sanitized["children"].map((child, idx) =>
+        if (safeIsArray(sanitized["nodes"])) {
+            sanitized["nodes"] = sanitized["nodes"].map((child, idx) =>
                 validateNode(
                     child,
-                    ptr(ptr(pointer, "children"), idx),
+                    ptr(ptr(pointer, "nodes"), idx),
                     ctx,
                     ancestors,
                 ),
             );
         }
         sanitizeNodeCommonSubfields(sanitized, pointer, ctx, ancestors);
-        const groupShell = { ...sanitized, children: [] };
+        const groupShell = { ...sanitized, nodes: [] };
         const parsed = InputGroupNodeSchema.safeParse(groupShell);
         if (!parsed.success) {
             ctx.diagnostics.push(
                 ...zodIssuesToDiagnostics(parsed.error.issues, pointer),
             );
-        } else if (!safeIsArray(sanitized["children"])) {
+        } else if (!safeIsArray(sanitized["nodes"])) {
             ctx.diagnostics.push(
                 createDiagnostic(
                     "E_SCHEMA",
                     "validate-input",
-                    "Group 'children' must be an array.",
-                    { location: { pointer: ptr(pointer, "children") } },
+                    "Group 'nodes' must be an array.",
+                    { location: { pointer: ptr(pointer, "nodes") } },
                 ),
             );
         }
@@ -1791,19 +1791,19 @@ export function validateSchemaInputWithValidators(
         );
     }
 
-    // Validate structure nodes individually so all diagnostics are collected (17 §1)
-    if (safeIsArray(sanitized["structure"])) {
-        sanitized["structure"] = sanitized["structure"].map((node, idx) =>
-            validateNode(node, ptr("/structure", idx), ctx, ancestors),
+    // Validate top-level nodes individually so all diagnostics are collected (17 §1)
+    if (safeIsArray(sanitized["nodes"])) {
+        sanitized["nodes"] = sanitized["nodes"].map((node, idx) =>
+            validateNode(node, ptr("/nodes", idx), ctx, ancestors),
         );
     }
 
     // Validate root shell against the static FormSchemaInputValidator
-    // (structure and inline locale objects are validated individually below so
+    // (nodes and inline locale objects are validated individually below so
     // newer-minor filtering and collect-all diagnostics apply per entry).
     const rootShell: Record<string, unknown> = {
         ...sanitized,
-        structure: [],
+        nodes: [],
     };
     if (isRecord(sanitized["locales"])) {
         delete rootShell["locales"];
@@ -1814,13 +1814,13 @@ export function validateSchemaInputWithValidators(
             ...zodIssuesToDiagnostics(rootParsed.error.issues, ""),
         );
     }
-    if (!safeIsArray(sanitized["structure"])) {
+    if (!safeIsArray(sanitized["nodes"])) {
         ctx.diagnostics.push(
             createDiagnostic(
                 "E_SCHEMA",
                 "validate-input",
-                "Schema 'structure' must be an array.",
-                { location: { pointer: "/structure" } },
+                "Schema 'nodes' must be an array.",
+                { location: { pointer: "/nodes" } },
             ),
         );
     }

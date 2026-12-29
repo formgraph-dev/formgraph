@@ -26,13 +26,13 @@ const registry = createRegistry();
 const onboardingSchema = defineSchema(registry, {
     schemaVersion: "1.0",
     formId: "onboarding",
-    structure: [
+    nodes: [
         {
             kind: "group",
             id: "account",
             label: "Account",
             step: true,
-            children: [
+            nodes: [
                 {
                     kind: "field",
                     id: "email",
@@ -47,7 +47,7 @@ const onboardingSchema = defineSchema(registry, {
             id: "billing",
             label: "Billing",
             step: true,
-            children: [
+            nodes: [
                 {
                     kind: "field",
                     id: "company",

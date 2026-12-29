@@ -269,66 +269,66 @@ type GroupFields<Prefix extends string> = readonly [
 type Schema500 = {
     readonly schemaVersion: "0.1";
     readonly formId: "perf-500";
-    readonly structure: readonly [
+    readonly nodes: readonly [
         {
             readonly kind: "group";
             readonly id: "g0";
             readonly dataScope: true;
-            readonly children: GroupFields<"f">;
+            readonly nodes: GroupFields<"f">;
         },
         {
             readonly kind: "group";
             readonly id: "g1";
             readonly dataScope: true;
-            readonly children: GroupFields<"f">;
+            readonly nodes: GroupFields<"f">;
         },
         {
             readonly kind: "group";
             readonly id: "g2";
             readonly dataScope: true;
-            readonly children: GroupFields<"f">;
+            readonly nodes: GroupFields<"f">;
         },
         {
             readonly kind: "group";
             readonly id: "g3";
             readonly dataScope: true;
-            readonly children: GroupFields<"f">;
+            readonly nodes: GroupFields<"f">;
         },
         {
             readonly kind: "group";
             readonly id: "g4";
             readonly dataScope: true;
-            readonly children: GroupFields<"f">;
+            readonly nodes: GroupFields<"f">;
         },
         {
             readonly kind: "group";
             readonly id: "g5";
             readonly dataScope: true;
-            readonly children: GroupFields<"f">;
+            readonly nodes: GroupFields<"f">;
         },
         {
             readonly kind: "group";
             readonly id: "g6";
             readonly dataScope: true;
-            readonly children: GroupFields<"f">;
+            readonly nodes: GroupFields<"f">;
         },
         {
             readonly kind: "group";
             readonly id: "g7";
             readonly dataScope: true;
-            readonly children: GroupFields<"f">;
+            readonly nodes: GroupFields<"f">;
         },
         {
             readonly kind: "group";
             readonly id: "g8";
             readonly dataScope: true;
-            readonly children: GroupFields<"f">;
+            readonly nodes: GroupFields<"f">;
         },
         {
             readonly kind: "group";
             readonly id: "g9";
             readonly dataScope: true;
-            readonly children: GroupFields<"f">;
+            readonly nodes: GroupFields<"f">;
         },
     ];
 };
@@ -345,11 +345,11 @@ describe("500-node type inference & runtime perf (Phase 6)", () => {
         expectTypeOf<ValueAt<V, "g9.f48">>().toEqualTypeOf<boolean>();
 
         const reg = createRegistry();
-        const structure = Array.from({ length: 10 }, (_, g) => ({
+        const nodes = Array.from({ length: 10 }, (_, g) => ({
             kind: "group" as const,
             id: `g${String(g)}`,
             dataScope: true as const,
-            children: Array.from({ length: 50 }, (_, f): Field =>
+            nodes: Array.from({ length: 50 }, (_, f): Field =>
                 f % 3 === 0
                     ? {
                           kind: "field",
@@ -372,7 +372,7 @@ describe("500-node type inference & runtime perf (Phase 6)", () => {
         const runtimeSchema: FormSchema = {
             schemaVersion: "0.1",
             formId: "perf-500",
-            structure,
+            nodes,
         };
 
         const engine = createFormEngine({

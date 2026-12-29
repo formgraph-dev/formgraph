@@ -289,7 +289,7 @@ export interface Group<N = Node> extends Omit<NodeBase, "layout"> {
     kind: "group";
     step?: boolean;
     dataScope?: boolean;
-    children: N[];
+    nodes: N[];
     validations?: ValidationRule[];
     serializeAs?: string;
     layout?: GroupLayoutHints;
@@ -358,11 +358,11 @@ export interface FormSchema extends Extensible {
     submission?: SubmissionConfig;
     locales?: Record<LocaleTag, LocaleBundle>;
     localeSourceId?: string;
-    structure: Node[];
+    nodes: Node[];
 }
 
-export interface FormSchemaInput extends Omit<FormSchema, "structure"> {
-    structure: InputNode[];
+export interface FormSchemaInput extends Omit<FormSchema, "nodes"> {
+    nodes: InputNode[];
 }
 
 export interface MigrationContext {

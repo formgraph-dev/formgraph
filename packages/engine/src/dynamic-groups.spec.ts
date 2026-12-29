@@ -15,7 +15,9 @@ const sleep = (ms: number): Promise<void> =>
 
 describe("Dynamic sub-forms (Phase 8)", () => {
     it("watches discriminator, grafts sub-schema, caches per discriminator, and enforces orphanPolicy", async () => {
-        const sourceSpy = vi.fn(
+        const sourceSpy = vi.fn<
+            (args: { discriminator: unknown }) => Promise<readonly Node[]>
+        >(
             async ({
                 discriminator,
             }: {
@@ -50,7 +52,7 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "payment",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "method",
@@ -107,7 +109,7 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "dg-error",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "kind",
@@ -144,15 +146,17 @@ describe("Dynamic sub-forms (Phase 8)", () => {
     });
 
     it("exports and resumes inline sub-schemas without re-fetching", async () => {
-        const sourceSpy = vi.fn(async (): Promise<readonly Node[]> => [
-            { kind: "field", id: "note", fieldType: "text" },
-        ]);
+        const sourceSpy = vi.fn<() => Promise<readonly Node[]>>(
+            async (): Promise<readonly Node[]> => [
+                { kind: "field", id: "note", fieldType: "text" },
+            ],
+        );
         const reg = createRegistry().schemaSource("notes-src", sourceSpy);
 
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "dg-resume",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "type",
@@ -201,7 +205,7 @@ describe("Dynamic sub-forms (Phase 8)", () => {
                         {
                             kind: "group",
                             id: "details",
-                            children: [
+                            nodes: [
                                 {
                                     kind: "field",
                                     id: "inner",
@@ -219,7 +223,7 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "dg-nested",
-            structure: [
+            nodes: [
                 { kind: "field", id: "kind", fieldType: "text" },
                 {
                     kind: "dynamic-group",
@@ -293,7 +297,7 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "dg-ready-hash",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "mode",
@@ -408,7 +412,7 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "dg-nested-and-array",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "outerKind",
@@ -429,7 +433,7 @@ describe("Dynamic sub-forms (Phase 8)", () => {
                     item: {
                         kind: "group",
                         id: "vehicle",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "type", fieldType: "text" },
                             {
                                 kind: "dynamic-group",
@@ -521,14 +525,14 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "hetero-isolation",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "vehicles",
                     item: {
                         kind: "group",
                         id: "vehicle",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "type", fieldType: "text" },
                             {
                                 kind: "dynamic-group",
@@ -558,7 +562,7 @@ describe("Dynamic sub-forms (Phase 8)", () => {
 
         // Car row has wheels=4 & code="AB" (minLength 2 -> valid), and must NOT fail on boat's required `sails`.
         // Boat row has sails=2 & code="ABC" (minLength 5 -> invalid), and must NOT fail on car's required `wheels`.
-        const validation = await engine.validate();
+        const validation = engine.validate();
         expect(validation.valid).toBe(false);
         expect(engine.field("vehicles[0].details.wheels").get().valid).toBe(
             true,
@@ -584,7 +588,7 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         });
         await resumed.ready;
         expect(rowCalls).toBe(callsBeforeResume);
-        expect((await resumed.validate()).valid).toBe(false);
+        expect(resumed.validate().valid).toBe(false);
         expect(resumed.summary().map((n) => n.path)).toEqual([
             "vehicles[1].details.code",
         ]);
@@ -657,7 +661,7 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "row-scoped-nested-alias",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "outerKind",
@@ -677,7 +681,7 @@ describe("Dynamic sub-forms (Phase 8)", () => {
                     item: {
                         kind: "group",
                         id: "vehicle",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "kind", fieldType: "text" },
                             {
                                 kind: "dynamic-group",
@@ -790,14 +794,14 @@ describe("Dynamic sub-forms (Phase 8)", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "row-scoped-conditions",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "vehicles",
                     item: {
                         kind: "group",
                         id: "vehicle",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "type", fieldType: "text" },
                             {
                                 kind: "dynamic-group",

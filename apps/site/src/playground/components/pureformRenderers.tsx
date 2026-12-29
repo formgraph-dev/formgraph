@@ -996,7 +996,7 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
                         <div class={groupGridStyles} style={gridStyle()}>
                             {props.children}
                             <CanvasDropZone
-                                empty={props.node.children.length === 0}
+                                empty={props.node.nodes.length === 0}
                                 label={`Drop into ${label() ?? props.node.id}`}
                             />
                         </div>
@@ -1039,7 +1039,7 @@ function PureformArrayItemGroupRenderer(
     props: GroupRendererProps,
 ): SolidElement {
     const gridStyle = createMemo(() => {
-        const childCount = props.node.children.length;
+        const childCount = props.node.nodes.length;
         const autoSpan =
             childCount > 1
                 ? Math.max(3, Math.floor(12 / Math.min(4, childCount)))
@@ -1051,7 +1051,7 @@ function PureformArrayItemGroupRenderer(
         <div class={arrayItemGridStyles} style={gridStyle()}>
             {props.children}
             <CanvasDropZone
-                empty={props.node.children.length === 0}
+                empty={props.node.nodes.length === 0}
                 label="Drop field into item template"
             />
         </div>

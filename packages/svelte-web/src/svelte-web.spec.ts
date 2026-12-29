@@ -18,7 +18,7 @@ import {
 const fullSchema: FormSchema = {
     schemaVersion: "1.0",
     formId: "svelte-web-unit",
-    structure: [
+    nodes: [
         { id: "title", kind: "field", fieldType: "text", label: "Title" },
         { id: "age", kind: "field", fieldType: "number", label: "Age" },
         {
@@ -48,7 +48,7 @@ const fullSchema: FormSchema = {
             id: "profile",
             kind: "group",
             label: "Profile",
-            children: [
+            nodes: [
                 {
                     id: "bio",
                     kind: "field",
@@ -121,7 +121,7 @@ describe("@formgraph/svelte-web referenceRenderers", () => {
             schema: {
                 schemaVersion: "1.0",
                 formId: "svelte-web-unit",
-                structure: [
+                nodes: [
                     {
                         id: "title",
                         kind: "field",

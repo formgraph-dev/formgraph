@@ -93,11 +93,15 @@ describe("createFnEvaluator", () => {
         const functions = createFunctionRegistry();
         const fnEval = createFnEvaluator({ functions });
 
-        expect(() => fnEval.compile("not-an-object")).toThrow();
-        expect(() => fnEval.compile({ name: "" })).toThrow();
+        expect(() => fnEval.compile("not-an-object")).toThrow(
+            "'fn' expression must be { name: string, args?: Json[] }.",
+        );
+        expect(() => fnEval.compile({ name: "" })).toThrow(
+            "'fn' expression must be { name: string, args?: Json[] }.",
+        );
         expect(() =>
             fnEval.compile({ name: "ok", args: "not-an-array" }),
-        ).toThrow();
+        ).toThrow("'fn' expression must be { name: string, args?: Json[] }.");
     });
 
     it("passes deep-frozen arg copies and converts throws / thenables to W_FUNCTION_THREW", () => {

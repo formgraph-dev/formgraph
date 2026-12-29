@@ -264,8 +264,8 @@ export function parseSchemaForBuilder(
         const parsed = JSON.parse(schemaText) as Partial<FormSchema>;
         if (
             !isPlainObject(parsed) ||
-            !Array.isArray(parsed.structure) ||
-            !parsed.structure.every(isValidBuilderNode)
+            !Array.isArray(parsed.nodes) ||
+            !parsed.nodes.every(isValidBuilderNode)
         ) {
             return null;
         }
@@ -273,7 +273,7 @@ export function parseSchemaForBuilder(
             formId: typeof parsed.formId === "string" ? parsed.formId : "",
             title: typeof parsed.title === "string" ? parsed.title : "",
             columns: extractContainerColumns(parsed.layout),
-            nodes: parsed.structure as readonly Node[],
+            nodes: parsed.nodes as readonly Node[],
         };
     } catch {
         return null;
@@ -856,11 +856,11 @@ export function updateSchemaJsonWithNodes(
     try {
         const parsed = JSON.parse(schemaText) as Record<string, unknown>;
         if (!parsed || typeof parsed !== "object") return null;
-        const structure = Array.isArray(parsed["structure"])
-            ? ([...(parsed["structure"] as Node[])] as Node[])
+        const structure = Array.isArray(parsed["nodes"])
+            ? ([...(parsed["nodes"] as Node[])] as Node[])
             : [];
         updater(parsed, structure);
-        parsed["structure"] = structure;
+        parsed["nodes"] = structure;
         return `${JSON.stringify(parsed, null, 2)}\n`;
     } catch {
         return null;
@@ -894,7 +894,7 @@ export function createNewNode(
             label: kind === "step" ? "New Step" : "New Section",
             dataScope: true,
             ...(kind === "step" ? { step: true } : {}),
-            children: [builderDraftToNode(createNewFieldDraft("text", []))],
+            nodes: [builderDraftToNode(createNewFieldDraft("text", []))],
         } as unknown as Node;
     }
     if (kind === "content") {
@@ -917,7 +917,7 @@ export function createNewNode(
             item: {
                 kind: "group",
                 id: "item",
-                children: [builderDraftToNode(createNewFieldDraft("text", []))],
+                nodes: [builderDraftToNode(createNewFieldDraft("text", []))],
             },
         } as unknown as Node;
     }
@@ -1148,15 +1148,15 @@ function findChildArrayAtPath(
         if (!container) return null;
         if (
             container["kind"] === "group" &&
-            Array.isArray(container["children"])
+            Array.isArray(container["nodes"])
         ) {
-            currentList = container["children"] as Node[];
+            currentList = container["nodes"] as Node[];
         } else if (
             container["kind"] === "array" &&
             isPlainObject(container["item"]) &&
-            Array.isArray(container["item"]["children"])
+            Array.isArray(container["item"]["nodes"])
         ) {
-            currentList = container["item"]["children"] as Node[];
+            currentList = container["item"]["nodes"] as Node[];
         } else {
             return null;
         }
@@ -1262,14 +1262,14 @@ export function findNodeAtPath(
             };
         }
         const raw = found as unknown as Record<string, unknown>;
-        if (raw["kind"] === "group" && Array.isArray(raw["children"])) {
-            currentList = raw["children"] as Node[];
+        if (raw["kind"] === "group" && Array.isArray(raw["nodes"])) {
+            currentList = raw["nodes"] as Node[];
         } else if (
             raw["kind"] === "array" &&
             isPlainObject(raw["item"]) &&
-            Array.isArray(raw["item"]["children"])
+            Array.isArray(raw["item"]["nodes"])
         ) {
-            currentList = raw["item"]["children"] as Node[];
+            currentList = raw["item"]["nodes"] as Node[];
         } else {
             return null;
         }
@@ -1347,13 +1347,13 @@ function findDataScopeNodes(
         if (!node) return scopeNodes;
         if (node.kind === "group") {
             if (node.dataScope === true) {
-                scopeNodes = node.children;
+                scopeNodes = node.nodes;
             }
-            currentList = node.children;
+            currentList = node.nodes;
         } else if (node.kind === "array") {
             if (node.item.kind === "group") {
-                scopeNodes = node.item.children;
-                currentList = node.item.children;
+                scopeNodes = node.item.nodes;
+                currentList = node.item.nodes;
             } else {
                 scopeNodes = [node.item];
                 currentList = [];
@@ -1372,7 +1372,7 @@ function collectDirectScopeDataKeys(
     for (const node of nodes) {
         if (node.kind === "content") continue;
         if (node.kind === "group" && node.dataScope !== true) {
-            collectDirectScopeDataKeys(node.children, out);
+            collectDirectScopeDataKeys(node.nodes, out);
         } else {
             out.add(node.id);
         }
@@ -1399,9 +1399,9 @@ function resolveMovedNodeCollisions(
         } as unknown as Node;
     }
     if (node.kind === "group" && node.dataScope !== true) {
-        const childSiblingIds = node.children.map((c) => c.id);
+        const childSiblingIds = node.nodes.map((c) => c.id);
         let childrenChanged = false;
-        const nextChildren = node.children.map((child, idx) => {
+        const nextChildren = node.nodes.map((child, idx) => {
             const otherSiblings = childSiblingIds.filter((_, i) => i !== idx);
             const resolved = resolveMovedNodeCollisions(
                 child,
@@ -1418,7 +1418,7 @@ function resolveMovedNodeCollisions(
         return {
             ...(node as unknown as Record<string, unknown>),
             id: nextId,
-            children: nextChildren,
+            nodes: nextChildren,
         } as unknown as Node;
     }
     if (nextId === node.id) return node;
@@ -1663,8 +1663,8 @@ function stripLogicFromNode(
         }
     }
 
-    if (raw["kind"] === "group" && Array.isArray(raw["children"])) {
-        for (const child of raw["children"]) {
+    if (raw["kind"] === "group" && Array.isArray(raw["nodes"])) {
+        for (const child of raw["nodes"]) {
             if (isPlainObject(child)) {
                 stripLogicFromNode(child, currentPath, conditionalPaths);
             }
@@ -1767,14 +1767,14 @@ export function applyDropOnContainer(
         const found = findNodeAtPath(parsed.nodes, targetParentPath);
         if (!found) return null;
         const raw = found.node as unknown as Record<string, unknown>;
-        if (raw["kind"] === "group" && Array.isArray(raw["children"])) {
-            targetLength = raw["children"].length;
+        if (raw["kind"] === "group" && Array.isArray(raw["nodes"])) {
+            targetLength = raw["nodes"].length;
         } else if (
             raw["kind"] === "array" &&
             isPlainObject(raw["item"]) &&
-            Array.isArray(raw["item"]["children"])
+            Array.isArray(raw["item"]["nodes"])
         ) {
-            targetLength = raw["item"]["children"].length;
+            targetLength = raw["item"]["nodes"].length;
         } else {
             return null;
         }
@@ -1801,8 +1801,8 @@ export function createDesignSchema(schema: FormSchema): DesignSchemaResult {
     delete cloned["rules"];
     delete cloned["submission"];
     delete cloned["effects"];
-    if (Array.isArray(cloned["structure"])) {
-        for (const node of cloned["structure"]) {
+    if (Array.isArray(cloned["nodes"])) {
+        for (const node of cloned["nodes"]) {
             if (isPlainObject(node)) {
                 stripLogicFromNode(node, [], conditionalPaths);
             }

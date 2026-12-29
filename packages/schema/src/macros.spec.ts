@@ -101,7 +101,7 @@ describe("expandSchema", () => {
         const input: FormSchemaInput = {
             schemaVersion: "1.0",
             formId: "macro-test",
-            structure: [
+            nodes: [
                 { macro: "x-pair", id: "name", prefix: "Full" },
                 { kind: "field", id: "email", fieldType: "text" },
             ],
@@ -112,29 +112,29 @@ describe("expandSchema", () => {
         });
         expect(hasErrors(res.diagnostics)).toBe(false);
         expect(res.diagnostics).toEqual([]);
-        expect(res.schema.structure).toHaveLength(3);
-        expect(res.schema.structure.map((n) => n.id)).toEqual([
+        expect(res.schema.nodes).toHaveLength(3);
+        expect(res.schema.nodes.map((n) => n.id)).toEqual([
             "name__first",
             "name__second",
             "email",
         ]);
-        expect(res.sources.get("/structure/0")).toEqual({
-            pointer: "/structure/0",
+        expect(res.sources.get("/nodes/0")).toEqual({
+            pointer: "/nodes/0",
             chain: ["x-pair"],
         });
-        expect(res.sources.get("/structure/1")).toEqual({
-            pointer: "/structure/0",
+        expect(res.sources.get("/nodes/1")).toEqual({
+            pointer: "/nodes/0",
             chain: ["x-pair"],
         });
-        expect(res.sources.has("/structure/2")).toBe(false);
-        expect(res.pointers.get("/structure/2")).toBe("/structure/1");
+        expect(res.sources.has("/nodes/2")).toBe(false);
+        expect(res.pointers.get("/nodes/2")).toBe("/nodes/1");
     });
 
     it("emits E_UNKNOWN_MACRO for unregistered macro ids", () => {
         const res = expandSchema({
             schemaVersion: "1.0",
             formId: "unknown-macro",
-            structure: [{ macro: "x-missing", id: "a" }],
+            nodes: [{ macro: "x-missing", id: "a" }],
         });
         expect(hasErrors(res.diagnostics)).toBe(true);
         expect(res.diagnostics[0]?.code).toBe("E_UNKNOWN_MACRO");
@@ -146,7 +146,7 @@ describe("expandSchema", () => {
             {
                 schemaVersion: "1.0",
                 formId: "not-allowed",
-                structure: [{ macro: "x-pair", id: "a", prefix: "A" }],
+                nodes: [{ macro: "x-pair", id: "a", prefix: "A" }],
             },
             { macros: reg, allow: { macros: ["x-other"] } },
         );
@@ -160,7 +160,7 @@ describe("expandSchema", () => {
             {
                 schemaVersion: "1.0",
                 formId: "bad-args",
-                structure: [{ macro: "x-pair", id: "a" }],
+                nodes: [{ macro: "x-pair", id: "a" }],
             },
             { macros: reg },
         );
@@ -186,7 +186,7 @@ describe("expandSchema", () => {
             {
                 schemaVersion: "1.0",
                 formId: "raw-nested",
-                structure: [{ macro: "x-raw-nested", id: "outer" }],
+                nodes: [{ macro: "x-raw-nested", id: "outer" }],
             },
             { macros: reg },
         );
@@ -200,7 +200,7 @@ describe("expandSchema", () => {
             {
                 schemaVersion: "1.0",
                 formId: "item-arity",
-                structure: [
+                nodes: [
                     {
                         kind: "array",
                         id: "rows",
@@ -231,7 +231,7 @@ describe("expandSchema", () => {
             {
                 schemaVersion: "1.0",
                 formId: "dup-hint",
-                structure: [{ macro: "x-dup-hint", id: "a" }],
+                nodes: [{ macro: "x-dup-hint", id: "a" }],
             },
             { macros: reg },
         );
@@ -265,13 +265,13 @@ describe("expandSchema", () => {
             {
                 schemaVersion: "1.0",
                 formId: "nested-ok",
-                structure: [{ macro: "x-outer", id: "a" }],
+                nodes: [{ macro: "x-outer", id: "a" }],
             },
             { macros: reg },
         );
         expect(hasErrors(okRes.diagnostics)).toBe(false);
-        expect(okRes.sources.get("/structure/0")).toEqual({
-            pointer: "/structure/0",
+        expect(okRes.sources.get("/nodes/0")).toEqual({
+            pointer: "/nodes/0",
             chain: ["x-outer", "x-inner"],
         });
 
@@ -288,7 +288,7 @@ describe("expandSchema", () => {
             {
                 schemaVersion: "1.0",
                 formId: "depth-exceeded",
-                structure: [{ macro: "x-rec", id: "a" }],
+                nodes: [{ macro: "x-rec", id: "a" }],
             },
             { macros: recReg, limits: { macroCallDepth: 3 } },
         );
@@ -314,7 +314,7 @@ describe("expandSchema", () => {
             {
                 schemaVersion: "1.0",
                 formId: "too-many",
-                structure: [{ macro: "x-many", id: "m" }],
+                nodes: [{ macro: "x-many", id: "m" }],
             },
             { macros: reg, limits: { macroOutputNodes: 5 } },
         );
@@ -339,7 +339,7 @@ describe("expandSchema", () => {
         const input: FormSchemaInput = {
             schemaVersion: "1.0",
             formId: "cache-test",
-            structure: [{ macro: "x-cached", id: "a" }],
+            nodes: [{ macro: "x-cached", id: "a" }],
         };
 
         const r1 = expandSchema(input, {
@@ -381,7 +381,7 @@ describe("expandSchema", () => {
             {
                 schemaVersion: "1.0",
                 formId: "source-attr",
-                structure: [{ macro: "x-bad-ref", id: "m" }],
+                nodes: [{ macro: "x-bad-ref", id: "m" }],
             },
             { registry: { macros: reg } },
         );
@@ -396,11 +396,9 @@ describe("expandSchema", () => {
         const refDiag = compiled.diagnostics.find(
             (d) => d.code === "E_UNKNOWN_PATH",
         );
-        expect(refDiag?.location?.pointer).toBe(
-            "/structure/0/effects/0/target",
-        );
+        expect(refDiag?.location?.pointer).toBe("/nodes/0/effects/0/target");
         expect(refDiag?.location?.source).toEqual({
-            pointer: "/structure/0",
+            pointer: "/nodes/0",
             chain: ["x-bad-ref"],
         });
     });
@@ -422,7 +420,7 @@ describe("expandSchema", () => {
             {
                 schemaVersion: "1.0",
                 formId: "no-false-attr",
-                structure: [
+                nodes: [
                     { macro: "x-two", id: "m" },
                     {
                         kind: "field",
@@ -445,9 +443,7 @@ describe("expandSchema", () => {
         const handDiag = compiled.diagnostics.find(
             (d) => d.code === "E_UNKNOWN_PATH",
         );
-        expect(handDiag?.location?.pointer).toBe(
-            "/structure/1/effects/0/target",
-        );
+        expect(handDiag?.location?.pointer).toBe("/nodes/1/effects/0/target");
         expect(handDiag?.location?.source).toBeUndefined();
     });
 
@@ -485,7 +481,7 @@ describe("expandSchema", () => {
         const input: FormSchemaInput = {
             schemaVersion: "1.0",
             formId: "cache-policy",
-            structure: [{ macro: "x-outer", id: "f" }],
+            nodes: [{ macro: "x-outer", id: "f" }],
         };
         const r1 = expandSchema(input, {
             macros: createMacroRegistry([outer, innerV1]),
@@ -508,8 +504,8 @@ describe("expandSchema", () => {
         });
         expect(hasErrors(rV2.diagnostics)).toBe(false);
         expect(
-            "id" in (rV2.schema.structure[0] ?? {})
-                ? (rV2.schema.structure[0] as { id: string }).id
+            "id" in (rV2.schema.nodes[0] ?? {})
+                ? (rV2.schema.nodes[0] as { id: string }).id
                 : "",
         ).toBe("f_v2");
 
@@ -541,7 +537,7 @@ describe("expandSchema", () => {
             {
                 schemaVersion: "1.0",
                 formId: "shared-ref",
-                structure: [{ macro: "x-shared", id: "s" }],
+                nodes: [{ macro: "x-shared", id: "s" }],
             },
             {
                 macros: createMacroRegistry([sharedRef]),
@@ -576,7 +572,7 @@ describe("expandSchema", () => {
             {
                 schemaVersion: "1.0",
                 formId: "bad-out",
-                structure: [{ macro: "x-bad-out", id: "b" }],
+                nodes: [{ macro: "x-bad-out", id: "b" }],
             },
             { registry: { macros: createMacroRegistry([badOut]) } },
         );

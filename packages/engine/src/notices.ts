@@ -317,7 +317,7 @@ export class NoticeStore {
         this._severities = severities;
         this._gatePolicies = {
             warnings: "allow",
-            ...(gatePolicies ?? {}),
+            ...gatePolicies,
         };
     }
 

@@ -46,7 +46,7 @@ describe("Async validation (Phase 8)", () => {
             schemaVersion: "0.1",
             formId: "async-abort",
             validation: { mode: "change" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "username",
@@ -101,14 +101,16 @@ describe("Async validation (Phase 8)", () => {
     });
 
     it("enforces sync-errors-win: skips async validation while sync errors exist", async () => {
-        const spy = vi.fn(async () => ({ message: "Async error" }));
+        const spy = vi.fn<() => Promise<{ message: string }>>(async () => ({
+            message: "Async error",
+        }));
         const reg = createRegistry().source("unique", spy);
 
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "sync-wins",
             validation: { mode: "change" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "email",
@@ -153,7 +155,9 @@ describe("Async validation (Phase 8)", () => {
     });
 
     it("caches results per source (LRU + TTL) and clears cache on setContext and reload", async () => {
-        const spy = vi.fn(async ({ value }: { value: unknown }) =>
+        const spy = vi.fn<
+            (args: { value: unknown }) => Promise<{ message: string } | true>
+        >(async ({ value }: { value: unknown }) =>
             value === "taken" ? { message: "Taken" } : (true as const),
         );
         const reg = createRegistry().source("check", spy, {
@@ -165,7 +169,7 @@ describe("Async validation (Phase 8)", () => {
             schemaVersion: "0.1",
             formId: "async-cache",
             validation: { mode: "change" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "code",
@@ -212,7 +216,9 @@ describe("Async validation (Phase 8)", () => {
     });
 
     it("re-runs async validation on submit after resume", async () => {
-        const spy = vi.fn(async ({ value }: { value: unknown }) =>
+        const spy = vi.fn<
+            (args: { value: unknown }) => Promise<{ message: string } | true>
+        >(async ({ value }: { value: unknown }) =>
             value === "bad" ? { message: "Still bad" } : (true as const),
         );
         const reg = createRegistry().source("verify", spy);
@@ -220,7 +226,7 @@ describe("Async validation (Phase 8)", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "async-resume",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "handle",
@@ -263,7 +269,7 @@ describe("Async validation (Phase 8)", () => {
             schemaVersion: "0.1",
             formId: "blur-stale",
             validation: { mode: "change" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "username",
@@ -318,7 +324,7 @@ describe("Async validation (Phase 8)", () => {
             formId: "async-edge-cases",
             validation: { mode: "change" },
             submission: { targetId: "noop", awaitAsync: false },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "primary",

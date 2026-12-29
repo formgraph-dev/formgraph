@@ -183,7 +183,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "ref-renderers",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -224,7 +224,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
                     item: {
                         kind: "group",
                         id: "item",
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "name",
@@ -336,13 +336,13 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "wizard-test",
-            structure: [
+            nodes: [
                 {
                     kind: "group",
                     id: "step1",
                     step: true,
                     label: "Step 1",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "name",
@@ -356,7 +356,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
                     id: "step2",
                     step: true,
                     label: "Step 2",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "email",
@@ -425,7 +425,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "scope-and-warn",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "mystery",
@@ -439,7 +439,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
                     item: {
                         kind: "group",
                         id: "item",
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "name",
@@ -510,7 +510,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "regression-suite",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "alpha",
@@ -589,7 +589,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
                     kind: "group",
                     id: "locGroup",
                     label: { key: "grp.title", default: "Localized Group" },
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "inner",
@@ -804,7 +804,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         const schemaA: FormSchema = {
             schemaVersion: "1.0",
             formId: "swap-preserve",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -822,7 +822,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         const schemaB: FormSchema = {
             schemaVersion: "1.0",
             formId: "swap-preserve",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -915,7 +915,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         const schema1: FormSchema = {
             schemaVersion: "1.0",
             formId: "react-swap-regressions",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "morph",
@@ -927,7 +927,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
                     id: "sec",
                     label: "Section",
                     dataScope: false,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -947,7 +947,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         const schema2: FormSchema = {
             schemaVersion: "1.0",
             formId: "react-swap-regressions",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "morph",
@@ -966,7 +966,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
                     id: "sec",
                     label: "Section",
                     dataScope: false,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -986,7 +986,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         const schema3: FormSchema = {
             schemaVersion: "1.0",
             formId: "react-swap-regressions",
-            structure: [
+            nodes: [
                 {
                     kind: "content",
                     id: "morph",
@@ -998,7 +998,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
                     id: "sec",
                     label: "Scoped Section",
                     dataScope: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -1012,7 +1012,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         const schema4: FormSchema = {
             schemaVersion: "1.0",
             formId: "react-swap-disjoint",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "other",

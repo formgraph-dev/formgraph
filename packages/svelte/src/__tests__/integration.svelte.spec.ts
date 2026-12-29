@@ -44,7 +44,7 @@ function createTestReadable<T>(initial: T): {
 const SCHEMA: FormSchema = {
     schemaVersion: "1.0",
     formId: "svelte-integration",
-    structure: [
+    nodes: [
         { id: "first", kind: "field", fieldType: "text", label: "First" },
         { id: "last", kind: "field", fieldType: "text", label: "Last" },
     ],

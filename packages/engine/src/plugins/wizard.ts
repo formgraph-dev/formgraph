@@ -241,7 +241,8 @@ export const wizard = definePlugin<
                     .find(isStepVisible);
                 const chosen =
                     nextVisible ??
-                    [...allSteps.slice(0, prevDocIdx)]
+                    allSteps
+                        .slice(0, prevDocIdx)
                         .reverse()
                         .find(isStepVisible) ??
                     visible[0]!;
@@ -466,10 +467,14 @@ export const wizard = definePlugin<
                     rec.current !== undefined &&
                     nextCurrent === null
                 ) {
+                    const currentLabel =
+                        typeof rec.current === "string"
+                            ? rec.current
+                            : JSON.stringify(rec.current);
                     internals.emitDiagnostic({
                         code: "W_RESUME_PLUGIN_UNKNOWN",
                         phase: "runtime",
-                        message: `Wizard resume state referenced unknown step '${String(rec.current)}'; falling back to default step.`,
+                        message: `Wizard resume state referenced unknown step '${currentLabel}'; falling back to default step.`,
                     });
                 }
 

@@ -101,10 +101,12 @@ function wrapReactiveRegistry(base: RendererRegistry): RendererRegistry {
             return wrapped;
         },
         resolve(node, ctx) {
+            // oxlint-disable-next-line typescript/no-meaningless-void-operator -- track Vue shallowRef dependency
             void version.value;
             return base.resolve(node, ctx);
         },
         missing(schema, platform) {
+            // oxlint-disable-next-line typescript/no-meaningless-void-operator -- track Vue shallowRef dependency
             void version.value;
             return base.missing(schema, platform);
         },

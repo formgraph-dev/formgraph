@@ -23,7 +23,7 @@ describe("@formgraph/macros end-to-end engine integration", () => {
             {
                 schemaVersion: "1.0",
                 formId: "e2e-macros",
-                structure: [
+                nodes: [
                     {
                         macro: "choice-with-other",
                         id: "source",
@@ -119,7 +119,7 @@ describe("@formgraph/macros end-to-end engine integration", () => {
             {
                 schemaVersion: "1.0",
                 formId: "e2e-cascading",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "interests",

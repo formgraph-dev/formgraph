@@ -131,7 +131,7 @@ describe("@formgraph/engine/plugins/icu — ICU MessageFormat subset", () => {
             expect(
                 () => icuFormat.validate(msg),
                 `expected '${msg}' to fail validation`,
-            ).toThrow();
+            ).toThrow(Error);
         }
     });
 
@@ -144,7 +144,7 @@ describe("@formgraph/engine/plugins/icu — ICU MessageFormat subset", () => {
             schema: {
                 schemaVersion: "0.1",
                 formId: "icu-plugin-test",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "name",

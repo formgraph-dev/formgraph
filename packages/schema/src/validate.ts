@@ -809,11 +809,11 @@ export async function validateSchemaCore(
                 }
             }
 
-            if (node["kind"] === "group" && Array.isArray(node["children"])) {
-                for (let i = 0; i < node["children"].length; i++) {
+            if (node["kind"] === "group" && Array.isArray(node["nodes"])) {
+                for (let i = 0; i < node["nodes"].length; i++) {
                     await visitNode(
-                        node["children"][i],
-                        ptr(ptr(pointer, "children"), i),
+                        node["nodes"][i],
+                        ptr(ptr(pointer, "nodes"), i),
                     );
                 }
             } else if (node["kind"] === "array" && node["item"] !== undefined) {
@@ -825,8 +825,8 @@ export async function validateSchemaCore(
     }
 
     try {
-        for (let i = 0; i < schema.structure.length; i++) {
-            await visitNode(schema.structure[i], ptr("/structure", i));
+        for (let i = 0; i < schema.nodes.length; i++) {
+            await visitNode(schema.nodes[i], ptr("/nodes", i));
         }
     } catch (err) {
         diagnostics.push(
@@ -834,7 +834,7 @@ export async function validateSchemaCore(
                 "E_SCHEMA",
                 "validate-core",
                 `Failed to validate core schema: ${err instanceof Error ? err.message : "unknown error"}`,
-                { location: { pointer: "/structure" } },
+                { location: { pointer: "/nodes" } },
             ),
         );
     }
@@ -846,7 +846,7 @@ export async function validateSchemaCore(
                 "validate-core",
                 `Schema node count ${String(nodeCount)} exceeds limit ${String(maxNodes)}.`,
                 {
-                    location: { pointer: "/structure" },
+                    location: { pointer: "/nodes" },
                     detail: {
                         limit: "nodes",
                         max: maxNodes,

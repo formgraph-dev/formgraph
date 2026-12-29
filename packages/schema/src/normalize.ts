@@ -381,11 +381,11 @@ export function normalizeNode(
                 pointers,
             );
         }
-        base["children"] = node.children.map((child, idx) =>
+        base["nodes"] = node.nodes.map((child, idx) =>
             normalizeNode(
                 child,
-                joinPointer(joinPointer(outPointer, "children"), idx),
-                joinPointer(joinPointer(inPointer, "children"), idx),
+                joinPointer(joinPointer(outPointer, "nodes"), idx),
+                joinPointer(joinPointer(inPointer, "nodes"), idx),
                 pointers,
             ),
         );
@@ -468,11 +468,11 @@ export function normalizeSchema(input: FormSchemaInput): NormalizeResult {
         normalized["locales"] = nextLocales;
     }
 
-    normalized["structure"] = input.structure.map((node, idx) =>
+    normalized["nodes"] = input.nodes.map((node, idx) =>
         normalizeNode(
             node,
-            joinPointer("/structure", idx),
-            joinPointer("/structure", idx),
+            joinPointer("/nodes", idx),
+            joinPointer("/nodes", idx),
             pointers,
         ),
     );

@@ -74,7 +74,7 @@ describe("@formgraph/binding-core", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "reg",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "email",
@@ -140,7 +140,7 @@ describe("@formgraph/binding-core", () => {
         const res = compileSchema({
             schemaVersion: "1.0",
             formId: "fb",
-            structure: [{ kind: "field", id: "a", fieldType: "x-unknown" }],
+            nodes: [{ kind: "field", id: "a", fieldType: "x-unknown" }],
         });
         expect(res.ok).toBe(true);
         if (!res.ok) return;
@@ -193,7 +193,7 @@ describe("@formgraph/binding-core", () => {
         const compiledRes = compileSchema({
             schemaVersion: "1.0",
             formId: "warn",
-            structure: [{ kind: "field", id: "a", fieldType: "x-custom" }],
+            nodes: [{ kind: "field", id: "a", fieldType: "x-custom" }],
         });
         expect(compiledRes.ok).toBe(true);
         if (!compiledRes.ok) return;
@@ -227,13 +227,13 @@ describe("@formgraph/binding-core", () => {
         const compiledRes = compileSchema({
             schemaVersion: "1.0",
             formId: "step-rank",
-            structure: [
+            nodes: [
                 {
                     kind: "group",
                     id: "stepPlain",
                     dataScope: true,
                     step: true,
-                    children: [{ kind: "field", id: "a", fieldType: "text" }],
+                    nodes: [{ kind: "field", id: "a", fieldType: "text" }],
                 },
                 {
                     kind: "group",
@@ -241,13 +241,13 @@ describe("@formgraph/binding-core", () => {
                     dataScope: true,
                     step: true,
                     ui: { variant: "card" },
-                    children: [{ kind: "field", id: "b", fieldType: "text" }],
+                    nodes: [{ kind: "field", id: "b", fieldType: "text" }],
                 },
                 {
                     kind: "group",
                     id: "plainGroup",
                     dataScope: true,
-                    children: [{ kind: "field", id: "c", fieldType: "text" }],
+                    nodes: [{ kind: "field", id: "c", fieldType: "text" }],
                 },
             ],
         });
@@ -303,7 +303,7 @@ describe("@formgraph/binding-core", () => {
                 schemaVersion: "1.0",
                 formId: "ext-fail",
                 submission: { targetId: "t1" },
-                structure: [{ kind: "field", id: "email", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "email", fieldType: "text" }],
             },
             focusDriver: driver,
             registry: {
@@ -335,7 +335,7 @@ describe("@formgraph/binding-core", () => {
                 schemaVersion: "1.0",
                 formId: "throw-fail",
                 submission: { targetId: "t1" },
-                structure: [{ kind: "field", id: "email", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "email", fieldType: "text" }],
             },
             focusDriver: driver,
             registry: {
@@ -363,12 +363,12 @@ describe("@formgraph/binding-core", () => {
                 schemaVersion: "1.0",
                 formId: "group-fail",
                 submission: { targetId: "t1" },
-                structure: [
+                nodes: [
                     {
                         kind: "group",
                         id: "range",
                         dataScope: true,
-                        children: [
+                        nodes: [
                             { kind: "field", id: "start", fieldType: "number" },
                             { kind: "field", id: "end", fieldType: "number" },
                         ],
@@ -406,19 +406,19 @@ describe("@formgraph/binding-core", () => {
                 schemaVersion: "1.0",
                 formId: "arr-layout-fail",
                 submission: { targetId: "t1" },
-                structure: [
+                nodes: [
                     {
                         kind: "array",
                         id: "items",
                         item: {
                             kind: "group",
                             id: "row",
-                            children: [
+                            nodes: [
                                 {
                                     kind: "group",
                                     id: "layout",
                                     dataScope: false,
-                                    children: [
+                                    nodes: [
                                         {
                                             kind: "field",
                                             id: "start",

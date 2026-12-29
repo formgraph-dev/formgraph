@@ -106,7 +106,9 @@ export interface AdapterConformanceOptions {
      * Optional engine factory representing the adapter's default setup (e.g., installing
      * the adapter's default `onSubmitFailed` handler). Defaults to `createFormEngine`.
      */
-    createEngine?(options: CreateFormEngineOptions<EngineRegistry>): FormEngine;
+    readonly createEngine?: (
+        options: CreateFormEngineOptions<EngineRegistry>,
+    ) => FormEngine;
     /** Mount the engine with the supplied test renderers. */
     mount(
         engine: FormEngine,
@@ -126,17 +128,19 @@ export interface AdapterConformanceOptions {
      * Optional HTML normalizer applied to both server and client markup during
      * `ssr-resume-parity` (e.g. stripping framework SSR anchor comments).
      */
-    normalizeMarkup?(html: string): string;
+    readonly normalizeMarkup?: (html: string) => string;
     /** Optional lifecycle hook executed once before the suite starts. */
-    beforeAll?(): void | Promise<void>;
+    readonly beforeAll?: () => void | Promise<void>;
     /** Optional lifecycle hook executed once after all checks complete (even on error). */
-    afterAll?(): void | Promise<void>;
+    readonly afterAll?: () => void | Promise<void>;
     /** Optional lifecycle hook executed before each non-skipped check. */
-    beforeEach?(check: AdapterConformanceCheckContext): void | Promise<void>;
+    readonly beforeEach?: (
+        check: AdapterConformanceCheckContext,
+    ) => void | Promise<void>;
     /** Optional lifecycle hook executed after each non-skipped check. */
-    afterEach?(
+    readonly afterEach?: (
         check: AdapterConformanceCheckResultContext,
-    ): void | Promise<void>;
+    ) => void | Promise<void>;
     /** Optional check IDs to skip for platforms/adapters that intentionally omit a capability. */
     readonly skipChecks?: readonly AdapterConformanceCheckId[];
     /** Throw an error if any conformance check fails. Defaults to `true`. */
@@ -191,19 +195,23 @@ export interface AdapterConformanceHarnessConfig<
     /** Adapter name shown in failure messages (e.g. `"react"`, `"vue"`, `"solid"`, `"svelte"`, `"angular"`). */
     readonly name: string;
     /** Optional engine factory representing the adapter's default setup. */
-    createEngine?(options: CreateFormEngineOptions<EngineRegistry>): FormEngine;
+    readonly createEngine?: (
+        options: CreateFormEngineOptions<EngineRegistry>,
+    ) => FormEngine;
     /** Optional lifecycle hook executed once before the suite starts. */
-    beforeAll?(): void | Promise<void>;
+    readonly beforeAll?: () => void | Promise<void>;
     /** Optional lifecycle hook executed once after all checks finish. */
-    afterAll?(): void | Promise<void>;
+    readonly afterAll?: () => void | Promise<void>;
     /** Optional lifecycle hook executed before each non-skipped check. */
-    beforeEach?(check: AdapterConformanceCheckContext): void | Promise<void>;
+    readonly beforeEach?: (
+        check: AdapterConformanceCheckContext,
+    ) => void | Promise<void>;
     /** Optional lifecycle hook executed after each non-skipped check. */
-    afterEach?(
+    readonly afterEach?: (
         check: AdapterConformanceCheckResultContext,
-    ): void | Promise<void>;
+    ) => void | Promise<void>;
     /** Flush pending framework render work (e.g. React `act`, Vue `nextTick`, Svelte `tick`). */
-    flush?(): void | Promise<void>;
+    readonly flush?: () => void | Promise<void>;
     /** Create a fresh renderer registry for a test mount or SSR pass. */
     createRegistry(): TRegistry;
     /** Create a framework renderer component for a conformance spec. */
@@ -238,13 +246,13 @@ export interface AdapterConformanceHarnessConfig<
         registry: TRegistry,
     ): string | Promise<string>;
     /** Optional HTML normalizer applied to both SSR and client markup. */
-    normalizeMarkup?(html: string): string;
+    readonly normalizeMarkup?: (html: string) => string;
     /** Optional custom container factory (defaults to appending a `<div>` to `document.body`). */
-    createContainer?(): TContainer;
+    readonly createContainer?: () => TContainer;
     /** Optional custom container teardown (defaults to `container.remove()`). */
-    destroyContainer?(container: TContainer): void;
+    readonly destroyContainer?: (container: TContainer) => void;
     /** Optional custom markup reader (defaults to `container.innerHTML`). */
-    getMarkup?(container: TContainer): string;
+    readonly getMarkup?: (container: TContainer) => string;
     /** Optional CSS selector for built-in fallback elements (defaults to `"[data-formgraph-fallback]"`). */
     readonly fallbackSelector?: string;
     /** Optional custom fallback element resolver for non-DOM or custom fallback hosts. */
@@ -524,7 +532,7 @@ export function createAdapterConformanceHarness<
                         }
                     };
                     try {
-                        for (const stop of [...extraCleanups]) {
+                        for (const stop of extraCleanups) {
                             try {
                                 stop();
                             } catch (err) {
@@ -611,7 +619,7 @@ function makeConformanceSchema(): FormSchema {
     return {
         schemaVersion: "1.0",
         formId: "adapter-conformance",
-        structure: [
+        nodes: [
             {
                 kind: "field",
                 id: "alpha",
@@ -639,7 +647,7 @@ function makeConformanceSchema(): FormSchema {
                 item: {
                     kind: "group",
                     id: "item",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "name",

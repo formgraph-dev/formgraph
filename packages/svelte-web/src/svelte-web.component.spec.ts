@@ -130,7 +130,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "svelte-web-ref",
-            structure: [
+            nodes: [
                 {
                     id: "title",
                     kind: "field",
@@ -169,7 +169,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
                     label: "Profile",
                     description: "User profile",
                     dataScope: true,
-                    children: [
+                    nodes: [
                         {
                             id: "city",
                             kind: "field",
@@ -297,7 +297,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "svelte-hot-swap",
-            structure: [
+            nodes: [
                 {
                     id: "badge",
                     kind: "field",
@@ -343,7 +343,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "svelte-ssr-parity",
-            structure: [
+            nodes: [
                 {
                     id: "email",
                     kind: "field",
@@ -360,7 +360,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
                         id: "row",
                         kind: "group",
                         dataScope: true,
-                        children: [
+                        nodes: [
                             {
                                 id: "name",
                                 kind: "field",
@@ -458,7 +458,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
         const schemaA: FormSchema = {
             schemaVersion: "1.0",
             formId: "svelte-swap-preserve",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -476,7 +476,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
         const schemaB: FormSchema = {
             schemaVersion: "1.0",
             formId: "svelte-swap-preserve",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -561,7 +561,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
         const schema1: FormSchema = {
             schemaVersion: "1.0",
             formId: "svelte-swap-regressions",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "morph",
@@ -573,7 +573,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
                     id: "sec",
                     label: "Section",
                     dataScope: false,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -593,7 +593,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
         const schema2: FormSchema = {
             schemaVersion: "1.0",
             formId: "svelte-swap-regressions",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "morph",
@@ -612,7 +612,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
                     id: "sec",
                     label: "Section",
                     dataScope: false,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -632,7 +632,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
         const schema3: FormSchema = {
             schemaVersion: "1.0",
             formId: "svelte-swap-regressions",
-            structure: [
+            nodes: [
                 {
                     kind: "content",
                     id: "morph",
@@ -644,7 +644,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
                     id: "sec",
                     label: "Scoped Section",
                     dataScope: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -658,7 +658,7 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
         const schema4: FormSchema = {
             schemaVersion: "1.0",
             formId: "svelte-swap-disjoint",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "other",

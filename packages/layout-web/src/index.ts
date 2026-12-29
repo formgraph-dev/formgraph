@@ -133,6 +133,7 @@ export function resolveNodeLayoutStyle(
  * when `gridColumns !== 12`) on a CSS Grid container.
  */
 export function resolveContainerColumnsStyle(
+    // oxlint-disable-next-line typescript/no-redundant-type-constituents -- keep ContainerColumns in signature for IDE docs while accepting untrusted runtime input
     columns: ContainerColumns | unknown,
     optionsOrFallback?: number | ContainerColumnsStyleOptions,
 ): Record<string, string> | undefined {

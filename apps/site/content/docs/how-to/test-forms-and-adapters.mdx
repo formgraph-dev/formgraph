@@ -31,7 +31,7 @@ describe("signup form", () => {
                 schemaVersion: "1.0",
                 formId: "signup",
                 submission: { targetId: "save-signup" },
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "email",
@@ -84,7 +84,7 @@ it("cancels superseded async validation requests", async () => {
         schema: {
             schemaVersion: "1.0",
             formId: "account",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "username",

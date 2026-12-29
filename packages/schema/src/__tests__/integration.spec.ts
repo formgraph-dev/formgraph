@@ -18,7 +18,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
                 "de-de": { translations: { "order.title": "Bestellung {id}" } },
             },
             policies: { whenHidden: "keep", whenDisabled: "exclude" },
-            structure: [
+            nodes: [
                 {
                     kind: "content",
                     id: "intro",
@@ -29,7 +29,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
                     kind: "group",
                     id: "customer",
                     dataScope: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "email",
@@ -59,7 +59,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
                     item: {
                         kind: "group",
                         id: "row",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "sku", fieldType: "text" },
                             {
                                 kind: "field",
@@ -79,7 +79,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             expect(res.diagnostics).toEqual([]);
             expect(res.schema.formId).toBe("order-form");
             expect(res.schema.locales).toHaveProperty("de-DE");
-            const group = res.schema.structure[1];
+            const group = res.schema.nodes[1];
             expect(group?.kind).toBe("group");
         }
     });
@@ -88,7 +88,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const bigStr = JSON.stringify({
             schemaVersion: "1.0",
             formId: "big",
-            structure: [],
+            nodes: [],
         });
         const byteRes = await runSchemaPipeline(bigStr, {
             limits: { schemaBytes: 10 },
@@ -101,7 +101,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "many",
-                structure: [
+                nodes: [
                     { kind: "field", id: "a", fieldType: "text" },
                     { kind: "field", id: "b", fieldType: "text" },
                 ],
@@ -116,7 +116,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const res = await runSchemaPipeline({
             schemaVersion: "2.0",
             formId: "future",
-            structure: [],
+            nodes: [],
         });
         expect(res.ok).toBe(false);
         expect(res.diagnostics[0]?.code).toBe("E_UNSUPPORTED_VERSION");
@@ -151,7 +151,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "sig-test",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "sig",
@@ -171,7 +171,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(bad.ok).toBe(false);
         expect(bad.diagnostics[0]?.code).toBe("E_FIELD_CONFIG");
         expect(bad.diagnostics[0]?.location?.pointer).toBe(
-            "/structure/0/minStrokes",
+            "/nodes/0/minStrokes",
         );
     });
 
@@ -179,7 +179,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const schema = {
             schemaVersion: "1.0",
             formId: "strict-test",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "f",
@@ -203,7 +203,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             schemaVersion: "1.0",
             formId: "icu-check",
             title: "{count, plural, one {# item} other {# items}}",
-            structure: [],
+            nodes: [],
         });
         expect(res.ok).toBe(false);
         expect(res.diagnostics[0]?.code).toBe("E_PLUGIN_MISSING");
@@ -218,7 +218,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
                     default: "Hi {x}",
                     params: { x: { lang: "evil", expr: 1 } },
                 },
-                structure: [],
+                nodes: [],
             },
             { allow: { evaluators: ["json-logic"] } },
         );
@@ -228,7 +228,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const plainMeta = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "plain-meta",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "c",
@@ -250,7 +250,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const badFb = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "bad-fb",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "sig",
@@ -276,7 +276,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const badOptExpr = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "opt-ptr",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "c",
@@ -295,7 +295,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         });
         expect(badOptExpr.ok).toBe(false);
         expect(badOptExpr.diagnostics[0]?.location?.pointer).toBe(
-            "/structure/0/options/0/label/params/x/lang",
+            "/nodes/0/options/0/label/params/x/lang",
         );
     });
 
@@ -321,9 +321,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "x",
-                structure: [
-                    { kind: "field", id: "__proto__", fieldType: "text" },
-                ],
+                nodes: [{ kind: "field", id: "__proto__", fieldType: "text" }],
             },
             { inputValidator: passThrough as StandardSchemaV1<never> },
         );
@@ -333,7 +331,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
     test("reports throwing migration as E_MIGRATION instead of rejecting", async () => {
         const res = await runSchemaPipeline(
-            { schemaVersion: "0.1", formId: "x", structure: [] },
+            { schemaVersion: "0.1", formId: "x", nodes: [] },
             {
                 currentVersion: "1.0",
                 registry: {
@@ -358,7 +356,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "big",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -385,7 +383,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
                         meta: { lang: "banned", expr: "1", note: "literal" },
                     },
                 },
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -438,11 +436,11 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             .filter((d) => d.code === "E_NOT_ALLOWED")
             .map((d) => d.location?.pointer);
         expect(notAllowedPointers).toEqual([
-            "/structure/0/defaultValue/lang",
-            "/structure/0/validations/0/value/lang",
-            "/structure/0/effects/0/value/lang",
-            "/structure/1/newItem/lang",
-            "/structure/2/fallback/onSelect/0/value/lang",
+            "/nodes/0/defaultValue/lang",
+            "/nodes/0/validations/0/value/lang",
+            "/nodes/0/effects/0/value/lang",
+            "/nodes/1/newItem/lang",
+            "/nodes/2/fallback/onSelect/0/value/lang",
         ]);
     });
 
@@ -451,7 +449,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "fb",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "c",
@@ -480,11 +478,11 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         if (!res.ok) {
             throw new Error("Expected ok result");
         }
-        const fbChoice = res.schema.structure[0] as unknown as {
+        const fbChoice = res.schema.nodes[0] as unknown as {
             fallback: { options: { source: string; items: unknown[] } };
         };
         expect(fbChoice.fallback.options.source).toBe("static");
-        const fbText = res.schema.structure[1] as unknown as {
+        const fbText = res.schema.nodes[1] as unknown as {
             fallback: { ui: { prefix: { default: string } } };
         };
         expect(fbText.fallback.ui.prefix).toEqual({
@@ -497,7 +495,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             schemaVersion: "1.0",
             formId: "non-plain",
             submission: { gates: new Date() },
-            structure: [],
+            nodes: [],
         });
         expect(nonPlain.ok).toBe(false);
         expect(nonPlain.diagnostics[0]?.code).toBe("E_SCHEMA");
@@ -506,7 +504,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             schemaVersion: "1.0",
             formId: "esc",
             title: "\u0000".repeat(20),
-            structure: [],
+            nodes: [],
         };
         const jsonLen = JSON.stringify(escaped).length;
         const escRes = await runSchemaPipeline(escaped, {
@@ -525,7 +523,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
                     "\ud800".repeat(20) +
                     "\udc00".repeat(20),
             },
-            structure: [],
+            nodes: [],
         };
         const surrValBytes = utf8ByteLength(JSON.stringify(surrogateVal));
         const surrValUnder = await runSchemaPipeline(surrogateVal, {
@@ -542,7 +540,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             schemaVersion: "1.0",
             formId: "surr-key",
             meta: { ["\ud800".repeat(20) + "\udc00".repeat(20)]: 1 },
-            structure: [],
+            nodes: [],
         };
         const surrKeyBytes = utf8ByteLength(JSON.stringify(surrogateKey));
         const surrKeyUnder = await runSchemaPipeline(surrogateKey, {
@@ -556,7 +554,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(surrKeyExact.ok).toBe(true);
 
         let reads = 0;
-        const tricky: Record<string, unknown> = { formId: "x", structure: [] };
+        const tricky: Record<string, unknown> = { formId: "x", nodes: [] };
         Object.defineProperty(tricky, "schemaVersion", {
             enumerable: true,
             get() {
@@ -588,7 +586,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             },
         };
         const badMajor = await runSchemaPipeline(
-            { schemaVersion: "1.0", formId: "x", structure: [] },
+            { schemaVersion: "1.0", formId: "x", nodes: [] },
             { inputValidator: bumpMajor as StandardSchemaV1<never> },
         );
         expect(badMajor.ok).toBe(false);
@@ -610,7 +608,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             },
         };
         const newerRes = await runSchemaPipeline(
-            { schemaVersion: "1.0", formId: "x", structure: [] },
+            { schemaVersion: "1.0", formId: "x", nodes: [] },
             { inputValidator: bumpMinor as StandardSchemaV1<never> },
         );
         expect(newerRes.ok).toBe(true);
@@ -626,7 +624,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "x-expr",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -648,7 +646,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "fb-allow",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -672,7 +670,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const badFbOpt = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "f",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",
@@ -692,7 +690,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const badToString = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "f",
-            structure: [
+            nodes: [
                 { id: "a", kind: { toString: 1 } },
                 {
                     id: "b",
@@ -711,7 +709,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "x",
-                structure: [],
+                nodes: [],
                 meta: { big: 1n },
             },
             { limits: { schemaBytes: 1 } },
@@ -722,7 +720,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const bigIntSchema = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "x",
-            structure: [],
+            nodes: [],
             meta: { big: 1n },
         });
         expect(bigIntSchema.ok).toBe(false);
@@ -731,7 +729,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const nanDetect = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "x",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",
@@ -747,7 +745,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const undefArr = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "x",
-            structure: [undefined],
+            nodes: [undefined],
         });
         expect(undefArr.ok).toBe(false);
         expect(undefArr.diagnostics[0]?.phase).toBe("detect");
@@ -756,7 +754,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const getterBoom: Record<string, unknown> = {
             schemaVersion: "1.0",
             formId: "x",
-            structure: [],
+            nodes: [],
         };
         Object.defineProperty(getterBoom, "boom", {
             enumerable: true,
@@ -769,7 +767,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(boomRes.diagnostics[0]?.code).toBe("E_SCHEMA");
 
         const throwingInputValidatorRes = await runSchemaPipeline(
-            { schemaVersion: "1.0", formId: "x", structure: [] },
+            { schemaVersion: "1.0", formId: "x", nodes: [] },
             {
                 inputValidator: {
                     "~standard": {
@@ -789,7 +787,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(throwingInputValidatorRes.diagnostics[0]?.code).toBe("E_SCHEMA");
 
         const getterSchemaRes = await runSchemaPipeline(
-            { schemaVersion: "1.0", formId: "x", structure: [] },
+            { schemaVersion: "1.0", formId: "x", nodes: [] },
             {
                 inputValidator: {
                     "~standard": {
@@ -812,7 +810,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "x",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -858,7 +856,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             schemaVersion: "1.1",
             formId: "fb-nm",
             locales: { en: { translations: { k: "Prefix" } } },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",
@@ -883,7 +881,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         expect(
             res.diagnostics.some((d) => d.code === "W_UNUSED_TRANSLATION"),
         ).toBe(false);
-        const fbNode = res.schema.structure[0] as unknown as {
+        const fbNode = res.schema.nodes[0] as unknown as {
             fallback: { ui: { prefix: Record<string, unknown> } };
         };
         expect("future" in fbNode.fallback.ui.prefix).toBe(false);
@@ -891,7 +889,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
 
     test("forwards E_RESERVED_KEY in fallback, rejects reserved keys in JSON literals, handles revoked proxy", async () => {
         const fbReserved = await runSchemaPipeline(
-            '{"schemaVersion":"1.0","formId":"f","structure":[{"kind":"field","id":"a","fieldType":"x-foo","fallback":{"fieldType":"choice","options":{"source":"map","key":"/b","map":{"constructor":[{"label":"L","value":1}],"ok":[]}}}}]}',
+            '{"schemaVersion":"1.0","formId":"f","nodes":[{"kind":"field","id":"a","fieldType":"x-foo","fallback":{"fieldType":"choice","options":{"source":"map","key":"/b","map":{"constructor":[{"label":"L","value":1}],"ok":[]}}}}]}',
         );
         expect(fbReserved.ok).toBe(false);
         expect(
@@ -901,7 +899,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const jsonReserved = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "f",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",
@@ -933,7 +931,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
                     de: { translations: { k: "Hallo" } },
                     "de-AT": { translations: {} },
                 },
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -951,7 +949,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
                 schemaVersion: "1.0",
                 formId: "loc2",
                 locales: { de: {} },
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -972,7 +970,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const opaque = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "opaque",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",
@@ -1003,7 +1001,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "conds",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -1025,10 +1023,10 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
                 .filter((d) => d.code === "E_NOT_ALLOWED")
                 .map((d) => d.location?.pointer),
         ).toEqual([
-            "/structure/0/conditions/visible/lang",
-            "/structure/0/conditions/disabled/lang",
-            "/structure/0/conditions/required/lang",
-            "/structure/0/conditions/readOnly/lang",
+            "/nodes/0/conditions/visible/lang",
+            "/nodes/0/conditions/disabled/lang",
+            "/nodes/0/conditions/required/lang",
+            "/nodes/0/conditions/readOnly/lang",
         ]);
     });
 
@@ -1041,7 +1039,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
                 schemaVersion: "1.0",
                 formId: "frozen",
                 locales: frozenLocales,
-                structure: [
+                nodes: [
                     {
                         kind: "array",
                         id: "r",
@@ -1068,7 +1066,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const dagRes = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "dag",
-            structure: [],
+            nodes: [],
             meta: { a: dag },
         });
         expect(dagRes.ok).toBe(false);
@@ -1081,7 +1079,7 @@ describe("schema load pipeline (steps 1-4 & 6)", () => {
         const deepRes = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "deep",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",

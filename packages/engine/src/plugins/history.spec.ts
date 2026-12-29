@@ -12,7 +12,7 @@ function makeSchema(): FormSchema {
     return {
         formId: "history-test",
         schemaVersion: "1.0.0",
-        structure: [
+        nodes: [
             { kind: "field", id: "name", fieldType: "text", defaultValue: "" },
             { kind: "field", id: "email", fieldType: "text", defaultValue: "" },
             {
@@ -21,7 +21,7 @@ function makeSchema(): FormSchema {
                 item: {
                     kind: "group",
                     id: "itemRow",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "label",
@@ -38,16 +38,16 @@ function makeSchema(): FormSchema {
 describe("history plugin", () => {
     it("throws E_PLUGIN_MISSING on slim core without history plugin", () => {
         const engine = createCoreEngine({ schema: makeSchema() });
-        expect(
-            () => (engine as unknown as { history: unknown }).history,
-        ).toThrow(/E_PLUGIN_MISSING|not registered/);
+        let caught: unknown;
         try {
-            void (engine as unknown as { history: unknown }).history;
+            // oxlint-disable-next-line no-unused-expressions
+            (engine as unknown as { history: unknown }).history;
         } catch (err) {
-            expect(
-                (err as { diagnostic?: { code?: string } }).diagnostic?.code,
-            ).toBe("E_PLUGIN_MISSING");
+            caught = err;
         }
+        expect(
+            (caught as { diagnostic?: { code?: string } }).diagnostic?.code,
+        ).toBe("E_PLUGIN_MISSING");
         engine.dispose();
     });
 
@@ -203,7 +203,7 @@ describe("history plugin", () => {
             formId: "history-validate-test",
             schemaVersion: "1.0.0",
             submission: { targetId: "save" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "name",
@@ -267,7 +267,7 @@ describe("history plugin", () => {
             schema: {
                 formId: "history-external-array-test",
                 schemaVersion: "1.0.0",
-                structure: [
+                nodes: [
                     { kind: "field", id: "a", fieldType: "text" },
                     {
                         kind: "array",
@@ -298,7 +298,7 @@ describe("history plugin", () => {
             schema: {
                 formId: "history-edge-cases",
                 schemaVersion: "1.0.0",
-                structure: [
+                nodes: [
                     { kind: "field", id: "a", fieldType: "text" },
                     { kind: "field", id: "b", fieldType: "text" },
                     {
@@ -380,7 +380,7 @@ describe("history plugin", () => {
         const optSchema: FormSchema = {
             formId: "history-options-sub",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 { kind: "field", id: "country", fieldType: "text" },
                 {
                     kind: "field",
@@ -499,7 +499,7 @@ describe("history plugin", () => {
         const arraySchema: FormSchema = {
             formId: "history-array-cell-preserve",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "rows",
@@ -507,7 +507,7 @@ describe("history plugin", () => {
                         kind: "group",
                         id: "row",
                         dataScope: true,
-                        children: [
+                        nodes: [
                             { kind: "field", id: "a", fieldType: "text" },
                             { kind: "field", id: "b", fieldType: "text" },
                         ],
@@ -546,7 +546,7 @@ describe("history plugin", () => {
         const nestedSchema: FormSchema = {
             formId: "history-nested-array-undo",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "groups",
@@ -554,7 +554,7 @@ describe("history plugin", () => {
                         kind: "group",
                         id: "group",
                         dataScope: true,
-                        children: [
+                        nodes: [
                             {
                                 kind: "array",
                                 id: "items",
@@ -596,7 +596,7 @@ describe("history plugin", () => {
             schema: {
                 formId: "history-reentrant",
                 schemaVersion: "1.0",
-                structure: [
+                nodes: [
                     { kind: "field", id: "a", fieldType: "text" },
                     { kind: "field", id: "b", fieldType: "text" },
                     { kind: "field", id: "c", fieldType: "text" },
@@ -631,7 +631,7 @@ describe("history plugin", () => {
         const schema: FormSchema = {
             formId: "history-overlapping-deferred",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 { kind: "field", id: "a", fieldType: "text" },
                 { kind: "field", id: "b", fieldType: "text" },
                 { kind: "field", id: "c", fieldType: "text" },

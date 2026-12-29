@@ -550,7 +550,7 @@ export function runSyncValidation(
         // Evaluate `when` guard (fail closed on throw).
         if (compiledRule.when) {
             try {
-                if (!Boolean(compiledRule.when(scope))) {
+                if (!compiledRule.when(scope)) {
                     continue;
                 }
             } catch (err) {
@@ -757,7 +757,7 @@ function evalBuiltinRule(
 
     if (type === "expr") {
         // `param` was already evaluated from the expression.
-        return Boolean(param) ? null : {};
+        return param ? null : {};
     }
 
     if (type === "min-items") {

@@ -733,7 +733,7 @@ function buildNodesIntoTarget(
                     required: new Set<string>(),
                 };
                 buildNodesIntoTarget(
-                    grp.children,
+                    grp.nodes,
                     childTarget,
                     rootTarget,
                     inArray,
@@ -765,7 +765,7 @@ function buildNodesIntoTarget(
                 );
             } else {
                 buildNodesIntoTarget(
-                    grp.children,
+                    grp.nodes,
                     target,
                     rootTarget,
                     inArray,
@@ -807,7 +807,7 @@ function buildNodesIntoTarget(
                     required: new Set<string>(),
                 };
                 buildNodesIntoTarget(
-                    arr.item.children,
+                    arr.item.nodes,
                     rowTarget,
                     rowTarget,
                     true,
@@ -877,7 +877,7 @@ function buildNodesIntoTarget(
                         required: new Set<string>(),
                     };
                     buildNodesIntoTarget(
-                        variant.schema.structure,
+                        variant.schema.nodes,
                         subTarget,
                         rootTarget,
                         inArray,
@@ -1037,7 +1037,7 @@ export function toPayloadSchema(
     };
 
     buildNodesIntoTarget(
-        schema.structure,
+        schema.nodes,
         rootTarget,
         rootTarget,
         false,

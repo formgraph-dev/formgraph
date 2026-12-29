@@ -28,7 +28,7 @@ describe("compileSchema + @formgraph/expr-fn integration", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "invoice",
-            structure: [
+            nodes: [
                 { kind: "field", id: "subtotal", fieldType: "number" },
                 {
                     kind: "field",

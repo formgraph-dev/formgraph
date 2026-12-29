@@ -35,7 +35,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
             schemaVersion: "1.0",
             formId: "order-form",
             validation: { mode: "change" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "email",
@@ -58,7 +58,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
                             expr: { "!": { var: "/sameAsShipping" } },
                         },
                     },
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "city",
@@ -73,7 +73,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
                     item: {
                         kind: "group",
                         id: "item",
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "name",
@@ -152,7 +152,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
 
         for (let trial = 0; trial < 20; trial++) {
             const fieldCount = 4 + Math.floor(rand() * 6);
-            const structure: Node[] = [];
+            const nodes: Node[] = [];
             for (let i = 0; i < fieldCount; i++) {
                 const isNum = i % 2 === 1;
                 const conditions =
@@ -172,7 +172,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
                 const reqRule =
                     rand() > 0.5 ? [{ type: "required" as const }] : [];
                 if (isNum) {
-                    structure.push({
+                    nodes.push({
                         kind: "field",
                         id: `f${String(i)}`,
                         fieldType: "number",
@@ -184,7 +184,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
                         ...(conditions ? { conditions } : {}),
                     });
                 } else {
-                    structure.push({
+                    nodes.push({
                         kind: "field",
                         id: `f${String(i)}`,
                         fieldType: "text",
@@ -202,7 +202,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
                     schemaVersion: "1.0",
                     formId: `fuzz-${String(trial)}`,
                     validation: { mode: rand() > 0.5 ? "change" : "touched" },
-                    structure,
+                    nodes,
                 },
                 registry: { evaluators },
             });
@@ -232,11 +232,7 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
                 const form = engine.getFormState();
                 expect(form.valid).toBe(form.counts.error === 0);
                 const first = engine.firstInvalid();
-                if (form.valid) {
-                    expect(first).toBeNull();
-                } else {
-                    expect(first).not.toBeNull();
-                }
+                expect(first === null).toBe(form.valid);
             }
         }
     });
@@ -290,14 +286,14 @@ describe("Phase 5 integration: worked example, fuzzer, and 1,000-field benchmark
             schemaVersion: "1.0",
             formId: "bench-1000",
             validation: { mode: "change" },
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "rows",
                     item: {
                         kind: "group",
                         id: "row",
-                        children: rowFields,
+                        nodes: rowFields,
                     },
                 },
             ],

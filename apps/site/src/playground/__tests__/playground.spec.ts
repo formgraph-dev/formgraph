@@ -337,7 +337,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const schemaText = JSON.stringify({
             schemaVersion: "1.0",
             formId: "builder-rich-test",
-            structure: [editedGroup, stepNode, editedArray, editedContent, dup],
+            nodes: [editedGroup, stepNode, editedArray, editedContent, dup],
         });
         const validated = validatePlaygroundSchema(schemaText, registry);
         expect(validated.ok).toBe(true);
@@ -415,7 +415,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         // Malformed structure entries return null instead of crashing.
         expect(
             parseSchemaForBuilder(
-                JSON.stringify({ formId: "bad", structure: [null] }),
+                JSON.stringify({ formId: "bad", nodes: [null] }),
             ),
         ).toBeNull();
 
@@ -611,15 +611,13 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         );
         expect(reorderedNested).not.toBeNull();
         const nestedParsed = JSON.parse(reorderedNested!) as {
-            structure: Array<Record<string, unknown>>;
+            nodes: Array<Record<string, unknown>>;
         };
-        const itemsNode = nestedParsed.structure.find(
-            (n) => n["id"] === "items",
-        );
+        const itemsNode = nestedParsed.nodes.find((n) => n["id"] === "items");
         expect(itemsNode).toBeDefined();
         const itemChildren = (
-            itemsNode!["item"] as { children: Array<{ id: string }> }
-        ).children;
+            itemsNode!["item"] as { nodes: Array<{ id: string }> }
+        ).nodes;
         expect(itemChildren[0]?.id).toBe("qty");
 
         const resized = resizeSchemaNodeSpan(orderJson, ["customerName"], 6);
@@ -787,7 +785,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
                 schemaVersion: "1.0",
                 formId: "grid-demo",
                 layout: { columns: { xs: 1, md: 3 } },
-                structure: [],
+                nodes: [],
             }),
         );
         expect(parsedResponsive?.columns).toEqual({ xs: 1, md: 3 });
@@ -840,12 +838,12 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             JSON.stringify({
                 schemaVersion: "1.0",
                 formId: "scalar-resize",
-                structure: [scalarField],
+                nodes: [scalarField],
             }),
             [scalarField.id],
             8,
         );
-        expect(JSON.parse(resized!).structure[0].layout.span).toBe(8);
+        expect(JSON.parse(resized!).nodes[0].layout.span).toBe(8);
     });
 
     it("strips FormGraph logic in edit mode while tracking conditional paths", () => {
@@ -955,13 +953,13 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const schemaText = JSON.stringify({
             schemaVersion: "1.0",
             formId: "scope-move",
-            structure: [
+            nodes: [
                 { kind: "field", id: "name", fieldType: "text", label: "Root" },
                 {
                     kind: "group",
                     id: "source",
                     dataScope: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "name",
@@ -971,7 +969,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
                         {
                             kind: "group",
                             id: "transparentSub",
-                            children: [
+                            nodes: [
                                 {
                                     kind: "field",
                                     id: "name",
@@ -985,7 +983,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
                 {
                     kind: "group",
                     id: "target",
-                    children: [],
+                    nodes: [],
                 },
             ],
         });
@@ -1013,7 +1011,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const parsed = JSON.parse(movedGroup!.schemaText) as {
             schemaVersion: "1.0";
             formId: string;
-            structure: Array<Record<string, unknown>>;
+            nodes: Array<Record<string, unknown>>;
         };
         const engine = createFormEngine({ schema: parsed as never });
         expect(engine.field("name").get().visible).toBe(true);
@@ -1026,7 +1024,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const schemaText = JSON.stringify({
             schemaVersion: "1.0",
             formId: "rename-check",
-            structure: [
+            nodes: [
                 { kind: "field", id: "a", fieldType: "text", label: "A" },
                 { kind: "field", id: "b", fieldType: "text", label: "B" },
             ],
@@ -1058,7 +1056,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const schema = {
             schemaVersion: "1.0",
             formId: "array-item-logic",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "rows",
@@ -1066,7 +1064,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
                         kind: "group",
                         id: "rowItem",
                         conditions: { visible: false },
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "title",

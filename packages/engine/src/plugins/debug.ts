@@ -403,9 +403,7 @@ function sanitizeJson(
         typeof value === "number"
     ) {
         const out =
-            typeof value === "number" && !Number.isFinite(value)
-                ? null
-                : (value as Json);
+            typeof value === "number" && !Number.isFinite(value) ? null : value;
         budget.rem -= String(out).length + 1;
         return budget.rem < 0 ? TRUNCATED_MARKER : out;
     }

@@ -14,7 +14,7 @@ function makeSchema(): FormSchema {
     return {
         formId: "debug-test",
         schemaVersion: "1.0.0",
-        structure: [
+        nodes: [
             {
                 kind: "field",
                 id: "name",
@@ -51,7 +51,7 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
             schema: {
                 formId: "no-debug",
                 schemaVersion: "1.0.0",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -61,14 +61,17 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
                 ],
             },
         });
+        let caughtMissing: unknown;
         try {
-            void (engine as unknown as { debug: unknown }).debug;
-            expect.unreachable("should have thrown E_PLUGIN_MISSING");
+            // oxlint-disable-next-line no-unused-expressions
+            (engine as unknown as { debug: unknown }).debug;
         } catch (err) {
-            expect(
-                (err as { diagnostic?: { code?: string } }).diagnostic?.code,
-            ).toBe("E_PLUGIN_MISSING");
+            caughtMissing = err;
         }
+        expect(
+            (caughtMissing as { diagnostic?: { code?: string } }).diagnostic
+                ?.code,
+        ).toBe("E_PLUGIN_MISSING");
         engine.dispose();
     });
 
@@ -76,7 +79,7 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
         const schema: FormSchema = {
             formId: "opts-test",
             schemaVersion: "1.0.0",
-            structure: [
+            nodes: [
                 { kind: "field", id: "a", fieldType: "text", defaultValue: "" },
             ],
         };
@@ -106,14 +109,16 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
         const s1 = engine.debug.connect();
         const s2 = engine.debug.connect();
         expect(s1.protocolVersion).toBe(DEBUG_PROTOCOL_VERSION);
-        expect(() => engine.debug.connect()).toThrow(/Maximum concurrent/);
+        let caughtLimit: unknown;
         try {
             engine.debug.connect();
         } catch (err) {
-            expect(
-                (err as { diagnostic?: { code?: string } }).diagnostic?.code,
-            ).toBe("E_DEBUG_SESSION_LIMIT");
+            caughtLimit = err;
         }
+        expect(
+            (caughtLimit as { diagnostic?: { code?: string } }).diagnostic
+                ?.code,
+        ).toBe("E_DEBUG_SESSION_LIMIT");
 
         // disconnect() is idempotent and frees the session slot.
         s1.disconnect();
@@ -128,9 +133,9 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
     });
 
     it("is metadata-only by default and performs non-materializing inspection", () => {
-        const providerFn = vi.fn(async () => [
-            { value: "US", label: "United States" },
-        ]);
+        const providerFn = vi.fn<
+            () => Promise<Array<{ value: string; label: string }>>
+        >(async () => [{ value: "US", label: "United States" }]);
         const reg = createCoreRegistry()
             .plugin(debug)
             .provider("countries", providerFn);
@@ -177,7 +182,7 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
             schema: {
                 formId: "redact-test",
                 schemaVersion: "1.0.0",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "name",
@@ -265,7 +270,7 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
                     },
                 },
             }),
-        ).toThrow();
+        ).toThrow(Error);
 
         expect(() =>
             createCoreEngine({
@@ -277,14 +282,14 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
                     },
                 },
             }),
-        ).toThrow();
+        ).toThrow(Error);
 
         const reg = createCoreRegistry().plugin(debug);
         const engine = createCoreEngine({
             schema: {
                 formId: "debug-lazy-test",
                 schemaVersion: "1.0.0",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "ssn",
@@ -349,7 +354,7 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
             schema: {
                 formId: "debug-hardening-test",
                 schemaVersion: "1.0.0",
-                structure: [
+                nodes: [
                     { kind: "field", id: "ssn", fieldType: "text" },
                     {
                         kind: "field",
@@ -461,7 +466,7 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
             schema: {
                 formId: "debug-array-opaque-test",
                 schemaVersion: "1.0",
-                structure: [
+                nodes: [
                     {
                         kind: "array",
                         id: "items",
@@ -469,7 +474,7 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
                             kind: "group",
                             id: "item",
                             dataScope: false,
-                            children: [
+                            nodes: [
                                 {
                                     kind: "field",
                                     id: "qty",
@@ -600,7 +605,7 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
             schema: {
                 formId: "debug-dg-redact",
                 schemaVersion: "1.0",
-                structure: [
+                nodes: [
                     { kind: "field", id: "kind", fieldType: "text" },
                     {
                         kind: "dynamic-group",

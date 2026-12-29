@@ -49,7 +49,7 @@ describe("migrations", () => {
             });
 
         const res = runMigrations(
-            { schemaVersion: "1.0", formId: "test", structure: [] },
+            { schemaVersion: "1.0", formId: "test", nodes: [] },
             1,
             3,
             reg.list(),
@@ -59,7 +59,7 @@ describe("migrations", () => {
         expect(res.json).toEqual({
             schemaVersion: "3.0",
             formId: "test",
-            structure: [],
+            nodes: [],
             migrated1to2: true,
             migrated2to3: true,
         });
@@ -67,7 +67,7 @@ describe("migrations", () => {
 
     test("reports E_MIGRATION_MISSING when a step is absent", () => {
         const res = runMigrations(
-            { schemaVersion: "1.0", formId: "test", structure: [] },
+            { schemaVersion: "1.0", formId: "test", nodes: [] },
             1,
             2,
             [],

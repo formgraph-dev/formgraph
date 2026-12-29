@@ -57,11 +57,6 @@ const DEFAULT_DEBOUNCE_MS = 300;
 
 type TimerHandle = unknown;
 
-const runtimeGlobals = globalThis as {
-    setTimeout?: (cb: () => void, delay: number) => TimerHandle;
-    clearTimeout?: (id: TimerHandle) => void;
-};
-
 type RawValidationResult = true | NoticeInput | readonly NoticeInput[];
 
 interface CacheEntry {
@@ -72,7 +67,7 @@ interface CacheEntry {
 interface RuleRuntimeState {
     generation: number;
     abort: AbortControllerLike | null;
-    timer: TimerHandle | null;
+    timer: TimerHandle;
     pending: boolean;
     settledKey: string | null;
     settledExpiresAt: number | null;

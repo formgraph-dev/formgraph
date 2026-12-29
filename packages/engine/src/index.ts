@@ -285,6 +285,7 @@ export function loadSchema<
     L extends InferenceLimits,
 >(input: TypedSchema<E, C, L>, opts?: LoadOptions): Promise<LoadResult<C>>;
 export function loadSchema(
+    // oxlint-disable-next-line typescript/no-redundant-type-constituents -- keep accepted input types visible in overload docs
     input: string | FormSchemaInput | unknown,
     opts?: LoadOptions,
 ): Promise<LoadResult<unknown>>;
@@ -375,6 +376,7 @@ export function createFormEngineFrom<
         DefaultBuiltInMembers<O>
 >;
 export function createFormEngineFrom<C = unknown>(
+    // oxlint-disable-next-line typescript/no-redundant-type-constituents -- keep accepted input types visible in overload docs
     input: string | FormSchemaInput | CompiledSchema<C> | unknown,
     options?: Omit<
         CreateFormEngineOptions<EngineRegistry, C, undefined>,
@@ -400,6 +402,7 @@ export function createFormEngineFrom<
         | Readonly<Record<string, unknown>>
         | undefined,
 >(
+    // oxlint-disable-next-line typescript/no-redundant-type-constituents -- keep accepted input types visible in overload docs
     input: string | FormSchemaInput | CompiledSchema<C> | unknown,
     options?: Omit<CreateFormEngineOptions<EngineRegistry, C, O>, "schema"> & {
         readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;

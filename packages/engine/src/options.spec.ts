@@ -18,11 +18,11 @@ function makeBaseRegistry() {
     return createRegistry().evaluator("json-logic", createJsonLogicEvaluator());
 }
 
-function makeSchema(structure: FormSchema["structure"]): FormSchema {
+function makeSchema(nodes: FormSchema["nodes"]): FormSchema {
     return {
         schemaVersion: "1.0",
         formId: "options-test",
-        structure,
+        nodes,
     };
 }
 
@@ -672,10 +672,14 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         let cachedCalls = 0;
         const cachedProvider: OptionsProvider = (_req, ctx) => {
             cachedCalls++;
+            const tenant =
+                typeof ctx.context.tenant === "string"
+                    ? ctx.context.tenant
+                    : "default";
             return [
                 {
-                    value: String(ctx.context.tenant ?? "default"),
-                    label: String(ctx.context.tenant ?? "default"),
+                    value: tenant,
+                    label: tenant,
                 },
             ];
         };
@@ -700,7 +704,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 item: {
                     kind: "group",
                     id: "row",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "item",
@@ -1237,9 +1241,13 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 "ctxSelected",
                 ({ values }, ctx) => {
                     selectedCalls++;
+                    const tenant =
+                        typeof ctx.context.tenant === "string"
+                            ? ctx.context.tenant
+                            : "t0";
                     return values.map((v) => ({
                         value: v,
-                        label: `${String(v)}-${String(ctx.context.tenant ?? "t0")}`,
+                        label: `${String(v)}-${tenant}`,
                     }));
                 },
                 { varies: ["context"] },
@@ -1329,7 +1337,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 item: {
                     kind: "group",
                     id: "row",
-                    children: [
+                    nodes: [
                         { kind: "field", id: "name", fieldType: "text" },
                         {
                             kind: "field",
@@ -1925,7 +1933,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 item: {
                     kind: "group",
                     id: "row",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "country",
@@ -2110,7 +2118,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 item: {
                     kind: "group",
                     id: "row",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "parent",

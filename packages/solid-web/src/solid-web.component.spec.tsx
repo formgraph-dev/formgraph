@@ -157,7 +157,8 @@ const solidConformanceHarness = createAdapterConformanceHarness({
 });
 
 test("@formgraph/solid-web passes shared adapter conformance suite", async () => {
-    await runAdapterConformance(solidConformanceHarness);
+    const report = await runAdapterConformance(solidConformanceHarness);
+    expect(report.passed).toBe(true);
 });
 
 describe("@formgraph/solid-web reference renderers (browser)", () => {
@@ -183,7 +184,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         return {
             container,
             engine,
-            cleanup() {
+            cleanup: () => {
                 unmount();
                 container.remove();
             },
@@ -194,7 +195,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schema: FormSchema = {
             formId: "solid-num-test",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     id: "qty",
                     kind: "field",
@@ -247,7 +248,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schema: FormSchema = {
             formId: "solid-integer-test",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     id: "count",
                     kind: "field",
@@ -286,7 +287,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schema: FormSchema = {
             formId: "solid-date-test",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     id: "meeting",
                     kind: "field",
@@ -333,7 +334,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schema: FormSchema = {
             formId: "solid-choice-test",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     id: "role",
                     kind: "field",
@@ -402,7 +403,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schema: FormSchema = {
             formId: "solid-swap-test",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     id: "title",
                     kind: "field",
@@ -453,14 +454,14 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schema: FormSchema = {
             formId: "solid-a11y-container",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     id: "profile",
                     kind: "group",
                     dataScope: true,
                     label: "Profile",
                     description: "Personal details",
-                    children: [
+                    nodes: [
                         {
                             id: "name",
                             kind: "field",
@@ -479,7 +480,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
                         id: "row",
                         kind: "group",
                         dataScope: true,
-                        children: [
+                        nodes: [
                             {
                                 id: "title",
                                 kind: "field",
@@ -521,14 +522,14 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schema: FormSchema = {
             formId: "solid-two-forms",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     id: "profile",
                     kind: "group",
                     dataScope: true,
                     label: "Profile",
                     description: "Form profile details",
-                    children: [
+                    nodes: [
                         {
                             id: "name",
                             kind: "field",
@@ -604,7 +605,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schema: FormSchema = {
             formId: "solid-ssr-browser-parity",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     id: "email",
                     kind: "field",
@@ -699,7 +700,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schemaA: FormSchema = {
             schemaVersion: "1.0",
             formId: "solid-swap-preserve",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -717,7 +718,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schemaB: FormSchema = {
             schemaVersion: "1.0",
             formId: "solid-swap-preserve",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -802,7 +803,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schema1: FormSchema = {
             schemaVersion: "1.0",
             formId: "swap-regressions-1",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "morph",
@@ -814,7 +815,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
                     id: "sec",
                     label: "Section",
                     dataScope: false,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -836,7 +837,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schema2: FormSchema = {
             schemaVersion: "1.0",
             formId: "swap-regressions-1",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "morph",
@@ -855,7 +856,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
                     id: "sec",
                     label: "Section",
                     dataScope: false,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -877,7 +878,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schema3: FormSchema = {
             schemaVersion: "1.0",
             formId: "swap-regressions-1",
-            structure: [
+            nodes: [
                 {
                     kind: "content",
                     id: "morph",
@@ -889,7 +890,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
                     id: "sec",
                     label: "Scoped Section",
                     dataScope: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -905,7 +906,7 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
         const schema4: FormSchema = {
             schemaVersion: "1.0",
             formId: "swap-regressions-disjoint",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "other",

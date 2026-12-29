@@ -27,7 +27,7 @@ function compile(schema: FormSchema) {
 const SCHEMA: FormSchema = {
     formId: "solid-web-unit",
     schemaVersion: "1.0",
-    structure: [
+    nodes: [
         { id: "name", kind: "field", fieldType: "text", label: "Name" },
         { id: "age", kind: "field", fieldType: "number", label: "Age" },
         { id: "agree", kind: "field", fieldType: "boolean", label: "Agree" },
@@ -60,7 +60,7 @@ const SCHEMA: FormSchema = {
         {
             id: "profile",
             kind: "group",
-            children: [{ id: "bio", kind: "field", fieldType: "text" }],
+            nodes: [{ id: "bio", kind: "field", fieldType: "text" }],
         },
         {
             id: "items",
@@ -68,7 +68,7 @@ const SCHEMA: FormSchema = {
             item: {
                 id: "item",
                 kind: "group",
-                children: [{ id: "label", kind: "field", fieldType: "text" }],
+                nodes: [{ id: "label", kind: "field", fieldType: "text" }],
             },
         },
         {

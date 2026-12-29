@@ -47,28 +47,30 @@ describe("bounded regex safety (06 §2.2)", () => {
         ];
         for (const p of unsafe) {
             expect(isSafeRegexPattern(p)).toBe(false);
+            let caught: unknown;
             try {
                 compileSafeRegex(p);
-                expect.unreachable(`Expected E_UNSAFE_PATTERN for ${p}`);
             } catch (err) {
-                expect(err).toBeInstanceOf(EngineDiagnosticError);
-                expect((err as EngineDiagnosticError).diagnostic.code).toBe(
-                    "E_UNSAFE_PATTERN",
-                );
+                caught = err;
             }
+            expect(caught).toBeInstanceOf(EngineDiagnosticError);
+            expect((caught as EngineDiagnosticError).diagnostic.code).toBe(
+                "E_UNSAFE_PATTERN",
+            );
         }
     });
 
     it("enforces regexLength cap with E_LIMIT_EXCEEDED", () => {
+        let caught: unknown;
         try {
             compileSafeRegex("a".repeat(25), { maxLength: 20 });
-            expect.unreachable("Expected E_LIMIT_EXCEEDED");
         } catch (err) {
-            expect(err).toBeInstanceOf(EngineDiagnosticError);
-            expect((err as EngineDiagnosticError).diagnostic.code).toBe(
-                "E_LIMIT_EXCEEDED",
-            );
+            caught = err;
         }
+        expect(caught).toBeInstanceOf(EngineDiagnosticError);
+        expect((caught as EngineDiagnosticError).diagnostic.code).toBe(
+            "E_LIMIT_EXCEEDED",
+        );
     });
 
     it("allows full patterns only when a linear-time RegexEngine is registered", () => {
@@ -88,15 +90,16 @@ describe("bounded regex safety (06 §2.2)", () => {
         expect(re.test("hello")).toBe(true);
         expect(re.test("123")).toBe(false);
 
+        let caught: unknown;
         try {
             compileSafeRegex("[unclosed", { engine: linear });
-            expect.unreachable("Expected E_INVALID_PATTERN");
         } catch (err) {
-            expect(err).toBeInstanceOf(EngineDiagnosticError);
-            expect((err as EngineDiagnosticError).diagnostic.code).toBe(
-                "E_INVALID_PATTERN",
-            );
+            caught = err;
         }
+        expect(caught).toBeInstanceOf(EngineDiagnosticError);
+        expect((caught as EngineDiagnosticError).diagnostic.code).toBe(
+            "E_INVALID_PATTERN",
+        );
     });
 
     it("creates a default RegexEngine that enforces the bounded grammar", () => {

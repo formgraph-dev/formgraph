@@ -9,7 +9,7 @@ Reference for the `@formgraph/schema` data model (`FormSchema` and `FormSchemaIn
 
 ## Top-Level `FormSchema`
 
-`FormSchema` is the normalized schema; `FormSchemaInput` additionally permits `MacroNode` entries in `structure` and bare `SelectOption[]` arrays for `choice` / `multi-choice` `options`.
+`FormSchema` is the normalized schema; `FormSchemaInput` additionally permits `MacroNode` entries in `nodes` and bare `SelectOption[]` arrays for `choice` / `multi-choice` `options`.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -25,7 +25,7 @@ Reference for the `@formgraph/schema` data model (`FormSchema` and `FormSchemaIn
 | `submission` | `SubmissionConfig` | No | Submission target, mode, gate, conflict, and timeout settings. |
 | `locales` | `Record<LocaleTag, LocaleBundle>` | No | Embedded BCP-47 locale translation bundles (`{ translations?: Record<string, string> }`). |
 | `localeSourceId` | `string` | No | Registered `localeSource` ID for dynamic locale loading. |
-| `structure` | `Node[]` (`InputNode[]` on input) | Yes | Root list of nodes. |
+| `nodes` | `Node[]` (`InputNode[]` on input) | Yes | Root list of nodes. |
 
 ## Node Kinds
 
@@ -81,7 +81,7 @@ Hints for 12-column grid placement and cell alignment. Renderers may ignore hint
 | Property | Type | Description |
 | --- | --- | --- |
 | `kind` | `"group"` | Required. |
-| `children` | `Node[]` | Required. Child nodes. |
+| `nodes` | `Node[]` | Required. Child nodes. |
 | `step` | `boolean` | Marks the group as a wizard step (consumed by the `wizard` plugin). |
 | `dataScope` | `boolean` | When `false`, flattens child keys into the parent data scope (default `true`). |
 | `validations` | `ValidationRule[]` | Group-level validation rules. |
@@ -134,7 +134,7 @@ Non-data display node (`kind: "content"`). Supports `id`, `label`, `description`
 
 ### `MacroNode` (Input Only)
 
-Permitted in `FormSchemaInput.structure` and expanded before compilation. See [Macros, Testing & Devtools](/docs/reference/macros-and-testing).
+Permitted in `FormSchemaInput.nodes` and expanded before compilation. See [Macros, Testing & Devtools](/docs/reference/macros-and-testing).
 
 ```json
 { "macro": "yes-no", "id": "consent", "label": "Do you agree?" }

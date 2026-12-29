@@ -736,14 +736,14 @@ export function compileSchema(
             };
             nodes.set(groupPath, compiled);
 
-            for (let i = 0; i < node.children.length; i++) {
-                const child = node.children[i];
+            for (let i = 0; i < node.nodes.length; i++) {
+                const child = node.nodes[i];
                 if (!child) {
                     continue;
                 }
                 const childPath = walkNode(
                     child,
-                    `${pointer}/children/${String(i)}`,
+                    `${pointer}/nodes/${String(i)}`,
                     groupPath,
                     childDataScope,
                     childAncestors,
@@ -940,14 +940,14 @@ export function compileSchema(
         return fieldPath;
     }
 
-    for (let i = 0; i < schema.structure.length; i++) {
-        const node = schema.structure[i];
+    for (let i = 0; i < schema.nodes.length; i++) {
+        const node = schema.nodes[i];
         if (!node) {
             continue;
         }
         const path = walkNode(
             node,
-            `/structure/${String(i)}`,
+            `/nodes/${String(i)}`,
             undefined,
             ROOT_SCHEMA_PATH,
             [ROOT_SCHEMA_PATH],
@@ -966,7 +966,7 @@ export function compileSchema(
                 "compile",
                 `Compiled node count (${String(totalNodes)}) exceeds limit ${String(limits.nodes)}.`,
                 {
-                    location: { pointer: "/structure" },
+                    location: { pointer: "/nodes" },
                     detail: {
                         limit: "nodes",
                         max: limits.nodes,

@@ -247,7 +247,7 @@ export interface RegistryLike<E extends RegistryEntries = CoreRegistryEntries> {
 export type SchemaFor<E extends RegistryEntries> = FormSchemaInput & {
     readonly schemaVersion: `${number}.${number}`;
     readonly formId: string;
-    readonly structure: readonly NodeFor<E>[];
+    readonly nodes: readonly NodeFor<E>[];
     readonly submission?: {
         readonly transformerId?: [E["outboundTransformers"]] extends [
             Record<never, OutboundTransformerEntry>,
@@ -296,7 +296,7 @@ type NodeFor<E extends RegistryEntries> =
     | ({
           readonly kind: "group";
           readonly id: string;
-          readonly children: readonly NodeFor<E>[];
+          readonly nodes: readonly NodeFor<E>[];
       } & Record<string, unknown>)
     | ({
           readonly kind: "array";
@@ -450,7 +450,7 @@ type InferNodeValue<
       ? FieldValueOf<E, FT>
       : Node extends {
               readonly kind: "group";
-              readonly children: readonly (infer Child)[];
+              readonly nodes: readonly (infer Child)[];
           }
         ? InferStructureValues<
               E,
@@ -484,7 +484,7 @@ type NodeEntryValue<
     ? Record<never, never>
     : Node extends {
             readonly kind: "group";
-            readonly children: readonly (infer Child)[];
+            readonly nodes: readonly (infer Child)[];
         }
       ? IsTransparentGroup<Node> extends true
           ? InferStructureValues<
@@ -546,7 +546,7 @@ type NodeEntryPayload<
     ? Record<never, never>
     : Node extends {
             readonly kind: "group";
-            readonly children: readonly (infer Child)[];
+            readonly nodes: readonly (infer Child)[];
         }
       ? IsTransparentGroup<Node> extends true
           ? InferStructurePayload<
@@ -579,7 +579,7 @@ type NodeEntryPayload<
                 Array<
                     Item extends {
                         readonly kind: "group";
-                        readonly children: readonly (infer Child)[];
+                        readonly nodes: readonly (infer Child)[];
                     }
                         ? InferStructurePayload<
                               E,
@@ -640,7 +640,7 @@ export type ValuesOf<C> = C extends {
     readonly [schemaTypes]: {
         readonly entries: infer E extends RegistryEntries;
         readonly input: {
-            readonly structure: infer S extends readonly unknown[];
+            readonly nodes: infer S extends readonly unknown[];
         };
         readonly inference: infer L extends InferenceLimits;
     };
@@ -672,7 +672,7 @@ export type PayloadOf<C> = C extends {
                 : Json
             : Json
         : Input extends {
-                readonly structure: infer S extends readonly unknown[];
+                readonly nodes: infer S extends readonly unknown[];
             }
           ? InferStructurePayload<
                 E,

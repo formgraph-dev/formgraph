@@ -154,7 +154,7 @@ function PreviewInner(props: {
     const canRedo = useReadable(() => props.engine.history.canRedo);
     const hasSteps = createMemo(() => wiz.steps().length > 1);
     const isEmptyStructure = createMemo(
-        () => props.engine.schema.schema.structure.length === 0,
+        () => props.engine.schema.schema.nodes.length === 0,
     );
     const [submitStatus, setSubmitStatus] = createSignal<string | null>(null);
     const [stepMsg, setStepMsg] = createSignal<string | null>(null);

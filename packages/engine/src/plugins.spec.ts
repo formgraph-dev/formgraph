@@ -14,7 +14,7 @@ import {
 const BASIC_SCHEMA: FormSchema = {
     schemaVersion: "1.0",
     formId: "plugin-test",
-    structure: [
+    nodes: [
         {
             kind: "field",
             id: "title",
@@ -84,6 +84,7 @@ describe("Plugin host API & FormEngineWith (Phase 6)", () => {
             plugins: { "x-audit": { prefix: "[A] " } },
         });
 
+        // oxlint-disable-next-line typescript/unbound-method -- type-only expectTypeOf check
         expectTypeOf(engine.plugins["x-audit"].count).toEqualTypeOf<
             () => number
         >();
@@ -396,7 +397,7 @@ describe("Plugin host API & FormEngineWith (Phase 6)", () => {
         const schemaWithValidator: FormSchema = {
             schemaVersion: "1.0",
             formId: "disabled-val",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "code",
@@ -456,7 +457,7 @@ describe("Plugin host API & FormEngineWith (Phase 6)", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "plugin-sched",
-            structure: [
+            nodes: [
                 { kind: "field", id: "name", fieldType: "text" },
                 {
                     kind: "field",
@@ -625,14 +626,14 @@ describe("Plugin host API & FormEngineWith (Phase 6)", () => {
         const arrSchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "ext-arr",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "items",
                     item: {
                         kind: "group",
                         id: "row",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "label", fieldType: "text" },
                         ],
                     },
