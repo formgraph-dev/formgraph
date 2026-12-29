@@ -87,6 +87,7 @@ import {
     clampZoom,
     computeFitToScreenZoom,
     computeFitZoom,
+    resolveActiveLayoutBreakpoint,
     resolveLogicalWidth,
     type ViewportBreakpointId,
 } from "../playground/viewport";
@@ -136,6 +137,56 @@ type BuilderEngine = FormEngine & {
     readonly debug: DebugApi;
     wizard(): WizardController;
 };
+
+interface StepEntry {
+    readonly nodePathKey: string;
+    readonly stepId: string;
+}
+
+function collectStepEntries(
+    nodes: readonly Node[],
+    prefix: readonly string[] = [],
+    pointerPrefix = "/nodes",
+    dataScope = "",
+    out: StepEntry[] = [],
+): StepEntry[] {
+    for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i]!;
+        const path = [...prefix, node.id];
+        const pointer = `${pointerPrefix}/${i}`;
+        if (node.kind === "group") {
+            const createsScope = node.dataScope === true;
+            const groupPath = createsScope
+                ? dataScope
+                    ? `${dataScope}.${node.id}`
+                    : node.id
+                : `__group__:${pointer}`;
+            if (node.step === true) {
+                out.push({ nodePathKey: path.join("/"), stepId: groupPath });
+            }
+            const nextScope = createsScope ? groupPath : dataScope;
+            collectStepEntries(
+                node.nodes,
+                path,
+                `${pointer}/nodes`,
+                nextScope,
+                out,
+            );
+        } else if (node.kind === "array" && node.item.kind === "group") {
+            const arrScope = dataScope
+                ? `${dataScope}.${node.id}[*]`
+                : `${node.id}[*]`;
+            collectStepEntries(
+                node.item.nodes,
+                path,
+                `${pointer}/item/nodes`,
+                arrScope,
+                out,
+            );
+        }
+    }
+    return out;
+}
 
 export const Route = createFileRoute("/builder")({
     head: () => ({
@@ -194,7 +245,34 @@ function FormBuilderPage(): SolidElement {
     const [focusNodeRequest, setFocusNodeRequest] =
         createSignal<ViewportFocusRequest | null>(null);
     let focusSeq = 0;
+    const activateOwningWizardStep = (path: readonly string[]) => {
+        const engine = activeEngine();
+        if (!engine?.wizard || path.length === 0) return;
+        const targetKey = path.join("/");
+        const entries = activeStepEntries();
+        let best: StepEntry | undefined;
+        for (const entry of entries) {
+            if (
+                targetKey === entry.nodePathKey ||
+                targetKey.startsWith(`${entry.nodePathKey}/`)
+            ) {
+                if (
+                    !best ||
+                    entry.nodePathKey.length > best.nodePathKey.length
+                ) {
+                    best = entry;
+                }
+            }
+        }
+        if (!best) return;
+        const wiz = engine.wizard();
+        const stepIdx = wiz.steps.get().findIndex((s) => s.id === best.stepId);
+        if (stepIdx >= 0 && wiz.current.get() !== stepIdx) {
+            wiz.goTo(stepIdx);
+        }
+    };
     const requestFocusNode = (path: readonly string[]) => {
+        activateOwningWizardStep(path);
         focusSeq += 1;
         setFocusNodeRequest({ path, seq: focusSeq });
     };
@@ -359,8 +437,15 @@ function FormBuilderPage(): SolidElement {
         validatePlaygroundSchema(debouncedSchemaText(), registry()),
     );
 
+    const debouncedParsedBuilderState = createMemo(() =>
+        parseSchemaForBuilder(debouncedSchemaText()),
+    );
+
     const schemaNotices = createMemo(() =>
-        buildSchemaNotices(validation(), parsedBuilderState()?.nodes ?? []),
+        buildSchemaNotices(
+            validation(),
+            debouncedParsedBuilderState()?.nodes ?? [],
+        ),
     );
     const nodeNoticeMap = createMemo(() =>
         summarizeNoticesByNode(schemaNotices()),
@@ -404,26 +489,44 @@ function FormBuilderPage(): SolidElement {
         return createDesignSchema(lastValidSchema());
     });
 
+    const activeStepEntries = createMemo(() => {
+        const schema =
+            mode() === "edit" ? designSchemaResult().schema : lastValidSchema();
+        return collectStepEntries(schema.nodes);
+    });
+
     let prevEngine: BuilderEngine | null = null;
     let prevEnginePresetId = initialPreset.id;
+    let prevEngineStepEntries: readonly StepEntry[] = [];
     const activeEngine = createMemo<BuilderEngine | null>(() => {
         const currentMode = mode();
         const currentPresetId = untrack(presetId);
         const samePreset = prevEnginePresetId === currentPresetId;
+        const nextSchema =
+            currentMode === "edit"
+                ? designSchemaResult().schema
+                : lastValidSchema();
+        const nextStepEntries = collectStepEntries(nextSchema.nodes);
         let prevStepId: string | undefined;
+        let prevStepNodePathKey: string | undefined;
         let prevStepIdx = 0;
         if (samePreset && prevEngine?.wizard) {
             const prevWiz = prevEngine.wizard();
             prevStepIdx = prevWiz.current.get();
             prevStepId = prevWiz.steps.get()[prevStepIdx]?.id;
+            if (prevStepId) {
+                prevStepNodePathKey = prevEngineStepEntries.find(
+                    (e) => e.stepId === prevStepId,
+                )?.nodePathKey;
+            }
         }
         try {
             const next = (currentMode === "edit"
                 ? createSolidWebFormEngine({
-                      schema: designSchemaResult().schema,
+                      schema: nextSchema,
                   })
                 : createSolidWebFormEngine({
-                      schema: lastValidSchema(),
+                      schema: nextSchema,
                       registry: registry(),
                       plugins: {
                           debug: {
@@ -440,12 +543,25 @@ function FormBuilderPage(): SolidElement {
                           },
                       },
                   })) as unknown as BuilderEngine;
-            if (samePreset && next.wizard && (prevStepId || prevStepIdx > 0)) {
+            if (
+                samePreset &&
+                next.wizard &&
+                (prevStepNodePathKey || prevStepId || prevStepIdx > 0)
+            ) {
                 const nextWiz = next.wizard();
                 const nextSteps = nextWiz.steps.get();
                 if (nextSteps.length > 0) {
-                    const matchedIdx = prevStepId
-                        ? nextSteps.findIndex((s) => s.id === prevStepId)
+                    const resolvedNextStepId = prevStepNodePathKey
+                        ? nextStepEntries.find(
+                              (e) => e.nodePathKey === prevStepNodePathKey,
+                          )?.stepId
+                        : prevStepId && !prevStepId.startsWith("__group__:")
+                          ? prevStepId
+                          : undefined;
+                    const matchedIdx = resolvedNextStepId
+                        ? nextSteps.findIndex(
+                              (s) => s.id === resolvedNextStepId,
+                          )
                         : -1;
                     const targetIdx =
                         matchedIdx >= 0
@@ -458,6 +574,7 @@ function FormBuilderPage(): SolidElement {
             }
             prevEngine = next;
             prevEnginePresetId = currentPresetId;
+            prevEngineStepEntries = nextStepEntries;
             return next;
         } catch {
             return prevEngine;
@@ -587,7 +704,9 @@ function FormBuilderPage(): SolidElement {
     };
 
     const handleResizeNode = (nodePath: readonly string[], span: number) => {
-        const bp = breakpoint();
+        const cw = customWidth();
+        const bp =
+            cw !== null ? resolveActiveLayoutBreakpoint(cw) : breakpoint();
         const next = resizeSchemaNodeSpan(
             schemaText(),
             nodePath,

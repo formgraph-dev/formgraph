@@ -303,8 +303,8 @@ export interface Group<N = Node> extends Omit<NodeBase, "layout"> {
 }
 
 export type ArrayItemNode<N = Node> =
-    N extends Group<infer Child>
-        ? Omit<Group<Child>, "dataScope"> & { dataScope?: true }
+    N extends Group<infer _Child>
+        ? Omit<N, "dataScope"> & { dataScope?: true }
         : N;
 
 export interface ArrayNode<N = Node> extends NodeBase {

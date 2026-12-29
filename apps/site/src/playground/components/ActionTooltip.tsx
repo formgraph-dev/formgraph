@@ -1,6 +1,11 @@
 import { css } from "$css";
 import { Tooltip } from "@pureform/solid-web/tooltip";
-import { createSignal, Show, type Element as SolidElement } from "solid-js";
+import {
+    createEffect,
+    createSignal,
+    Show,
+    type Element as SolidElement,
+} from "solid-js";
 
 const tooltipTriggerWrapStyles = css({
     display: "inline-flex",
@@ -17,6 +22,13 @@ export interface ActionTooltipProps {
 export function ActionTooltip(props: ActionTooltipProps): SolidElement {
     const [engaged, setEngaged] = createSignal(false);
     let triggerHost: HTMLSpanElement | undefined;
+
+    createEffect(
+        () => props.disabled,
+        (disabled) => {
+            if (disabled) setEngaged(false);
+        },
+    );
 
     const engage = (restoreFocus: boolean) => {
         if (props.disabled) return;

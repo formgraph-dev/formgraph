@@ -639,6 +639,19 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
             resolveLogicalWidth(props.breakpoint, viewportWidth()),
     );
 
+    const getUsableScrollWidth = (): number => {
+        if (!scrollEl) return viewportWidth();
+        const cs =
+            typeof getComputedStyle === "function"
+                ? getComputedStyle(scrollEl)
+                : null;
+        const padX = cs
+            ? (parseFloat(cs.paddingLeft) || 0) +
+              (parseFloat(cs.paddingRight) || 0)
+            : 0;
+        return Math.max(0, scrollEl.clientWidth - padX);
+    };
+
     const startWidthResize = (side: "start" | "end", e: PointerEvent) => {
         if (e.button !== 0 || !props.onCustomWidthChange) return;
         e.preventDefault();
@@ -650,14 +663,32 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
         const startX = e.clientX;
         const startW = logicalWidth();
         const currentZoom = Math.max(0.1, props.zoom);
+        const startScaledW = startW * currentZoom;
+        const usableWidth = getUsableScrollWidth();
         const dir = side === "end" ? 1 : -1;
         setResizingSide(side);
 
         const onMove = (ev: PointerEvent) => {
             const dx = (ev.clientX - startX) * dir;
-            // Frame is horizontally centered, so moving one edge by dx
-            // changes total scaled width by 2 * dx.
-            const nextW = clampViewportWidth(startW + (dx * 2) / currentZoom);
+            // While the scaled frame fits inside the scroll area's usable
+            // width, margin-inline: auto centers it so moving one edge by dx
+            // changes total scaled width by 2 * dx. Once it overflows, its
+            // left edge is pinned and pointer movement maps 1:1 to width.
+            let nextScaledW: number;
+            if (startScaledW <= usableWidth) {
+                const dxToOverflow = (usableWidth - startScaledW) / 2;
+                nextScaledW =
+                    dx <= dxToOverflow
+                        ? startScaledW + dx * 2
+                        : usableWidth + (dx - dxToOverflow);
+            } else {
+                const dxToCentered = usableWidth - startScaledW;
+                nextScaledW =
+                    dx >= dxToCentered
+                        ? startScaledW + dx
+                        : usableWidth + (dx - dxToCentered) * 2;
+            }
+            const nextW = clampViewportWidth(nextScaledW / currentZoom);
             props.onCustomWidthChange?.(nextW);
         };
 
@@ -671,6 +702,28 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", cleanup);
         window.addEventListener("pointercancel", cleanup);
+    };
+
+    const handleResizeKeyDown = (side: "start" | "end", e: KeyboardEvent) => {
+        if (!props.onCustomWidthChange) return;
+        const step = e.shiftKey ? 40 : 10;
+        const dir = side === "end" ? 1 : -1;
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+            e.preventDefault();
+            e.stopPropagation();
+            const delta = (e.key === "ArrowRight" ? step : -step) * dir;
+            props.onCustomWidthChange(
+                clampViewportWidth(logicalWidth() + delta),
+            );
+        } else if (e.key === "Home") {
+            e.preventDefault();
+            e.stopPropagation();
+            props.onCustomWidthChange(MIN_VIEWPORT_WIDTH);
+        } else if (e.key === "End") {
+            e.preventDefault();
+            e.stopPropagation();
+            props.onCustomWidthChange(MAX_VIEWPORT_WIDTH);
+        }
     };
 
     const activeBp = createMemo(() =>
@@ -792,6 +845,7 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                                 side: "start",
                             })}
                             role="separator"
+                            tabindex={0}
                             aria-orientation="vertical"
                             aria-label="Resize viewport width (left edge)"
                             aria-valuemin={MIN_VIEWPORT_WIDTH}
@@ -800,8 +854,9 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                             data-resizing={
                                 resizingSide() === "start" ? "true" : undefined
                             }
-                            title="Drag to resize form width (double-click to reset)"
+                            title="Drag or use arrow keys to resize form width (double-click to reset)"
                             onPointerDown={(e) => startWidthResize("start", e)}
+                            onKeyDown={(e) => handleResizeKeyDown("start", e)}
                             onDblClick={(e) => {
                                 e.stopPropagation();
                                 props.onCustomWidthChange?.(null);
@@ -813,6 +868,7 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                         <div
                             class={viewportResizeHandleStyles({ side: "end" })}
                             role="separator"
+                            tabindex={0}
                             aria-orientation="vertical"
                             aria-label="Resize viewport width (right edge)"
                             aria-valuemin={MIN_VIEWPORT_WIDTH}
@@ -821,8 +877,9 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                             data-resizing={
                                 resizingSide() === "end" ? "true" : undefined
                             }
-                            title="Drag to resize form width (double-click to reset)"
+                            title="Drag or use arrow keys to resize form width (double-click to reset)"
                             onPointerDown={(e) => startWidthResize("end", e)}
+                            onKeyDown={(e) => handleResizeKeyDown("end", e)}
                             onDblClick={(e) => {
                                 e.stopPropagation();
                                 props.onCustomWidthChange?.(null);

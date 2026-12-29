@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { compileSchema, type Evaluator } from "./compile.js";
 import type { Json } from "./diagnostics.js";
 import { asSchemaPath } from "./paths.js";
-import type { FormSchema } from "./types.js";
+import type { ArrayNode, FormSchema, Group } from "./types.js";
 
 // Minimal JSON Logic dependency collector for compiler tests (real evaluator lands in Phase 3).
 function collectJsonLogicVars(expr: Json, out: string[] = []): string[] {
@@ -848,6 +848,22 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
                 },
             },
         ]);
+        // Type-level check: ArrayNode<CustomGroup> preserves CustomGroup's subtype properties
+        type CustomRowGroup = Group & {
+            readonly id: "customRow";
+            readonly "x-required": string;
+        };
+        const typedArray: ArrayNode<CustomRowGroup> = {
+            kind: "array",
+            id: "customRows",
+            item: {
+                kind: "group",
+                id: "customRow",
+                "x-required": "yes",
+                nodes: [],
+            },
+        };
+        expect(typedArray.item["x-required"]).toBe("yes");
         const badItemScopeRes = compileSchema(badItemScope);
         expect(badItemScopeRes.ok).toBe(false);
         if (!badItemScopeRes.ok) {

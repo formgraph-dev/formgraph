@@ -1261,8 +1261,8 @@ export function arrayDraftToNode(
         const itemClone: Record<string, unknown> = structuredClone(
             existingRaw["item"],
         );
-        applyContainerTracks(itemClone, draft.itemTracks);
         applyContainerColumns(itemClone, draft.itemColumns);
+        applyContainerTracks(itemClone, draft.itemTracks);
         base["item"] = itemClone;
     }
     return base as unknown as Node;

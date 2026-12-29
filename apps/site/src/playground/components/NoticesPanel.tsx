@@ -175,8 +175,23 @@ const emptyStateStyles = css({
 
 type SeverityFilter = "all" | NoticeSeverity;
 
-const ALL_FIELDS_VALUE = "__all__";
-const FORM_LEVEL_VALUE = "__form__";
+const ALL_FIELDS_VALUE = "all";
+const FORM_LEVEL_VALUE = "form";
+const FIELD_VALUE_PREFIX = "field:";
+
+function encodeFieldFilterValue(
+    nodePathKey: string | null | undefined,
+): string {
+    return nodePathKey
+        ? `${FIELD_VALUE_PREFIX}${nodePathKey}`
+        : ALL_FIELDS_VALUE;
+}
+
+function decodeFieldFilterValue(value: string): string | null {
+    return value.startsWith(FIELD_VALUE_PREFIX)
+        ? value.slice(FIELD_VALUE_PREFIX.length)
+        : null;
+}
 
 function severityIcon(severity: NoticeSeverity) {
     if (severity === "error") return CircleAlert;
@@ -200,14 +215,14 @@ export function NoticesPanel(props: NoticesPanelProps): SolidElement {
     const [severityFilter, setSeverityFilter] =
         createSignal<SeverityFilter>("all");
     const [fieldFilter, setFieldFilter] = createSignal<string>(
-        props.initialNodePathKey ?? ALL_FIELDS_VALUE,
+        encodeFieldFilterValue(props.initialNodePathKey),
     );
     const [searchQuery, setSearchQuery] = createSignal("");
 
     createEffect(
         () => props.initialNodePathKey,
         (nextKey) => {
-            setFieldFilter(nextKey ?? ALL_FIELDS_VALUE);
+            setFieldFilter(encodeFieldFilterValue(nextKey));
         },
     );
 
@@ -236,20 +251,16 @@ export function NoticesPanel(props: NoticesPanelProps): SolidElement {
             if (n.nodePathKey && !seen.has(n.nodePathKey)) {
                 seen.add(n.nodePathKey);
                 items.push({
-                    value: n.nodePathKey,
+                    value: encodeFieldFilterValue(n.nodePathKey),
                     label: n.nodePathKey.replace(/\//g, " / "),
                 });
             }
         }
-        const active = fieldFilter();
-        if (
-            active !== ALL_FIELDS_VALUE &&
-            active !== FORM_LEVEL_VALUE &&
-            !seen.has(active)
-        ) {
+        const activeKey = decodeFieldFilterValue(fieldFilter());
+        if (activeKey !== null && !seen.has(activeKey)) {
             items.push({
-                value: active,
-                label: active.replace(/\//g, " / "),
+                value: encodeFieldFilterValue(activeKey),
+                label: activeKey.replace(/\//g, " / "),
             });
         }
         return items;
@@ -258,6 +269,7 @@ export function NoticesPanel(props: NoticesPanelProps): SolidElement {
     const filteredNotices = createMemo(() => {
         const sev = severityFilter();
         const fld = fieldFilter();
+        const targetNodeKey = decodeFieldFilterValue(fld);
         const q = searchQuery().trim().toLowerCase();
 
         return props.notices.filter((n) => {
@@ -265,11 +277,7 @@ export function NoticesPanel(props: NoticesPanelProps): SolidElement {
             if (fld === FORM_LEVEL_VALUE && n.nodePathKey !== null) {
                 return false;
             }
-            if (
-                fld !== ALL_FIELDS_VALUE &&
-                fld !== FORM_LEVEL_VALUE &&
-                n.nodePathKey !== fld
-            ) {
+            if (targetNodeKey !== null && n.nodePathKey !== targetNodeKey) {
                 return false;
             }
             if (q.length > 0) {

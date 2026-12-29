@@ -319,6 +319,18 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         );
         expect(nodeToGroupDraft(editedGroup)?.columns).toBe(2);
 
+        // Reducing itemTracks on an array item group clamps itemColumns to the new track count
+        const clampedArray = arrayDraftToNode(
+            {
+                ...nodeToArrayDraft(arrayNode)!,
+                itemTracks: 2,
+                itemColumns: 4,
+            },
+            arrayNode,
+        );
+        expect(nodeToArrayDraft(clampedArray)?.itemTracks).toBe(2);
+        expect(nodeToArrayDraft(clampedArray)?.itemColumns).toBe(2);
+
         // Preserve x-* extension entries in layout.columns across unrelated group edits
         const extGroup = {
             ...groupNode,
