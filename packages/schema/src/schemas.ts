@@ -285,45 +285,67 @@ const built = (() => {
         "FieldPolicies",
     );
 
+    const TrackNumberSchema = z.number().finite().min(1);
+
     const ResponsiveColumnsMapSchema = extensible(
         z.object({
-            xs: z.number().finite().min(1).max(12).optional(),
-            sm: z.number().finite().min(1).max(12).optional(),
-            md: z.number().finite().min(1).max(12).optional(),
-            lg: z.number().finite().min(1).max(12).optional(),
-            xl: z.number().finite().min(1).max(12).optional(),
+            xs: TrackNumberSchema.optional(),
+            sm: TrackNumberSchema.optional(),
+            md: TrackNumberSchema.optional(),
+            lg: TrackNumberSchema.optional(),
+            xl: TrackNumberSchema.optional(),
         }),
     );
 
     const ResponsiveColumnsSchema = z.union([
-        z.number().finite().min(1).max(12),
+        TrackNumberSchema,
         ResponsiveColumnsMapSchema,
+    ]);
+
+    const SpanValueSchema = z.union([TrackNumberSchema, z.literal("full")]);
+
+    const ResponsiveSpanMapSchema = extensible(
+        z.object({
+            xs: SpanValueSchema.optional(),
+            sm: SpanValueSchema.optional(),
+            md: SpanValueSchema.optional(),
+            lg: SpanValueSchema.optional(),
+            xl: SpanValueSchema.optional(),
+        }),
+    );
+
+    const ResponsiveSpanSchema = z.union([
+        SpanValueSchema,
+        ResponsiveSpanMapSchema,
     ]);
 
     const ResponsiveColumnCountSchema = extensible(
         z.object({
-            xs: z.number().finite().min(1).optional(),
-            sm: z.number().finite().min(1).optional(),
-            md: z.number().finite().min(1).optional(),
-            lg: z.number().finite().min(1).optional(),
-            xl: z.number().finite().min(1).optional(),
+            xs: TrackNumberSchema.optional(),
+            sm: TrackNumberSchema.optional(),
+            md: TrackNumberSchema.optional(),
+            lg: TrackNumberSchema.optional(),
+            xl: TrackNumberSchema.optional(),
         }),
     );
 
     const ContainerColumnsSchema = z.union([
-        z.number().finite().min(1),
+        TrackNumberSchema,
         ResponsiveColumnCountSchema,
     ]);
 
+    const TrackCountSchema = z.number().int().min(1);
+
     const FormLayoutHintsSchema = extensible(
         z.object({
+            tracks: TrackCountSchema.optional(),
             columns: ContainerColumnsSchema.optional(),
         }),
         "FormLayoutHints",
     );
 
     const LayoutHintsRawSchema = z.object({
-        span: ResponsiveColumnsSchema.optional(),
+        span: ResponsiveSpanSchema.optional(),
         start: ResponsiveColumnsSchema.optional(),
         newRow: z.boolean().optional(),
         justify: LayoutAlignmentSchema.optional(),
@@ -335,6 +357,7 @@ const built = (() => {
 
     const GroupLayoutHintsSchema = extensible(
         LayoutHintsRawSchema.extend({
+            tracks: TrackCountSchema.optional(),
             columns: ContainerColumnsSchema.optional(),
         }),
         "GroupLayoutHints",
@@ -1136,6 +1159,8 @@ const built = (() => {
         SelectOptionSchema,
         AssetRefSchema,
         FieldPoliciesSchema,
+        SpanValueSchema,
+        ResponsiveSpanSchema,
         ResponsiveColumnsSchema,
         ContainerColumnsSchema,
         FormLayoutHintsSchema,
@@ -1220,6 +1245,8 @@ export const {
     SelectOptionSchema,
     AssetRefSchema,
     FieldPoliciesSchema,
+    SpanValueSchema,
+    ResponsiveSpanSchema,
     ResponsiveColumnsSchema,
     ContainerColumnsSchema,
     FormLayoutHintsSchema,

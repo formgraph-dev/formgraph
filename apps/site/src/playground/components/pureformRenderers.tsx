@@ -55,9 +55,12 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { createFlipAnimator } from "./flip";
 import {
     CanvasDropZone,
+    ContainerTracksProvider,
     PreviewNodePathProvider,
     PreviewNodeShell,
+    TrackGuideOverlay,
     useBuilderEditMode,
+    useContainerTracks,
 } from "./PreviewLinkContext";
 
 const layoutItemStyles = css({
@@ -132,16 +135,22 @@ const groupGridStyles = css({
     "--fg-default-span-md": "initial",
     "--fg-default-span-lg": "initial",
     "--fg-default-span-xl": "initial",
+    "--fg-grid-columns": "initial",
+    position: "relative",
     display: "grid",
     gridTemplateColumns: "repeat(var(--fg-grid-columns, 12), minmax(0, 1fr))",
     gap: "0.75rem",
     alignItems: "start",
 });
 
-function nodeLayoutStyle(node: {
-    readonly layout?: LayoutHints;
-}): Record<string, string | number> | undefined {
-    return resolveNodeLayoutStyle(node.layout);
+function nodeLayoutStyle(
+    node: { readonly layout?: LayoutHints },
+    tracks?: number,
+): Record<string, string | number> | undefined {
+    const containerTracks = useContainerTracks();
+    return resolveNodeLayoutStyle(node.layout, {
+        tracks: tracks ?? containerTracks(),
+    });
 }
 
 function nodeNeedsRowBreak(node: { readonly layout?: LayoutHints }): boolean {
@@ -150,9 +159,13 @@ function nodeNeedsRowBreak(node: { readonly layout?: LayoutHints }): boolean {
 
 function columnsGridStyle(
     columns: unknown,
+    tracks?: number,
     fallbackDefaultSpan?: number,
 ): Record<string, string> | undefined {
-    return resolveContainerColumnsStyle(columns, fallbackDefaultSpan);
+    return resolveContainerColumnsStyle(columns, {
+        tracks,
+        fallbackDefaultSpan,
+    });
 }
 
 const toggleRowStyles = css({
@@ -291,8 +304,10 @@ const arrayItemGridStyles = css({
     "--fg-default-span-md": "initial",
     "--fg-default-span-lg": "initial",
     "--fg-default-span-xl": "initial",
+    "--fg-grid-columns": "initial",
+    position: "relative",
     display: "grid",
-    gridTemplateColumns: "repeat(12, minmax(0, 1fr))",
+    gridTemplateColumns: "repeat(var(--fg-grid-columns, 12), minmax(0, 1fr))",
     gap: "0.75rem",
     alignItems: "start",
 });
@@ -969,7 +984,7 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
         return typeof raw === "string" ? raw : undefined;
     });
     const gridStyle = createMemo(() =>
-        columnsGridStyle(props.node.layout?.columns),
+        columnsGridStyle(props.node.layout?.columns, props.node.layout?.tracks),
     );
 
     return (
@@ -993,13 +1008,21 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
                         )}
                     </Show>
                     <PreviewNodePathProvider segment={props.node.id}>
-                        <div class={groupGridStyles} style={gridStyle()}>
-                            {props.children}
-                            <CanvasDropZone
-                                empty={props.node.nodes.length === 0}
-                                label={`Drop into ${label() ?? props.node.id}`}
-                            />
-                        </div>
+                        <ContainerTracksProvider
+                            tracks={() => props.node.layout?.tracks ?? 12}
+                        >
+                            <div class={groupGridStyles} style={gridStyle()}>
+                                <TrackGuideOverlay
+                                    tracks={props.node.layout?.tracks ?? 12}
+                                    gap="0.75rem"
+                                />
+                                {props.children}
+                                <CanvasDropZone
+                                    empty={props.node.nodes.length === 0}
+                                    label={`Drop into ${label() ?? props.node.id}`}
+                                />
+                            </div>
+                        </ContainerTracksProvider>
                     </PreviewNodePathProvider>
                 </div>
             </Card.Root>
@@ -1039,22 +1062,33 @@ function PureformArrayItemGroupRenderer(
     props: GroupRendererProps,
 ): SolidElement {
     const gridStyle = createMemo(() => {
+        const tracks = props.node.layout?.tracks ?? 12;
         const childCount = props.node.nodes.length;
         const autoSpan =
             childCount > 1
-                ? Math.max(3, Math.floor(12 / Math.min(4, childCount)))
-                : 12;
-        return columnsGridStyle(props.node.layout?.columns, autoSpan);
+                ? Math.max(1, Math.floor(tracks / Math.min(4, childCount)))
+                : tracks;
+        return columnsGridStyle(
+            props.node.layout?.columns,
+            props.node.layout?.tracks,
+            autoSpan,
+        );
     });
 
     return (
-        <div class={arrayItemGridStyles} style={gridStyle()}>
-            {props.children}
-            <CanvasDropZone
-                empty={props.node.nodes.length === 0}
-                label="Drop field into item template"
-            />
-        </div>
+        <ContainerTracksProvider tracks={() => props.node.layout?.tracks ?? 12}>
+            <div class={arrayItemGridStyles} style={gridStyle()}>
+                <TrackGuideOverlay
+                    tracks={props.node.layout?.tracks ?? 12}
+                    gap="0.75rem"
+                />
+                {props.children}
+                <CanvasDropZone
+                    empty={props.node.nodes.length === 0}
+                    label="Drop field into item template"
+                />
+            </div>
+        </ContainerTracksProvider>
     );
 }
 

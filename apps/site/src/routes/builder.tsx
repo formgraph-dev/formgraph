@@ -16,6 +16,7 @@ import {
     createEffect,
     createMemo,
     createSignal,
+    onCleanup,
     Show,
     untrack,
     type Element as SolidElement,
@@ -178,6 +179,60 @@ function FormBuilderPage(): SolidElement {
         focusSeq += 1;
         setFocusNodeRequest({ path, seq: focusSeq });
     };
+    const [flashTrackGuidePath, setFlashTrackGuidePath] = createSignal<
+        readonly string[] | null
+    >(null);
+    const [pinnedTrackGuidePath, setPinnedTrackGuidePath] = createSignal<
+        readonly string[] | null
+    >(null);
+    let isTracksHeld = false;
+    let lastHeldTrackGuidePath: readonly string[] | null = null;
+    let trackGuideTimer: ReturnType<typeof setTimeout> | undefined;
+    const triggerTrackGuide = (containerPath: readonly string[]) => {
+        if (trackGuideTimer !== undefined) {
+            clearTimeout(trackGuideTimer);
+            trackGuideTimer = undefined;
+        }
+        if (isTracksHeld) {
+            lastHeldTrackGuidePath = [...containerPath];
+            setPinnedTrackGuidePath(lastHeldTrackGuidePath);
+            return;
+        }
+        setFlashTrackGuidePath([...containerPath]);
+        trackGuideTimer = setTimeout(() => {
+            setFlashTrackGuidePath(null);
+            trackGuideTimer = undefined;
+        }, 1000);
+    };
+    const handleTracksHoldChange = (
+        containerPath: readonly string[] | null,
+    ) => {
+        if (containerPath !== null) {
+            isTracksHeld = true;
+            lastHeldTrackGuidePath = [...containerPath];
+            if (trackGuideTimer !== undefined) {
+                clearTimeout(trackGuideTimer);
+                trackGuideTimer = undefined;
+            }
+            setFlashTrackGuidePath(null);
+            setPinnedTrackGuidePath(lastHeldTrackGuidePath);
+        } else {
+            isTracksHeld = false;
+            const prev = lastHeldTrackGuidePath;
+            lastHeldTrackGuidePath = null;
+            setPinnedTrackGuidePath(null);
+            if (prev !== null) {
+                triggerTrackGuide(prev);
+            }
+        }
+    };
+    const activeTrackGuidePath = () =>
+        pinnedTrackGuidePath() ?? flashTrackGuidePath();
+    onCleanup(() => {
+        if (trackGuideTimer !== undefined) {
+            clearTimeout(trackGuideTimer);
+        }
+    });
     const [dragging, setDragging] = createSignal<PreviewDragState | null>(null);
 
     const [providers, setProviders] =
@@ -628,6 +683,7 @@ function FormBuilderPage(): SolidElement {
                         onDropOnContainer={handleDropOnContainer}
                         onReorderNode={handleReorderNode}
                         onResizeNode={handleResizeNode}
+                        trackGuidePath={activeTrackGuidePath}
                         onOpenJsonInspector={() => {
                             setRightPanelOpen(true);
                             setInspectorTab("json");
@@ -654,6 +710,8 @@ function FormBuilderPage(): SolidElement {
                             onDuplicateNode={handleDuplicateNode}
                             onDeleteNode={handleDeleteNode}
                             onClearSelection={handleClearSelection}
+                            onTracksChange={triggerTrackGuide}
+                            onTracksHoldChange={handleTracksHoldChange}
                             onChangeSubmitConfig={(next) => {
                                 setSubmitConfig(next);
                                 activeEngine()?.setExternalErrors([]);

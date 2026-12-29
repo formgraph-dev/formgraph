@@ -372,19 +372,22 @@ export type ContentUi =
 ## 4. Layout vs. conditions
 
 ```ts
-/** Hints only. Renderers may ignore them (e.g. native stacks). Grid = 12 columns. */
+/** Hints only. Renderers may ignore them (e.g. native stacks). Default grid = 12 tracks. */
 export type LayoutBreakpoint = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 export type LayoutAlignment  = 'start' | 'center' | 'end' | 'stretch';
+export type SpanValue        = number | 'full';
+export type ResponsiveSpan   = SpanValue | Partial<Record<LayoutBreakpoint, SpanValue>>;
 export type ResponsiveColumns = number | Partial<Record<LayoutBreakpoint, number>>;
 export type ContainerColumns = number | Partial<Record<LayoutBreakpoint, number>>;
 
 export interface FormLayoutHints {
+  tracks?: number;                                     // column track count (int ≥ 1, default 12; non-inherited by nested groups)
   columns?: ContainerColumns;                          // default equal-width columns per row at top level (≥ 1, or per-breakpoint map)
 }
 
 export interface LayoutHints {
-  span?: ResponsiveColumns;                            // 1..12 column span (scalar for all breakpoints, or per-breakpoint map)
-  start?: ResponsiveColumns;                           // 1..12 grid-column-start (scalar for all breakpoints, or per-breakpoint map)
+  span?: ResponsiveSpan;                               // track span (≥ 1 or 'full'; scalar for all breakpoints, or per-breakpoint map)
+  start?: ResponsiveColumns;                           // grid-column-start (≥ 1; scalar for all breakpoints, or per-breakpoint map)
   newRow?: boolean;                                    // force onto a new row (fallback column start = 1)
   justify?: LayoutAlignment;                           // horizontal alignment within its grid track (justify-self)
   align?: LayoutAlignment;                             // vertical alignment within its row (align-self)
@@ -392,6 +395,7 @@ export interface LayoutHints {
 }
 
 export interface GroupLayoutHints extends LayoutHints {
+  tracks?: number;                                     // column track count for group children (int ≥ 1, default 12)
   columns?: ContainerColumns;                          // default equal-width columns per row for group children (≥ 1, or per-breakpoint map)
 }
 

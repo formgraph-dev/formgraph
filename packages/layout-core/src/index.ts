@@ -44,6 +44,7 @@ export interface GridSolveOptions {
     readonly breakpoint?: LayoutBreakpoint;
     readonly columns?: ContainerColumns;
     readonly defaultSpan?: number;
+    readonly tracks?: number;
     readonly gridColumns?: number;
 }
 
@@ -91,15 +92,19 @@ export function clampGridColumns(gridColumns?: unknown): number {
 
 /**
  * Clamps a numeric track value (span or column start) into `1..gridColumns`.
+ * Also resolves `"full"` to `gridColumns`.
  */
 export function clampTrack(
     value: unknown,
     gridColumns = DEFAULT_GRID_COLUMNS,
 ): number | undefined {
+    const max = clampGridColumns(gridColumns);
+    if (value === "full") {
+        return max;
+    }
     if (typeof value !== "number" || !Number.isFinite(value)) {
         return undefined;
     }
-    const max = clampGridColumns(gridColumns);
     return Math.min(max, Math.max(1, Math.round(value)));
 }
 
@@ -132,15 +137,15 @@ export function columnsToDefaultSpan(
 
 /**
  * Normalizes a responsive track value (`span` or `start`) — either a scalar
- * number (applies to all breakpoints starting at `xs`) or a breakpoint map —
- * clamping each present value into `1..gridColumns`.
+ * number / `"full"` (applies to all breakpoints starting at `xs`) or a
+ * breakpoint map — clamping each present value into `1..gridColumns`.
  */
 export function normalizeResponsiveTracks(
     map: unknown,
     gridColumns = DEFAULT_GRID_COLUMNS,
 ): ResponsiveTrackMap | undefined {
     const total = clampGridColumns(gridColumns);
-    if (typeof map === "number") {
+    if (typeof map === "number" || map === "full") {
         const clamped = clampTrack(map, total);
         return clamped !== undefined ? { xs: clamped } : undefined;
     }
@@ -273,7 +278,7 @@ export function solveGridLayout<T extends GridLayoutInputItem>(
     items: readonly T[],
     options: GridSolveOptions = {},
 ): SolvedGridLayout<T> {
-    const gridColumns = clampGridColumns(options.gridColumns);
+    const gridColumns = clampGridColumns(options.tracks ?? options.gridColumns);
     const breakpoint = options.breakpoint ?? "sm";
     const containerSpans = normalizeContainerColumns(
         options.columns,

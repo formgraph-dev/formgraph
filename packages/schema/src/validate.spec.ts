@@ -1305,4 +1305,76 @@ describe("validate & normalize", () => {
             )["prefix"],
         ).toEqual({ symbol: "USD" });
     });
+
+    test("accepts layout.tracks (int >= 1), arbitrary span/start >= 1, and span 'full'", () => {
+        const valid = validateSchemaInput({
+            schemaVersion: "1.0",
+            formId: "custom-tracks",
+            layout: { tracks: 24, columns: { xs: 1, md: 4 } },
+            nodes: [
+                {
+                    kind: "field",
+                    id: "wide",
+                    fieldType: "text",
+                    layout: { span: "full" },
+                },
+                {
+                    kind: "field",
+                    id: "dense",
+                    fieldType: "text",
+                    layout: {
+                        span: { xs: "full", md: 18 },
+                        start: { md: 7 },
+                    },
+                },
+                {
+                    kind: "group",
+                    id: "schedule",
+                    layout: { tracks: 5, columns: 5, span: "full" },
+                    nodes: [],
+                },
+            ],
+        });
+        expect(valid.diagnostics).toEqual([]);
+
+        const invalid = validateSchemaInput({
+            schemaVersion: "1.0",
+            formId: "bad-tracks",
+            layout: { tracks: 0 },
+            nodes: [
+                {
+                    kind: "field",
+                    id: "badSpan",
+                    fieldType: "text",
+                    layout: { span: 0, start: 0 },
+                },
+                {
+                    kind: "group",
+                    id: "floatTracks",
+                    layout: { tracks: 2.5 },
+                    nodes: [],
+                },
+            ],
+        });
+        expect(
+            invalid.diagnostics.some(
+                (d) => d.location?.pointer === "/layout/tracks",
+            ),
+        ).toBe(true);
+        expect(
+            invalid.diagnostics.some(
+                (d) => d.location?.pointer === "/nodes/0/layout/span",
+            ),
+        ).toBe(true);
+        expect(
+            invalid.diagnostics.some(
+                (d) => d.location?.pointer === "/nodes/0/layout/start",
+            ),
+        ).toBe(true);
+        expect(
+            invalid.diagnostics.some(
+                (d) => d.location?.pointer === "/nodes/1/layout/tracks",
+            ),
+        ).toBe(true);
+    });
 });

@@ -3,6 +3,7 @@ import type {
     ContainerColumns,
     LayoutAlignment,
     LayoutBreakpoint,
+    SpanValue,
 } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Chip } from "@pureform/solid-web/chip";
@@ -341,17 +342,9 @@ const BREAKPOINTS: readonly {
     { key: "xl", spanField: "spanXl", startField: "startXl" },
 ];
 
-const SPAN_PRESETS: readonly {
-    readonly value: number | undefined;
-    readonly label: string;
-}[] = [
-    { value: undefined, label: "Auto" },
-    { value: 12, label: "Full" },
-    { value: 8, label: "⅔" },
-    { value: 6, label: "½" },
-    { value: 4, label: "⅓" },
-    { value: 3, label: "¼" },
-];
+const TRACK_PRESETS = [undefined, 5, 12, 16, 24] as const;
+const MAX_UI_TRACKS = 24;
+const MAX_DISCRETE_GRID_BAR_TRACKS = 32;
 
 const ALIGNMENT_OPTIONS: readonly {
     readonly value: LayoutAlignment | undefined;
@@ -364,29 +357,38 @@ const ALIGNMENT_OPTIONS: readonly {
     { value: "stretch", label: "Stretch" },
 ];
 
-const TWELVE_CELLS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
-
 type ColumnsScope = "all" | BreakpointKey;
 
 const COLUMN_CHOICES = [undefined, 1, 2, 3, 4] as const;
 
 export function formatContainerColumnsSummary(
     columns: ContainerColumns | undefined,
+    tracks?: number,
 ): string | undefined {
-    if (columns === undefined) return undefined;
-    if (typeof columns === "number") return `${columns} cols`;
     const parts: string[] = [];
-    for (const bp of BREAKPOINTS) {
-        const v = columns[bp.key];
-        if (typeof v === "number") parts.push(`${bp.key}:${v}`);
+    if (typeof tracks === "number" && tracks !== 12) {
+        parts.push(`${tracks} tracks`);
     }
-    return parts.length > 0 ? `cols ${parts.join(" ")}` : undefined;
+    if (typeof columns === "number") {
+        parts.push(`${columns} cols`);
+    } else if (columns !== undefined) {
+        const bpParts: string[] = [];
+        for (const bp of BREAKPOINTS) {
+            const v = columns[bp.key];
+            if (typeof v === "number") bpParts.push(`${bp.key}:${v}`);
+        }
+        if (bpParts.length > 0) parts.push(`cols ${bpParts.join(" ")}`);
+    }
+    return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
 export function ContainerColumnsControl(props: {
     readonly label?: string;
     readonly columns: ContainerColumns | undefined;
     readonly onChange: (next: ContainerColumns | undefined) => void;
+    readonly tracks?: number | undefined;
+    readonly onChangeTracks?: (next: number | undefined) => void;
+    readonly onTracksHoldChange?: (holding: boolean) => void;
 }): SolidElement {
     const initialScope = (): ColumnsScope => {
         if (props.columns && typeof props.columns === "object") {
@@ -441,8 +443,147 @@ export function ContainerColumnsControl(props: {
         props.onChange(hasAny ? nextMap : undefined);
     };
 
+    const activeTracks = createMemo(() =>
+        Math.max(1, Math.round(props.tracks ?? 12)),
+    );
+
+    const visibleColumnChoices = createMemo(() =>
+        COLUMN_CHOICES.filter(
+            (col) => col === undefined || col <= activeTracks(),
+        ),
+    );
+
+    const [trackSliderEl, setTrackSliderEl] =
+        createSignal<HTMLDivElement | null>(null);
+
+    createEffect(trackSliderEl, (el) => {
+        if (!el) return;
+        let activeRelease: (() => void) | undefined;
+        const onDown = () => {
+            if (!props.onTracksHoldChange) return;
+            activeRelease?.();
+            props.onTracksHoldChange(true);
+            const release = () => {
+                window.removeEventListener("pointerup", release, true);
+                window.removeEventListener("pointercancel", release, true);
+                window.removeEventListener("blur", release);
+                activeRelease = undefined;
+                props.onTracksHoldChange?.(false);
+            };
+            activeRelease = release;
+            window.addEventListener("pointerup", release, true);
+            window.addEventListener("pointercancel", release, true);
+            window.addEventListener("blur", release);
+        };
+        el.addEventListener("pointerdown", onDown, true);
+        return () => {
+            el.removeEventListener("pointerdown", onDown, true);
+            activeRelease?.();
+        };
+    });
+
     return (
         <>
+            <Show when={props.onChangeTracks}>
+                {(onTracks) => (
+                    <>
+                        <div class={rowBetweenStyles}>
+                            <Text
+                                as="span"
+                                textStyle="labelSmall"
+                                class={mutedLabelStyles}
+                            >
+                                Tracks ({props.tracks ?? "12 · default"})
+                            </Text>
+                            <div class={orderControlStyles}>
+                                <IconButton
+                                    type="button"
+                                    size="xsmall"
+                                    disabled={activeTracks() <= 1}
+                                    aria-label="Decrease track count"
+                                    icon={<LucideIcon icon={Minus} size={14} />}
+                                    onClick={() =>
+                                        onTracks()(
+                                            Math.max(1, activeTracks() - 1),
+                                        )
+                                    }
+                                />
+                                <Text as="span" textStyle="labelMedium">
+                                    {String(activeTracks())}
+                                </Text>
+                                <IconButton
+                                    type="button"
+                                    size="xsmall"
+                                    disabled={activeTracks() >= MAX_UI_TRACKS}
+                                    aria-label="Increase track count"
+                                    icon={<LucideIcon icon={Plus} size={14} />}
+                                    onClick={() =>
+                                        onTracks()(
+                                            Math.min(
+                                                MAX_UI_TRACKS,
+                                                activeTracks() + 1,
+                                            ),
+                                        )
+                                    }
+                                />
+                            </div>
+                        </div>
+                        <div ref={setTrackSliderEl}>
+                            <Slider
+                                aria-label="Track count"
+                                min={1}
+                                max={MAX_UI_TRACKS}
+                                step={1}
+                                value={Math.min(MAX_UI_TRACKS, activeTracks())}
+                                onValueChange={(ev) => {
+                                    const n = Array.isArray(ev.value)
+                                        ? ev.value[0]
+                                        : ev.value;
+                                    if (
+                                        typeof n === "number" &&
+                                        Number.isFinite(n)
+                                    ) {
+                                        onTracks()(
+                                            Math.min(
+                                                MAX_UI_TRACKS,
+                                                Math.max(1, Math.round(n)),
+                                            ),
+                                        );
+                                    }
+                                }}
+                            />
+                        </div>
+                        <div class={rowBetweenStyles}>
+                            <Text
+                                as="span"
+                                textStyle="labelSmall"
+                                class={mutedLabelStyles}
+                            >
+                                Track presets
+                            </Text>
+                            <div class={chipRowStyles}>
+                                <For each={TRACK_PRESETS} keyed={false}>
+                                    {(preset) => (
+                                        <Chip
+                                            type="button"
+                                            density="-2"
+                                            label={
+                                                preset() === undefined
+                                                    ? "Auto"
+                                                    : `${preset()}`
+                                            }
+                                            selected={props.tracks === preset()}
+                                            onSelectedChange={() =>
+                                                onTracks()(preset())
+                                            }
+                                        />
+                                    )}
+                                </For>
+                            </div>
+                        </div>
+                    </>
+                )}
+            </Show>
             <div class={rowBetweenStyles}>
                 <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
                     {props.label ?? "Columns"}
@@ -490,7 +631,7 @@ export function ContainerColumnsControl(props: {
                         : `Columns (${scope()})`}
                 </Text>
                 <div class={chipRowStyles}>
-                    <For each={COLUMN_CHOICES} keyed={false}>
+                    <For each={visibleColumnChoices()} keyed={false}>
                         {(col) => (
                             <Chip
                                 type="button"
@@ -512,9 +653,64 @@ export function ContainerColumnsControl(props: {
 export function LayoutSection(props: {
     readonly layout: BuilderLayoutDraft | undefined;
     readonly onChange: (next: BuilderLayoutDraft) => void;
+    readonly containerTracks?: number | undefined;
+    readonly tracks?: number | undefined;
+    readonly onChangeTracks?: (tracks: number | undefined) => void;
+    readonly onTracksHoldChange?: (holding: boolean) => void;
     readonly columns?: ContainerColumns | undefined;
     readonly onChangeColumns?: (cols: ContainerColumns | undefined) => void;
 }): SolidElement {
+    const totalTracks = createMemo(() =>
+        Math.max(1, Math.round(props.containerTracks ?? 12)),
+    );
+
+    const resolveSpanCount = (
+        val: SpanValue | undefined,
+        fallback: number,
+    ): number => {
+        const total = totalTracks();
+        if (val === "full") return total;
+        if (typeof val === "number" && Number.isFinite(val)) {
+            return Math.min(total, Math.max(1, Math.round(val)));
+        }
+        return fallback;
+    };
+
+    const spanPresets = createMemo<
+        readonly {
+            readonly value: SpanValue | undefined;
+            readonly label: string;
+        }[]
+    >(() => {
+        const total = totalTracks();
+        const presets: {
+            readonly value: SpanValue | undefined;
+            readonly label: string;
+        }[] = [
+            { value: undefined, label: "Auto" },
+            { value: "full", label: "Full" },
+        ];
+        const fractions: readonly [number, number, string][] = [
+            [2, 3, "⅔"],
+            [1, 2, "½"],
+            [1, 3, "⅓"],
+            [1, 4, "¼"],
+        ];
+        for (const [num, den, label] of fractions) {
+            if ((total * num) % den === 0) {
+                const count = (total * num) / den;
+                if (count >= 1 && count < total) {
+                    presets.push({ value: count, label });
+                }
+            }
+        }
+        return presets;
+    });
+
+    const trackCells = createMemo(() =>
+        Array.from({ length: totalTracks() }, (_, idx) => idx + 1),
+    );
+
     const initialBp = (): ColumnsScope => {
         const cur = props.layout ?? {};
         if (cur.spanAll !== undefined || cur.startAll !== undefined) {
@@ -540,7 +736,7 @@ export function LayoutSection(props: {
             : BREAKPOINTS.find((b) => b.key === scope);
     };
 
-    const currentSpan = createMemo<number | undefined>(() => {
+    const currentSpan = createMemo<SpanValue | undefined>(() => {
         const cfg = activeBpConfig();
         return cfg ? current()[cfg.spanField] : current().spanAll;
     });
@@ -553,40 +749,51 @@ export function LayoutSection(props: {
     const effectiveSpan = createMemo(() => {
         const cur = current();
         const cfg = activeBpConfig();
-        if (!cfg) return cur.spanAll ?? 12;
-        let resolved: number | undefined = cur.spanAll;
+        const total = totalTracks();
+        if (!cfg) return resolveSpanCount(cur.spanAll, total);
+        let resolved: SpanValue | undefined = cur.spanAll;
         for (const bp of BREAKPOINTS) {
             const v = cur[bp.spanField];
             if (v !== undefined) resolved = v;
             if (bp.key === cfg.key) break;
         }
-        return resolved ?? 12;
+        return resolveSpanCount(resolved, total);
     });
 
     const effectiveStart = createMemo(() => {
         const cur = current();
         const cfg = activeBpConfig();
-        if (!cfg) return cur.startAll ?? 1;
+        const total = totalTracks();
+        if (!cfg) {
+            return Math.min(total, Math.max(1, cur.startAll ?? 1));
+        }
         let resolved: number | undefined = cur.startAll;
         for (const bp of BREAKPOINTS) {
             const v = cur[bp.startField];
             if (v !== undefined) resolved = v;
             if (bp.key === cfg.key) break;
         }
-        return resolved ?? 1;
+        return Math.min(total, Math.max(1, resolved ?? 1));
     });
 
-    const maxStart = createMemo(() => Math.max(1, 13 - effectiveSpan()));
+    const maxStart = createMemo(() =>
+        Math.max(1, totalTracks() + 1 - effectiveSpan()),
+    );
 
-    const setSpan = (val: number | undefined) => {
+    const setSpan = (val: SpanValue | undefined) => {
         const nextSpan = val;
         const cur = current();
         const cfg = activeBpConfig();
+        const total = totalTracks();
+        const nextSpanCount =
+            nextSpan !== undefined
+                ? resolveSpanCount(nextSpan, total)
+                : undefined;
         if (!cfg) {
             const curStart = cur.startAll;
             const clampedStart =
-                nextSpan !== undefined && curStart !== undefined
-                    ? Math.min(curStart, Math.max(1, 13 - nextSpan))
+                nextSpanCount !== undefined && curStart !== undefined
+                    ? Math.min(curStart, Math.max(1, total + 1 - nextSpanCount))
                     : curStart;
             props.onChange({
                 ...cur,
@@ -604,9 +811,11 @@ export function LayoutSection(props: {
         const explicitStart = cur[startField];
         const inheritedStart = effectiveStart();
         const maxAllowedStart =
-            nextSpan !== undefined ? Math.max(1, 13 - nextSpan) : 12;
+            nextSpanCount !== undefined
+                ? Math.max(1, total + 1 - nextSpanCount)
+                : total;
         const nextStart =
-            nextSpan !== undefined && inheritedStart > maxAllowedStart
+            nextSpanCount !== undefined && inheritedStart > maxAllowedStart
                 ? maxAllowedStart
                 : explicitStart;
         const preserveSpanBaseline =
@@ -685,30 +894,38 @@ export function LayoutSection(props: {
     };
 
     const centerStart = createMemo(() =>
-        Math.max(1, Math.floor((12 - effectiveSpan()) / 2) + 1),
+        Math.max(1, Math.floor((totalTracks() - effectiveSpan()) / 2) + 1),
     );
-    const rightStart = createMemo(() => Math.max(1, 13 - effectiveSpan()));
+    const rightStart = createMemo(() =>
+        Math.max(1, totalTracks() + 1 - effectiveSpan()),
+    );
+
+    const formatSpanLabel = (sp: SpanValue): string =>
+        sp === "full" ? "full" : `${sp}/${totalTracks()}`;
 
     const summary = createMemo(() => {
         const parts: string[] = [];
-        const colsSummary = formatContainerColumnsSummary(props.columns);
+        const colsSummary = formatContainerColumnsSummary(
+            props.columns,
+            props.tracks,
+        );
         if (colsSummary) parts.push(colsSummary);
         const allSp = current().spanAll;
         const allSt = current().startAll;
-        if (typeof allSp === "number" && typeof allSt === "number") {
-            parts.push(`${allSt}+${allSp}/12`);
-        } else if (typeof allSp === "number") {
-            parts.push(`${allSp}/12`);
+        if (allSp !== undefined && typeof allSt === "number") {
+            parts.push(`${allSt}+${formatSpanLabel(allSp)}`);
+        } else if (allSp !== undefined) {
+            parts.push(formatSpanLabel(allSp));
         } else if (typeof allSt === "number") {
             parts.push(`@${allSt}`);
         }
         for (const bp of BREAKPOINTS) {
             const sp = current()[bp.spanField];
             const st = current()[bp.startField];
-            if (typeof sp === "number" && typeof st === "number") {
-                parts.push(`${bp.key}:${st}+${sp}/12`);
-            } else if (typeof sp === "number") {
-                parts.push(`${bp.key}:${sp}/12`);
+            if (sp !== undefined && typeof st === "number") {
+                parts.push(`${bp.key}:${st}+${formatSpanLabel(sp)}`);
+            } else if (sp !== undefined) {
+                parts.push(`${bp.key}:${formatSpanLabel(sp)}`);
             } else if (typeof st === "number") {
                 parts.push(`${bp.key}:@${st}`);
             }
@@ -741,6 +958,7 @@ export function LayoutSection(props: {
             align: undefined,
             order: undefined,
         });
+        props.onChangeTracks?.(undefined);
         props.onChangeColumns?.(undefined);
     };
 
@@ -758,6 +976,9 @@ export function LayoutSection(props: {
                         label="Child columns"
                         columns={props.columns}
                         onChange={(next) => onCols()(next)}
+                        tracks={props.tracks}
+                        onChangeTracks={props.onChangeTracks}
+                        onTracksHoldChange={props.onTracksHoldChange}
                     />
                 )}
             </Show>
@@ -819,12 +1040,12 @@ export function LayoutSection(props: {
                 <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
                     Width ({activeBp()}:{" "}
                     {currentSpan() !== undefined
-                        ? `${currentSpan()}/12`
+                        ? formatSpanLabel(currentSpan()!)
                         : "auto"}
                     )
                 </Text>
                 <div class={chipRowStyles}>
-                    <For each={SPAN_PRESETS} keyed={(p) => p.label}>
+                    <For each={spanPresets()} keyed={(p) => p.label}>
                         {(preset) => (
                             <Chip
                                 type="button"
@@ -838,34 +1059,60 @@ export function LayoutSection(props: {
                 </div>
             </div>
 
-            <div class={visualGridBarStyles} aria-hidden="true">
-                <For each={TWELVE_CELLS} keyed={false}>
-                    {(cell) => (
-                        <div
-                            class={gridCellStyles({
-                                filled:
-                                    cell() >= effectiveStart() &&
-                                    cell() <=
-                                        effectiveStart() + effectiveSpan() - 1,
-                            })}
-                        />
-                    )}
-                </For>
-            </div>
+            <Show when={totalTracks() <= MAX_DISCRETE_GRID_BAR_TRACKS}>
+                {(_showGridBar) => (
+                    <div
+                        class={visualGridBarStyles}
+                        style={{
+                            "grid-template-columns": `repeat(${totalTracks()}, minmax(0, 1fr))`,
+                        }}
+                        aria-hidden="true"
+                    >
+                        <For each={trackCells()} keyed={false}>
+                            {(cell) => (
+                                <div
+                                    class={gridCellStyles({
+                                        filled:
+                                            cell() >= effectiveStart() &&
+                                            cell() <=
+                                                Math.min(
+                                                    totalTracks(),
+                                                    effectiveStart() +
+                                                        effectiveSpan() -
+                                                        1,
+                                                ),
+                                    })}
+                                />
+                            )}
+                        </For>
+                    </div>
+                )}
+            </Show>
 
-            <Slider
-                aria-label={`Column span for ${activeBp()}`}
-                min={1}
-                max={12}
-                step={1}
-                value={effectiveSpan()}
-                onValueChange={(ev) => {
-                    const n = Array.isArray(ev.value) ? ev.value[0] : ev.value;
-                    if (typeof n === "number" && Number.isFinite(n)) {
-                        setSpan(Math.min(12, Math.max(1, Math.round(n))));
-                    }
-                }}
-            />
+            <Show when={totalTracks() > 1}>
+                {(_canSlideSpan) => (
+                    <Slider
+                        aria-label={`Column span for ${activeBp()}`}
+                        min={1}
+                        max={totalTracks()}
+                        step={1}
+                        value={effectiveSpan()}
+                        onValueChange={(ev) => {
+                            const n = Array.isArray(ev.value)
+                                ? ev.value[0]
+                                : ev.value;
+                            if (typeof n === "number" && Number.isFinite(n)) {
+                                setSpan(
+                                    Math.min(
+                                        totalTracks(),
+                                        Math.max(1, Math.round(n)),
+                                    ),
+                                );
+                            }
+                        }}
+                    />
+                )}
+            </Show>
 
             <div class={rowBetweenStyles}>
                 <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>

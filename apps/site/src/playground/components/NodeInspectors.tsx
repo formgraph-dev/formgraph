@@ -142,6 +142,7 @@ function parseOptionalNumber(d: {
 export function FieldInspector(props: {
     readonly node: Node;
     readonly idError?: string;
+    readonly containerTracks?: number;
     readonly onUpdate: (next: Node) => void;
 }): SolidElement {
     const draft = createMemo(() => nodeToBuilderDraft(props.node));
@@ -663,6 +664,7 @@ export function FieldInspector(props: {
 
                     <LayoutSection
                         layout={d().layout}
+                        containerTracks={props.containerTracks}
                         onChange={(layout) => commit({ layout })}
                     />
 
@@ -685,6 +687,9 @@ export function FieldInspector(props: {
 export function GroupInspector(props: {
     readonly node: Node;
     readonly idError?: string;
+    readonly containerTracks?: number;
+    readonly onTracksChange?: () => void;
+    readonly onTracksHoldChange?: (holding: boolean) => void;
     readonly onUpdate: (next: Node) => void;
     readonly childrenEditor?: SolidElement;
 }): SolidElement {
@@ -735,7 +740,14 @@ export function GroupInspector(props: {
                     </div>
                     <LayoutSection
                         layout={d().layout}
+                        containerTracks={props.containerTracks}
                         onChange={(layout) => commit({ layout })}
+                        tracks={d().tracks}
+                        onChangeTracks={(tracks) => {
+                            commit({ tracks });
+                            props.onTracksChange?.();
+                        }}
+                        onTracksHoldChange={props.onTracksHoldChange}
                         columns={d().columns}
                         onChangeColumns={(columns) => commit({ columns })}
                     />
@@ -772,6 +784,7 @@ export function GroupInspector(props: {
 export function ContentInspector(props: {
     readonly node: Node;
     readonly idError?: string;
+    readonly containerTracks?: number;
     readonly onUpdate: (next: Node) => void;
 }): SolidElement {
     const draft = createMemo(() => nodeToContentDraft(props.node));
@@ -836,6 +849,7 @@ export function ContentInspector(props: {
                     />
                     <LayoutSection
                         layout={d().layout}
+                        containerTracks={props.containerTracks}
                         onChange={(layout) => commit({ layout })}
                     />
                     <VisibilitySection
@@ -857,6 +871,7 @@ export function ContentInspector(props: {
 export function ArrayInspector(props: {
     readonly node: Node;
     readonly idError?: string;
+    readonly containerTracks?: number;
     readonly onUpdate: (next: Node) => void;
     readonly itemChildrenEditor?: SolidElement;
 }): SolidElement {
@@ -940,6 +955,7 @@ export function ArrayInspector(props: {
                     </InspectorSection>
                     <LayoutSection
                         layout={d().layout}
+                        containerTracks={props.containerTracks}
                         onChange={(layout) => commit({ layout })}
                     />
                     <VisibilitySection

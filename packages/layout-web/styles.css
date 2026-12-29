@@ -17,6 +17,7 @@
 }
 
 :where(.fg-grid) {
+    --fg-grid-columns: initial;
     --fg-default-span: initial;
     --fg-default-span-xs: initial;
     --fg-default-span-sm: initial;

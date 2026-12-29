@@ -8,6 +8,7 @@ import {
     createEffect,
     createMemo,
     createSignal,
+    For,
     onCleanup,
     Show,
     untrack,
@@ -53,10 +54,13 @@ export interface PreviewLinkValue {
         toId: string,
     ) => void;
     readonly onResizeNode?: (nodePath: readonly string[], span: number) => void;
+    readonly trackGuidePath: () => readonly string[] | null;
+    readonly setResizingContainer: (path: readonly string[] | null) => void;
 }
 
 const PreviewLinkContext = createContext<PreviewLinkValue | null>(null);
 const PreviewNodePathContext = createContext<() => readonly string[]>(() => []);
+const ContainerTracksContext = createContext<() => number>(() => 12);
 
 export function pathsEqual(
     a: readonly string[] | null | undefined,
@@ -172,10 +176,14 @@ export function PreviewLinkProvider(props: {
         toId: string,
     ) => void;
     readonly onResizeNode?: (nodePath: readonly string[], span: number) => void;
+    readonly trackGuidePath?: () => readonly string[] | null;
     readonly children: SolidElement;
 }): SolidElement {
     const [localDragging, setLocalDragging] =
         createSignal<PreviewDragState | null>(null);
+    const [resizingContainer, setResizingContainer] = createSignal<
+        readonly string[] | null
+    >(null);
     const dragging = () =>
         props.dragging ? props.dragging() : localDragging();
     const setDragging = (next: PreviewDragState | null) => {
@@ -453,6 +461,9 @@ export function PreviewLinkProvider(props: {
                     }
                     props.onResizeNode?.(nodePath, span);
                 },
+                trackGuidePath: () =>
+                    resizingContainer() ?? props.trackGuidePath?.() ?? null,
+                setResizingContainer,
             }}
         >
             {props.children}
@@ -475,6 +486,91 @@ export function PreviewNodePathProvider(props: {
         <PreviewNodePathContext value={nextPath}>
             {props.children}
         </PreviewNodePathContext>
+    );
+}
+
+export function ContainerTracksProvider(props: {
+    readonly tracks: () => number;
+    readonly children: SolidElement;
+}): SolidElement {
+    return (
+        <ContainerTracksContext value={props.tracks}>
+            {props.children}
+        </ContainerTracksContext>
+    );
+}
+
+export function useContainerTracks(): () => number {
+    return useContext(ContainerTracksContext);
+}
+
+const trackGuideOverlayStyles = css({
+    position: "absolute",
+    inset: 0,
+    display: "grid",
+    pointerEvents: "none",
+    zIndex: 4,
+    transition: "opacity 280ms ease",
+});
+
+const trackGuideColumnStyles = css({
+    height: "100%",
+    borderRadius: "small",
+    backgroundColor:
+        "color-mix(in srgb, var(--colors-primary) 7%, transparent)",
+    borderInline:
+        "1px dashed color-mix(in srgb, var(--colors-primary) 28%, transparent)",
+    display: "flex",
+    alignItems: "flex-start",
+    justifyContent: "center",
+    paddingTop: "0.2rem",
+    overflow: "hidden",
+});
+
+const trackGuideLabelStyles = css({
+    fontSize: "0.625rem",
+    fontWeight: 600,
+    lineHeight: 1,
+    color: "color-mix(in srgb, var(--colors-primary) 72%, transparent)",
+    userSelect: "none",
+});
+
+export function TrackGuideOverlay(props: {
+    readonly tracks: number;
+    readonly gap?: string;
+}): SolidElement {
+    const link = useContext(PreviewLinkContext);
+    const containerPath = useContext(PreviewNodePathContext);
+
+    const visible = createMemo(() => {
+        if (!link) return false;
+        const active = link.trackGuidePath();
+        return active !== null && pathsEqual(active, containerPath());
+    });
+
+    const trackList = createMemo(() => {
+        const count = Math.max(1, Math.min(32, Math.round(props.tracks)));
+        return Array.from({ length: count }, (_, idx) => idx + 1);
+    });
+
+    return (
+        <div
+            aria-hidden="true"
+            class={trackGuideOverlayStyles}
+            style={{
+                "grid-template-columns": `repeat(${trackList().length}, minmax(0, 1fr))`,
+                gap: props.gap ?? "0.75rem",
+                opacity: visible() ? 1 : 0,
+            }}
+        >
+            <For each={trackList()} keyed={false}>
+                {(num) => (
+                    <div class={trackGuideColumnStyles}>
+                        <span class={trackGuideLabelStyles}>{num()}</span>
+                    </div>
+                )}
+            </For>
+        </div>
     );
 }
 
@@ -857,6 +953,7 @@ export interface PreviewNodeShellProps {
 
 export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
     const link = useContext(PreviewLinkContext);
+    const containerTracks = useContext(ContainerTracksContext);
     const parentPath = useContext(PreviewNodePathContext);
     const schemaPath = createMemo(() => [...parentPath(), props.nodeId]);
     const isEditMode = createMemo(() => link?.mode() === "edit");
@@ -1001,15 +1098,19 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
         const startLeft = itemRect.left;
         const gridWidth = Math.max(1, gridRect.width);
 
+        const tracks = containerTracks();
+
         const computeSpan = (clientX: number): number =>
             computeSpanFromPointer({
                 clientX,
                 itemLeft: startLeft,
                 gridWidth,
+                tracks,
             });
 
         let latestSpan = computeSpan(e.clientX);
         setLiveSpan(latestSpan);
+        link.setResizingContainer(parentPath());
 
         const onMove = (moveEvent: PointerEvent) => {
             const nextSpan = computeSpan(moveEvent.clientX);
@@ -1025,6 +1126,7 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
             handle.removeEventListener("pointerup", onUp);
             handle.removeEventListener("pointercancel", onCancel);
             setLiveSpan(null);
+            link.setResizingContainer(null);
             if (commit) {
                 link.onResizeNode?.(schemaPath(), latestSpan);
             }
@@ -1164,7 +1266,9 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                 </Show>
                 <Show when={liveSpan() !== null}>
                     {(_resizing) => (
-                        <span class={resizeBadgeStyles}>{liveSpan()} / 12</span>
+                        <span class={resizeBadgeStyles}>
+                            {liveSpan()} / {containerTracks()}
+                        </span>
                     )}
                 </Show>
                 <Show when={link}>
@@ -1288,7 +1392,7 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                                         role="separator"
                                         aria-orientation="vertical"
                                         aria-label={`Resize ${props.nodeId} width`}
-                                        title="Drag to resize column span (1–12)"
+                                        title={`Drag to resize column span (1–${containerTracks()})`}
                                         onPointerDown={startResize}
                                     />
                                 )}

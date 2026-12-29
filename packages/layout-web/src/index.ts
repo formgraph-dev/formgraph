@@ -34,11 +34,13 @@ export {
 export const ROW_BREAK_ATTR = "data-fg-row-break";
 
 export interface NodeLayoutStyleOptions {
+    readonly tracks?: number;
     readonly gridColumns?: number;
 }
 
 export interface ContainerColumnsStyleOptions {
     readonly fallbackDefaultSpan?: number;
+    readonly tracks?: number;
     readonly gridColumns?: number;
 }
 
@@ -46,6 +48,7 @@ export interface PointerSpanInput {
     readonly clientX: number;
     readonly itemLeft: number;
     readonly gridWidth: number;
+    readonly tracks?: number;
     readonly gridColumns?: number;
 }
 
@@ -65,7 +68,9 @@ export function resolveNodeLayoutStyle(
     options?: NodeLayoutStyleOptions,
 ): Record<string, string | number> | undefined {
     if (!layout) return undefined;
-    const gridColumns = clampGridColumns(options?.gridColumns);
+    const gridColumns = clampGridColumns(
+        options?.tracks ?? options?.gridColumns,
+    );
     const normalized = normalizeNodeLayout(layout, gridColumns);
     const style: Record<string, string | number> = {};
 
@@ -142,7 +147,7 @@ export function resolveContainerColumnsStyle(
             ? { fallbackDefaultSpan: optionsOrFallback }
             : (optionsOrFallback ?? {});
 
-    const gridColumns = clampGridColumns(options.gridColumns);
+    const gridColumns = clampGridColumns(options.tracks ?? options.gridColumns);
     const normalized = normalizeContainerColumns(columns, gridColumns);
     const style: Record<string, string> = {};
 
@@ -175,7 +180,7 @@ export function resolveContainerColumnsStyle(
  * during drag-resize interactions in visual form builders.
  */
 export function computeSpanFromPointer(input: PointerSpanInput): number {
-    const gridColumns = clampGridColumns(input.gridColumns);
+    const gridColumns = clampGridColumns(input.tracks ?? input.gridColumns);
     const safeWidth = Math.max(1, input.gridWidth);
     const widthPx = Math.max(1, input.clientX - input.itemLeft);
     return Math.min(

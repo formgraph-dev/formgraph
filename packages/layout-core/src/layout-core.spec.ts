@@ -152,4 +152,23 @@ describe("@formgraph/layout-core", () => {
             ["a", 1, 10, 3],
         ]);
     });
+
+    it("supports custom tracks option and span 'full'", () => {
+        const solved = solveGridLayout(
+            [
+                { id: "hdr", layout: { span: "full" } },
+                { id: "a", layout: { span: { xs: "full", md: 16 } } },
+                { id: "b", layout: { span: { xs: "full", md: 8 } } },
+            ],
+            { breakpoint: "md", tracks: 24 },
+        );
+        expect(solved.gridColumns).toBe(24);
+        expect(
+            solved.items.map((i) => [i.id, i.row, i.colStart, i.colSpan]),
+        ).toEqual([
+            ["hdr", 1, 1, 24],
+            ["a", 2, 1, 16],
+            ["b", 2, 17, 8],
+        ]);
+    });
 });

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
     applyContainerColumns,
+    applyContainerTracks,
     applyDropOnContainer,
     applyDropOnNode,
     arrayDraftToNode,
@@ -844,6 +845,83 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             8,
         );
         expect(JSON.parse(resized!).nodes[0].layout.span).toBe(8);
+
+        // Custom tracks (24) and span "full" round-trip and resize clamping
+        const fullField = builderDraftToNode(
+            {
+                ...nodeToBuilderDraft(field)!,
+                layout: { spanXs: "full", spanMd: 18, startMd: 7 },
+            },
+            field,
+        );
+        expect((fullField as { layout?: unknown }).layout).toEqual({
+            span: { xs: "full", md: 18 },
+            start: { md: 7 },
+        });
+        expect(nodeToBuilderDraft(fullField)?.layout?.spanXs).toBe("full");
+        expect(nodeToBuilderDraft(fullField)?.layout?.spanMd).toBe(18);
+
+        const resized24 = resizeSchemaNodeSpan(
+            JSON.stringify({
+                schemaVersion: "1.0",
+                formId: "tracks-24",
+                layout: { tracks: 24 },
+                nodes: [scalarField],
+            }),
+            [scalarField.id],
+            18,
+        );
+        expect(JSON.parse(resized24!).nodes[0].layout.span).toBe(18);
+
+        // Lowering container tracks clamps direct children's numeric span/start & columns, preserving "full"
+        const containerDoc: Record<string, unknown> = {
+            schemaVersion: "1.0",
+            formId: "clamp-test",
+            layout: { tracks: 24, columns: 6 },
+            nodes: [fullField, scalarField],
+        };
+        applyContainerTracks(containerDoc, 5);
+        expect(containerDoc["layout"]).toEqual({ tracks: 5, columns: 5 });
+        const clampedNodes = containerDoc["nodes"] as Array<{
+            layout?: Record<string, unknown>;
+        }>;
+        expect(clampedNodes[0]?.layout).toEqual({
+            span: { xs: "full", md: 5 },
+            start: { md: 5 },
+        });
+        expect(clampedNodes[1]?.layout).toEqual({
+            span: 5,
+            start: 5,
+            newRow: true,
+        });
+
+        // Moving a node into a narrower-track group clamps its numeric span/start
+        const movedIntoNarrow = moveSchemaNode(
+            JSON.stringify({
+                schemaVersion: "1.0",
+                formId: "move-clamp",
+                layout: { tracks: 24 },
+                nodes: [
+                    fullField,
+                    {
+                        kind: "group",
+                        id: "narrow",
+                        layout: { tracks: 4 },
+                        nodes: [],
+                    },
+                ],
+            }),
+            [],
+            fullField.id,
+            ["narrow"],
+            0,
+        );
+        expect(movedIntoNarrow).not.toBeNull();
+        const movedParsed = JSON.parse(movedIntoNarrow!.schemaText);
+        expect(movedParsed.nodes[0].nodes[0].layout).toEqual({
+            span: { xs: "full", md: 4 },
+            start: { md: 4 },
+        });
     });
 
     it("strips FormGraph logic in edit mode while tracking conditional paths", () => {
