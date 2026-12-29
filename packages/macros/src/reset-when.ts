@@ -40,8 +40,7 @@ export const resetWhen: Macro = defineBuiltinMacro({
     id: "reset-when",
     version: "1.0.0",
     args: ResetWhenArgsSchema,
-    expand(node): MacroOutputNode[] {
-        const args = node as unknown as ResetWhenArgs;
+    expand(args): MacroOutputNode[] {
         const action = args.action ?? "reset";
         const effect: Effect = {
             target: `./${args.target.id}`,

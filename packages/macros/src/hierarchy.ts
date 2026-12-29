@@ -86,8 +86,7 @@ export const hierarchy: Macro = defineBuiltinMacro({
     id: "hierarchy",
     version: "1.0.0",
     args: HierarchyArgsSchema,
-    expand(node): MacroOutputNode[] {
-        const args = node as unknown as HierarchyArgs;
+    expand(args): MacroOutputNode[] {
         const levels = args.levels;
         const sep = args.keySeparator ?? "/";
 

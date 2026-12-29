@@ -45,8 +45,7 @@ export const yesNo: Macro = defineBuiltinMacro({
     id: "yes-no",
     version: "1.0.0",
     args: YesNoArgsSchema,
-    expand(node): MacroOutputNode {
-        const args = node as unknown as YesNoArgs;
+    expand(args): MacroOutputNode {
         const yesLabel: Text = args.yesLabel ?? "Yes";
         const noLabel: Text = args.noLabel ?? "No";
         const yesValue: Scalar = args.yesValue ?? true;

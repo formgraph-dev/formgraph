@@ -50,8 +50,7 @@ export const carryForward: Macro = defineBuiltinMacro({
     id: "carry-forward",
     version: "1.0.0",
     args: CarryForwardArgsSchema,
-    expand(node): MacroOutputNode {
-        const args = node as unknown as CarryForwardArgs;
+    expand(args): MacroOutputNode {
         const fieldType = args.fieldType ?? "choice";
 
         const conditions: Conditions = {

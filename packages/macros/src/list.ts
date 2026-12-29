@@ -57,8 +57,7 @@ export const list: Macro = defineBuiltinMacro({
     id: "list",
     version: "1.0.0",
     args: ListArgsSchema,
-    expand(node): MacroOutputNode {
-        const args = node as unknown as ListArgs;
+    expand(args): MacroOutputNode {
         const itemId = args.itemId ?? "value";
         const itemFieldType = args.itemFieldType ?? "text";
 

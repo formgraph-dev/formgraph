@@ -54,8 +54,7 @@ export const multiChoiceWithNone: Macro = defineBuiltinMacro({
     id: "multi-choice-with-none",
     version: "1.0.0",
     args: MultiChoiceWithNoneArgsSchema,
-    expand(node): MacroOutputNode {
-        const args = node as unknown as MultiChoiceWithNoneArgs;
+    expand(args): MacroOutputNode {
         const noneValue: Scalar = args.noneValue ?? "none";
         const noneLabel: Text = args.noneLabel ?? "None of the above";
 

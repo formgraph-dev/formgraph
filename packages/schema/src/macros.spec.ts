@@ -7,6 +7,7 @@ import {
     assertValidMacroId,
     createMacroRegistry,
     defineBuiltinMacro,
+    defineMacro,
     expandSchema,
     MacroExpansionError,
     type CachedMacroExpansion,
@@ -59,11 +60,55 @@ describe("MacroRegistry & assertValidMacroId", () => {
         const builtin = defineBuiltinMacro({
             id: "yes-no",
             version: "1.0.0",
-            args: anyArgs,
-            expand: () => [],
+            args: z.object({
+                macro: z.literal("yes-no"),
+                id: z.string().min(1),
+                label: z.string().default("Confirm"),
+            }),
+            expand(node) {
+                const label: string = node.label;
+                return {
+                    kind: "field",
+                    id: node.id,
+                    fieldType: "boolean",
+                    label,
+                };
+            },
         });
         reg.register(builtin);
         expect(reg.get("yes-no")).toBe(builtin);
+    });
+
+    it("infers expand node type from args in defineMacro without granting builtin brand", () => {
+        const custom = defineMacro({
+            id: "x-tagged",
+            version: "1.0.0",
+            args: z.object({
+                macro: z.literal("x-tagged"),
+                id: z.string().min(1),
+                count: z.number().int().min(1),
+            }),
+            expand(node) {
+                const maxLength: number = node.count;
+                return {
+                    kind: "field",
+                    id: node.id,
+                    fieldType: "text",
+                    maxLength,
+                };
+            },
+        });
+        expect(() => assertValidMacroId(custom)).not.toThrow();
+
+        const unprefixed = defineMacro({
+            id: "not-builtin",
+            version: "1.0.0",
+            args: anyArgs,
+            expand: () => [],
+        });
+        expect(() => assertValidMacroId(unprefixed)).toThrow(
+            MacroExpansionError,
+        );
     });
 });
 

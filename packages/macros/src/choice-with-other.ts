@@ -56,8 +56,7 @@ export const choiceWithOther: Macro = defineBuiltinMacro({
     id: "choice-with-other",
     version: "1.0.0",
     args: ChoiceWithOtherArgsSchema,
-    expand(node, ctx): MacroOutputNode[] {
-        const args = node as unknown as ChoiceWithOtherArgs;
+    expand(args, ctx): MacroOutputNode[] {
         const otherValue: Scalar = args.otherValue ?? "other";
         const otherLabel: Text = args.otherLabel ?? "Other";
         const otherId = args.otherId ?? ctx.uniqueId("other");

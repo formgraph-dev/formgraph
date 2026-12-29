@@ -40,8 +40,7 @@ export const variable: Macro = defineBuiltinMacro({
     id: "variable",
     version: "1.0.0",
     args: VariableArgsSchema,
-    expand(node): MacroOutputNode {
-        const args = node as unknown as VariableArgs;
+    expand(args): MacroOutputNode {
         const fieldType = args.fieldType ?? "number";
         const whenHidden = args.serialize === true ? "keep" : "exclude";
 
