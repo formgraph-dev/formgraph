@@ -56,6 +56,7 @@ export interface PreviewLinkValue {
     readonly onResizeNode?: (nodePath: readonly string[], span: number) => void;
     readonly trackGuidePath: () => readonly string[] | null;
     readonly setResizingContainer: (path: readonly string[] | null) => void;
+    readonly clearResizingContainer: (owner: readonly string[]) => void;
 }
 
 const PreviewLinkContext = createContext<PreviewLinkValue | null>(null);
@@ -464,6 +465,9 @@ export function PreviewLinkProvider(props: {
                 trackGuidePath: () =>
                     resizingContainer() ?? props.trackGuidePath?.() ?? null,
                 setResizingContainer,
+                clearResizingContainer: (owner) => {
+                    setResizingContainer((cur) => (cur === owner ? null : cur));
+                },
             }}
         >
             {props.children}
@@ -972,8 +976,11 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
     const [liveSpan, setLiveSpan] = createSignal<number | null>(null);
     let shellEl: HTMLDivElement | undefined;
     let unregisterShell: (() => void) | undefined;
+    let cancelActiveResize: (() => void) | undefined;
 
     onCleanup(() => {
+        cancelActiveResize?.();
+        cancelActiveResize = undefined;
         unregisterShell?.();
         unregisterShell = undefined;
     });
@@ -1108,9 +1115,11 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                 tracks,
             });
 
+        cancelActiveResize?.();
         let latestSpan = computeSpan(e.clientX);
         setLiveSpan(latestSpan);
-        link.setResizingContainer(parentPath());
+        const activeOwner = [...parentPath()];
+        link.setResizingContainer(activeOwner);
 
         const onMove = (moveEvent: PointerEvent) => {
             const nextSpan = computeSpan(moveEvent.clientX);
@@ -1121,12 +1130,19 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
             }
         };
 
+        let finished = false;
         const finish = (commit: boolean) => {
+            if (finished) return;
+            finished = true;
+            if (cancelActiveResize === onCancel) {
+                cancelActiveResize = undefined;
+            }
             handle.removeEventListener("pointermove", onMove);
             handle.removeEventListener("pointerup", onUp);
             handle.removeEventListener("pointercancel", onCancel);
+            handle.removeEventListener("lostpointercapture", onCancel);
             setLiveSpan(null);
-            link.setResizingContainer(null);
+            link.clearResizingContainer(activeOwner);
             if (commit) {
                 link.onResizeNode?.(schemaPath(), latestSpan);
             }
@@ -1134,10 +1150,12 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
 
         const onUp = () => finish(true);
         const onCancel = () => finish(false);
+        cancelActiveResize = onCancel;
 
         handle.addEventListener("pointermove", onMove);
         handle.addEventListener("pointerup", onUp);
         handle.addEventListener("pointercancel", onCancel);
+        handle.addEventListener("lostpointercapture", onCancel);
     };
 
     const rowBreakStyle = createMemo<
@@ -1385,17 +1403,20 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                                 </Show>
                             </div>
                             <Show when={isEditMode()}>
-                                {(_editResize) => (
-                                    <div
-                                        class={resizeHandleStyles}
-                                        data-preview-resize=""
-                                        role="separator"
-                                        aria-orientation="vertical"
-                                        aria-label={`Resize ${props.nodeId} width`}
-                                        title={`Drag to resize column span (1–${containerTracks()})`}
-                                        onPointerDown={startResize}
-                                    />
-                                )}
+                                {(_editResize) => {
+                                    onCleanup(() => cancelActiveResize?.());
+                                    return (
+                                        <div
+                                            class={resizeHandleStyles}
+                                            data-preview-resize=""
+                                            role="separator"
+                                            aria-orientation="vertical"
+                                            aria-label={`Resize ${props.nodeId} width`}
+                                            title={`Drag to resize column span (1–${containerTracks()})`}
+                                            onPointerDown={startResize}
+                                        />
+                                    );
+                                }}
                             </Show>
                         </>
                     )}

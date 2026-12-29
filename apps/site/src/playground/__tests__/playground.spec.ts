@@ -889,6 +889,108 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             span: { xs: "full", md: 5 },
             start: { md: 5 },
         });
+
+        // Renaming a group without changing tracks preserves child layouts
+        const groupWithWideChild = {
+            kind: "group",
+            id: "grp",
+            label: "Original",
+            layout: { tracks: 5, columns: 4 },
+            nodes: [
+                {
+                    kind: "field",
+                    id: "f1",
+                    fieldType: "text",
+                    layout: { span: { md: 10 }, start: { md: 8 } },
+                },
+            ],
+        } as unknown as Parameters<typeof nodeToGroupDraft>[0];
+        const renamedGroup = groupDraftToNode(
+            { ...nodeToGroupDraft(groupWithWideChild)!, label: "Renamed" },
+            groupWithWideChild,
+        ) as unknown as {
+            nodes: Array<{ layout?: Record<string, unknown> }>;
+        };
+        expect(renamedGroup.nodes[0]?.layout).toEqual({
+            span: { md: 10 },
+            start: { md: 8 },
+        });
+
+        // Changing group tracks clamps both scalar and responsive columns from draft
+        const wideGroup = {
+            kind: "group",
+            id: "wide",
+            layout: { tracks: 24, columns: 8 },
+            nodes: [],
+        } as unknown as Parameters<typeof nodeToGroupDraft>[0];
+        const narrowedScalar = groupDraftToNode(
+            { ...nodeToGroupDraft(wideGroup)!, tracks: 5, columns: 8 },
+            wideGroup,
+        ) as unknown as { layout?: Record<string, unknown> };
+        expect(narrowedScalar.layout).toEqual({ tracks: 5, columns: 5 });
+
+        const narrowedResponsive = groupDraftToNode(
+            {
+                ...nodeToGroupDraft(wideGroup)!,
+                tracks: 5,
+                columns: { xs: 2, md: 12 },
+            },
+            wideGroup,
+        ) as unknown as { layout?: Record<string, unknown> };
+        expect(narrowedResponsive.layout).toEqual({
+            tracks: 5,
+            columns: { xs: 2, md: 5 },
+        });
+
+        // Switching between explicit 12 and Auto (undefined) preserves child layouts
+        const explicit12Group = {
+            kind: "group",
+            id: "g12",
+            layout: { tracks: 12 },
+            nodes: [
+                {
+                    kind: "field",
+                    type: "text",
+                    id: "c1",
+                    layout: { span: { md: 16 }, start: { md: 15 } },
+                },
+            ],
+        } as unknown as Parameters<typeof nodeToGroupDraft>[0];
+        const autoGroup = groupDraftToNode(
+            { ...nodeToGroupDraft(explicit12Group)!, tracks: undefined },
+            explicit12Group,
+        ) as unknown as {
+            layout?: Record<string, unknown>;
+            nodes: Array<{ layout?: Record<string, unknown> }>;
+        };
+        expect(autoGroup.layout).toBeUndefined();
+        expect(autoGroup.nodes[0]?.layout).toEqual({
+            span: { md: 16 },
+            start: { md: 15 },
+        });
+
+        const rootAutoDoc: Record<string, unknown> = {
+            schemaVersion: "1.0",
+            formId: "root-auto",
+            layout: { tracks: 12 },
+            nodes: [
+                {
+                    kind: "field",
+                    type: "text",
+                    id: "c1",
+                    layout: { span: { md: 16 }, start: { md: 15 } },
+                },
+            ],
+        };
+        applyContainerTracks(rootAutoDoc, undefined);
+        expect(rootAutoDoc["layout"]).toBeUndefined();
+        expect(
+            (
+                rootAutoDoc["nodes"] as Array<{
+                    layout?: Record<string, unknown>;
+                }>
+            )[0]?.layout,
+        ).toEqual({ span: { md: 16 }, start: { md: 15 } });
         expect(clampedNodes[1]?.layout).toEqual({
             span: 5,
             start: 5,

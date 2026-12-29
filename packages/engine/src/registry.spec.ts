@@ -169,31 +169,155 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         });
         expect(validSchema.formId).toBe("typed-refs");
 
-        // Rejects unknown macro ID or wrong macro arg type
+        // Rejects wrong macro arg type
         defineSchema(reg, {
             schemaVersion: "1.0",
-            formId: "bad-macro",
+            formId: "bad-macro-arg",
             // @ts-expect-error wrong count type for x-tagged macro
             nodes: [{ macro: "x-tagged", id: "tag", count: "not-a-number" }],
         });
 
-        // Rejects unregistered entitySourceId / providerId / validationSource
+        // Rejects unknown macro ID
         defineSchema(reg, {
             schemaVersion: "1.0",
-            formId: "bad-refs",
+            formId: "bad-macro-id",
+            // @ts-expect-error unknown macro ID
+            nodes: [{ macro: "x-unknown", id: "tag" }],
+        });
+
+        // Rejects unknown localeSourceId
+        const badLocaleSource = {
+            schemaVersion: "1.0",
+            formId: "bad-locale-source",
+            localeSourceId: "missingLocale",
+            nodes: [],
+        } as const;
+        // @ts-expect-error unknown localeSourceId
+        defineSchema(reg, badLocaleSource);
+
+        // Rejects unknown load.entitySourceId
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-entity-source",
             // @ts-expect-error unknown entitySourceId
             load: { entitySourceId: "nonexistent", paramKey: "id" },
-            // @ts-expect-error unknown providerId and validationSource
+            nodes: [],
+        });
+
+        // Rejects unknown load.transformerId
+        const badInboundTransformer = {
+            schemaVersion: "1.0",
+            formId: "bad-inbound-transformer",
+            load: {
+                entitySourceId: "order",
+                transformerId: "missingInbound",
+                paramKey: "id",
+            },
+            nodes: [],
+        } as const;
+        // @ts-expect-error unknown inbound transformerId
+        defineSchema(reg, badInboundTransformer);
+
+        // Rejects unknown options.providerId on core choice field
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-provider",
+            // @ts-expect-error unknown providerId
             nodes: [
                 {
                     kind: "field",
                     id: "city",
                     fieldType: "choice",
                     options: { source: "provider", providerId: "nope" },
+                },
+            ],
+        });
+
+        // Rejects unknown selectedResolverId on core choice field
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-selected-resolver",
+            // @ts-expect-error unknown selectedResolverId
+            nodes: [
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "choice",
+                    selectedResolverId: "missingResolver",
+                },
+            ],
+        });
+
+        // Rejects unknown asyncValidations[].sourceId
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-validation-source",
+            // @ts-expect-error unknown validationSource
+            nodes: [
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "text",
                     asyncValidations: [{ sourceId: "missingSource" }],
                 },
             ],
         });
+
+        // Rejects unknown storeId on core asset field
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-store",
+            // @ts-expect-error unknown storeId
+            nodes: [
+                {
+                    kind: "field",
+                    id: "avatar",
+                    fieldType: "asset",
+                    storeId: "missingStore",
+                },
+            ],
+        });
+
+        // Rejects unknown schemaSourceId on dynamic-group
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-schema-source",
+            // @ts-expect-error unknown schemaSourceId
+            nodes: [
+                {
+                    kind: "dynamic-group",
+                    id: "extra",
+                    discriminator: "./city",
+                    schemaSourceId: "missingDyn",
+                },
+            ],
+        });
+
+        // Rejects unknown effect handler action when handlers are registered
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-effect-action",
+            // @ts-expect-error unknown effect action
+            nodes: [
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "text",
+                    effects: [{ target: "./city", action: "x-missing" }],
+                },
+            ],
+        });
+
+        // Rejects extra opts when passing a registration object
+        createRegistry().optionsProvider(
+            "p",
+            // @ts-expect-error opts cannot be passed alongside a registration object
+            defineOptionsProvider({
+                fn: async () => ({ items: [] }),
+                varies: [],
+            }),
+            { varies: ["locale"] },
+        );
     });
 
     it("supports fluent registration, parent-chain extend, and duplicate rejection", () => {

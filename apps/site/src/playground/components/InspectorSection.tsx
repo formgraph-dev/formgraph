@@ -707,9 +707,11 @@ export function LayoutSection(props: {
         return presets;
     });
 
-    const trackCells = createMemo(() =>
-        Array.from({ length: totalTracks() }, (_, idx) => idx + 1),
-    );
+    const trackCells = createMemo(() => {
+        const total = totalTracks();
+        if (total > MAX_DISCRETE_GRID_BAR_TRACKS) return [];
+        return Array.from({ length: total }, (_, idx) => idx + 1);
+    });
 
     const initialBp = (): ColumnsScope => {
         const cur = props.layout ?? {};

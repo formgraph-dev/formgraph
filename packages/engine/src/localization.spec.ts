@@ -57,6 +57,9 @@ describe("Phase 10 — Localization, BCP 47 fallback, interleaved lookup, Locale
         );
         await engine.setLocale("de-at");
         expect(engine.locale).toBe("de-AT");
+        expect(coreTextFormat("Picked {v}", { v: ["red", "blue"] }, "en")).toBe(
+            "Picked red,blue",
+        );
     });
 
     it("computes BCP 47 truncation chain without cross-region guessing", () => {

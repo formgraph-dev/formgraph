@@ -174,6 +174,7 @@ export function applyContainerTracks(
     const existingLayout = isPlainObject(target["layout"])
         ? { ...target["layout"] }
         : {};
+    const prevEffectiveTracks = extractContainerTracks(existingLayout) ?? 12;
     const effectiveTracks =
         typeof tracks === "number" && Number.isFinite(tracks) && tracks >= 1
             ? Math.max(1, Math.round(tracks))
@@ -185,7 +186,9 @@ export function applyContainerTracks(
         delete existingLayout["tracks"];
     }
 
-    if (existingLayout["columns"] !== undefined) {
+    const effectiveTracksChanged = effectiveTracks !== prevEffectiveTracks;
+
+    if (effectiveTracksChanged && existingLayout["columns"] !== undefined) {
         existingLayout["columns"] = clampLayoutTrackValue(
             existingLayout["columns"],
             effectiveTracks,
@@ -198,7 +201,7 @@ export function applyContainerTracks(
         delete target["layout"];
     }
 
-    if (Array.isArray(target["nodes"])) {
+    if (effectiveTracksChanged && Array.isArray(target["nodes"])) {
         target["nodes"] = (target["nodes"] as Node[]).map((child) =>
             clampNodeLayoutToTracks(child, effectiveTracks),
         );
@@ -1137,8 +1140,8 @@ export function groupDraftToNode(
         draft.visibleWhenValue,
     );
     applyLayoutDraft(base, draft.layout);
-    applyContainerTracks(base, draft.tracks);
     applyContainerColumns(base, draft.columns);
+    applyContainerTracks(base, draft.tracks);
     return base as unknown as Node;
 }
 

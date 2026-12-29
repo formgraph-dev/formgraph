@@ -253,7 +253,9 @@ export function createRegistry<const Init extends RegistryInit>(
     init: Init,
 ): Registry<EntriesFromInit<CoreRegistryEntries, Init>>;
 export function createRegistry(init?: RegistryInit): AnyRegistry {
-    const reg = init ? coreCreateRegistry(init) : coreCreateRegistry();
+    const reg: AnyRegistry = init
+        ? coreCreateRegistry(init)
+        : coreCreateRegistry();
     for (const [name, factory] of DEFAULT_PLUGINS) {
         if (!reg.plugins.has(name)) {
             reg.plugin(factory);

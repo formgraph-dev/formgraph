@@ -193,11 +193,11 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                 if (patch.title.trim()) schema["title"] = patch.title;
                 else delete schema["title"];
             }
-            if (patch.hasTracks) {
-                applyContainerTracks(schema, patch.tracks);
-            }
             if (patch.hasColumns) {
                 applyContainerColumns(schema, patch.columns);
+            }
+            if (patch.hasTracks) {
+                applyContainerTracks(schema, patch.tracks);
             }
         });
         if (next) props.onChangeSchemaText(next);

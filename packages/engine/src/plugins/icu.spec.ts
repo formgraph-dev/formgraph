@@ -170,4 +170,13 @@ describe("@formgraph/engine/plugins/icu — ICU MessageFormat subset", () => {
         const codeErrors = engine.field("code").get().errors;
         expect(codeErrors[0]?.message).toBe("Enter at least 3 characters");
     });
+
+    it("interpolates and selects array parameters using comma-joined string conversion", () => {
+        expect(icuFormat("Picked {v}", { v: ["red", "blue"] }, "en")).toBe(
+            "Picked red,blue",
+        );
+        expect(
+            icuFormat("{v, select, a {A!} other {other}}", { v: ["a"] }, "en"),
+        ).toBe("A!");
+    });
 });

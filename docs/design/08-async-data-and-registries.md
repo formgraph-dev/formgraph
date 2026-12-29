@@ -178,7 +178,7 @@ Every async call the engine makes (option loads, async validation, schema loads,
 **Locale and context.** A provider can return different results for a different `ctx.locale` or `ctx.context` (localized labels, role- or tenant-filtered lists). Each provider declares what it varies on when registered:
 
 ```ts
-registry.optionsProviders.register('countries', fn, { varies: ['locale'] });   // default ['locale', 'context']
+registry.optionsProvider('countries', fn, { varies: ['locale'] });   // default ['locale', 'context']
 ```
 
 - Every declared input is added to the cache key: `hash(providerId, transformedQuery, …, locale?, context?)`.

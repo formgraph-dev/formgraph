@@ -1,5 +1,5 @@
 import type { Json } from "./diagnostics.js";
-import type { CoreEffectAction } from "./enums.js";
+import type { BuiltinFieldType, CoreEffectAction } from "./enums.js";
 import type {
     AssetRef,
     AssetUi,
@@ -261,7 +261,9 @@ type AsyncValidationRuleFor<E extends RegistryEntries> = {
 } & Record<string, unknown>;
 
 type EffectFor<E extends RegistryEntries> = {
-    readonly action: CoreEffectAction | E["effectHandlers"];
+    readonly action: [E["effectHandlers"]] extends [never]
+        ? CoreEffectAction | `x-${string}`
+        : CoreEffectAction | E["effectHandlers"];
 } & Record<string, unknown>;
 
 type NodeCommonFor<E extends RegistryEntries> = {
@@ -342,8 +344,13 @@ export type SchemaFor<E extends RegistryEntries> = FormSchemaInput & {
 type RegisteredCustomFieldEntries<E extends RegistryEntries> =
     FieldTypeRegistry & E["fieldTypes"];
 
+type CustomFieldKeys<E extends RegistryEntries> = Exclude<
+    keyof RegisteredCustomFieldEntries<E> & string,
+    BuiltinFieldType
+>;
+
 type CustomFieldNodeFor<E extends RegistryEntries> = {
-    [K in keyof RegisteredCustomFieldEntries<E> & string]: {
+    [K in CustomFieldKeys<E>]: {
         readonly kind: "field";
         readonly id: string;
         readonly fieldType: K;
@@ -359,7 +366,7 @@ type CustomFieldNodeFor<E extends RegistryEntries> = {
             ? C
             : Record<string, unknown>) &
         Record<string, unknown>;
-}[keyof RegisteredCustomFieldEntries<E> & string];
+}[CustomFieldKeys<E>];
 
 type NodeFor<E extends RegistryEntries> =
     | ({

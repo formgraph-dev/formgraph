@@ -360,7 +360,11 @@ function formatDateTime(
             ? new Date(raw)
             : new Date(NaN);
     if (Number.isNaN(d.getTime())) {
-        return typeof raw === "object" ? JSON.stringify(raw) : String(raw);
+        return Array.isArray(raw)
+            ? raw.join(",")
+            : typeof raw === "object"
+              ? JSON.stringify(raw)
+              : String(raw);
     }
     try {
         if (
@@ -417,9 +421,11 @@ function evalNodes(
                     out +=
                         v === null || v === undefined
                             ? ""
-                            : typeof v === "object"
-                              ? JSON.stringify(v)
-                              : String(v);
+                            : Array.isArray(v)
+                              ? v.join(",")
+                              : typeof v === "object"
+                                ? JSON.stringify(v)
+                                : String(v);
                 }
                 break;
             }
@@ -430,9 +436,11 @@ function evalNodes(
                     ? formatNumber(n, locale, node.style)
                     : raw === null || raw === undefined
                       ? ""
-                      : typeof raw === "object"
-                        ? JSON.stringify(raw)
-                        : String(raw);
+                      : Array.isArray(raw)
+                        ? raw.join(",")
+                        : typeof raw === "object"
+                          ? JSON.stringify(raw)
+                          : String(raw);
                 break;
             }
             case "date":
@@ -483,9 +491,11 @@ function evalNodes(
                 const key =
                     raw === null || raw === undefined
                         ? "other"
-                        : typeof raw === "object"
-                          ? JSON.stringify(raw)
-                          : String(raw);
+                        : Array.isArray(raw)
+                          ? raw.join(",")
+                          : typeof raw === "object"
+                            ? JSON.stringify(raw)
+                            : String(raw);
                 const branch =
                     node.branches.get(key) ?? node.branches.get("other")!;
                 out += evalNodes(branch, params, locale, poundVal);
