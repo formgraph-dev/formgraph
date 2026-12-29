@@ -453,4 +453,298 @@ describe("@formgraph/svelte-web reference renderers & browser interactions", () 
             clientEngine.dispose();
         }
     });
+
+    test("FormRenderer preserves mounted DOM nodes for unchanged fields across engine rebuild", async () => {
+        const schemaA: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "svelte-swap-preserve",
+            structure: [
+                {
+                    kind: "field",
+                    id: "title",
+                    fieldType: "text",
+                    label: "Title A",
+                },
+                {
+                    kind: "field",
+                    id: "note",
+                    fieldType: "text",
+                    label: "Note",
+                },
+            ],
+        };
+        const schemaB: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "svelte-swap-preserve",
+            structure: [
+                {
+                    kind: "field",
+                    id: "title",
+                    fieldType: "text",
+                    label: "Title B",
+                },
+                {
+                    kind: "field",
+                    id: "note",
+                    fieldType: "text",
+                    label: "Note",
+                },
+                {
+                    kind: "field",
+                    id: "extra",
+                    fieldType: "text",
+                    label: "Extra",
+                },
+            ],
+        };
+
+        const engineA = createSvelteWebFormEngine({
+            schema: schemaA,
+            values: { title: "Hello" },
+        });
+        const engineB = createSvelteWebFormEngine({
+            schema: schemaB,
+            values: { title: "Hello" },
+        });
+
+        const { default: EngineSwapHost } =
+            await import("./__tests__/EngineSwapHost.svelte");
+        const host = document.createElement("div");
+        document.body.append(host);
+        const app = mount(EngineSwapHost, {
+            target: host,
+            props: {
+                initialEngine: engineA,
+                renderers: referenceRenderers,
+            },
+        }) as { readonly setEngine: (next: typeof engineA) => void };
+        flushSync();
+
+        try {
+            const titleBefore = host.querySelector<HTMLInputElement>(
+                '[data-testid="title"]',
+            );
+            const noteBefore = host.querySelector<HTMLInputElement>(
+                '[data-testid="note"]',
+            );
+            expect(titleBefore).not.toBeNull();
+            expect(noteBefore).not.toBeNull();
+
+            app.setEngine(engineB);
+            flushSync();
+
+            const titleAfter = host.querySelector<HTMLInputElement>(
+                '[data-testid="title"]',
+            );
+            const noteAfter = host.querySelector<HTMLInputElement>(
+                '[data-testid="note"]',
+            );
+            const extraAfter = host.querySelector<HTMLInputElement>(
+                '[data-testid="extra"]',
+            );
+            expect(titleAfter).toBe(titleBefore);
+            expect(noteAfter).toBe(noteBefore);
+            expect(extraAfter).not.toBeNull();
+            expect(
+                host.querySelector(`label[for="${titleAfter!.id}"]`)
+                    ?.textContent,
+            ).toBe("Title B");
+        } finally {
+            await unmount(app);
+            host.remove();
+            engineA.dispose();
+            engineB.dispose();
+        }
+    });
+
+    test("FormRenderer handles fieldType changes, kind changes, group child mutations, and disjoint schema swaps across engine rebuilds", async () => {
+        const schema1: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "svelte-swap-regressions",
+            structure: [
+                {
+                    kind: "field",
+                    id: "morph",
+                    fieldType: "text",
+                    label: "Morph Text",
+                },
+                {
+                    kind: "group",
+                    id: "sec",
+                    label: "Section",
+                    dataScope: false,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "a",
+                            fieldType: "text",
+                            label: "A",
+                        },
+                        {
+                            kind: "field",
+                            id: "b",
+                            fieldType: "text",
+                            label: "B",
+                        },
+                    ],
+                },
+            ],
+        };
+        const schema2: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "svelte-swap-regressions",
+            structure: [
+                {
+                    kind: "field",
+                    id: "morph",
+                    fieldType: "choice",
+                    label: "Morph Choice",
+                    options: {
+                        source: "static",
+                        items: [
+                            { value: "x", label: "Option X" },
+                            { value: "y", label: "Option Y" },
+                        ],
+                    },
+                },
+                {
+                    kind: "group",
+                    id: "sec",
+                    label: "Section",
+                    dataScope: false,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "a",
+                            fieldType: "text",
+                            label: "A Updated",
+                        },
+                        {
+                            kind: "field",
+                            id: "c",
+                            fieldType: "text",
+                            label: "C",
+                        },
+                    ],
+                },
+            ],
+        };
+        const schema3: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "svelte-swap-regressions",
+            structure: [
+                {
+                    kind: "content",
+                    id: "morph",
+                    label: "Morph Banner",
+                    description: "Now a callout",
+                },
+                {
+                    kind: "group",
+                    id: "sec",
+                    label: "Scoped Section",
+                    dataScope: true,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "a",
+                            fieldType: "text",
+                            label: "Scoped A",
+                        },
+                    ],
+                },
+            ],
+        };
+        const schema4: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "svelte-swap-disjoint",
+            structure: [
+                {
+                    kind: "field",
+                    id: "other",
+                    fieldType: "boolean",
+                    label: "Other Flag",
+                },
+            ],
+        };
+
+        const e1 = createSvelteWebFormEngine({
+            schema: schema1,
+            values: { morph: "hi", a: "keep-me", b: "bye" },
+        });
+        const e2 = createSvelteWebFormEngine({
+            schema: schema2,
+            values: { morph: "y", a: "still-here", c: "added" },
+        });
+        const e3 = createSvelteWebFormEngine({
+            schema: schema3,
+            values: { sec: { a: "scoped-val" } },
+        });
+        const e4 = createSvelteWebFormEngine({
+            schema: schema4,
+            values: { other: true },
+        });
+
+        const { default: EngineSwapHost } =
+            await import("./__tests__/EngineSwapHost.svelte");
+        const host = document.createElement("div");
+        document.body.append(host);
+        const app = mount(EngineSwapHost, {
+            target: host,
+            props: {
+                initialEngine: e1,
+                renderers: referenceRenderers,
+            },
+        }) as { readonly setEngine: (next: typeof e1) => void };
+        flushSync();
+
+        try {
+            const aBefore =
+                host.querySelector<HTMLInputElement>('[data-testid="a"]');
+            expect(aBefore?.value).toBe("keep-me");
+            expect(host.querySelector('[data-testid="morph"]')?.tagName).toBe(
+                "INPUT",
+            );
+
+            app.setEngine(e2);
+            flushSync();
+            expect(host.querySelector('[data-testid="morph"]')?.tagName).toBe(
+                "SELECT",
+            );
+            const aAfter2 =
+                host.querySelector<HTMLInputElement>('[data-testid="a"]');
+            expect(aAfter2).toBe(aBefore);
+            expect(aAfter2?.value).toBe("still-here");
+            expect(host.querySelector('[data-testid="b"]')).toBeNull();
+            expect(
+                host.querySelector<HTMLInputElement>('[data-testid="c"]')
+                    ?.value,
+            ).toBe("added");
+
+            app.setEngine(e3);
+            flushSync();
+            expect(host.textContent).toContain("Morph Banner");
+            expect(host.textContent).toContain("Now a callout");
+            expect(
+                host.querySelector<HTMLInputElement>('[data-testid="sec.a"]')
+                    ?.value,
+            ).toBe("scoped-val");
+
+            app.setEngine(e4);
+            flushSync();
+            expect(host.querySelector('[data-testid="sec.a"]')).toBeNull();
+            const otherCheckbox = host.querySelector<HTMLInputElement>(
+                '[data-testid="other"]',
+            );
+            expect(otherCheckbox?.type).toBe("checkbox");
+            expect(otherCheckbox?.checked).toBe(true);
+        } finally {
+            await unmount(app);
+            host.remove();
+            e1.dispose();
+            e2.dispose();
+            e3.dispose();
+            e4.dispose();
+        }
+    });
 });

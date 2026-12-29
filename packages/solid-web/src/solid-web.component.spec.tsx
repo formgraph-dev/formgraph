@@ -694,4 +694,309 @@ describe("@formgraph/solid-web reference renderers (browser)", () => {
             resumed.dispose();
         }
     });
+
+    test("FormRenderer preserves mounted DOM nodes for unchanged fields across engine rebuild", () => {
+        const schemaA: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "solid-swap-preserve",
+            structure: [
+                {
+                    kind: "field",
+                    id: "title",
+                    fieldType: "text",
+                    label: "Title A",
+                },
+                {
+                    kind: "field",
+                    id: "note",
+                    fieldType: "text",
+                    label: "Note",
+                },
+            ],
+        };
+        const schemaB: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "solid-swap-preserve",
+            structure: [
+                {
+                    kind: "field",
+                    id: "title",
+                    fieldType: "text",
+                    label: "Title B",
+                },
+                {
+                    kind: "field",
+                    id: "note",
+                    fieldType: "text",
+                    label: "Note",
+                },
+                {
+                    kind: "field",
+                    id: "extra",
+                    fieldType: "text",
+                    label: "Extra",
+                },
+            ],
+        };
+
+        const engineA = createSolidWebFormEngine({
+            schema: schemaA,
+            values: { title: "Hello" },
+        });
+        const engineB = createSolidWebFormEngine({
+            schema: schemaB,
+            values: { title: "Hello" },
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const [active, setActive] = createSignal(engineA);
+        const unmount = render(
+            () => (
+                <FormProvider engine={active()}>
+                    <FormRenderer />
+                </FormProvider>
+            ),
+            container,
+        );
+        flush();
+
+        try {
+            const titleBefore = container.querySelector<HTMLInputElement>(
+                '[data-testid="title"]',
+            );
+            const noteBefore = container.querySelector<HTMLInputElement>(
+                '[data-testid="note"]',
+            );
+            expect(titleBefore).not.toBeNull();
+            expect(noteBefore).not.toBeNull();
+
+            setActive(engineB);
+            flush();
+
+            const titleAfter = container.querySelector<HTMLInputElement>(
+                '[data-testid="title"]',
+            );
+            const noteAfter = container.querySelector<HTMLInputElement>(
+                '[data-testid="note"]',
+            );
+            const extraAfter = container.querySelector<HTMLInputElement>(
+                '[data-testid="extra"]',
+            );
+            expect(titleAfter).toBe(titleBefore);
+            expect(noteAfter).toBe(noteBefore);
+            expect(extraAfter).not.toBeNull();
+            expect(
+                container.querySelector(`label[for="${titleAfter!.id}"]`)
+                    ?.textContent,
+            ).toBe("Title B");
+        } finally {
+            unmount();
+            container.remove();
+            engineA.dispose();
+            engineB.dispose();
+        }
+    });
+
+    test("FormRenderer handles fieldType changes, kind changes, group child mutations, and disjoint schema swaps across engine rebuilds", () => {
+        const schema1: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "swap-regressions-1",
+            structure: [
+                {
+                    kind: "field",
+                    id: "morph",
+                    fieldType: "text",
+                    label: "Morph Text",
+                },
+                {
+                    kind: "group",
+                    id: "sec",
+                    label: "Section",
+                    dataScope: false,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "a",
+                            fieldType: "text",
+                            label: "A",
+                        },
+                        {
+                            kind: "field",
+                            id: "b",
+                            fieldType: "text",
+                            label: "B",
+                        },
+                    ],
+                },
+            ],
+        };
+
+        // 2: morph changes fieldType text -> choice; sec adds child c and removes b
+        const schema2: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "swap-regressions-1",
+            structure: [
+                {
+                    kind: "field",
+                    id: "morph",
+                    fieldType: "choice",
+                    label: "Morph Choice",
+                    options: {
+                        source: "static",
+                        items: [
+                            { value: "x", label: "Option X" },
+                            { value: "y", label: "Option Y" },
+                        ],
+                    },
+                },
+                {
+                    kind: "group",
+                    id: "sec",
+                    label: "Section",
+                    dataScope: false,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "a",
+                            fieldType: "text",
+                            label: "A Updated",
+                        },
+                        {
+                            kind: "field",
+                            id: "c",
+                            fieldType: "text",
+                            label: "C",
+                        },
+                    ],
+                },
+            ],
+        };
+
+        // 3: morph changes kind field -> content; sec toggles dataScope -> true
+        const schema3: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "swap-regressions-1",
+            structure: [
+                {
+                    kind: "content",
+                    id: "morph",
+                    label: "Morph Banner",
+                    description: "Now a callout",
+                },
+                {
+                    kind: "group",
+                    id: "sec",
+                    label: "Scoped Section",
+                    dataScope: true,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "a",
+                            fieldType: "text",
+                            label: "Scoped A",
+                        },
+                    ],
+                },
+            ],
+        };
+
+        // 4: completely disjoint schema
+        const schema4: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "swap-regressions-disjoint",
+            structure: [
+                {
+                    kind: "field",
+                    id: "other",
+                    fieldType: "boolean",
+                    label: "Other Flag",
+                },
+            ],
+        };
+
+        const e1 = createSolidWebFormEngine({
+            schema: schema1,
+            values: { morph: "hi", a: "keep-me", b: "bye" },
+        });
+        const e2 = createSolidWebFormEngine({
+            schema: schema2,
+            values: { morph: "y", a: "still-here", c: "added" },
+        });
+        const e3 = createSolidWebFormEngine({
+            schema: schema3,
+            values: { sec: { a: "scoped-val" } },
+        });
+        const e4 = createSolidWebFormEngine({
+            schema: schema4,
+            values: { other: true },
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const [active, setActive] = createSignal(e1);
+        const unmount = render(
+            () => (
+                <FormProvider engine={active()}>
+                    <FormRenderer />
+                </FormProvider>
+            ),
+            container,
+        );
+        flush();
+
+        try {
+            const aBefore =
+                container.querySelector<HTMLInputElement>('[data-testid="a"]');
+            expect(aBefore?.value).toBe("keep-me");
+            expect(
+                container.querySelector<HTMLInputElement>(
+                    '[data-testid="morph"]',
+                )?.tagName,
+            ).toBe("INPUT");
+
+            // Swap 1 -> 2: fieldType change + group child add/remove (unchanged child `a` preserved!)
+            setActive(e2);
+            flush();
+            expect(
+                container.querySelector('[data-testid="morph"]')?.tagName,
+            ).toBe("SELECT");
+            const aAfter2 =
+                container.querySelector<HTMLInputElement>('[data-testid="a"]');
+            expect(aAfter2).toBe(aBefore);
+            expect(aAfter2?.value).toBe("still-here");
+            expect(container.querySelector('[data-testid="b"]')).toBeNull();
+            expect(
+                container.querySelector<HTMLInputElement>('[data-testid="c"]')
+                    ?.value,
+            ).toBe("added");
+
+            // Swap 2 -> 3: kind change (field -> content) + group dataScope false -> true
+            setActive(e3);
+            flush();
+            expect(container.textContent).toContain("Morph Banner");
+            expect(container.textContent).toContain("Now a callout");
+            const scopedA = container.querySelector<HTMLInputElement>(
+                '[data-testid="sec.a"]',
+            );
+            expect(scopedA?.value).toBe("scoped-val");
+
+            // Swap 3 -> 4: completely disjoint schema
+            setActive(e4);
+            flush();
+            expect(container.querySelector('[data-testid="sec.a"]')).toBeNull();
+            const otherCheckbox = container.querySelector<HTMLInputElement>(
+                '[data-testid="other"]',
+            );
+            expect(otherCheckbox?.type).toBe("checkbox");
+            expect(otherCheckbox?.checked).toBe(true);
+        } finally {
+            unmount();
+            container.remove();
+            e1.dispose();
+            e2.dispose();
+            e3.dispose();
+            e4.dispose();
+        }
+    });
 });
