@@ -54,8 +54,10 @@ import {
 import { ConfirmDialog } from "./ConfirmDialog";
 import { createFlipAnimator } from "./flip";
 import {
+    CanvasDropZone,
     PreviewNodePathProvider,
     PreviewNodeShell,
+    useBuilderEditMode,
 } from "./PreviewLinkContext";
 
 const layoutItemStyles = css({
@@ -976,6 +978,7 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
             class={layoutItemStyles}
             style={nodeLayoutStyle(props.node)}
             newRow={nodeNeedsRowBreak(props.node)}
+            isContainer
         >
             <Card.Root variant="outlined">
                 <div class={groupCardStyles}>
@@ -992,6 +995,10 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
                     <PreviewNodePathProvider segment={props.node.id}>
                         <div class={groupGridStyles} style={gridStyle()}>
                             {props.children}
+                            <CanvasDropZone
+                                empty={props.node.children.length === 0}
+                                label={`Drop into ${label() ?? props.node.id}`}
+                            />
                         </div>
                     </PreviewNodePathProvider>
                 </div>
@@ -1043,6 +1050,10 @@ function PureformArrayItemGroupRenderer(
     return (
         <div class={arrayItemGridStyles} style={gridStyle()}>
             {props.children}
+            <CanvasDropZone
+                empty={props.node.children.length === 0}
+                label="Drop field into item template"
+            />
         </div>
     );
 }
@@ -1050,6 +1061,7 @@ function PureformArrayItemGroupRenderer(
 function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
     const { state, append, remove, move } = useArray(() => props.controller);
     const form = useForm();
+    const isEditMode = useBuilderEditMode();
     const flip = createFlipAnimator();
     const [pendingRemove, setPendingRemove] = createSignal<{
         readonly index: number;
@@ -1062,7 +1074,11 @@ function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
     const err = createMemo(() => firstErrorMessage(state().feedback));
 
     const isLocked = createMemo(
-        () => state().disabled || state().readOnly || form().submitting,
+        () =>
+            isEditMode() ||
+            state().disabled ||
+            state().readOnly ||
+            form().submitting,
     );
     const minItems = createMemo(() => props.node.minItems ?? 0);
     const maxItems = createMemo(() => props.node.maxItems);
@@ -1081,6 +1097,7 @@ function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
             class={layoutItemStyles}
             style={nodeLayoutStyle(props.node)}
             newRow={nodeNeedsRowBreak(props.node)}
+            isContainer
         >
             <PreviewNodePathProvider segment={props.node.id}>
                 <Card.Root variant="outlined">

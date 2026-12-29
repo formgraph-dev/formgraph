@@ -2,7 +2,7 @@ import { css, cva, cx } from "$css";
 import { computeSpanFromPointer } from "@formgraph/layout-web";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { IconButton } from "@pureform/solid-web/icon-button";
-import { GripVertical, Pencil, X } from "lucide";
+import { Copy, EyeOff, GripVertical, Pencil, Plus, Trash2, X } from "lucide";
 import {
     createContext,
     createEffect,
@@ -15,21 +15,38 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
+import type { BuilderAddKind, CanvasDropPayload } from "../builderModel";
 import { ActionTooltip } from "./ActionTooltip";
 
-export interface PreviewDragState {
-    readonly parentPath: readonly string[];
-    readonly nodeId: string;
-}
+export type BuilderMode = "edit" | "active";
+
+export type PreviewDragState = CanvasDropPayload;
+
+export const PALETTE_DRAG_MIME = "application/x-formgraph-palette";
 
 export interface PreviewLinkValue {
+    readonly mode: () => BuilderMode;
     readonly activePath: () => readonly string[] | null;
+    readonly conditionalPaths: () => ReadonlySet<string>;
     readonly dragging: () => PreviewDragState | null;
     readonly setDragging: (next: PreviewDragState | null) => void;
     readonly registerShell: (key: string, el: HTMLElement) => () => void;
     readonly snapshotRects: () => void;
+    readonly animateLayoutChange: () => void;
     readonly onEditNode: (path: readonly string[]) => void;
     readonly onExitEdit?: () => void;
+    readonly onDuplicateNode?: (path: readonly string[]) => void;
+    readonly onDeleteNode?: (path: readonly string[]) => void;
+    readonly onDropOnNode?: (
+        targetParentPath: readonly string[],
+        targetNodeId: string,
+        edge: "before" | "after",
+        payload: PreviewDragState,
+    ) => void;
+    readonly onDropOnContainer?: (
+        targetParentPath: readonly string[],
+        payload: PreviewDragState,
+    ) => void;
     readonly onReorderNode?: (
         parentPath: readonly string[],
         fromId: string,
@@ -130,9 +147,25 @@ function spawnExitGhost(el: HTMLElement, rect: DocRect): void {
 export function PreviewLinkProvider(props: {
     readonly resetKey?: string;
     readonly engineKey?: unknown;
+    readonly mode?: () => BuilderMode;
+    readonly conditionalPaths?: () => ReadonlySet<string>;
+    readonly dragging?: () => PreviewDragState | null;
+    readonly setDragging?: (next: PreviewDragState | null) => void;
     readonly activePath: () => readonly string[] | null;
     readonly onEditNode: (path: readonly string[]) => void;
     readonly onExitEdit?: () => void;
+    readonly onDuplicateNode?: (path: readonly string[]) => void;
+    readonly onDeleteNode?: (path: readonly string[]) => void;
+    readonly onDropOnNode?: (
+        targetParentPath: readonly string[],
+        targetNodeId: string,
+        edge: "before" | "after",
+        payload: PreviewDragState,
+    ) => void;
+    readonly onDropOnContainer?: (
+        targetParentPath: readonly string[],
+        payload: PreviewDragState,
+    ) => void;
     readonly onReorderNode?: (
         parentPath: readonly string[],
         fromId: string,
@@ -141,7 +174,15 @@ export function PreviewLinkProvider(props: {
     readonly onResizeNode?: (nodePath: readonly string[], span: number) => void;
     readonly children: SolidElement;
 }): SolidElement {
-    const [dragging, setDragging] = createSignal<PreviewDragState | null>(null);
+    const [localDragging, setLocalDragging] =
+        createSignal<PreviewDragState | null>(null);
+    const dragging = () =>
+        props.dragging ? props.dragging() : localDragging();
+    const setDragging = (next: PreviewDragState | null) => {
+        if (props.setDragging) props.setDragging(next);
+        else setLocalDragging(next);
+    };
+    const emptyConditional = new Set<string>();
     const elements = new Map<
         string,
         { readonly el: HTMLElement; readonly gen: number }
@@ -152,6 +193,7 @@ export function PreviewLinkProvider(props: {
     let suppressExitGhosts = false;
     let preservedScrollY: number | null = null;
     let generation = 0;
+    let lastEngineKey: unknown = untrack(() => props.engineKey);
     let rafId = 0;
 
     const snapshotRects = () => {
@@ -291,7 +333,8 @@ export function PreviewLinkProvider(props: {
 
     createEffect(
         () => props.engineKey,
-        () => {
+        (nextEngine) => {
+            lastEngineKey = nextEngine;
             generation += 1;
             if (armed) {
                 suppressExitGhosts = true;
@@ -323,14 +366,18 @@ export function PreviewLinkProvider(props: {
 
         return () => {
             if (elements.get(key)?.el !== el) return;
-            const rect = el.isConnected ? getDocRect(el) : prevRects.get(key);
             elements.delete(key);
-            if (armed && !suppressExitGhosts && rect) {
-                const parentPreview = el.parentElement?.closest(
-                    "[data-preview-node]",
-                );
-                if (!parentPreview || parentPreview.isConnected) {
-                    spawnExitGhost(el, rect);
+            const isEngineSwap =
+                untrack(() => props.engineKey) !== lastEngineKey;
+            if (armed && !suppressExitGhosts && !isEngineSwap) {
+                const rect = prevRects.get(key);
+                if (rect) {
+                    const parentPreview = el.parentElement?.closest(
+                        "[data-preview-node]",
+                    );
+                    if (!parentPreview || parentPreview.isConnected) {
+                        spawnExitGhost(el, rect);
+                    }
                 }
             }
             scheduleFlip();
@@ -340,14 +387,58 @@ export function PreviewLinkProvider(props: {
     return (
         <PreviewLinkContext
             value={{
+                mode: () => props.mode?.() ?? "active",
                 activePath: () => props.activePath(),
+                conditionalPaths: () =>
+                    props.conditionalPaths?.() ?? emptyConditional,
                 dragging,
                 setDragging,
                 registerShell,
                 snapshotRects,
+                animateLayoutChange: () => {
+                    snapshotRects();
+                    scheduleFlip();
+                },
                 onEditNode: (path) => props.onEditNode(path),
                 onExitEdit: () => props.onExitEdit?.(),
+                onDuplicateNode: (path) => {
+                    suppressExitGhosts = true;
+                    snapshotRects();
+                    props.onDuplicateNode?.(path);
+                },
+                onDeleteNode: (path) => {
+                    suppressExitGhosts = true;
+                    snapshotRects();
+                    props.onDeleteNode?.(path);
+                },
+                onDropOnNode: (
+                    targetParentPath,
+                    targetNodeId,
+                    edge,
+                    payload,
+                ) => {
+                    suppressExitGhosts = true;
+                    snapshotRects();
+                    if (typeof window !== "undefined") {
+                        preservedScrollY = window.scrollY;
+                    }
+                    props.onDropOnNode?.(
+                        targetParentPath,
+                        targetNodeId,
+                        edge,
+                        payload,
+                    );
+                },
+                onDropOnContainer: (targetParentPath, payload) => {
+                    suppressExitGhosts = true;
+                    snapshotRects();
+                    if (typeof window !== "undefined") {
+                        preservedScrollY = window.scrollY;
+                    }
+                    props.onDropOnContainer?.(targetParentPath, payload);
+                },
                 onReorderNode: (parentPath, fromId, toId) => {
+                    suppressExitGhosts = true;
                     snapshotRects();
                     if (typeof window !== "undefined") {
                         preservedScrollY = window.scrollY;
@@ -355,6 +446,7 @@ export function PreviewLinkProvider(props: {
                     props.onReorderNode?.(parentPath, fromId, toId);
                 },
                 onResizeNode: (nodePath, span) => {
+                    suppressExitGhosts = true;
                     snapshotRects();
                     if (typeof window !== "undefined") {
                         preservedScrollY = window.scrollY;
@@ -366,6 +458,11 @@ export function PreviewLinkProvider(props: {
             {props.children}
         </PreviewLinkContext>
     );
+}
+
+export function useBuilderEditMode(): () => boolean {
+    const link = useContext(PreviewLinkContext);
+    return () => (link ? link.mode() === "edit" : false);
 }
 
 export function PreviewNodePathProvider(props: {
@@ -529,11 +626,232 @@ const rowBreakStyles = css({
     pointerEvents: "none",
 });
 
+const conditionalBadgeStyles = css({
+    position: "absolute",
+    top: "-0.65rem",
+    insetInlineStart: "0.35rem",
+    zIndex: 4,
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "0.2rem",
+    padding: "0.08rem 0.4rem",
+    borderRadius: "full",
+    backgroundColor: "secondaryContainer",
+    color: "onSecondaryContainer",
+    textStyle: "labelSmall",
+    fontSize: "0.68rem",
+    pointerEvents: "none",
+    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.12)",
+});
+
+const editShellCursorStyles = css({
+    cursor: "grab",
+    _active: {
+        cursor: "grabbing",
+    },
+});
+
+const inertLeafStyles = css({
+    pointerEvents: "none",
+    userSelect: "none",
+});
+
+const dropIndicatorStyles = cva({
+    base: {
+        position: "absolute",
+        zIndex: 6,
+        backgroundColor: "primary",
+        borderRadius: "full",
+        pointerEvents: "none",
+        boxShadow:
+            "0 0 0 2px color-mix(in srgb, currentColor 18%, transparent)",
+    },
+    variants: {
+        edge: {
+            top: {
+                top: "-0.35rem",
+                insetInlineStart: "0",
+                insetInlineEnd: "0",
+                height: "3px",
+            },
+            bottom: {
+                bottom: "-0.35rem",
+                insetInlineStart: "0",
+                insetInlineEnd: "0",
+                height: "3px",
+            },
+            start: {
+                top: "0",
+                bottom: "0",
+                insetInlineStart: "-0.45rem",
+                width: "3px",
+            },
+            end: {
+                top: "0",
+                bottom: "0",
+                insetInlineEnd: "-0.45rem",
+                width: "3px",
+            },
+        },
+    },
+});
+
+const canvasDropZoneStyles = cva({
+    base: {
+        gridColumn: "1 / -1",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: "0.4rem",
+        borderRadius: "medium",
+        borderWidth: "1.5px",
+        borderStyle: "dashed",
+        transition:
+            "border-color 150ms ease, background-color 150ms ease, min-height 150ms ease, padding 150ms ease, opacity 150ms ease",
+        color: "onSurfaceVariant",
+        textStyle: "labelMedium",
+    },
+    variants: {
+        state: {
+            idle: {
+                minHeight: "2rem",
+                padding: "0.35rem 0.75rem",
+                borderColor: "outlineVariant",
+                backgroundColor: "transparent",
+                opacity: 0.65,
+            },
+            empty: {
+                minHeight: "5.5rem",
+                padding: "1.25rem",
+                borderColor: "outlineVariant",
+                backgroundColor: "surfaceContainerLowest",
+                opacity: 1,
+            },
+            dragging: {
+                minHeight: "2.75rem",
+                padding: "0.55rem 0.75rem",
+                borderColor: "primary",
+                backgroundColor:
+                    "color-mix(in srgb, var(--colors-primary) 6%, transparent)",
+                opacity: 1,
+            },
+            over: {
+                minHeight: "3.25rem",
+                padding: "0.75rem",
+                borderColor: "primary",
+                backgroundColor:
+                    "color-mix(in srgb, var(--colors-primary) 14%, transparent)",
+                color: "primary",
+                opacity: 1,
+            },
+        },
+    },
+});
+
+function isDescendantPath(
+    candidate: readonly string[],
+    ancestor: readonly string[],
+): boolean {
+    if (candidate.length < ancestor.length) return false;
+    for (let i = 0; i < ancestor.length; i += 1) {
+        if (candidate[i] !== ancestor[i]) return false;
+    }
+    return true;
+}
+
+function readDragPayload(
+    link: PreviewLinkValue | null,
+    dt: DataTransfer | null,
+): PreviewDragState | null {
+    const active = link?.dragging();
+    if (active) return active;
+    if (!dt) return null;
+    const raw = dt.getData(PALETTE_DRAG_MIME);
+    if (raw) {
+        return { kind: "palette", addKind: raw as BuilderAddKind };
+    }
+    return null;
+}
+
+export interface CanvasDropZoneProps {
+    readonly parentPath?: readonly string[];
+    readonly label?: string;
+    readonly empty?: boolean;
+}
+
+export function CanvasDropZone(props: CanvasDropZoneProps): SolidElement {
+    const link = useContext(PreviewLinkContext);
+    const contextParentPath = useContext(PreviewNodePathContext);
+    const targetParentPath = createMemo(
+        () => props.parentPath ?? contextParentPath(),
+    );
+    const [isOver, setIsOver] = createSignal(false);
+
+    const isEditMode = createMemo(() => link?.mode() === "edit");
+    const isDraggingAny = createMemo(() => link?.dragging() !== null);
+
+    const canAccept = (payload: PreviewDragState | null): boolean => {
+        if (!payload) return false;
+        if (payload.kind === "palette") return true;
+        const draggedPath = [...payload.parentPath, payload.nodeId];
+        return !isDescendantPath(targetParentPath(), draggedPath);
+    };
+
+    const visualState = createMemo(() => {
+        if (isOver()) return "over" as const;
+        if (isDraggingAny()) return "dragging" as const;
+        if (props.empty) return "empty" as const;
+        return "idle" as const;
+    });
+
+    return (
+        <Show when={isEditMode() && (props.empty || isDraggingAny())}>
+            {(_shown) => (
+                <div
+                    data-canvas-dropzone={
+                        targetParentPath().join("/") || "root"
+                    }
+                    class={canvasDropZoneStyles({ state: visualState() })}
+                    onDragOver={(e) => {
+                        const payload = readDragPayload(link, e.dataTransfer);
+                        if (!canAccept(payload)) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (e.dataTransfer) {
+                            e.dataTransfer.dropEffect =
+                                payload?.kind === "palette" ? "copy" : "move";
+                        }
+                        if (!isOver()) setIsOver(true);
+                    }}
+                    onDragLeave={() => setIsOver(false)}
+                    onDrop={(e) => {
+                        const payload = readDragPayload(link, e.dataTransfer);
+                        setIsOver(false);
+                        link?.setDragging(null);
+                        if (!payload || !canAccept(payload)) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        link?.onDropOnContainer?.(targetParentPath(), payload);
+                    }}
+                >
+                    <LucideIcon icon={Plus} size={15} />
+                    <span>
+                        {isOver()
+                            ? "Release to drop here"
+                            : (props.label ?? "Drop component here")}
+                    </span>
+                </div>
+            )}
+        </Show>
+    );
+}
+
 export interface PreviewNodeShellProps {
     readonly nodeId: string;
     readonly class?: string;
     readonly style?: Record<string, string | number>;
     readonly newRow?: boolean;
+    readonly isContainer?: boolean;
     readonly children: SolidElement;
 }
 
@@ -541,10 +859,19 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
     const link = useContext(PreviewLinkContext);
     const parentPath = useContext(PreviewNodePathContext);
     const schemaPath = createMemo(() => [...parentPath(), props.nodeId]);
+    const isEditMode = createMemo(() => link?.mode() === "edit");
     const isActive = createMemo(() =>
         link ? pathsEqual(link.activePath(), schemaPath()) : false,
     );
-    const [isDropOver, setIsDropOver] = createSignal(false);
+    const isConditional = createMemo(
+        () =>
+            isEditMode() &&
+            Boolean(link?.conditionalPaths().has(schemaPath().join("/"))),
+    );
+    const [dropEdge, setDropEdge] = createSignal<{
+        readonly logical: "before" | "after";
+        readonly visual: "top" | "bottom" | "start" | "end";
+    } | null>(null);
     const [liveSpan, setLiveSpan] = createSignal<number | null>(null);
     let shellEl: HTMLDivElement | undefined;
     let unregisterShell: (() => void) | undefined;
@@ -558,23 +885,53 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
         const d = link?.dragging();
         return Boolean(
             d &&
+            d.kind === "node" &&
             d.nodeId === props.nodeId &&
             pathsEqual(d.parentPath, parentPath()),
         );
     });
 
-    const canAcceptDrop = (): boolean => {
-        const d = link?.dragging();
-        return Boolean(
-            d &&
-            d.nodeId !== props.nodeId &&
-            pathsEqual(d.parentPath, parentPath()),
-        );
+    const canAcceptDrop = (payload: PreviewDragState | null): boolean => {
+        if (!payload || !isEditMode()) return false;
+        if (payload.kind === "palette") return true;
+        if (
+            payload.nodeId === props.nodeId &&
+            pathsEqual(payload.parentPath, parentPath())
+        ) {
+            return false;
+        }
+        const draggedPath = [...payload.parentPath, payload.nodeId];
+        return !isDescendantPath(schemaPath(), draggedPath);
+    };
+
+    const computeDropEdge = (
+        e: DragEvent,
+    ): {
+        readonly logical: "before" | "after";
+        readonly visual: "top" | "bottom" | "start" | "end";
+    } => {
+        if (!shellEl) return { logical: "after", visual: "bottom" };
+        const rect = shellEl.getBoundingClientRect();
+        const parentRect = shellEl.parentElement?.getBoundingClientRect();
+        const isInlineColumn =
+            parentRect !== undefined &&
+            parentRect.width > 0 &&
+            rect.width < parentRect.width * 0.78;
+        if (isInlineColumn) {
+            const isBefore = e.clientX < rect.left + rect.width / 2;
+            return isBefore
+                ? { logical: "before", visual: "start" }
+                : { logical: "after", visual: "end" };
+        }
+        const isBefore = e.clientY < rect.top + rect.height / 2;
+        return isBefore
+            ? { logical: "before", visual: "top" }
+            : { logical: "after", visual: "bottom" };
     };
 
     const visualState = createMemo(() => {
         if (isDraggingSelf()) return "dragging" as const;
-        if (isDropOver()) return "dropTarget" as const;
+        if (dropEdge() !== null) return "dropTarget" as const;
         if (isActive() || liveSpan() !== null) return "active" as const;
         return "idle" as const;
     });
@@ -592,6 +949,43 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
             "--fg-span-xl": String(span),
         };
     });
+
+    const beginNodeDrag = (e: DragEvent) => {
+        if (!link) return;
+        e.stopPropagation();
+        link.setDragging({
+            kind: "node",
+            parentPath: parentPath(),
+            nodeId: props.nodeId,
+        });
+        if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", props.nodeId);
+            if (shellEl) {
+                const rect = shellEl.getBoundingClientRect();
+                const offsetX = Math.max(
+                    0,
+                    Math.min(
+                        Math.round(rect.width),
+                        Math.round(e.clientX - rect.left),
+                    ),
+                );
+                const offsetY = Math.max(
+                    0,
+                    Math.min(
+                        Math.round(rect.height),
+                        Math.round(e.clientY - rect.top),
+                    ),
+                );
+                e.dataTransfer.setDragImage(shellEl, offsetX, offsetY);
+            }
+        }
+    };
+
+    const endNodeDrag = () => {
+        link?.setDragging(null);
+        setDropEdge(null);
+    };
 
     const startResize = (e: PointerEvent) => {
         if (!shellEl || !link?.onResizeNode) return;
@@ -618,8 +1012,12 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
         setLiveSpan(latestSpan);
 
         const onMove = (moveEvent: PointerEvent) => {
-            latestSpan = computeSpan(moveEvent.clientX);
-            setLiveSpan(latestSpan);
+            const nextSpan = computeSpan(moveEvent.clientX);
+            if (nextSpan !== latestSpan) {
+                link.animateLayoutChange();
+                latestSpan = nextSpan;
+                setLiveSpan(nextSpan);
+            }
         };
 
         const finish = (commit: boolean) => {
@@ -664,17 +1062,38 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                     const key = untrack(schemaPath).join("/");
                     unregisterShell = link?.registerShell(key, el);
                 }}
+                draggable={
+                    isEditMode() && liveSpan() === null ? "true" : "false"
+                }
                 data-preview-node={props.nodeId}
                 data-preview-active={isActive() ? "true" : undefined}
                 data-preview-resizing={liveSpan() !== null ? "true" : undefined}
-                class={cx(shellStyles({ state: visualState() }), props.class)}
+                class={cx(
+                    shellStyles({ state: visualState() }),
+                    isEditMode() ? editShellCursorStyles : undefined,
+                    props.class,
+                )}
                 style={mergedStyle()}
+                onClick={(e) => {
+                    if (!isEditMode() || !link) return;
+                    e.stopPropagation();
+                    link.onEditNode(schemaPath());
+                }}
+                onDragStart={(e) => {
+                    if (!isEditMode()) return;
+                    beginNodeDrag(e);
+                }}
+                onDragEnd={endNodeDrag}
                 onDragOver={(e) => {
-                    if (!canAcceptDrop()) return;
+                    const payload = readDragPayload(link, e.dataTransfer);
+                    if (!canAcceptDrop(payload)) return;
                     e.preventDefault();
                     e.stopPropagation();
-                    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-                    if (!isDropOver()) setIsDropOver(true);
+                    if (e.dataTransfer) {
+                        e.dataTransfer.dropEffect =
+                            payload?.kind === "palette" ? "copy" : "move";
+                    }
+                    setDropEdge(computeDropEdge(e));
                 }}
                 onDragLeave={(e) => {
                     if (
@@ -684,25 +1103,62 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                     ) {
                         return;
                     }
-                    setIsDropOver(false);
+                    setDropEdge(null);
                 }}
                 onDrop={(e) => {
-                    if (!canAcceptDrop()) return;
+                    const payload = readDragPayload(link, e.dataTransfer);
+                    const edge = dropEdge()?.logical ?? "after";
+                    setDropEdge(null);
+                    link?.setDragging(null);
+                    if (!payload || !canAcceptDrop(payload)) return;
                     e.preventDefault();
                     e.stopPropagation();
-                    const d = link?.dragging();
-                    setIsDropOver(false);
-                    link?.setDragging(null);
-                    if (d) {
+                    if (link?.onDropOnNode) {
+                        link.onDropOnNode(
+                            parentPath(),
+                            props.nodeId,
+                            edge,
+                            payload,
+                        );
+                    } else if (
+                        payload.kind === "node" &&
+                        pathsEqual(payload.parentPath, parentPath())
+                    ) {
                         link?.onReorderNode?.(
-                            d.parentPath,
-                            d.nodeId,
+                            payload.parentPath,
+                            payload.nodeId,
                             props.nodeId,
                         );
                     }
                 }}
             >
-                {props.children}
+                <Show
+                    when={isEditMode() && !props.isContainer}
+                    fallback={props.children}
+                >
+                    {(_inert) => (
+                        <div class={inertLeafStyles}>{props.children}</div>
+                    )}
+                </Show>
+                <Show when={dropEdge()}>
+                    {(edge) => (
+                        <div
+                            class={dropIndicatorStyles({ edge: edge().visual })}
+                            aria-hidden="true"
+                        />
+                    )}
+                </Show>
+                <Show when={isConditional()}>
+                    {(_cond) => (
+                        <span
+                            class={conditionalBadgeStyles}
+                            title="Has a visibility condition (always shown in Edit mode)"
+                        >
+                            <LucideIcon icon={EyeOff} size={11} />
+                            <span>Conditional</span>
+                        </span>
+                    )}
+                </Show>
                 <Show when={liveSpan() !== null}>
                     {(_resizing) => (
                         <span class={resizeBadgeStyles}>{liveSpan()} / 12</span>
@@ -714,48 +1170,32 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                             <div
                                 class={floatingControlsStyles}
                                 data-preview-controls=""
+                                onClick={(e) => e.stopPropagation()}
                             >
-                                <span
-                                    class={dragGripStyles}
-                                    draggable="true"
-                                    role="button"
-                                    tabindex={-1}
-                                    title={`Drag to reorder ${props.nodeId}`}
-                                    aria-label={`Drag ${props.nodeId} to reorder`}
-                                    onDragStart={(e) => {
-                                        e.stopPropagation();
-                                        ctx().setDragging({
-                                            parentPath: parentPath(),
-                                            nodeId: props.nodeId,
-                                        });
-                                        if (e.dataTransfer) {
-                                            e.dataTransfer.effectAllowed =
-                                                "move";
-                                            e.dataTransfer.setData(
-                                                "text/plain",
-                                                props.nodeId,
-                                            );
-                                            if (shellEl) {
-                                                e.dataTransfer.setDragImage(
-                                                    shellEl,
-                                                    24,
-                                                    24,
-                                                );
-                                            }
-                                        }
-                                    }}
-                                    onDragEnd={() => {
-                                        ctx().setDragging(null);
-                                        setIsDropOver(false);
-                                    }}
-                                >
-                                    <LucideIcon icon={GripVertical} size={13} />
-                                </span>
+                                <Show when={isEditMode()}>
+                                    {(_edit) => (
+                                        <span
+                                            class={dragGripStyles}
+                                            draggable="true"
+                                            role="button"
+                                            tabindex={-1}
+                                            title={`Drag to move ${props.nodeId}`}
+                                            aria-label={`Drag ${props.nodeId} to move`}
+                                            onDragStart={beginNodeDrag}
+                                            onDragEnd={endNodeDrag}
+                                        >
+                                            <LucideIcon
+                                                icon={GripVertical}
+                                                size={13}
+                                            />
+                                        </span>
+                                    )}
+                                </Show>
                                 <ActionTooltip
                                     text={
                                         isActive()
-                                            ? "Exit edit mode"
-                                            : `Edit ${props.nodeId} in Visual Builder`
+                                            ? "Deselect node"
+                                            : `Inspect ${props.nodeId}`
                                     }
                                 >
                                     <IconButton
@@ -764,11 +1204,10 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                                         variant={
                                             isActive() ? "filled" : "tonal"
                                         }
-                                        color={isActive() ? "error" : undefined}
                                         aria-label={
                                             isActive()
-                                                ? `Exit editing ${props.nodeId}`
-                                                : `Edit ${props.nodeId} in Visual Builder`
+                                                ? `Deselect ${props.nodeId}`
+                                                : `Inspect ${props.nodeId}`
                                         }
                                         icon={
                                             <LucideIcon
@@ -786,16 +1225,71 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                                         }}
                                     />
                                 </ActionTooltip>
+                                <Show
+                                    when={isEditMode() && ctx().onDuplicateNode}
+                                >
+                                    {(_canDup) => (
+                                        <ActionTooltip text="Duplicate">
+                                            <IconButton
+                                                type="button"
+                                                size="xsmall"
+                                                variant="standard"
+                                                aria-label={`Duplicate ${props.nodeId}`}
+                                                icon={
+                                                    <LucideIcon
+                                                        icon={Copy}
+                                                        size={13}
+                                                    />
+                                                }
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    ctx().onDuplicateNode?.(
+                                                        schemaPath(),
+                                                    );
+                                                }}
+                                            />
+                                        </ActionTooltip>
+                                    )}
+                                </Show>
+                                <Show when={isEditMode() && ctx().onDeleteNode}>
+                                    {(_canDel) => (
+                                        <ActionTooltip text="Delete">
+                                            <IconButton
+                                                type="button"
+                                                size="xsmall"
+                                                variant="standard"
+                                                color="error"
+                                                aria-label={`Delete ${props.nodeId}`}
+                                                icon={
+                                                    <LucideIcon
+                                                        icon={Trash2}
+                                                        size={13}
+                                                    />
+                                                }
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    ctx().onDeleteNode?.(
+                                                        schemaPath(),
+                                                    );
+                                                }}
+                                            />
+                                        </ActionTooltip>
+                                    )}
+                                </Show>
                             </div>
-                            <div
-                                class={resizeHandleStyles}
-                                data-preview-resize=""
-                                role="separator"
-                                aria-orientation="vertical"
-                                aria-label={`Resize ${props.nodeId} width`}
-                                title="Drag to resize column span (1–12)"
-                                onPointerDown={startResize}
-                            />
+                            <Show when={isEditMode()}>
+                                {(_editResize) => (
+                                    <div
+                                        class={resizeHandleStyles}
+                                        data-preview-resize=""
+                                        role="separator"
+                                        aria-orientation="vertical"
+                                        aria-label={`Resize ${props.nodeId} width`}
+                                        title="Drag to resize column span (1–12)"
+                                        onPointerDown={startResize}
+                                    />
+                                )}
+                            </Show>
                         </>
                     )}
                 </Show>

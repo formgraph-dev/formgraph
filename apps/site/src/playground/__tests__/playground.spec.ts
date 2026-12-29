@@ -4,14 +4,22 @@ import { describe, expect, it } from "vitest";
 
 import {
     applyContainerColumns,
+    applyDropOnContainer,
+    applyDropOnNode,
     arrayDraftToNode,
     builderDraftToNode,
     contentDraftToNode,
+    createDesignSchema,
     createNewFieldDraft,
     createNewNode,
+    deleteSchemaNode,
     duplicateNode,
+    duplicateSchemaNode,
     extractContainerColumns,
+    findNodeAtPath,
     groupDraftToNode,
+    insertSchemaNode,
+    moveSchemaNode,
     nodeToArrayDraft,
     nodeToBuilderDraft,
     nodeToContentDraft,
@@ -36,6 +44,13 @@ import {
     PLAYGROUND_PRESETS,
 } from "../presets";
 import { validatePlaygroundSchema } from "../validateSchema";
+import {
+    clampZoom,
+    computeFitToScreenZoom,
+    computeFitZoom,
+    resolveActiveLayoutBreakpoint,
+    resolveLogicalWidth,
+} from "../viewport";
 
 describe("Playground presets, validation, data sources, builder, and debugger", () => {
     it("validates and compiles every built-in preset cleanly", () => {
@@ -830,5 +845,108 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             8,
         );
         expect(JSON.parse(resized!).structure[0].layout.span).toBe(8);
+    });
+
+    it("strips FormGraph logic in edit mode while tracking conditional paths", () => {
+        const orderSchema = getPresetById("order-form").schema;
+        const design = createDesignSchema(orderSchema);
+        expect(design.conditionalPaths.has("shipping")).toBe(true);
+
+        const engine = createFormEngine({ schema: design.schema });
+        // Shipping group is visible even though needsShipping is not toggled on
+        expect(engine.field("shipping.street").get().visible).toBe(true);
+        // Validation does not block when conditions/rules are stripped
+        expect(engine.field("customerName").get().required).toBe(false);
+        engine.dispose();
+    });
+
+    it("supports drag-and-drop palette insertion, cross-container moves, duplication, and deletion", () => {
+        const orderJson = formatPresetSchema(
+            getPresetById("order-form").schema,
+        );
+
+        // Insert a palette field before customerEmail
+        const inserted = applyDropOnNode(
+            orderJson,
+            [],
+            "customerEmail",
+            "before",
+            { kind: "palette", addKind: "text" },
+        );
+        expect(inserted).not.toBeNull();
+        const afterInsert = parseSchemaForBuilder(inserted!.schemaText)!;
+        const newIdx = afterInsert.nodes.findIndex(
+            (n) => n.id === inserted!.activePath[0],
+        );
+        const emailIdx = afterInsert.nodes.findIndex(
+            (n) => n.id === "customerEmail",
+        );
+        expect(newIdx).toBe(emailIdx - 1);
+
+        // Move the inserted node into the shipping group
+        const moved = applyDropOnContainer(inserted!.schemaText, ["shipping"], {
+            kind: "node",
+            parentPath: [],
+            nodeId: inserted!.activePath[0]!,
+        });
+        expect(moved).not.toBeNull();
+        expect(moved!.activePath[0]).toBe("shipping");
+        const foundMoved = findNodeAtPath(
+            parseSchemaForBuilder(moved!.schemaText)!.nodes,
+            moved!.activePath,
+        );
+        expect(foundMoved).not.toBeNull();
+
+        // Prevent moving a group into itself
+        expect(
+            moveSchemaNode(moved!.schemaText, [], "shipping", ["shipping"], 0),
+        ).toBeNull();
+
+        // Duplicate and delete the moved node
+        const duped = duplicateSchemaNode(moved!.schemaText, moved!.activePath);
+        expect(duped).not.toBeNull();
+        expect(duped!.duplicatedPath[0]).toBe("shipping");
+
+        const deleted = deleteSchemaNode(
+            duped!.schemaText,
+            duped!.duplicatedPath,
+        );
+        expect(deleted).not.toBeNull();
+        expect(
+            findNodeAtPath(
+                parseSchemaForBuilder(deleted!)!.nodes,
+                duped!.duplicatedPath,
+            ),
+        ).toBeNull();
+
+        // Direct insertSchemaNode at index 0
+        const atZero = insertSchemaNode(deleted!, [], 0, "content");
+        expect(atZero).not.toBeNull();
+        expect(parseSchemaForBuilder(atZero!.schemaText)!.nodes[0]?.id).toBe(
+            atZero!.insertedPath[0],
+        );
+    });
+
+    it("computes logical breakpoint widths and zoom scaling accurately", () => {
+        expect(resolveLogicalWidth("xs", 1200)).toBe(375);
+        expect(resolveLogicalWidth("lg", 800)).toBe(1024);
+        expect(resolveLogicalWidth("xl", 800)).toBe(1280);
+        expect(resolveLogicalWidth("auto", 948)).toBe(900);
+
+        expect(computeFitZoom(800, 1280)).toBeCloseTo(0.59, 2);
+        expect(computeFitZoom(1400, 768)).toBe(1);
+        expect(computeFitToScreenZoom(900, 600, 1024, 900)).toBeCloseTo(
+            0.61,
+            2,
+        );
+        expect(computeFitToScreenZoom(1200, 800, 375, 320)).toBe(1);
+        expect(clampZoom(5)).toBe(2);
+        expect(clampZoom(0.1)).toBe(0.25);
+
+        expect(resolveActiveLayoutBreakpoint(375)).toBe("xs");
+        expect(resolveActiveLayoutBreakpoint(640)).toBe("sm");
+        expect(resolveActiveLayoutBreakpoint(768)).toBe("md");
+        expect(resolveActiveLayoutBreakpoint(1024)).toBe("lg");
+        expect(resolveActiveLayoutBreakpoint(1280)).toBe("xl");
     });
 });

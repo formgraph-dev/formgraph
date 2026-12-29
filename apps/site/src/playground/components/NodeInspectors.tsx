@@ -210,21 +210,19 @@ export function FieldInspector(props: {
         <Show when={draft()}>
             {(d) => (
                 <div class={inspectorWrapStyles}>
-                    <div class={gridTwoStyles}>
-                        <TextField
-                            variant="outlined"
-                            label="Field ID"
-                            value={d().id}
-                            error={props.idError}
-                            onValueChange={(ev) => commit({ id: ev.value })}
-                        />
-                        <TextField
-                            variant="outlined"
-                            label="Label"
-                            value={d().label}
-                            onValueChange={(ev) => commit({ label: ev.value })}
-                        />
-                    </div>
+                    <TextField
+                        variant="outlined"
+                        label="Field ID"
+                        value={d().id}
+                        error={props.idError}
+                        onValueChange={(ev) => commit({ id: ev.value })}
+                    />
+                    <TextField
+                        variant="outlined"
+                        label="Label"
+                        value={d().label}
+                        onValueChange={(ev) => commit({ label: ev.value })}
+                    />
 
                     <div class={rowBetweenStyles}>
                         <Text
@@ -702,21 +700,19 @@ export function GroupInspector(props: {
         <Show when={draft()}>
             {(d) => (
                 <div class={inspectorWrapStyles}>
-                    <div class={gridTwoStyles}>
-                        <TextField
-                            variant="outlined"
-                            label="Group ID"
-                            value={d().id}
-                            error={props.idError}
-                            onValueChange={(ev) => commit({ id: ev.value })}
-                        />
-                        <TextField
-                            variant="outlined"
-                            label="Label"
-                            value={d().label}
-                            onValueChange={(ev) => commit({ label: ev.value })}
-                        />
-                    </div>
+                    <TextField
+                        variant="outlined"
+                        label="Group ID"
+                        value={d().id}
+                        error={props.idError}
+                        onValueChange={(ev) => commit({ id: ev.value })}
+                    />
+                    <TextField
+                        variant="outlined"
+                        label="Label"
+                        value={d().label}
+                        onValueChange={(ev) => commit({ label: ev.value })}
+                    />
                     <div class={chipRowStyles}>
                         <Chip
                             type="button"
@@ -792,21 +788,19 @@ export function ContentInspector(props: {
         <Show when={draft()}>
             {(d) => (
                 <div class={inspectorWrapStyles}>
-                    <div class={gridTwoStyles}>
-                        <TextField
-                            variant="outlined"
-                            label="Callout ID"
-                            value={d().id}
-                            error={props.idError}
-                            onValueChange={(ev) => commit({ id: ev.value })}
-                        />
-                        <TextField
-                            variant="outlined"
-                            label="Title"
-                            value={d().label}
-                            onValueChange={(ev) => commit({ label: ev.value })}
-                        />
-                    </div>
+                    <TextField
+                        variant="outlined"
+                        label="Callout ID"
+                        value={d().id}
+                        error={props.idError}
+                        onValueChange={(ev) => commit({ id: ev.value })}
+                    />
+                    <TextField
+                        variant="outlined"
+                        label="Title"
+                        value={d().label}
+                        onValueChange={(ev) => commit({ label: ev.value })}
+                    />
                     <div class={rowBetweenStyles}>
                         <Text
                             as="span"
@@ -891,21 +885,19 @@ export function ArrayInspector(props: {
         <Show when={draft()}>
             {(d) => (
                 <div class={inspectorWrapStyles}>
-                    <div class={gridTwoStyles}>
-                        <TextField
-                            variant="outlined"
-                            label="Array ID"
-                            value={d().id}
-                            error={props.idError}
-                            onValueChange={(ev) => commit({ id: ev.value })}
-                        />
-                        <TextField
-                            variant="outlined"
-                            label="Label"
-                            value={d().label}
-                            onValueChange={(ev) => commit({ label: ev.value })}
-                        />
-                    </div>
+                    <TextField
+                        variant="outlined"
+                        label="Array ID"
+                        value={d().id}
+                        error={props.idError}
+                        onValueChange={(ev) => commit({ id: ev.value })}
+                    />
+                    <TextField
+                        variant="outlined"
+                        label="Label"
+                        value={d().label}
+                        onValueChange={(ev) => commit({ label: ev.value })}
+                    />
                     <InspectorSection
                         title="Item limits"
                         icon={SlidersHorizontal}

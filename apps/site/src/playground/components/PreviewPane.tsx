@@ -29,7 +29,13 @@ import {
 
 import { ActionTooltip } from "./ActionTooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { PreviewLinkProvider, usePreviewSnapshot } from "./PreviewLinkContext";
+import {
+    CanvasDropZone,
+    PreviewLinkProvider,
+    usePreviewSnapshot,
+    type BuilderMode,
+    type PreviewDragState,
+} from "./PreviewLinkContext";
 import { playgroundRenderers } from "./pureformRenderers";
 
 const previewWrapStyles = css({
@@ -70,8 +76,6 @@ const formCardStyles = css({
     display: "flex",
     flexDirection: "column",
     gap: "1rem",
-    containerName: "fg-form",
-    containerType: "inline-size",
 });
 
 const formGridStyles = css({
@@ -139,13 +143,19 @@ type PlaygroundEngine = FormEngine & {
 function PreviewInner(props: {
     readonly engine: PlaygroundEngine;
     readonly targetId: string;
+    readonly mode: BuilderMode;
+    readonly onClearSelection?: () => void;
 }): SolidElement {
     const form = useForm();
     const wiz = useWizard();
     const snapshotRects = usePreviewSnapshot();
+    const isEditMode = () => props.mode === "edit";
     const canUndo = useReadable(() => props.engine.history.canUndo);
     const canRedo = useReadable(() => props.engine.history.canRedo);
     const hasSteps = createMemo(() => wiz.steps().length > 1);
+    const isEmptyStructure = createMemo(
+        () => props.engine.schema.schema.structure.length === 0,
+    );
     const [submitStatus, setSubmitStatus] = createSignal<string | null>(null);
     const [stepMsg, setStepMsg] = createSignal<string | null>(null);
     const [errorStep, setErrorStep] = createSignal<number | null>(null);
@@ -154,6 +164,12 @@ function PreviewInner(props: {
     const advanceNext = (targetStep?: number) => {
         setStepMsg(null);
         setErrorStep(null);
+        if (isEditMode()) {
+            const nextStep =
+                targetStep !== undefined ? targetStep : wiz.current() + 1;
+            wiz.goTo(nextStep);
+            return;
+        }
         const fromStep = wiz.current();
         void wiz.next({ confirm: true }).then((res) => {
             if (!res.ok) {
@@ -172,74 +188,90 @@ function PreviewInner(props: {
     const stepperItems = createMemo(() =>
         wiz.steps().map((step) => ({
             label: step.label ?? step.id,
-            disabled: !step.visited && !step.active,
-            error: errorStep() === step.index,
+            disabled: isEditMode() ? false : !step.visited && !step.active,
+            error: isEditMode() ? false : errorStep() === step.index,
         })),
     );
 
     const handleSubmit = async (e: SubmitEvent) => {
         e.preventDefault();
+        if (isEditMode()) return;
         setSubmitStatus(null);
         const result = await props.engine.submit();
         if (result.status === "ok") {
             setSubmitStatus(
-                "Submitted! Open the Submissions tab to inspect the recorded payload and response.",
+                "Submitted! Open the Submits inspector tab to inspect the recorded payload and response.",
             );
         } else {
             setSubmitStatus(
-                `Submission blocked or rejected (${result.status}). Check field errors or the Submissions tab.`,
+                `Submission blocked or rejected (${result.status}). Check field errors or the Submits tab.`,
             );
         }
     };
 
     return (
         <div class={previewWrapStyles}>
-            <div class={statusBarStyles}>
-                <div class={badgeGroupStyles}>
-                    <span class={pillStyles}>
-                        {form().valid ? "Valid" : "Has errors"}
-                    </span>
-                    <span class={pillStyles}>
-                        {form().dirty ? "Dirty" : "Clean"}
-                    </span>
-                    <Show when={form().submitting}>
-                        {(_shown) => (
-                            <span class={pillStyles}>Submitting…</span>
-                        )}
-                    </Show>
-                </div>
-                <div class={buttonGroupStyles}>
-                    <ActionTooltip
-                        text={canUndo() ? "Undo" : "Nothing to undo"}
-                    >
-                        <IconButton
-                            type="button"
-                            size="small"
-                            aria-label="Undo"
-                            disabled={form().submitting || !canUndo()}
-                            icon={<LucideIcon icon={Undo2} size={18} />}
-                            onClick={() => props.engine.history.undo()}
-                        />
-                    </ActionTooltip>
-                    <ActionTooltip
-                        text={canRedo() ? "Redo" : "Nothing to redo"}
-                    >
-                        <IconButton
-                            type="button"
-                            size="small"
-                            aria-label="Redo"
-                            disabled={form().submitting || !canRedo()}
-                            icon={<LucideIcon icon={Redo2} size={18} />}
-                            onClick={() => props.engine.history.redo()}
-                        />
-                    </ActionTooltip>
-                </div>
-            </div>
+            <Show when={!isEditMode()}>
+                {(_active) => (
+                    <div class={statusBarStyles}>
+                        <div class={badgeGroupStyles}>
+                            <span class={pillStyles}>
+                                {form().valid ? "Valid" : "Has errors"}
+                            </span>
+                            <span class={pillStyles}>
+                                {form().dirty ? "Dirty" : "Clean"}
+                            </span>
+                            <Show when={form().submitting}>
+                                {(_shown) => (
+                                    <span class={pillStyles}>Submitting…</span>
+                                )}
+                            </Show>
+                        </div>
+                        <div class={buttonGroupStyles}>
+                            <ActionTooltip
+                                text={
+                                    canUndo()
+                                        ? "Undo form value"
+                                        : "Nothing to undo"
+                                }
+                            >
+                                <IconButton
+                                    type="button"
+                                    size="small"
+                                    aria-label="Undo form value"
+                                    disabled={form().submitting || !canUndo()}
+                                    icon={<LucideIcon icon={Undo2} size={18} />}
+                                    onClick={() => props.engine.history.undo()}
+                                />
+                            </ActionTooltip>
+                            <ActionTooltip
+                                text={
+                                    canRedo()
+                                        ? "Redo form value"
+                                        : "Nothing to redo"
+                                }
+                            >
+                                <IconButton
+                                    type="button"
+                                    size="small"
+                                    aria-label="Redo form value"
+                                    disabled={form().submitting || !canRedo()}
+                                    icon={<LucideIcon icon={Redo2} size={18} />}
+                                    onClick={() => props.engine.history.redo()}
+                                />
+                            </ActionTooltip>
+                        </div>
+                    </div>
+                )}
+            </Show>
 
             <Card.Root variant="outlined">
                 <form
                     class={formCardStyles}
                     novalidate
+                    onClick={() => {
+                        if (isEditMode()) props.onClearSelection?.();
+                    }}
                     onPointerDown={snapshotRects}
                     onKeyDown={snapshotRects}
                     onSubmit={(e) => void handleSubmit(e)}
@@ -247,7 +279,10 @@ function PreviewInner(props: {
                     <Show when={hasSteps()}>
                         {(_shown) => (
                             <>
-                                <div class={wizardBarStyles}>
+                                <div
+                                    class={wizardBarStyles}
+                                    onClick={(e) => e.stopPropagation()}
+                                >
                                     <Stepper
                                         aria-label="Wizard steps"
                                         step={wiz.current()}
@@ -255,7 +290,10 @@ function PreviewInner(props: {
                                         onStepChange={(d) => {
                                             const current = wiz.current();
                                             if (d.step === current) return;
-                                            if (d.step < current) {
+                                            if (
+                                                isEditMode() ||
+                                                d.step < current
+                                            ) {
                                                 setStepMsg(null);
                                                 setErrorStep(null);
                                                 wiz.goTo(d.step);
@@ -277,17 +315,27 @@ function PreviewInner(props: {
                         )}
                     >
                         <FormRenderer renderers={playgroundRenderers} />
+                        <CanvasDropZone
+                            parentPath={[]}
+                            empty={isEmptyStructure()}
+                            label="Drag components from the palette here"
+                        />
                     </div>
 
                     <Separator />
 
-                    <div class={actionsRowStyles}>
+                    <div
+                        class={actionsRowStyles}
+                        onClick={(e) => e.stopPropagation()}
+                    >
                         <div class={buttonGroupStyles}>
                             <ActionTooltip
                                 text={
-                                    hasSteps() && wiz.canNext()
-                                        ? "Advance to the last step to submit"
-                                        : "Submit form"
+                                    isEditMode()
+                                        ? "Switch to Active mode to test submission"
+                                        : hasSteps() && wiz.canNext()
+                                          ? "Advance to the last step to submit"
+                                          : "Submit form"
                                 }
                             >
                                 <Button
@@ -299,6 +347,7 @@ function PreviewInner(props: {
                                             : "Submit"
                                     }
                                     disabled={
+                                        isEditMode() ||
                                         form().submitting ||
                                         (hasSteps() && wiz.canNext())
                                     }
@@ -306,9 +355,11 @@ function PreviewInner(props: {
                             </ActionTooltip>
                             <ActionTooltip
                                 text={
-                                    form().dirty
-                                        ? "Reset form"
-                                        : "Nothing to reset"
+                                    isEditMode()
+                                        ? "Switch to Active mode to reset form values"
+                                        : form().dirty
+                                          ? "Reset form"
+                                          : "Nothing to reset"
                                 }
                             >
                                 <Button
@@ -317,7 +368,9 @@ function PreviewInner(props: {
                                     color="error"
                                     label="Reset"
                                     disabled={
-                                        form().submitting || !form().dirty
+                                        isEditMode() ||
+                                        form().submitting ||
+                                        !form().dirty
                                     }
                                     onClick={() => setConfirmResetOpen(true)}
                                 />
@@ -383,7 +436,7 @@ function PreviewInner(props: {
                         </Show>
                     </div>
 
-                    <Show when={stepMsg()}>
+                    <Show when={!isEditMode() && stepMsg()}>
                         {(msg) => (
                             <Text as="p" textStyle="bodySmall">
                                 {msg()}
@@ -391,7 +444,7 @@ function PreviewInner(props: {
                         )}
                     </Show>
 
-                    <Show when={submitStatus()}>
+                    <Show when={!isEditMode() && submitStatus()}>
                         {(msg) => (
                             <div
                                 class={feedbackBannerStyles}
@@ -428,10 +481,26 @@ function PreviewInner(props: {
 export interface PreviewPaneProps {
     readonly engine: PlaygroundEngine | null;
     readonly targetId: string;
+    readonly mode?: BuilderMode;
+    readonly conditionalPaths?: ReadonlySet<string>;
+    readonly dragging?: () => PreviewDragState | null;
+    readonly setDragging?: (next: PreviewDragState | null) => void;
     readonly presetId?: string;
     readonly activeNodePath?: readonly string[] | null;
     readonly onEditNode?: (path: readonly string[]) => void;
     readonly onExitEdit?: () => void;
+    readonly onDuplicateNode?: (path: readonly string[]) => void;
+    readonly onDeleteNode?: (path: readonly string[]) => void;
+    readonly onDropOnNode?: (
+        targetParentPath: readonly string[],
+        targetNodeId: string,
+        edge: "before" | "after",
+        payload: PreviewDragState,
+    ) => void;
+    readonly onDropOnContainer?: (
+        targetParentPath: readonly string[],
+        payload: PreviewDragState,
+    ) => void;
     readonly onReorderNode?: (
         parentPath: readonly string[],
         fromId: string,
@@ -445,9 +514,17 @@ export function PreviewPane(props: PreviewPaneProps): SolidElement {
         <PreviewLinkProvider
             resetKey={props.presetId}
             engineKey={props.engine}
+            mode={() => props.mode ?? "active"}
+            conditionalPaths={() => props.conditionalPaths ?? new Set<string>()}
+            dragging={props.dragging}
+            setDragging={props.setDragging}
             activePath={() => props.activeNodePath ?? null}
             onEditNode={(path) => props.onEditNode?.(path)}
             onExitEdit={props.onExitEdit}
+            onDuplicateNode={props.onDuplicateNode}
+            onDeleteNode={props.onDeleteNode}
+            onDropOnNode={props.onDropOnNode}
+            onDropOnContainer={props.onDropOnContainer}
             onReorderNode={props.onReorderNode}
             onResizeNode={props.onResizeNode}
         >
@@ -457,8 +534,8 @@ export function PreviewPane(props: PreviewPaneProps): SolidElement {
                     <Card.Root variant="outlined">
                         <div class={formCardStyles}>
                             <Text as="p" textStyle="bodyMedium">
-                                Enter a valid FormGraph 1.0 schema in the editor
-                                to preview the live form.
+                                Enter a valid FormGraph 1.0 schema in the JSON
+                                Schema inspector to render the form.
                             </Text>
                         </div>
                     </Card.Root>
@@ -469,6 +546,8 @@ export function PreviewPane(props: PreviewPaneProps): SolidElement {
                         <PreviewInner
                             engine={engine()}
                             targetId={props.targetId}
+                            mode={props.mode ?? "active"}
+                            onClearSelection={props.onExitEdit}
                         />
                     </FormProvider>
                 )}
