@@ -1,7 +1,6 @@
 import {
     defineBuiltinMacro,
     type Conditions,
-    type Macro,
     type MacroOutputNode,
     type Scalar,
     type SelectOption,
@@ -50,7 +49,7 @@ export type MultiChoiceWithNoneArgs = z.infer<
  * Expands to a `multi-choice` field with an exclusive "None" option enforced
  * via a self-targeting `set` effect.
  */
-export const multiChoiceWithNone: Macro = defineBuiltinMacro({
+export const multiChoiceWithNone = defineBuiltinMacro({
     id: "multi-choice-with-none",
     version: "1.0.0",
     args: MultiChoiceWithNoneArgsSchema,

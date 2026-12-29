@@ -3,7 +3,6 @@ import {
     type Conditions,
     type InputField,
     type Json,
-    type Macro,
     type MacroOutputNode,
     type Text,
     type ValidationRule,
@@ -53,7 +52,7 @@ export type ListArgs = z.infer<typeof ListArgsSchema>;
  *
  * Expands to an `array` node whose `item` is a single scalar field.
  */
-export const list: Macro = defineBuiltinMacro({
+export const list = defineBuiltinMacro({
     id: "list",
     version: "1.0.0",
     args: ListArgsSchema,

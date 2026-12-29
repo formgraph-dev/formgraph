@@ -1,13 +1,24 @@
-import type { Macro, MacroRegistry } from "@formgraph/schema";
+import type {
+    Macro,
+    MacroRegistry,
+    RegistryEntries,
+    schemaTypes,
+} from "@formgraph/schema";
 
-import { carryForward } from "./carry-forward.js";
-import { choiceWithOther } from "./choice-with-other.js";
-import { hierarchy } from "./hierarchy.js";
-import { list } from "./list.js";
-import { multiChoiceWithNone } from "./multi-choice-with-none.js";
-import { resetWhen } from "./reset-when.js";
-import { variable } from "./variable.js";
-import { yesNo } from "./yes-no.js";
+import { carryForward, type CarryForwardArgs } from "./carry-forward.js";
+import {
+    choiceWithOther,
+    type ChoiceWithOtherArgs,
+} from "./choice-with-other.js";
+import { hierarchy, type HierarchyArgs } from "./hierarchy.js";
+import { list, type ListArgs } from "./list.js";
+import {
+    multiChoiceWithNone,
+    type MultiChoiceWithNoneArgs,
+} from "./multi-choice-with-none.js";
+import { resetWhen, type ResetWhenArgs } from "./reset-when.js";
+import { variable, type VariableArgs } from "./variable.js";
+import { yesNo, type YesNoArgs } from "./yes-no.js";
 
 export { carryForward, type CarryForwardArgs } from "./carry-forward.js";
 export {
@@ -23,6 +34,51 @@ export {
 export { resetWhen, type ResetWhenArgs } from "./reset-when.js";
 export { variable, type VariableArgs } from "./variable.js";
 export { yesNo, type YesNoArgs } from "./yes-no.js";
+
+export interface StandardMacroEntries {
+    readonly "choice-with-other": {
+        readonly params: ChoiceWithOtherArgs;
+        readonly output: unknown;
+    };
+    readonly "multi-choice-with-none": {
+        readonly params: MultiChoiceWithNoneArgs;
+        readonly output: unknown;
+    };
+    readonly "carry-forward": {
+        readonly params: CarryForwardArgs;
+        readonly output: unknown;
+    };
+    readonly variable: {
+        readonly params: VariableArgs;
+        readonly output: unknown;
+    };
+    readonly "yes-no": {
+        readonly params: YesNoArgs;
+        readonly output: unknown;
+    };
+    readonly list: {
+        readonly params: ListArgs;
+        readonly output: unknown;
+    };
+    readonly "reset-when": {
+        readonly params: ResetWhenArgs;
+        readonly output: unknown;
+    };
+    readonly hierarchy: {
+        readonly params: HierarchyArgs;
+        readonly output: unknown;
+    };
+}
+
+export type WithStandardMacros<R> = R extends {
+    readonly [schemaTypes]?: RegistryEntries;
+}
+    ? R & {
+          readonly [schemaTypes]?: {
+              readonly macros: StandardMacroEntries;
+          };
+      }
+    : R;
 
 /**
  * All 8 standard Formgraph macros from `docs/design/15-macros.md` §7.
@@ -47,11 +103,12 @@ export type MacroRegistrar =
     | { macro(id: string, macro: Macro): unknown };
 
 /**
- * Registers all 8 standard macros onto a `MacroRegistry` or engine `Registry`.
+ * Registers all 8 standard macros onto a `MacroRegistry` or engine `Registry`,
+ * preserving typed macro entries for `defineSchema` when passed a typed `Registry`.
  */
 export function registerStandardMacros<R extends MacroRegistrar>(
     registry: R,
-): R {
+): WithStandardMacros<R> {
     for (const m of standardMacros) {
         if ("register" in registry && typeof registry.register === "function") {
             registry.register(m);
@@ -62,5 +119,5 @@ export function registerStandardMacros<R extends MacroRegistrar>(
             registry.macro(m.id, m);
         }
     }
-    return registry;
+    return registry as unknown as WithStandardMacros<R>;
 }

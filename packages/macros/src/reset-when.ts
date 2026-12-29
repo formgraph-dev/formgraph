@@ -2,7 +2,6 @@ import {
     defineBuiltinMacro,
     type Condition,
     type Effect,
-    type Macro,
     type MacroOutputNode,
 } from "@formgraph/schema";
 import { z } from "zod";
@@ -36,7 +35,7 @@ export type ResetWhenArgs = z.infer<typeof ResetWhenArgsSchema>;
  * targeting `./<target.id>` onto each watched field in `sources`, and emits
  * the source fields followed by `target`.
  */
-export const resetWhen: Macro = defineBuiltinMacro({
+export const resetWhen = defineBuiltinMacro({
     id: "reset-when",
     version: "1.0.0",
     args: ResetWhenArgsSchema,

@@ -121,6 +121,18 @@ export type ValidatorEntryFromReg<Reg> = Reg extends {
       }
     : ValidatorEntry;
 
+export type MacroEntryFromDef<M, Out = unknown> = M extends {
+    readonly args: infer S extends StandardSchemaV1<any, any>;
+}
+    ? {
+          readonly params: InferSchemaInput<S>;
+          readonly output: Out;
+      }
+    : {
+          readonly params: unknown;
+          readonly output: Out;
+      };
+
 export type OutboundTransformerFn<P = Json, O = Json> = (input: {
     readonly payload: P;
     readonly mode: "full" | "patch";
@@ -695,8 +707,12 @@ export type EntriesFromInit<
               : never)
         | MergePluginGatesFromInit<Init["plugins"]>;
     readonly macros: Base["macros"] &
-        (Init["macros"] extends Readonly<Record<string, unknown>>
-            ? Record<keyof Init["macros"] & string, MacroEntry>
+        (Init["macros"] extends Readonly<Record<string, Macro>>
+            ? {
+                  [K in keyof Init["macros"] & string]: MacroEntryFromDef<
+                      Init["macros"][K]
+                  >;
+              }
             : Record<never, MacroEntry>);
     readonly outboundTransformers: Overwrite<
         Base["outboundTransformers"],
@@ -1007,15 +1023,14 @@ export class Registry<
         >;
     }
 
-    macro<const Id extends string, Out = Json>(
+    macro<const Id extends string, const M extends Macro = Macro, Out = Json>(
         id: Id,
-        macro: Macro,
+        macro: M,
     ): Registry<
         MergeEntryField<
             E,
             "macros",
-            E["macros"] &
-                Record<Id, { readonly params: unknown; readonly output: Out }>
+            E["macros"] & Record<Id, MacroEntryFromDef<M, Out>>
         >
     > {
         if (
@@ -1024,18 +1039,14 @@ export class Registry<
             "expand" in macro &&
             typeof (macro as Macro).expand === "function"
         ) {
-            assertValidMacroId(macro as Macro, id);
+            assertValidMacroId(macro, id);
         }
         this.macros.register(id, macro);
         return this as unknown as Registry<
             MergeEntryField<
                 E,
                 "macros",
-                E["macros"] &
-                    Record<
-                        Id,
-                        { readonly params: unknown; readonly output: Out }
-                    >
+                E["macros"] & Record<Id, MacroEntryFromDef<M, Out>>
             >
         >;
     }

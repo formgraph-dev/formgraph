@@ -1,7 +1,6 @@
 import {
     defineBuiltinMacro,
     type Conditions,
-    type Macro,
     type MacroOutputNode,
     type Scalar,
     type SelectOption,
@@ -52,7 +51,7 @@ export type ChoiceWithOtherArgs = z.infer<typeof ChoiceWithOtherArgsSchema>;
  * Expands to a `choice` field plus a sibling `text` field visible (and optionally
  * required) when the `otherValue` option is selected, with `whenHidden: "clear"`.
  */
-export const choiceWithOther: Macro = defineBuiltinMacro({
+export const choiceWithOther = defineBuiltinMacro({
     id: "choice-with-other",
     version: "1.0.0",
     args: ChoiceWithOtherArgsSchema,

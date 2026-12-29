@@ -54,6 +54,14 @@ export interface Macro {
     ): MacroOutputNode | MacroOutputNode[];
 }
 
+export interface TypedMacro<
+    Id extends string = string,
+    TSchema extends StandardSchemaV1 = StandardSchemaV1,
+> extends Macro {
+    readonly id: Id;
+    readonly args: TSchema;
+}
+
 export interface MacroDefinition<
     TSchema extends StandardSchemaV1 = StandardSchemaV1<unknown, MacroNode>,
 > {
@@ -147,17 +155,23 @@ const SOURCE_CHAIN_SYMBOL = Symbol("formgraph.macroSourceChain");
  */
 const MACRO_ID_RE = /^[a-z][a-z0-9-]*(?:@[1-9][0-9]*)?$/;
 
-export function defineMacro<TSchema extends StandardSchemaV1>(
-    macro: MacroDefinition<TSchema>,
-): Macro {
-    return { ...macro } as unknown as Macro;
+export function defineMacro<
+    const Id extends string,
+    TSchema extends StandardSchemaV1,
+>(
+    macro: MacroDefinition<TSchema> & { readonly id: Id },
+): TypedMacro<Id, TSchema> {
+    return { ...macro } as unknown as TypedMacro<Id, TSchema>;
 }
 
-export function defineBuiltinMacro<TSchema extends StandardSchemaV1>(
-    macro: MacroDefinition<TSchema>,
-): Macro {
+export function defineBuiltinMacro<
+    const Id extends string,
+    TSchema extends StandardSchemaV1,
+>(
+    macro: MacroDefinition<TSchema> & { readonly id: Id },
+): TypedMacro<Id, TSchema> {
     return Object.defineProperty(
-        { ...macro } as unknown as Macro,
+        { ...macro } as unknown as TypedMacro<Id, TSchema>,
         BUILTIN_MACRO_SYMBOL,
         {
             value: true,

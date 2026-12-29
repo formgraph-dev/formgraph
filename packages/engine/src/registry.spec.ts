@@ -1,4 +1,4 @@
-import type { StandardSchemaV1 } from "@formgraph/schema";
+import { defineMacro, type StandardSchemaV1 } from "@formgraph/schema";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
@@ -101,6 +101,99 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         expect(reg.optionsProviders.has("x-opts")).toBe(true);
         expect(reg.selectedResolvers.has("x-sel")).toBe(true);
         expect(reg.validationSources.has("x-check")).toBe(true);
+    });
+
+    it("strongly types macro args and registry IDs in defineSchema(registry, schema)", () => {
+        const xTagged = defineMacro({
+            id: "x-tagged",
+            args: makeStandardSchema<{
+                macro: "x-tagged";
+                id: string;
+                count: number;
+            }>(),
+            expand(args) {
+                return {
+                    kind: "field",
+                    id: args.id,
+                    fieldType: "text",
+                    maxLength: args.count,
+                };
+            },
+        });
+
+        const reg = createRegistry()
+            .macro("x-tagged", xTagged)
+            .entitySource("order", () => ({}))
+            .inboundTransformer("orderIn", (x) => x as Record<string, never>)
+            .localeSource("i18n", () => ({}))
+            .schemaSource("dyn", () => [])
+            .optionsProvider("cities", () => [])
+            .selectedResolver("citiesSel", () => [])
+            .validationSource("checkEmail", () => true)
+            .assetStore("s3", {})
+            .effectHandler("x-track", () => undefined);
+
+        const validSchema = defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "typed-refs",
+            localeSourceId: "i18n",
+            load: {
+                entitySourceId: "order",
+                paramKey: "id",
+                transformerId: "orderIn",
+            },
+            nodes: [
+                { macro: "x-tagged", id: "tag", count: 5 },
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "choice",
+                    options: { source: "provider", providerId: "cities" },
+                    selectedResolverId: "citiesSel",
+                    asyncValidations: [{ sourceId: "checkEmail" }],
+                    effects: [{ target: "./city", action: "x-track" }],
+                },
+                {
+                    kind: "field",
+                    id: "avatar",
+                    fieldType: "asset",
+                    storeId: "s3",
+                },
+                {
+                    kind: "dynamic-group",
+                    id: "extra",
+                    discriminator: "./city",
+                    schemaSourceId: "dyn",
+                },
+            ],
+        });
+        expect(validSchema.formId).toBe("typed-refs");
+
+        // Rejects unknown macro ID or wrong macro arg type
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-macro",
+            // @ts-expect-error wrong count type for x-tagged macro
+            nodes: [{ macro: "x-tagged", id: "tag", count: "not-a-number" }],
+        });
+
+        // Rejects unregistered entitySourceId / providerId / validationSource
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-refs",
+            // @ts-expect-error unknown entitySourceId
+            load: { entitySourceId: "nonexistent", paramKey: "id" },
+            // @ts-expect-error unknown providerId and validationSource
+            nodes: [
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "choice",
+                    options: { source: "provider", providerId: "nope" },
+                    asyncValidations: [{ sourceId: "missingSource" }],
+                },
+            ],
+        });
     });
 
     it("supports fluent registration, parent-chain extend, and duplicate rejection", () => {
