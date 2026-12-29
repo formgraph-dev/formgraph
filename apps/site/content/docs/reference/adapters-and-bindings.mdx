@@ -103,22 +103,22 @@ DOM and web input utilities (`packages/binding-web/src/index.ts`). Re-exports al
 
 ## `@formgraph/layout-core`
 
-Pure, zero-DOM layout normalization and 2D grid placement (`packages/layout-core/src/index.ts`). Supports a configurable `gridColumns` denominator (default `12`) and mobile-first responsive cascade (`xs` → `sm` → `md` → `lg` → `xl`).
+Pure, zero-DOM layout normalization and 2D grid placement (`packages/layout-core/src/index.ts`). Supports a configurable track count (`tracks` / `gridColumns`, default `12`), `span: "full"` resolution, and mobile-first responsive cascade (`xs` → `sm` → `md` → `lg` → `xl`).
 
 | Export | Signature / Value | Description |
 | --- | --- | --- |
 | `DEFAULT_GRID_COLUMNS` | `12` | Default number of grid tracks. |
 | `LAYOUT_BREAKPOINTS` | `readonly ["xs", "sm", "md", "lg", "xl"]` | Ordered mobile-first breakpoint names. |
 | `LAYOUT_ALIGNMENTS` | `readonly ["start", "center", "end", "stretch"]` | Valid `justify` / `align` values. |
-| `clampGridColumns` | `(gridColumns?: number) => number` | Clamps a positive `gridColumns` denominator (defaults to `12`). |
+| `clampGridColumns` | `(gridColumns?: number) => number` | Clamps a positive track count / `gridColumns` denominator (defaults to `12`). |
 | `clampTrack` | `(value: unknown, gridColumns?: number) => number \| undefined` | Clamps a single span/start track number to `1..gridColumns`. |
 | `columnsToDefaultSpan` | `(columns: unknown, gridColumns?: number) => number \| undefined` | Converts a column count (`>= 1`) into a default child track span (`Math.max(1, Math.floor(gridColumns / columns))`). |
 | `normalizeResponsiveTracks` | `(tracks: ResponsiveColumns \| unknown, gridColumns?: number) => ResponsiveTrackMap \| undefined` | Normalizes a scalar track count (`{ xs: N }`) or `{ xs..xl }` map into clamped track values. |
 | `normalizeContainerColumns` | `(columns: ContainerColumns \| unknown, gridColumns?: number) => ResponsiveTrackMap \| undefined` | Normalizes a scalar or responsive `layout.columns` map into per-breakpoint default child spans. |
 | `resolveBreakpointValue` | `<T>(map: Partial<Record<LayoutBreakpoint, T>> \| undefined, breakpoint: LayoutBreakpoint, fallback: T) => T` | Resolves a mobile-first cascading value (`xs` → `xl`) at `breakpoint`. |
-| `normalizeNodeLayout` | `(layout: LayoutHints \| undefined, gridColumns?: number) => NormalizedNodeLayout` | Clamps `span` and `start` to `1..gridColumns`, validates alignment, and rounds finite `order` to an integer. |
+| `normalizeNodeLayout` | `(layout: LayoutHints \| undefined, gridColumns?: number) => NormalizedNodeLayout` | Resolves `"full"` spans to `gridColumns`, clamps numeric `span` and `start` to `1..gridColumns`, validates alignment, and rounds finite `order` to an integer. |
 | `needsRowBreak` | `(layout: LayoutHints \| undefined) => boolean` | Returns `true` when `newRow: true` is combined with any explicit `start > 1`. |
-| `solveGridLayout` | `<T extends GridLayoutInputItem>(items: readonly T[], options?: GridSolveOptions) => SolvedGridLayout<T>` | Pure 2D row/column placement solver honoring `order`, `newRow`, `start`, `span`, and `columns` (for Canvas, PDF, React Native, or measurement). |
+| `solveGridLayout` | `<T extends GridLayoutInputItem>(items: readonly T[], options?: GridSolveOptions) => SolvedGridLayout<T>` | Pure 2D row/column placement solver honoring `tracks` (or `gridColumns`), `order`, `newRow`, `start`, `span` (including `"full"`), and `columns` (for Canvas, PDF, React Native, or measurement). |
 
 ## `@formgraph/layout-web`
 
@@ -126,12 +126,12 @@ Reference CSS Grid web layout adapter (`packages/layout-web/src/index.ts` and `@
 
 | Export | Signature / Value | Description |
 | --- | --- | --- |
-| `resolveNodeLayoutStyle` | `(layout: LayoutHints \| undefined, options?: NodeLayoutStyleOptions) => Record<string, string \| number> \| undefined` | Maps `LayoutHints` to `--fg-span-{xs..xl}`, `--fg-start-{xs..xl}`, `--fg-max-span-{xs..xl}`, `--fg-start-base`, `justifySelf`, `alignSelf`, and integer `order` inline styles. |
-| `resolveContainerColumnsStyle` | `(columns: ContainerColumns \| unknown, optionsOrFallback?: number \| ContainerColumnsStyleOptions) => Record<string, string> \| undefined` | Maps scalar or responsive `layout.columns` (plus optional numeric fallback or `{ fallbackDefaultSpan?, gridColumns? }`) to `--fg-grid-columns`, `--fg-default-span`, and `--fg-default-span-{xs..xl}`. |
+| `resolveNodeLayoutStyle` | `(layout: LayoutHints \| undefined, options?: NodeLayoutStyleOptions) => Record<string, string \| number> \| undefined` | Maps `LayoutHints` (using `options.tracks` or `options.gridColumns`, resolving `span: "full"` to the container's track count) to `--fg-span-{xs..xl}`, `--fg-start-{xs..xl}`, `--fg-max-span-{xs..xl}`, `--fg-start-base`, `justifySelf`, `alignSelf`, and integer `order` inline styles. |
+| `resolveContainerColumnsStyle` | `(columns: ContainerColumns \| unknown, optionsOrFallback?: number \| ContainerColumnsStyleOptions) => Record<string, string> \| undefined` | Maps scalar or responsive `layout.columns` (plus optional numeric fallback or `{ fallbackDefaultSpan?, tracks?, gridColumns? }`) to `--fg-grid-columns`, `--fg-default-span`, and `--fg-default-span-{xs..xl}`. |
 | `shouldRenderRowBreak` | `(layout: LayoutHints \| undefined) => boolean` | Alias for `needsRowBreak`; indicates when a renderer should insert a zero-height full-span row-break element before the item. |
 | `resolveRowBreakStyle` | `(layout: LayoutHints \| undefined) => Record<string, number> \| undefined` | Returns `{ order }` for a row-break element so it stays immediately before its associated node when CSS `order` is used. |
 | `computeSpanFromPointer` | `(input: PointerSpanInput) => number` | Converts a horizontal pointer drag into a clamped grid column span (`1..gridColumns`). |
-| `@formgraph/layout-web/styles.css` | CSS subpath | Standalone reference stylesheet defining `.fg-form`, `.fg-grid`, `.fg-item`, and `.fg-row-break` with mobile-first `@container fg-form` container queries derived from the form container width. For nested grids, put `.fg-item` on the outer wrapper and `.fg-grid` on an inner element so parent and child `--fg-default-span*` variables do not collide on the same node. |
+| `@formgraph/layout-web/styles.css` | CSS subpath | Standalone reference stylesheet defining `.fg-form`, `.fg-grid`, `.fg-item`, and `.fg-row-break` with mobile-first `@container fg-form` container queries derived from the form container width. `:where(.fg-grid)` resets `--fg-grid-columns: initial` so nested grids default back to `12` tracks unless they set their own `layout.tracks`. For nested grids, put `.fg-item` on the outer wrapper and `.fg-grid` on an inner element so parent and child `--fg-default-span*` variables do not collide on the same node. |
 
 ## Framework Adapters & Web Renderer Kits
 

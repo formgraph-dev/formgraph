@@ -13,6 +13,7 @@ Pure ESNext and platform-agnostic (no DOM, Node, Bun, or Deno globals). Uses `zo
 - `locales.ts`: Pure ESNext BCP 47 tag validation/normalization and core `{name}` message syntax checks.
 - `migrate.ts`: Schema version parsing, `MigrationRegistry`, and major-version migration runner.
 - `json-schema.ts`: Draft 2020-12 JSON Schema generator derived from `enums.ts`.
+- `macros.ts`: Macro expansion (`expandSchema`), `createMacroRegistry`, and strongly typed `defineMacro` / `defineBuiltinMacro` helpers.
 - `normalize.ts`: Input-to-normalized schema lowering with JSON Pointer provenance map.
 - `validate.ts`: `validateSchemaInput` (Step 3), `schemaInputValidator` (Standard Schema v1), and `validateSchemaCore` (Step 6).
 - `pipeline.ts`: `detectSchema` (Step 1) and `runSchemaPipeline` (Steps 1–4 & 6).

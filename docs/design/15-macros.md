@@ -36,10 +36,22 @@ export type InputNode = InputField | Group<InputNode> | ArrayNode<InputNode> | D
 ```ts
 type MacroOutputNode = InputField | Group<MacroOutputNode> | ArrayNode<MacroOutputNode> | DynamicGroup | Content;   // short forms, never nested macros
 interface Macro {
-  id: string;
-  args: StandardSchemaV1;         // validates the macro node's arguments (E_MACRO_ARGS)
+  readonly id: string;
+  readonly version?: string;
+  readonly args: StandardSchemaV1; // validates the macro node's arguments (E_MACRO_ARGS)
   expand(node: MacroNode, ctx: MacroContext): MacroOutputNode | MacroOutputNode[];
 }
+
+interface MacroDefinition<TSchema extends StandardSchemaV1 = StandardSchemaV1<unknown, MacroNode>> {
+  readonly id: string;
+  readonly version?: string;
+  readonly args: TSchema;
+  expand(node: StandardSchemaV1.InferOutput<TSchema>, ctx: MacroContext): MacroOutputNode | MacroOutputNode[];
+}
+
+// Type-safe helpers that infer `expand`'s `node` parameter from `args`:
+function defineMacro<TSchema extends StandardSchemaV1>(macro: MacroDefinition<TSchema>): Macro;
+function defineBuiltinMacro<TSchema extends StandardSchemaV1>(macro: MacroDefinition<TSchema>): Macro;
 
 interface MacroContext {
   pointer: string;                // JSON Pointer of the macro node in the (migrated) input
@@ -79,8 +91,8 @@ detect → migrate → validate input → normalize → expand macros (+ normali
 A macro can build on another one by calling `ctx.expand`:
 
 ```ts
-const address: Macro = {
-  id: 'address',
+const address: Macro = defineMacro({
+  id: 'x-address',
   args: AddressArgs,
   expand(node, ctx) {
     const location = ctx.expand({ macro: 'hierarchy', id: ctx.uniqueId('location'), levels: …, tree: node.regions });
@@ -88,7 +100,7 @@ const address: Macro = {
     const postcode = { kind: 'field', id: 'postcode', fieldType: 'text', label: 'Postcode' };
     return [{ kind: 'group', id: node.id, dataScope: true, nodes: [street, ...location, postcode] }];
   },
-};
+});
 ```
 
 - `ctx.expand` validates the called macro's `args`, runs it synchronously, and returns **core nodes**. The caller can place, wrap, or adjust them (for example `{ ...n, label }`). Its output is still checked by rule 1.

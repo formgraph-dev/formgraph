@@ -1,31 +1,12 @@
 # @formgraph/macros
 
-Standard macro library for Formgraph schemas
+Standard schema macro library for FormGraph. Provides 8 built-in macros (`yes-no`, `choice-with-other`, `multi-choice-with-none`, `carry-forward`, `variable`, `list`, `reset-when`, and `hierarchy`) plus `standardMacros` and `registerStandardMacros` for registering them onto a `@formgraph/schema` `MacroRegistry` or `@formgraph/engine` `Registry`.
 
-> Placeholder: say what the package is for, who uses it, and what it depends on, then keep the
-> sections below in step with the package.
-
-## Layout
-
-At the package's root:
-
-- `package.json`: the name, the version, the `exports`, and the dependencies.
-- `project.omni.yaml`: the omni project: the preset it extends, and which tasks are enabled.
-- `vite.config.ts`: the package's Vite config, built on the shared one from `vite-config`.
-- `tsconfig*.json`: the TypeScript configs of the sources, the Node config files, and the declarations.
-- `vitest.config.unit.ts`: the unit tests' Vitest config.
-- `vitest.config.integration.ts`: the integration tests' Vitest config.
-
-In `src/`:
-
-- `index.ts`: the package's entry.
-- `add.ts`: an example module. Replace it.
-- `add.spec.ts`: an example unit test. Unit tests sit next to the code they test.
-- `__tests__/`: integration tests.
+All built-in macros are authored with `defineBuiltinMacro` from `@formgraph/schema`, which infers each macro's `expand` argument type directly from its Standard Schema v1 `args` validator.
 
 ## Tasks
 
-Run them with omni, for example `omni run test -p @formgraph/macros`.
+Run them with omni, for example `omni -i run -f=failed test -p @formgraph/macros`.
 
 | Task               | What it does                                       |
 | ------------------ | -------------------------------------------------- |

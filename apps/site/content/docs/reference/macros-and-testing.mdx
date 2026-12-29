@@ -17,6 +17,9 @@ Macros expand `MacroNode` entries (`{ macro: string, id: string, ...args }`) int
 | Symbol | Signature / Shape |
 | --- | --- |
 | `Macro` | `{ readonly id: string; readonly version?: string; readonly args: StandardSchemaV1; expand(node: MacroNode, ctx: MacroContext): MacroOutputNode \| MacroOutputNode[] }` |
+| `MacroDefinition<TSchema>` | `{ readonly id: string; readonly version?: string; readonly args: TSchema; expand(node: StandardSchemaV1.InferOutput<TSchema>, ctx: MacroContext): MacroOutputNode \| MacroOutputNode[] }` — typed authoring shape used by `defineMacro` and `defineBuiltinMacro`. |
+| `defineMacro` | `defineMacro<TSchema extends StandardSchemaV1>(macro: MacroDefinition<TSchema>): Macro` — defines a custom (`x-*`) macro with automatic `expand` node type inference from `args`. |
+| `defineBuiltinMacro` | `defineBuiltinMacro<TSchema extends StandardSchemaV1>(macro: MacroDefinition<TSchema>): Macro` — defines a built-in macro with automatic `expand` node type inference from `args` and the internal built-in brand. |
 | `MacroContext` | `{ readonly pointer: string; uniqueId(hint: string): string; expand(node: MacroNode): Node[] }` |
 | `MacroRegistry` | `{ register(macro: Macro): void; get(id): Macro \| undefined; has(id): boolean; keys(): string[]; entries(): IterableIterator<[string, Macro]> }` |
 | `createMacroRegistry` | `createMacroRegistry(initial?: Iterable<Macro>): MacroRegistry` |

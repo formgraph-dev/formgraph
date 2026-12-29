@@ -66,10 +66,11 @@ const expanded = expandSchema(surveySchema, { macros: macroRegistry });
 
 ## 3. Author a custom macro
 
-Implement the `Macro` interface from `@formgraph/schema` with an `id`, optional `version`, a Standard Schema v1 `args` validator, and a pure `expand(node, ctx)` function returning one or more `MacroOutputNode`s. Use `ctx.uniqueId(hint)` to avoid sibling ID collisions and throw `MacroExpansionError` when you need to emit a structured diagnostic.
+Use `defineMacro` from `@formgraph/schema` with an `id`, optional `version`, a Standard Schema v1 `args` validator, and a pure `expand(args, ctx)` function returning one or more `MacroOutputNode`s. `defineMacro` automatically infers the `args` parameter type from your `args` schema (`StandardSchemaV1.InferOutput<TSchema>`). Use `ctx.uniqueId(hint)` to avoid sibling ID collisions and throw `MacroExpansionError` when you need to emit a structured diagnostic.
 
 ```ts
 import {
+    defineMacro,
     MacroExpansionError,
     type Macro,
     type MacroOutputNode,
@@ -83,12 +84,11 @@ const AddressBlockArgs = z.object({
     required: z.boolean().optional(),
 });
 
-export const addressBlockMacro: Macro = {
+export const addressBlockMacro: Macro = defineMacro({
     id: "x-address-block",
     version: "1.0.0",
     args: AddressBlockArgs,
-    expand(node): MacroOutputNode {
-        const args = node as unknown as z.infer<typeof AddressBlockArgs>;
+    expand(args): MacroOutputNode {
         if (args.id.startsWith("_")) {
             throw new MacroExpansionError(
                 "E_SCHEMA",
@@ -126,7 +126,7 @@ export const addressBlockMacro: Macro = {
             ],
         };
     },
-};
+});
 ```
 
 **Common failures:**
