@@ -7,7 +7,9 @@ import { Tabs } from "@pureform/solid-web/tabs";
 import { Text } from "@pureform/solid-web/text";
 import {
     ArrowDown,
+    ArrowDownToLine,
     ArrowUp,
+    ArrowUpFromLine,
     Calendar,
     CheckSquare,
     ChevronDown,
@@ -15,6 +17,7 @@ import {
     ChevronsDownUp,
     ChevronsUpDown,
     Copy,
+    CornerUpLeft,
     EllipsisVertical,
     Folder,
     GripVertical,
@@ -411,6 +414,40 @@ const menuIconDeleteStyles = css({
     color: "error",
 });
 
+const outlineRootDropZoneStyles = cva({
+    base: {
+        marginBlockStart: "0.25rem",
+        padding: "0.45rem 0.6rem",
+        borderRadius: "small",
+        borderWidth: "1.5px",
+        borderStyle: "dashed",
+        textAlign: "center",
+        textStyle: "labelSmall",
+        transition:
+            "border-color 140ms ease, background-color 140ms ease, color 140ms ease",
+    },
+    variants: {
+        over: {
+            true: {
+                borderColor: "primary",
+                backgroundColor:
+                    "color-mix(in srgb, var(--colors-primary) 12%, transparent)",
+                color: "primary",
+            },
+            false: {
+                borderColor: "outlineVariant",
+                backgroundColor: "transparent",
+                color: "onSurfaceVariant",
+            },
+        },
+    },
+});
+
+const outlineMenuContentStyles = css({
+    maxHeight: "min(24rem, 70dvh)",
+    overflowY: "auto",
+});
+
 const dangerMenuItemStyles = css({
     color: "error",
 });
@@ -519,14 +556,197 @@ function isDescendantPath(
 
 type OutlineDropZone = "before" | "after" | "into" | null;
 
-function OutlineRowMenu(props: {
+function makeAddSubmenuItems(prefix: "above" | "below" | "inside") {
+    return [
+        ...FIELD_PALETTE.map((item) => ({
+            value: `add:${prefix}:${item.kind}`,
+            label: item.label,
+            leadingIcon: (
+                <span class={menuIconAddStyles}>
+                    <LucideIcon icon={item.icon} size={14} />
+                </span>
+            ),
+        })),
+        ...STRUCTURE_PALETTE.map((item) => ({
+            value: `add:${prefix}:${item.kind}`,
+            label: item.label,
+            leadingIcon: (
+                <span class={menuIconDuplicateStyles}>
+                    <LucideIcon icon={item.icon} size={14} />
+                </span>
+            ),
+        })),
+    ];
+}
+
+function OutlineRowMenuOpen(props: {
     readonly nodeId: string;
     readonly isContainer: boolean;
+    readonly canUnparent: boolean;
     readonly canMoveUp: boolean;
     readonly canMoveDown: boolean;
     readonly onMoveUp: () => void;
     readonly onMoveDown: () => void;
-    readonly onAddFieldInside: () => void;
+    readonly onUnparent: () => void;
+    readonly onAddAbove: (kind: BuilderAddKind) => void;
+    readonly onAddBelow: (kind: BuilderAddKind) => void;
+    readonly onAddInside: (kind: BuilderAddKind) => void;
+    readonly onDuplicate: () => void;
+    readonly onDelete: () => void;
+}): SolidElement {
+    const menuItems = createMemo(() => [
+        {
+            value: "sub:above",
+            label: "Add node above",
+            leadingIcon: (
+                <span class={menuIconAddStyles}>
+                    <LucideIcon icon={ArrowUpFromLine} size={14} />
+                </span>
+            ),
+            items: makeAddSubmenuItems("above"),
+        },
+        {
+            value: "sub:below",
+            label: "Add node below",
+            leadingIcon: (
+                <span class={menuIconAddStyles}>
+                    <LucideIcon icon={ArrowDownToLine} size={14} />
+                </span>
+            ),
+            items: makeAddSubmenuItems("below"),
+        },
+        ...(props.isContainer
+            ? [
+                  {
+                      value: "sub:inside",
+                      label: "Add node inside",
+                      leadingIcon: (
+                          <span class={menuIconAddStyles}>
+                              <LucideIcon icon={Plus} size={14} />
+                          </span>
+                      ),
+                      items: makeAddSubmenuItems("inside"),
+                  },
+              ]
+            : []),
+        {
+            value: "move-up",
+            label: "Move up",
+            disabled: !props.canMoveUp,
+            leadingIcon: (
+                <span class={menuIconMoveStyles}>
+                    <LucideIcon icon={ArrowUp} size={14} />
+                </span>
+            ),
+        },
+        {
+            value: "move-down",
+            label: "Move down",
+            disabled: !props.canMoveDown,
+            leadingIcon: (
+                <span class={menuIconMoveStyles}>
+                    <LucideIcon icon={ArrowDown} size={14} />
+                </span>
+            ),
+        },
+        ...(props.canUnparent
+            ? [
+                  {
+                      value: "unparent",
+                      label: "Move out of group",
+                      leadingIcon: (
+                          <span class={menuIconMoveStyles}>
+                              <LucideIcon icon={CornerUpLeft} size={14} />
+                          </span>
+                      ),
+                  },
+              ]
+            : []),
+        {
+            value: "duplicate",
+            label: "Duplicate",
+            leadingIcon: (
+                <span class={menuIconDuplicateStyles}>
+                    <LucideIcon icon={Copy} size={14} />
+                </span>
+            ),
+        },
+        {
+            value: "delete",
+            label: <span class={dangerMenuItemStyles}>Delete</span>,
+            valueText: "Delete",
+            leadingIcon: (
+                <span class={menuIconDeleteStyles}>
+                    <LucideIcon icon={Trash2} size={14} />
+                </span>
+            ),
+        },
+    ]);
+
+    return (
+        <Menu
+            defaultOpen
+            submenu="drill"
+            positioning={{
+                strategy: "fixed",
+                placement: "bottom-end",
+                flip: true,
+            }}
+            trigger=" "
+            items={menuItems()}
+            class={{ content: outlineMenuContentStyles }}
+            slotProps={{
+                trigger: {
+                    as: (triggerProps: Record<string, unknown>) => (
+                        <IconButton
+                            {...triggerProps}
+                            type="button"
+                            size="xsmall"
+                            variant="standard"
+                            aria-label={`Actions for ${props.nodeId}`}
+                            icon={
+                                <LucideIcon icon={EllipsisVertical} size={13} />
+                            }
+                        />
+                    ),
+                },
+            }}
+            onSelect={(details) => {
+                const val = details.value;
+                if (val.startsWith("add:above:")) {
+                    props.onAddAbove(val.slice(10) as BuilderAddKind);
+                } else if (val.startsWith("add:below:")) {
+                    props.onAddBelow(val.slice(10) as BuilderAddKind);
+                } else if (val.startsWith("add:inside:")) {
+                    props.onAddInside(val.slice(11) as BuilderAddKind);
+                } else if (val === "move-up") {
+                    props.onMoveUp();
+                } else if (val === "move-down") {
+                    props.onMoveDown();
+                } else if (val === "unparent") {
+                    props.onUnparent();
+                } else if (val === "duplicate") {
+                    props.onDuplicate();
+                } else if (val === "delete") {
+                    props.onDelete();
+                }
+            }}
+        />
+    );
+}
+
+function OutlineRowMenu(props: {
+    readonly nodeId: string;
+    readonly isContainer: boolean;
+    readonly canUnparent: boolean;
+    readonly canMoveUp: boolean;
+    readonly canMoveDown: boolean;
+    readonly onMoveUp: () => void;
+    readonly onMoveDown: () => void;
+    readonly onUnparent: () => void;
+    readonly onAddAbove: (kind: BuilderAddKind) => void;
+    readonly onAddBelow: (kind: BuilderAddKind) => void;
+    readonly onAddInside: (kind: BuilderAddKind) => void;
     readonly onDuplicate: () => void;
     readonly onDelete: () => void;
 }): SolidElement {
@@ -548,96 +768,7 @@ function OutlineRowMenu(props: {
                 </ActionTooltip>
             }
         >
-            {(_open) => (
-                <Menu.Root
-                    defaultOpen
-                    onSelect={(details) => {
-                        if (details.value === "move-up") {
-                            props.onMoveUp();
-                        } else if (details.value === "move-down") {
-                            props.onMoveDown();
-                        } else if (details.value === "add-field") {
-                            props.onAddFieldInside();
-                        } else if (details.value === "duplicate") {
-                            props.onDuplicate();
-                        } else if (details.value === "delete") {
-                            props.onDelete();
-                        }
-                    }}
-                >
-                    <ActionTooltip text="Node actions">
-                        <Menu.Trigger
-                            as={IconButton}
-                            type="button"
-                            size="xsmall"
-                            variant="standard"
-                            aria-label={`Actions for ${props.nodeId}`}
-                            icon={
-                                <LucideIcon icon={EllipsisVertical} size={13} />
-                            }
-                        />
-                    </ActionTooltip>
-                    <Menu.Positioner>
-                        <Menu.Content>
-                            <Menu.Item
-                                value="move-up"
-                                disabled={!props.canMoveUp}
-                            >
-                                <Menu.ItemLeading class={menuIconMoveStyles}>
-                                    <LucideIcon icon={ArrowUp} size={14} />
-                                </Menu.ItemLeading>
-                                <Menu.ItemContent>
-                                    <Menu.ItemLabel>Move up</Menu.ItemLabel>
-                                </Menu.ItemContent>
-                            </Menu.Item>
-                            <Menu.Item
-                                value="move-down"
-                                disabled={!props.canMoveDown}
-                            >
-                                <Menu.ItemLeading class={menuIconMoveStyles}>
-                                    <LucideIcon icon={ArrowDown} size={14} />
-                                </Menu.ItemLeading>
-                                <Menu.ItemContent>
-                                    <Menu.ItemLabel>Move down</Menu.ItemLabel>
-                                </Menu.ItemContent>
-                            </Menu.Item>
-                            <Show when={props.isContainer}>
-                                <Menu.Item value="add-field">
-                                    <Menu.ItemLeading class={menuIconAddStyles}>
-                                        <LucideIcon icon={Plus} size={14} />
-                                    </Menu.ItemLeading>
-                                    <Menu.ItemContent>
-                                        <Menu.ItemLabel>
-                                            Add field inside
-                                        </Menu.ItemLabel>
-                                    </Menu.ItemContent>
-                                </Menu.Item>
-                            </Show>
-                            <Menu.Item value="duplicate">
-                                <Menu.ItemLeading
-                                    class={menuIconDuplicateStyles}
-                                >
-                                    <LucideIcon icon={Copy} size={14} />
-                                </Menu.ItemLeading>
-                                <Menu.ItemContent>
-                                    <Menu.ItemLabel>Duplicate</Menu.ItemLabel>
-                                </Menu.ItemContent>
-                            </Menu.Item>
-                            <Menu.Item
-                                value="delete"
-                                class={dangerMenuItemStyles}
-                            >
-                                <Menu.ItemLeading class={menuIconDeleteStyles}>
-                                    <LucideIcon icon={Trash2} size={14} />
-                                </Menu.ItemLeading>
-                                <Menu.ItemContent>
-                                    <Menu.ItemLabel>Delete</Menu.ItemLabel>
-                                </Menu.ItemContent>
-                            </Menu.Item>
-                        </Menu.Content>
-                    </Menu.Positioner>
-                </Menu.Root>
-            )}
+            {(_open) => <OutlineRowMenuOpen {...props} />}
         </Show>
     );
 }
@@ -911,6 +1042,7 @@ function OutlineBranch(props: {
                                 <OutlineRowMenu
                                     nodeId={node.id}
                                     isContainer={container()}
+                                    canUnparent={props.parentPath.length > 0}
                                     canMoveUp={index() > 0}
                                     canMoveDown={
                                         index() < props.nodes.length - 1
@@ -935,9 +1067,45 @@ function OutlineBranch(props: {
                                             );
                                         }
                                     }}
-                                    onAddFieldInside={() => {
+                                    onUnparent={() => {
+                                        if (props.parentPath.length === 0)
+                                            return;
+                                        const grandParentPath =
+                                            props.parentPath.slice(0, -1);
+                                        const parentId =
+                                            props.parentPath[
+                                                props.parentPath.length - 1
+                                            ]!;
+                                        props.onDropOnNode(
+                                            grandParentPath,
+                                            parentId,
+                                            "after",
+                                            {
+                                                kind: "node",
+                                                parentPath: props.parentPath,
+                                                nodeId: node.id,
+                                            },
+                                        );
+                                    }}
+                                    onAddAbove={(kind) => {
+                                        props.onDropOnNode(
+                                            props.parentPath,
+                                            node.id,
+                                            "before",
+                                            { kind: "palette", addKind: kind },
+                                        );
+                                    }}
+                                    onAddBelow={(kind) => {
+                                        props.onDropOnNode(
+                                            props.parentPath,
+                                            node.id,
+                                            "after",
+                                            { kind: "palette", addKind: kind },
+                                        );
+                                    }}
+                                    onAddInside={(kind) => {
                                         props.onExpandKey(pathKey());
-                                        props.onAddKindInto(path(), "text");
+                                        props.onAddKindInto(path(), kind);
                                     }}
                                     onDuplicate={() =>
                                         props.onDuplicateNode(path())
@@ -1016,6 +1184,7 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
     const [collapsedKeys, setCollapsedKeys] = createSignal<ReadonlySet<string>>(
         new Set(),
     );
+    const [rootDropOver, setRootDropOver] = createSignal(false);
     const nodeCount = createMemo(() => countNodes(props.nodes));
     const allContainerKeys = createMemo(() =>
         collectContainerKeys(props.nodes),
@@ -1215,6 +1384,41 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
                                 onDuplicateNode={props.onDuplicateNode}
                                 onDeleteNode={props.onDeleteNode}
                             />
+                            <Show when={props.dragging() !== null}>
+                                <div
+                                    class={outlineRootDropZoneStyles({
+                                        over: rootDropOver(),
+                                    })}
+                                    onDragOver={(e) => {
+                                        const payload = props.dragging();
+                                        if (!payload) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        if (e.dataTransfer) {
+                                            e.dataTransfer.dropEffect =
+                                                payload.kind === "palette"
+                                                    ? "copy"
+                                                    : "move";
+                                        }
+                                        if (!rootDropOver())
+                                            setRootDropOver(true);
+                                    }}
+                                    onDragLeave={() => setRootDropOver(false)}
+                                    onDrop={(e) => {
+                                        const payload = props.dragging();
+                                        setRootDropOver(false);
+                                        props.onDragStateChange(null);
+                                        if (!payload) return;
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        props.onDropOnContainer([], payload);
+                                    }}
+                                >
+                                    {rootDropOver()
+                                        ? "Release to move to root"
+                                        : "Drop here to move to root"}
+                                </div>
+                            </Show>
                         </div>
                     </Show>
                 </div>
