@@ -1,12 +1,16 @@
 import { css, cva } from "$css";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
+import { Badge } from "@pureform/solid-web/badge";
 import { Button } from "@pureform/solid-web/button";
 import { IconButton } from "@pureform/solid-web/icon-button";
 import { Select } from "@pureform/solid-web/select";
 import { Slider } from "@pureform/solid-web/slider";
 import {
+    AlertTriangle,
     Bug,
+    CircleAlert,
     Database,
+    Info,
     Maximize2,
     Monitor,
     PanelLeft,
@@ -15,14 +19,16 @@ import {
     Play,
     Redo2,
     Scan,
+    Send,
     Smartphone,
     Tablet,
     Undo2,
     ZoomIn,
     ZoomOut,
 } from "lucide";
-import { createMemo, For, type Element as SolidElement } from "solid-js";
+import { createMemo, For, Show, type Element as SolidElement } from "solid-js";
 
+import type { NoticeSeverity } from "../notices";
 import { PLAYGROUND_PRESETS } from "../presets";
 import {
     clampZoom,
@@ -139,6 +145,45 @@ const dividerStyles = css({
     marginInline: "0.1rem",
 });
 
+const noticeBtnWarningStyles = css({
+    color: "warning",
+});
+
+const noticeBtnInfoStyles = css({
+    color: "info",
+});
+
+const badgedBtnWrapStyles = css({
+    position: "relative",
+    display: "inline-flex",
+});
+
+const badgeOverlayStyles = cva({
+    base: {
+        position: "absolute",
+        top: "0",
+        insetInlineEnd: "0",
+        pointerEvents: "none",
+    },
+    variants: {
+        tone: {
+            error: {},
+            warning: {
+                backgroundColor: "warning",
+                color: "onWarning",
+            },
+            info: {
+                backgroundColor: "info",
+                color: "onInfo",
+            },
+            primary: {
+                backgroundColor: "primary",
+                color: "onPrimary",
+            },
+        },
+    },
+});
+
 function breakpointIcon(id: ViewportBreakpointId) {
     if (id === "auto") return Maximize2;
     if (id === "xs" || id === "sm") return Smartphone;
@@ -150,11 +195,15 @@ export interface BuilderToolbarProps {
     readonly presetId: string;
     readonly mode: BuilderMode;
     readonly breakpoint: ViewportBreakpointId;
+    readonly isCustomWidth?: boolean;
     readonly zoom: number;
     readonly leftPanelOpen: boolean;
     readonly rightPanelOpen: boolean;
     readonly canUndoSchema: boolean;
     readonly canRedoSchema: boolean;
+    readonly noticeCount: number;
+    readonly highestNoticeSeverity: NoticeSeverity | null;
+    readonly submissionCount: number;
     readonly onSelectPreset: (id: string) => void;
     readonly onChangeMode: (mode: BuilderMode) => void;
     readonly onChangeBreakpoint: (bp: ViewportBreakpointId) => void;
@@ -165,6 +214,8 @@ export interface BuilderToolbarProps {
     readonly onFitZoom: () => void;
     readonly onUndoSchema: () => void;
     readonly onRedoSchema: () => void;
+    readonly onOpenNotices: () => void;
+    readonly onOpenSubmissions: () => void;
     readonly onOpenDataSources: () => void;
     readonly onOpenDebugger: () => void;
     readonly onToggleLeftPanel: () => void;
@@ -237,19 +288,19 @@ export function BuilderToolbar(props: BuilderToolbarProps): SolidElement {
                             <span>Edit</span>
                         </button>
                     </ActionTooltip>
-                    <ActionTooltip text="Active mode — run live FormGraph validation, rules, and submission">
+                    <ActionTooltip text="Live mode — run FormGraph validation, rules, and submission">
                         <button
                             type="button"
                             class={segmentBtnStyles({
-                                active: props.mode === "active",
+                                active: props.mode === "live",
                             })}
                             aria-pressed={
-                                props.mode === "active" ? "true" : "false"
+                                props.mode === "live" ? "true" : "false"
                             }
-                            onClick={() => props.onChangeMode("active")}
+                            onClick={() => props.onChangeMode("live")}
                         >
                             <LucideIcon icon={Play} size={14} />
-                            <span>Active</span>
+                            <span>Live</span>
                         </button>
                     </ActionTooltip>
                 </div>
@@ -267,9 +318,12 @@ export function BuilderToolbar(props: BuilderToolbarProps): SolidElement {
                                 <button
                                     type="button"
                                     class={segmentBtnStyles({
-                                        active: props.breakpoint === bp.id,
+                                        active:
+                                            !props.isCustomWidth &&
+                                            props.breakpoint === bp.id,
                                     })}
                                     aria-pressed={
+                                        !props.isCustomWidth &&
                                         props.breakpoint === bp.id
                                             ? "true"
                                             : "false"
@@ -405,24 +459,113 @@ export function BuilderToolbar(props: BuilderToolbarProps): SolidElement {
 
                 <div class={dividerStyles} aria-hidden="true" />
 
-                <ActionTooltip text="Configure mocked Data Sources">
-                    <Button
+                <ActionTooltip
+                    text={
+                        props.noticeCount > 0
+                            ? `Notices (${props.noticeCount}) — view schema diagnostics`
+                            : "No schema notices"
+                    }
+                >
+                    <span class={badgedBtnWrapStyles}>
+                        <IconButton
+                            type="button"
+                            size="small"
+                            color={
+                                props.highestNoticeSeverity === "error"
+                                    ? "error"
+                                    : undefined
+                            }
+                            class={
+                                props.highestNoticeSeverity === "warning"
+                                    ? { icon: noticeBtnWarningStyles }
+                                    : props.highestNoticeSeverity === "info"
+                                      ? { icon: noticeBtnInfoStyles }
+                                      : undefined
+                            }
+                            disabled={props.noticeCount === 0}
+                            aria-label={
+                                props.noticeCount > 0
+                                    ? `Schema notices (${props.noticeCount})`
+                                    : "Schema notices"
+                            }
+                            icon={
+                                <LucideIcon
+                                    icon={
+                                        props.highestNoticeSeverity ===
+                                        "warning"
+                                            ? AlertTriangle
+                                            : props.highestNoticeSeverity ===
+                                                "info"
+                                              ? Info
+                                              : CircleAlert
+                                    }
+                                    size={17}
+                                />
+                            }
+                            onClick={() => props.onOpenNotices()}
+                        />
+                        <Show when={props.noticeCount > 0}>
+                            <Badge
+                                class={badgeOverlayStyles({
+                                    tone:
+                                        props.highestNoticeSeverity ?? "error",
+                                })}
+                            >
+                                {props.noticeCount > 99
+                                    ? "99+"
+                                    : props.noticeCount}
+                            </Badge>
+                        </Show>
+                    </span>
+                </ActionTooltip>
+
+                <ActionTooltip
+                    text={
+                        props.submissionCount > 0
+                            ? `Submits (${props.submissionCount}) — configure target & view payloads`
+                            : "Submits — configure submission target & view payloads"
+                    }
+                >
+                    <span class={badgedBtnWrapStyles}>
+                        <IconButton
+                            type="button"
+                            size="small"
+                            aria-label={
+                                props.submissionCount > 0
+                                    ? `Submissions (${props.submissionCount})`
+                                    : "Submissions"
+                            }
+                            icon={<LucideIcon icon={Send} size={17} />}
+                            onClick={() => props.onOpenSubmissions()}
+                        />
+                        <Show when={props.submissionCount > 0}>
+                            <Badge
+                                class={badgeOverlayStyles({ tone: "primary" })}
+                            >
+                                {props.submissionCount > 99
+                                    ? "99+"
+                                    : props.submissionCount}
+                            </Badge>
+                        </Show>
+                    </span>
+                </ActionTooltip>
+
+                <ActionTooltip text="Data Sources — configure mocked providers & validators">
+                    <IconButton
                         type="button"
-                        variant="text"
                         size="small"
-                        label="Data"
-                        icon={<LucideIcon icon={Database} size={15} />}
+                        aria-label="Data Sources"
+                        icon={<LucideIcon icon={Database} size={17} />}
                         onClick={() => props.onOpenDataSources()}
                     />
                 </ActionTooltip>
 
-                <ActionTooltip text="Open Visual Debugger (@formgraph/devtools)">
-                    <Button
+                <ActionTooltip text="Visual Debugger (@formgraph/devtools)">
+                    <IconButton
                         type="button"
-                        variant="text"
                         size="small"
-                        label="Debug"
-                        icon={<LucideIcon icon={Bug} size={15} />}
+                        aria-label="Visual Debugger"
+                        icon={<LucideIcon icon={Bug} size={17} />}
                         onClick={() => props.onOpenDebugger()}
                     />
                 </ActionTooltip>

@@ -9,6 +9,21 @@ export interface PlaygroundPreset {
 
 export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
     {
+        id: "empty",
+        title: "Empty Form",
+        summary: "Start from a blank canvas and drag components into place.",
+        schema: {
+            schemaVersion: "1.0",
+            formId: "my-form",
+            title: "Untitled Form",
+            submission: {
+                targetId: "playground-submit",
+                mode: "full",
+            },
+            nodes: [],
+        },
+    },
+    {
         id: "order-form",
         title: "Order Form",
         summary:

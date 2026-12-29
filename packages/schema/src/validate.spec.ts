@@ -330,6 +330,39 @@ describe("validate & normalize", () => {
         );
     });
 
+    test("rejects dataScope: false on an array item group while allowing omitted or true", () => {
+        const makeArr = (dataScope?: boolean) => ({
+            schemaVersion: "1.0",
+            formId: "arr-scope",
+            nodes: [
+                {
+                    kind: "array",
+                    id: "items",
+                    item: {
+                        kind: "group",
+                        id: "item",
+                        ...(dataScope !== undefined ? { dataScope } : {}),
+                        nodes: [
+                            { kind: "field", id: "name", fieldType: "text" },
+                        ],
+                    },
+                },
+            ],
+        });
+
+        const invalidInput = validateSchemaInput(makeArr(false));
+        expect(
+            invalidInput.diagnostics.some(
+                (d) =>
+                    d.code === "E_SCHEMA" &&
+                    d.location?.pointer === "/nodes/0/item/dataScope",
+            ),
+        ).toBe(true);
+
+        expect(validateSchemaInput(makeArr(undefined)).diagnostics).toEqual([]);
+        expect(validateSchemaInput(makeArr(true)).diagnostics).toEqual([]);
+    });
+
     test("prevents prototype pollution via __proto__ on root and options.map", () => {
         const parsedRoot = JSON.parse(
             '{"schemaVersion":"0.1","formId":"p","nodes":[],"__proto__":{"polluted":true}}',

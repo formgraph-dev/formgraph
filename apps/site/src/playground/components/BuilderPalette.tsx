@@ -6,16 +6,17 @@ import { Menu } from "@pureform/solid-web/menu";
 import { Tabs } from "@pureform/solid-web/tabs";
 import { Text } from "@pureform/solid-web/text";
 import {
+    AlertTriangle,
     ArrowDown,
     ArrowDownToLine,
     ArrowUp,
     ArrowUpFromLine,
     Calendar,
     CheckSquare,
-    ChevronDown,
     ChevronRight,
     ChevronsDownUp,
     ChevronsUpDown,
+    CircleAlert,
     Copy,
     CornerUpLeft,
     EllipsisVertical,
@@ -23,6 +24,7 @@ import {
     GripVertical,
     Hash,
     type IconNode,
+    Info,
     Layers,
     List,
     MessageSquare,
@@ -33,6 +35,7 @@ import {
     Type,
 } from "lucide";
 import {
+    createEffect,
     createMemo,
     createSignal,
     For,
@@ -41,6 +44,7 @@ import {
 } from "solid-js";
 
 import type { BuilderAddKind } from "../builderModel";
+import type { NodeNoticeSummary } from "../notices";
 import { ActionTooltip } from "./ActionTooltip";
 import {
     PALETTE_DRAG_MIME,
@@ -230,8 +234,32 @@ const outlineHeaderBarStyles = css({
     paddingInline: "0.15rem",
 });
 
+const outlineChildrenCollapseStyles = cva({
+    base: {
+        overflow: "hidden",
+        transition:
+            "height 200ms cubic-bezier(0.2, 0, 0, 1), opacity 160ms ease",
+        "@media (prefers-reduced-motion: reduce)": {
+            transitionDuration: "0ms",
+        },
+    },
+    variants: {
+        collapsed: {
+            false: {
+                height: "auto",
+                opacity: 1,
+            },
+            true: {
+                height: "0",
+                opacity: 0,
+            },
+        },
+    },
+});
+
 const outlineChildrenBranchStyles = css({
     position: "relative",
+    marginBlockStart: "0.15rem",
     marginInlineStart: "0.92rem",
     paddingInlineStart: "0.65rem",
     borderInlineStartWidth: "1px",
@@ -246,7 +274,6 @@ const outlineNodeWrapperStyles = css({
     position: "relative",
     display: "flex",
     flexDirection: "column",
-    gap: "0.15rem",
 });
 
 const outlineRowConnectorStyles = cva({
@@ -298,7 +325,7 @@ const outlineRowStyles = cva({
             opacity: 0,
             transition: "opacity 120ms ease",
         },
-        "&:hover > [data-outline-actions], &:focus-within > [data-outline-actions], &[data-selected='true'] > [data-outline-actions]":
+        "&:hover > [data-outline-actions], &:focus-within > [data-outline-actions], &[data-selected='true'] > [data-outline-actions], &[data-has-notice='true'] > [data-outline-actions]":
             {
                 opacity: 1,
             },
@@ -328,6 +355,21 @@ const outlineRowStyles = cva({
                 outlineColor: "primary",
                 backgroundColor:
                     "color-mix(in srgb, var(--colors-primary) 10%, transparent)",
+            },
+        },
+        notice: {
+            none: {},
+            error: {
+                outlineWidth: "1.5px",
+                outlineStyle: "solid",
+                outlineColor: "error",
+                outlineOffset: "-1.5px",
+            },
+            warning: {
+                outlineWidth: "1.5px",
+                outlineStyle: "solid",
+                outlineColor: "warning",
+                outlineOffset: "-1.5px",
             },
         },
         dragging: {
@@ -378,6 +420,57 @@ const outlineToggleBtnStyles = css({
     _hover: {
         backgroundColor: "surfaceContainerHighest",
         color: "onSurface",
+    },
+});
+
+const outlineChevronStyles = cva({
+    base: {
+        display: "inline-flex",
+        transition: "transform 180ms cubic-bezier(0.2, 0, 0, 1)",
+        "@media (prefers-reduced-motion: reduce)": {
+            transitionDuration: "0ms",
+        },
+    },
+    variants: {
+        expanded: {
+            true: {
+                transform: "rotate(90deg)",
+            },
+            false: {
+                transform: "rotate(0deg)",
+            },
+        },
+    },
+});
+
+const outlineExpandIconStackStyles = css({
+    display: "inline-grid",
+    placeItems: "center",
+    width: "14px",
+    height: "14px",
+});
+
+const outlineExpandIconLayerStyles = cva({
+    base: {
+        gridArea: "1 / 1",
+        display: "inline-flex",
+        transition:
+            "opacity 180ms cubic-bezier(0.2, 0, 0, 1), transform 180ms cubic-bezier(0.2, 0, 0, 1)",
+        "@media (prefers-reduced-motion: reduce)": {
+            transitionDuration: "0ms",
+        },
+    },
+    variants: {
+        visible: {
+            true: {
+                opacity: 1,
+                transform: "scale(1)",
+            },
+            false: {
+                opacity: 0,
+                transform: "scale(0.6)",
+            },
+        },
     },
 });
 
@@ -461,10 +554,39 @@ const outlineLabelStyles = css({
     overflow: "hidden",
 });
 
-const outlineTextStyles = css({
+const outlineNodeIconStyles = css({
+    display: "inline-flex",
+    alignItems: "center",
+    flexShrink: 0,
+});
+
+const outlineTextSlotStyles = css({
+    display: "flex",
+    alignItems: "center",
+    minWidth: "0",
+    flex: "1 1 auto",
     overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
+});
+
+const outlineTextStyles = cva({
+    base: {
+        display: "block",
+        minWidth: "0",
+        maxWidth: "100%",
+        overflow: "hidden",
+        whiteSpace: "nowrap",
+    },
+    variants: {
+        faded: {
+            true: {
+                maskImage:
+                    "linear-gradient(to right, black calc(100% - 1.35rem), transparent)",
+                WebkitMaskImage:
+                    "linear-gradient(to right, black calc(100% - 1.35rem), transparent)",
+            },
+            false: {},
+        },
+    },
 });
 
 const outlineActionsStyles = css({
@@ -472,6 +594,23 @@ const outlineActionsStyles = css({
     alignItems: "center",
     gap: "0.05rem",
     flexShrink: 0,
+});
+
+const outlineNoticeIconStyles = cva({
+    base: {},
+    variants: {
+        severity: {
+            error: {
+                color: "error",
+            },
+            warning: {
+                color: "warning",
+            },
+            info: {
+                color: "info",
+            },
+        },
+    },
 });
 
 function nodeIcon(node: Node): IconNode {
@@ -577,6 +716,56 @@ function makeAddSubmenuItems(prefix: "above" | "below" | "inside") {
             ),
         })),
     ];
+}
+
+function OutlineTruncatedLabel(props: { readonly text: string }): SolidElement {
+    const [overflowed, setOverflowed] = createSignal(false);
+    let textEl: HTMLSpanElement | undefined;
+
+    const measure = () => {
+        if (!textEl) return;
+        setOverflowed(textEl.scrollWidth > textEl.clientWidth + 1);
+    };
+
+    createEffect(
+        () => props.text,
+        () => {
+            if (typeof requestAnimationFrame === "function") {
+                const raf = requestAnimationFrame(measure);
+                return () => cancelAnimationFrame(raf);
+            }
+            measure();
+        },
+    );
+
+    createEffect(
+        () => undefined,
+        () => {
+            if (!textEl || typeof ResizeObserver === "undefined") return;
+            measure();
+            const ro = new ResizeObserver(measure);
+            ro.observe(textEl);
+            return () => ro.disconnect();
+        },
+    );
+
+    return (
+        <div class={outlineTextSlotStyles}>
+            <ActionTooltip text={props.text} disabled={!overflowed()}>
+                <span
+                    ref={(el) => {
+                        textEl = el;
+                        measure();
+                    }}
+                    class={outlineTextStyles({ faded: overflowed() })}
+                >
+                    <Text as="span" textStyle="bodySmall">
+                        {props.text}
+                    </Text>
+                </span>
+            </ActionTooltip>
+        </div>
+    );
 }
 
 function OutlineRowMenuOpen(props: {
@@ -805,6 +994,8 @@ function OutlineBranch(props: {
     readonly onSelectNode: (path: readonly string[]) => void;
     readonly onDuplicateNode: (path: readonly string[]) => void;
     readonly onDeleteNode: (path: readonly string[]) => void;
+    readonly nodeNotices?: ReadonlyMap<string, NodeNoticeSummary>;
+    readonly onOpenNodeNotices?: (nodePathKey: string) => void;
 }): SolidElement {
     return (
         <For each={props.nodes}>
@@ -815,6 +1006,7 @@ function OutlineBranch(props: {
                 const container = () => isContainerNode(node);
                 const children = () => getChildNodes(node);
                 const isCollapsed = () => props.collapsedKeys().has(pathKey());
+                const noticeSummary = () => props.nodeNotices?.get(pathKey());
                 const [dropZone, setDropZone] =
                     createSignal<OutlineDropZone>(null);
                 let rowEl: HTMLDivElement | undefined;
@@ -881,6 +1073,18 @@ function OutlineBranch(props: {
                                     selected: isSelected(),
                                     dropZone:
                                         dropZone() === "into" ? "into" : "none",
+                                    notice:
+                                        dropZone() === "into"
+                                            ? "none"
+                                            : noticeSummary()
+                                                    ?.highestSeverity ===
+                                                "error"
+                                              ? "error"
+                                              : noticeSummary()
+                                                      ?.highestSeverity ===
+                                                  "warning"
+                                                ? "warning"
+                                                : "none",
                                     dragging: isDraggingSelf(),
                                 }),
                                 props.depth > 0
@@ -893,6 +1097,9 @@ function OutlineBranch(props: {
                             )}
                             draggable="true"
                             data-selected={isSelected() ? "true" : undefined}
+                            data-has-notice={
+                                noticeSummary() ? "true" : undefined
+                            }
                             onClick={() => props.onSelectNode(path())}
                             onDragStart={(e) => {
                                 e.stopPropagation();
@@ -1004,24 +1211,27 @@ function OutlineBranch(props: {
                                             props.onToggleCollapse(pathKey());
                                         }}
                                     >
-                                        <LucideIcon
-                                            icon={
-                                                isCollapsed()
-                                                    ? ChevronRight
-                                                    : ChevronDown
-                                            }
-                                            size={13}
-                                        />
+                                        <span
+                                            class={outlineChevronStyles({
+                                                expanded: !isCollapsed(),
+                                            })}
+                                        >
+                                            <LucideIcon
+                                                icon={ChevronRight}
+                                                size={13}
+                                            />
+                                        </span>
                                     </button>
                                 </Show>
-                                <LucideIcon icon={nodeIcon(node)} size={14} />
-                                <Text
-                                    as="span"
-                                    textStyle="bodySmall"
-                                    class={outlineTextStyles}
-                                >
-                                    {nodeDisplayLabel(node)}
-                                </Text>
+                                <span class={outlineNodeIconStyles}>
+                                    <LucideIcon
+                                        icon={nodeIcon(node)}
+                                        size={14}
+                                    />
+                                </span>
+                                <OutlineTruncatedLabel
+                                    text={nodeDisplayLabel(node)}
+                                />
                                 <Show
                                     when={
                                         container() &&
@@ -1039,6 +1249,57 @@ function OutlineBranch(props: {
                                 data-outline-actions=""
                                 onClick={(e) => e.stopPropagation()}
                             >
+                                <Show when={noticeSummary()}>
+                                    {(summary) => (
+                                        <ActionTooltip
+                                            text={`${summary().count} schema notice${summary().count === 1 ? "" : "s"} — click to view`}
+                                        >
+                                            <IconButton
+                                                type="button"
+                                                size="xsmall"
+                                                variant="standard"
+                                                color={
+                                                    summary()
+                                                        .highestSeverity ===
+                                                    "error"
+                                                        ? "error"
+                                                        : undefined
+                                                }
+                                                class={{
+                                                    icon: outlineNoticeIconStyles(
+                                                        {
+                                                            severity:
+                                                                summary()
+                                                                    .highestSeverity,
+                                                        },
+                                                    ),
+                                                }}
+                                                aria-label={`View ${summary().count} notice${summary().count === 1 ? "" : "s"} for ${nodeDisplayLabel(node)}`}
+                                                icon={
+                                                    <LucideIcon
+                                                        icon={
+                                                            summary()
+                                                                .highestSeverity ===
+                                                            "error"
+                                                                ? CircleAlert
+                                                                : summary()
+                                                                        .highestSeverity ===
+                                                                    "warning"
+                                                                  ? AlertTriangle
+                                                                  : Info
+                                                        }
+                                                        size={13}
+                                                    />
+                                                }
+                                                onClick={() =>
+                                                    props.onOpenNodeNotices?.(
+                                                        pathKey(),
+                                                    )
+                                                }
+                                            />
+                                        </ActionTooltip>
+                                    )}
+                                </Show>
                                 <OutlineRowMenu
                                     nodeId={node.id}
                                     isContainer={container()}
@@ -1114,32 +1375,44 @@ function OutlineBranch(props: {
                                 />
                             </div>
                         </div>
-                        <Show
-                            when={
-                                container() &&
-                                !isCollapsed() &&
-                                children().length > 0
-                            }
-                        >
-                            <div class={outlineChildrenBranchStyles}>
-                                <OutlineBranch
-                                    nodes={children()}
-                                    parentPath={path()}
-                                    depth={props.depth + 1}
-                                    activePath={props.activePath}
-                                    collapsedKeys={props.collapsedKeys}
-                                    onToggleCollapse={props.onToggleCollapse}
-                                    onExpandKey={props.onExpandKey}
-                                    dragging={props.dragging}
-                                    onDragStateChange={props.onDragStateChange}
-                                    onDropOnNode={props.onDropOnNode}
-                                    onDropOnContainer={props.onDropOnContainer}
-                                    onReorderNode={props.onReorderNode}
-                                    onAddKindInto={props.onAddKindInto}
-                                    onSelectNode={props.onSelectNode}
-                                    onDuplicateNode={props.onDuplicateNode}
-                                    onDeleteNode={props.onDeleteNode}
-                                />
+                        <Show when={container() && children().length > 0}>
+                            <div
+                                class={outlineChildrenCollapseStyles({
+                                    collapsed: isCollapsed(),
+                                })}
+                                aria-hidden={isCollapsed() ? "true" : undefined}
+                                inert={isCollapsed() || undefined}
+                            >
+                                <div class={outlineChildrenBranchStyles}>
+                                    <OutlineBranch
+                                        nodes={children()}
+                                        parentPath={path()}
+                                        depth={props.depth + 1}
+                                        activePath={props.activePath}
+                                        collapsedKeys={props.collapsedKeys}
+                                        onToggleCollapse={
+                                            props.onToggleCollapse
+                                        }
+                                        onExpandKey={props.onExpandKey}
+                                        dragging={props.dragging}
+                                        onDragStateChange={
+                                            props.onDragStateChange
+                                        }
+                                        onDropOnNode={props.onDropOnNode}
+                                        onDropOnContainer={
+                                            props.onDropOnContainer
+                                        }
+                                        onReorderNode={props.onReorderNode}
+                                        onAddKindInto={props.onAddKindInto}
+                                        onSelectNode={props.onSelectNode}
+                                        onDuplicateNode={props.onDuplicateNode}
+                                        onDeleteNode={props.onDeleteNode}
+                                        nodeNotices={props.nodeNotices}
+                                        onOpenNodeNotices={
+                                            props.onOpenNodeNotices
+                                        }
+                                    />
+                                </div>
                             </div>
                         </Show>
                     </div>
@@ -1149,7 +1422,11 @@ function OutlineBranch(props: {
     );
 }
 
+export type PaletteTabId = "components" | "outline";
+
 export interface BuilderPaletteProps {
+    readonly tab?: PaletteTabId;
+    readonly onChangeTab?: (tab: PaletteTabId) => void;
     readonly nodes: readonly Node[];
     readonly activePath: readonly string[] | null;
     readonly dragging: () => PreviewDragState | null;
@@ -1177,10 +1454,17 @@ export interface BuilderPaletteProps {
     readonly onSelectNode: (path: readonly string[]) => void;
     readonly onDuplicateNode: (path: readonly string[]) => void;
     readonly onDeleteNode: (path: readonly string[]) => void;
+    readonly nodeNotices?: ReadonlyMap<string, NodeNoticeSummary>;
+    readonly onOpenNodeNotices?: (nodePathKey: string) => void;
 }
 
 export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
-    const [tab, setTab] = createSignal("components");
+    const [localTab, setLocalTab] = createSignal<PaletteTabId>("components");
+    const tab = () => props.tab ?? localTab();
+    const setTab = (next: PaletteTabId) => {
+        if (props.onChangeTab) props.onChangeTab(next);
+        else setLocalTab(next);
+    };
     const [collapsedKeys, setCollapsedKeys] = createSignal<ReadonlySet<string>>(
         new Set(),
     );
@@ -1261,7 +1545,7 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
             <Tabs.Root
                 value={tab()}
                 onValueChange={(d) => {
-                    if (d.value) setTab(d.value);
+                    if (d.value) setTab(d.value as PaletteTabId);
                 }}
             >
                 <Tabs.List aria-label="Left panel view">
@@ -1338,14 +1622,35 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
                                             : "Collapse all groups"
                                     }
                                     icon={
-                                        <LucideIcon
-                                            icon={
-                                                allCollapsed()
-                                                    ? ChevronsUpDown
-                                                    : ChevronsDownUp
-                                            }
-                                            size={14}
-                                        />
+                                        <span
+                                            class={outlineExpandIconStackStyles}
+                                        >
+                                            <span
+                                                class={outlineExpandIconLayerStyles(
+                                                    {
+                                                        visible: allCollapsed(),
+                                                    },
+                                                )}
+                                            >
+                                                <LucideIcon
+                                                    icon={ChevronsUpDown}
+                                                    size={14}
+                                                />
+                                            </span>
+                                            <span
+                                                class={outlineExpandIconLayerStyles(
+                                                    {
+                                                        visible:
+                                                            !allCollapsed(),
+                                                    },
+                                                )}
+                                            >
+                                                <LucideIcon
+                                                    icon={ChevronsDownUp}
+                                                    size={14}
+                                                />
+                                            </span>
+                                        </span>
                                     }
                                     onClick={toggleAllContainers}
                                 />
@@ -1373,6 +1678,8 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
                                 activePath={props.activePath}
                                 collapsedKeys={collapsedKeys}
                                 onToggleCollapse={toggleCollapse}
+                                nodeNotices={props.nodeNotices}
+                                onOpenNodeNotices={props.onOpenNodeNotices}
                                 onExpandKey={expandKey}
                                 dragging={props.dragging}
                                 onDragStateChange={props.onDragStateChange}

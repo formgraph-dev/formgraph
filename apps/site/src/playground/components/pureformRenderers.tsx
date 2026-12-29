@@ -44,6 +44,7 @@ import { TextArea } from "@pureform/solid-web/text-area";
 import { TextField } from "@pureform/solid-web/text-field";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide";
 import {
+    createEffect,
     createMemo,
     createSignal,
     For,
@@ -631,7 +632,11 @@ function PureformBooleanRenderer(
                         )}
                     </Show>
                     <div class={labelStackStyles}>
-                        <Text as="span" textStyle="bodyMedium">
+                        <Text
+                            as="span"
+                            textStyle="bodyMedium"
+                            class={err() ? errorTextStyles : undefined}
+                        >
                             {state().label ?? props.node.id}
                         </Text>
                         <Show when={state().description}>
@@ -674,6 +679,7 @@ function PureformDateRenderer(
         string | null
     >(() => props.controller);
     const form = useForm();
+    const isEditMode = useBuilderEditMode();
 
     const inputType = createMemo(() => resolveDateInputType(props.node));
     const err = createMemo(() => firstErrorMessage(state().feedback));
@@ -705,7 +711,7 @@ function PureformDateRenderer(
             newRow={nodeNeedsRowBreak(props.node)}
         >
             <Show
-                when={inputType() === "date"}
+                when={inputType() === "date" && !isEditMode()}
                 fallback={
                     <TextField
                         variant="outlined"
@@ -916,7 +922,11 @@ function PureformMultiChoiceRenderer(
         >
             <Show when={state().label}>
                 {(label) => (
-                    <Text as="span" textStyle="labelMedium">
+                    <Text
+                        as="p"
+                        textStyle="labelMedium"
+                        class={err() ? errorTextStyles : undefined}
+                    >
                         {label()}
                         {state().required ? " *" : ""}
                     </Text>
@@ -963,13 +973,24 @@ function PureformMultiChoiceRenderer(
                     )}
                 </For>
             </div>
-            <Show when={err()}>
+            <Show
+                when={err()}
+                fallback={
+                    <Show when={state().description}>
+                        {(desc) => (
+                            <Text
+                                as="p"
+                                textStyle="bodySmall"
+                                class={supportingStyles}
+                            >
+                                {desc()}
+                            </Text>
+                        )}
+                    </Show>
+                }
+            >
                 {(msg) => (
-                    <Text
-                        as="span"
-                        textStyle="bodySmall"
-                        class={errorTextStyles}
-                    >
+                    <Text as="p" textStyle="bodySmall" class={errorTextStyles}>
                         {msg()}
                     </Text>
                 )}
@@ -1039,10 +1060,22 @@ function PureformStepGroupView(props: GroupRendererProps): SolidElement {
             (s) => s.id === props.compiled.schemaPath && s.active,
         );
     });
+    const [hasMounted, setHasMounted] = createSignal(isActive());
+
+    createEffect(
+        () => isActive(),
+        (active) => {
+            if (active) setHasMounted(true);
+        },
+    );
 
     return (
-        <Show when={isActive()}>
-            {(_shown) => <PureformGroupCard {...props} />}
+        <Show when={hasMounted()}>
+            {(_mounted) => (
+                <div style={{ display: isActive() ? "contents" : "none" }}>
+                    <PureformGroupCard {...props} />
+                </div>
+            )}
         </Show>
     );
 }

@@ -302,9 +302,14 @@ export interface Group<N = Node> extends Omit<NodeBase, "layout"> {
     ui?: GroupUi;
 }
 
+export type ArrayItemNode<N = Node> =
+    N extends Group<infer _Child>
+        ? Omit<N, "dataScope"> & { dataScope?: true }
+        : N;
+
 export interface ArrayNode<N = Node> extends NodeBase {
     kind: "array";
-    item: N;
+    item: ArrayItemNode<N>;
     defaultValue?: Json[];
     newItem?: Json | Expression;
     minItems?: number;

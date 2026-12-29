@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { compileSchema, type Evaluator } from "./compile.js";
 import type { Json } from "./diagnostics.js";
 import { asSchemaPath } from "./paths.js";
-import type { FormSchema } from "./types.js";
+import type { ArrayNode, FormSchema, Group } from "./types.js";
 
 // Minimal JSON Logic dependency collector for compiler tests (real evaluator lands in Phase 3).
 function collectJsonLogicVars(expr: Json, out: string[] = []): string[] {
@@ -830,6 +830,48 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
             expect(
                 writeIndexRes.diagnostics.some(
                     (d) => d.code === "E_READ_ONLY_PATH",
+                ),
+            ).toBe(true);
+        }
+
+        // 7. Array item group with dataScope: false is rejected at compile time
+        const badItemScope = makeSchema([
+            {
+                kind: "array",
+                id: "rows",
+                item: {
+                    kind: "group",
+                    id: "row",
+                    // @ts-expect-error Array item groups disallow dataScope: false
+                    dataScope: false,
+                    nodes: [{ kind: "field", id: "name", fieldType: "text" }],
+                },
+            },
+        ]);
+        // Type-level check: ArrayNode<CustomGroup> preserves CustomGroup's subtype properties
+        type CustomRowGroup = Group & {
+            readonly id: "customRow";
+            readonly "x-required": string;
+        };
+        const typedArray: ArrayNode<CustomRowGroup> = {
+            kind: "array",
+            id: "customRows",
+            item: {
+                kind: "group",
+                id: "customRow",
+                "x-required": "yes",
+                nodes: [],
+            },
+        };
+        expect(typedArray.item["x-required"]).toBe("yes");
+        const badItemScopeRes = compileSchema(badItemScope);
+        expect(badItemScopeRes.ok).toBe(false);
+        if (!badItemScopeRes.ok) {
+            expect(
+                badItemScopeRes.diagnostics.some(
+                    (d) =>
+                        d.code === "E_SCHEMA" &&
+                        d.location?.pointer === "/nodes/0/item/dataScope",
                 ),
             ).toBe(true);
         }

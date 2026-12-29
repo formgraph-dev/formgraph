@@ -473,7 +473,6 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
                         item: {
                             kind: "group",
                             id: "item",
-                            dataScope: false,
                             nodes: [
                                 {
                                     kind: "field",

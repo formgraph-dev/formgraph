@@ -16,13 +16,39 @@ import {
 } from "./index.js";
 
 describe("@formgraph/binding-web", () => {
-    it("creates a web focus driver that invokes .focus()", () => {
+    it("creates a web focus driver that invokes .focus() and skips hidden/detached DOM elements", () => {
         const driver = createWebFocusDriver();
         const focus = vi.fn<() => void>();
         expect(driver.focus({ focus })).toBe(true);
         expect(focus).toHaveBeenCalledTimes(1);
         expect(driver.focus(null)).toBe(false);
         expect(driver.focus({})).toBe(false);
+
+        const prevElement = globalThis.Element;
+        class FakeElement {
+            isConnected = true;
+            focus = vi.fn<() => void>();
+            checkVisibility = vi.fn<() => boolean>(() => true);
+        }
+        (globalThis as unknown as { Element: unknown }).Element = FakeElement;
+        try {
+            const visible = new FakeElement();
+            expect(driver.focus(visible)).toBe(true);
+            expect(visible.focus).toHaveBeenCalledTimes(1);
+
+            const hidden = new FakeElement();
+            hidden.checkVisibility.mockReturnValue(false);
+            expect(driver.focus(hidden)).toBe(false);
+            expect(hidden.focus).not.toHaveBeenCalled();
+
+            const detached = new FakeElement();
+            detached.isConnected = false;
+            expect(driver.focus(detached)).toBe(false);
+            expect(detached.focus).not.toHaveBeenCalled();
+        } finally {
+            (globalThis as unknown as { Element: unknown }).Element =
+                prevElement;
+        }
     });
 
     it("builds aria-describedby strings", () => {
