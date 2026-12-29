@@ -220,6 +220,7 @@ function FormBuilderPage(): SolidElement {
         const stack = undoStack();
         if (stack.length === 0) return;
         const previous = stack[stack.length - 1]!;
+        lastUndoPushAt = 0;
         setUndoStack(stack.slice(0, -1));
         setRedoStack((redo) => [...redo, schemaText()]);
         setSchemaText(previous);
@@ -230,6 +231,7 @@ function FormBuilderPage(): SolidElement {
         const stack = redoStack();
         if (stack.length === 0) return;
         const next = stack[stack.length - 1]!;
+        lastUndoPushAt = 0;
         setRedoStack(stack.slice(0, -1));
         setUndoStack((undo) => [...undo, schemaText()]);
         setSchemaText(next);
@@ -359,6 +361,7 @@ function FormBuilderPage(): SolidElement {
     const handleSelectPreset = (id: string) => {
         const preset = getPresetById(id);
         const formatted = formatPresetSchema(preset.schema);
+        lastUndoPushAt = 0;
         setPresetId(preset.id);
         setUndoStack([]);
         setRedoStack([]);

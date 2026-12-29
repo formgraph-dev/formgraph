@@ -1138,7 +1138,9 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                     fallback={props.children}
                 >
                     {(_inert) => (
-                        <div class={inertLeafStyles}>{props.children}</div>
+                        <div class={inertLeafStyles} inert={true}>
+                            {props.children}
+                        </div>
                     )}
                 </Show>
                 <Show when={dropEdge()}>

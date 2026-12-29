@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 import pandacss from "@pandacss/vite";
 import { pureformDocs } from "@pureform-docs/vite";
 import pureform from "@pureform/bundler/vite";
@@ -72,7 +74,7 @@ export default defineConfig(({ mode }) => {
             port: 3000,
             watch: {
                 ignored: [
-                    "**/dist/**",
+                    fileURLToPath(new URL("./dist/**", import.meta.url)),
                     "**/styled-system/**",
                     "**/.pureform/**",
                 ],

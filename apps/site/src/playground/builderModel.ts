@@ -1330,6 +1330,104 @@ function samePath(a: readonly string[], b: readonly string[]): boolean {
     return true;
 }
 
+function isDataNodeInScope(node: Node): boolean {
+    if (node.kind === "content") return false;
+    if (node.kind === "group") return node.dataScope === true;
+    return true;
+}
+
+function findDataScopeNodes(
+    structure: readonly Node[],
+    targetParentPath: readonly string[],
+): readonly Node[] {
+    let scopeNodes: readonly Node[] = structure;
+    let currentList: readonly Node[] = structure;
+    for (const seg of targetParentPath) {
+        const node = currentList.find((n) => n.id === seg);
+        if (!node) return scopeNodes;
+        if (node.kind === "group") {
+            if (node.dataScope === true) {
+                scopeNodes = node.children;
+            }
+            currentList = node.children;
+        } else if (node.kind === "array") {
+            if (node.item.kind === "group") {
+                scopeNodes = node.item.children;
+                currentList = node.item.children;
+            } else {
+                scopeNodes = [node.item];
+                currentList = [];
+            }
+        } else {
+            return scopeNodes;
+        }
+    }
+    return scopeNodes;
+}
+
+function collectDirectScopeDataKeys(
+    nodes: readonly Node[],
+    out: Set<string>,
+): void {
+    for (const node of nodes) {
+        if (node.kind === "content") continue;
+        if (node.kind === "group" && node.dataScope !== true) {
+            collectDirectScopeDataKeys(node.children, out);
+        } else {
+            out.add(node.id);
+        }
+    }
+}
+
+function resolveMovedNodeCollisions(
+    node: Node,
+    siblingIds: readonly string[],
+    scopeDataKeys: Set<string>,
+): Node {
+    const isData = isDataNodeInScope(node);
+    const forbidden = isData ? [...siblingIds, ...scopeDataKeys] : siblingIds;
+    let nextId = node.id;
+    if (forbidden.includes(nextId)) {
+        nextId = makeUniqueId(nextId, forbidden);
+    }
+    if (isData) {
+        scopeDataKeys.add(nextId);
+        if (nextId === node.id) return node;
+        return {
+            ...(node as unknown as Record<string, unknown>),
+            id: nextId,
+        } as unknown as Node;
+    }
+    if (node.kind === "group" && node.dataScope !== true) {
+        const childSiblingIds = node.children.map((c) => c.id);
+        let childrenChanged = false;
+        const nextChildren = node.children.map((child, idx) => {
+            const otherSiblings = childSiblingIds.filter((_, i) => i !== idx);
+            const resolved = resolveMovedNodeCollisions(
+                child,
+                otherSiblings,
+                scopeDataKeys,
+            );
+            if (resolved !== child) {
+                childrenChanged = true;
+                childSiblingIds[idx] = resolved.id;
+            }
+            return resolved;
+        });
+        if (nextId === node.id && !childrenChanged) return node;
+        return {
+            ...(node as unknown as Record<string, unknown>),
+            id: nextId,
+            children: nextChildren,
+        } as unknown as Node;
+    }
+    if (nextId === node.id) return node;
+    return {
+        ...(node as unknown as Record<string, unknown>),
+        id: nextId,
+    } as unknown as Node;
+}
+
 export function moveSchemaNode(
     schemaText: string,
     sourceParentPath: readonly string[],
@@ -1383,12 +1481,17 @@ export function moveSchemaNode(
             let nodeToInsert = moved;
             if (!isSameContainer) {
                 const targetIds = targetList.map((n) => n.id);
-                if (targetIds.includes(moved.id)) {
-                    nodeToInsert = {
-                        ...(moved as unknown as Record<string, unknown>),
-                        id: makeUniqueId(moved.id, targetIds),
-                    } as unknown as Node;
-                }
+                const scopeNodes = findDataScopeNodes(
+                    structure,
+                    targetParentPath,
+                );
+                const scopeDataKeys = new Set<string>();
+                collectDirectScopeDataKeys(scopeNodes, scopeDataKeys);
+                nodeToInsert = resolveMovedNodeCollisions(
+                    moved,
+                    targetIds,
+                    scopeDataKeys,
+                );
             }
 
             const adjustedIndex =
@@ -1486,6 +1589,16 @@ export function updateSchemaNodeAtPath(
             const idx = list.findIndex((n) => n.id === targetId);
             if (idx === -1) return;
             const nextNode = updater(list[idx]!);
+            if (
+                nextNode.id !== targetId &&
+                (!nextNode.id.trim() ||
+                    list.some(
+                        (sibling, sIdx) =>
+                            sIdx !== idx && sibling.id === nextNode.id,
+                    ))
+            ) {
+                return;
+            }
             list[idx] = nextNode;
             updatedId = nextNode.id;
         },
@@ -1506,9 +1619,11 @@ function stripLogicFromNode(
     raw: Record<string, unknown>,
     parentPath: readonly string[],
     conditionalPaths: Set<string>,
+    options?: { readonly preserveParentPath?: boolean },
 ): void {
     const id = typeof raw["id"] === "string" ? raw["id"] : "";
-    const currentPath = id ? [...parentPath, id] : parentPath;
+    const currentPath =
+        options?.preserveParentPath || !id ? parentPath : [...parentPath, id];
 
     if (isPlainObject(raw["conditions"])) {
         if ("visible" in raw["conditions"]) {
@@ -1564,17 +1679,9 @@ function stripLogicFromNode(
             delete raw["maxItems"];
         }
         if (isPlainObject(raw["item"])) {
-            if (Array.isArray(raw["item"]["children"])) {
-                for (const child of raw["item"]["children"]) {
-                    if (isPlainObject(child)) {
-                        stripLogicFromNode(
-                            child,
-                            currentPath,
-                            conditionalPaths,
-                        );
-                    }
-                }
-            }
+            stripLogicFromNode(raw["item"], currentPath, conditionalPaths, {
+                preserveParentPath: true,
+            });
         }
     }
 }

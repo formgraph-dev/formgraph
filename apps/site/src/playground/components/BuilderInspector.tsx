@@ -172,7 +172,7 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
     }) => {
         const next = updateSchemaJsonWithNodes(props.schemaText, (schema) => {
             if (patch.formId !== undefined) {
-                schema["id"] = patch.formId;
+                schema["formId"] = patch.formId;
             }
             if (patch.title !== undefined) {
                 if (patch.title.trim()) schema["title"] = patch.title;

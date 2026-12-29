@@ -28,6 +28,7 @@ import {
     reorderSchemaNode,
     resizeSchemaNodeSpan,
     updateSchemaJsonWithNodes,
+    updateSchemaNodeAtPath,
     validateBuilderId,
 } from "../builderModel";
 import {
@@ -948,5 +949,142 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         expect(resolveActiveLayoutBreakpoint(768)).toBe("md");
         expect(resolveActiveLayoutBreakpoint(1024)).toBe("lg");
         expect(resolveActiveLayoutBreakpoint(1280)).toBe("xl");
+    });
+
+    it("resolves target data-scope collisions when moving nodes into or across transparent groups", () => {
+        const schemaText = JSON.stringify({
+            schemaVersion: "1.0",
+            formId: "scope-move",
+            structure: [
+                { kind: "field", id: "name", fieldType: "text", label: "Root" },
+                {
+                    kind: "group",
+                    id: "source",
+                    dataScope: true,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "name",
+                            fieldType: "text",
+                            label: "Scoped",
+                        },
+                        {
+                            kind: "group",
+                            id: "transparentSub",
+                            children: [
+                                {
+                                    kind: "field",
+                                    id: "name",
+                                    fieldType: "text",
+                                    label: "Nested",
+                                },
+                            ],
+                        },
+                    ],
+                },
+                {
+                    kind: "group",
+                    id: "target",
+                    children: [],
+                },
+            ],
+        });
+
+        // Moving source/name into empty transparent group `target` must avoid colliding with root `name`.
+        const moved = moveSchemaNode(
+            schemaText,
+            ["source"],
+            "name",
+            ["target"],
+            0,
+        );
+        expect(moved).not.toBeNull();
+        expect(moved!.movedPath).toEqual(["target", "name1"]);
+
+        // Moving transparentSub from `source` into root must rename its conflicting child `name`.
+        const movedGroup = moveSchemaNode(
+            moved!.schemaText,
+            ["source"],
+            "transparentSub",
+            [],
+            3,
+        );
+        expect(movedGroup).not.toBeNull();
+        const parsed = JSON.parse(movedGroup!.schemaText) as {
+            schemaVersion: "1.0";
+            formId: string;
+            structure: Array<Record<string, unknown>>;
+        };
+        const engine = createFormEngine({ schema: parsed as never });
+        expect(engine.field("name").get().visible).toBe(true);
+        expect(engine.field("name1").get().visible).toBe(true);
+        expect(engine.field("name2").get().visible).toBe(true);
+        engine.dispose();
+    });
+
+    it("rejects conflicting sibling IDs and empty IDs in updateSchemaNodeAtPath", () => {
+        const schemaText = JSON.stringify({
+            schemaVersion: "1.0",
+            formId: "rename-check",
+            structure: [
+                { kind: "field", id: "a", fieldType: "text", label: "A" },
+                { kind: "field", id: "b", fieldType: "text", label: "B" },
+            ],
+        });
+
+        expect(
+            updateSchemaNodeAtPath(schemaText, ["b"], (node) => ({
+                ...node,
+                id: "a",
+            })),
+        ).toBeNull();
+
+        expect(
+            updateSchemaNodeAtPath(schemaText, ["b"], (node) => ({
+                ...node,
+                id: "   ",
+            })),
+        ).toBeNull();
+
+        const renamed = updateSchemaNodeAtPath(schemaText, ["b"], (node) => ({
+            ...node,
+            id: "c",
+        }));
+        expect(renamed).not.toBeNull();
+        expect(renamed!.nextPath).toEqual(["c"]);
+    });
+
+    it("strips logic from array item nodes themselves in createDesignSchema", () => {
+        const schema = {
+            schemaVersion: "1.0",
+            formId: "array-item-logic",
+            structure: [
+                {
+                    kind: "array",
+                    id: "rows",
+                    item: {
+                        kind: "group",
+                        id: "rowItem",
+                        conditions: { visible: false },
+                        children: [
+                            {
+                                kind: "field",
+                                id: "title",
+                                fieldType: "text",
+                                conditions: { visible: false },
+                            },
+                        ],
+                    },
+                },
+            ],
+        } as unknown as Parameters<typeof createDesignSchema>[0];
+
+        const design = createDesignSchema(schema);
+        expect(design.conditionalPaths.has("rows")).toBe(true);
+        expect(design.conditionalPaths.has("rows/title")).toBe(true);
+
+        const engine = createFormEngine({ schema: design.schema });
+        expect(engine.field("rows.0.title").get().visible).toBe(true);
+        engine.dispose();
     });
 });
