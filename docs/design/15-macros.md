@@ -49,9 +49,18 @@ interface MacroDefinition<TSchema extends StandardSchemaV1 = StandardSchemaV1<un
   expand(node: StandardSchemaV1.InferOutput<TSchema>, ctx: MacroContext): MacroOutputNode | MacroOutputNode[];
 }
 
-// Type-safe helpers that infer `expand`'s `node` parameter from `args`:
-function defineMacro<TSchema extends StandardSchemaV1>(macro: MacroDefinition<TSchema>): Macro;
-function defineBuiltinMacro<TSchema extends StandardSchemaV1>(macro: MacroDefinition<TSchema>): Macro;
+interface TypedMacro<Id extends string = string, TSchema extends StandardSchemaV1 = StandardSchemaV1> extends Macro {
+  readonly id: Id;
+  readonly args: TSchema;
+}
+
+// Type-safe helpers that infer `expand`'s `node` parameter from `args` and preserve `TSchema` for `defineSchema`:
+function defineMacro<const Id extends string, TSchema extends StandardSchemaV1>(
+  macro: MacroDefinition<TSchema> & { readonly id: Id },
+): TypedMacro<Id, TSchema>;
+function defineBuiltinMacro<const Id extends string, TSchema extends StandardSchemaV1>(
+  macro: MacroDefinition<TSchema> & { readonly id: Id },
+): TypedMacro<Id, TSchema>;
 
 interface MacroContext {
   pointer: string;                // JSON Pointer of the macro node in the (migrated) input

@@ -72,7 +72,6 @@ Use `defineMacro` from `@formgraph/schema` with an `id`, optional `version`, a S
 import {
     defineMacro,
     MacroExpansionError,
-    type Macro,
     type MacroOutputNode,
 } from "@formgraph/schema";
 import { z } from "zod";
@@ -84,7 +83,8 @@ const AddressBlockArgs = z.object({
     required: z.boolean().optional(),
 });
 
-export const addressBlockMacro: Macro = defineMacro({
+// Omit `: Macro` to preserve the inferred `TypedMacro` for `defineSchema(registry, schema)`
+export const addressBlockMacro = defineMacro({
     id: "x-address-block",
     version: "1.0.0",
     args: AddressBlockArgs,

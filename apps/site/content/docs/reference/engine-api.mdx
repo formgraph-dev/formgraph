@@ -113,6 +113,8 @@ Exported from `@formgraph/engine/core` (and re-exported from `@formgraph/engine`
 | `defineSelectedResolver` | `defineSelectedResolver(def: { fn: SelectedResolver; varies?: ProviderVaries }): SelectedResolverRegistration` | Creates a `SelectedResolverRegistration` with `DEFAULT_PROVIDER_VARIES` fallback. |
 | `defineValidationSource` | `defineValidationSource(def: { fn: ValidationSource; cacheSize?: number; cacheTtlMs?: number }): ValidationSourceRegistration` | Creates a `ValidationSourceRegistration` with `DEFAULT_VALIDATION_CACHE_SIZE` fallback. |
 
+Passing a typed `Registry<E>` to `defineSchema(registry, schema)` statically checks custom field types, typed macro arguments (`TypedMacro`), and all registered IDs (`localeSourceId`, `load.entitySourceId`, `load.transformerId`, `submission.targetId`, `submission.transformerId`, `submission.gates`, `dynamic-group.schemaSourceId`, `options.providerId` / `queryTransformerId` / `resultTransformerId`, `selectedResolverId`, `asyncValidations[].sourceId`, `asset.storeId`, `validations[].type` / `severity`, and `effects[].action`) at compile time.
+
 ## `FormEngine` API
 
 ### Properties
