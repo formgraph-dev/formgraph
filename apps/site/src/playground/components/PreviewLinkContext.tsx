@@ -1066,6 +1066,7 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                     isEditMode() && liveSpan() === null ? "true" : "false"
                 }
                 data-preview-node={props.nodeId}
+                data-preview-path={schemaPath().join("/")}
                 data-preview-active={isActive() ? "true" : undefined}
                 data-preview-resizing={liveSpan() !== null ? "true" : undefined}
                 class={cx(

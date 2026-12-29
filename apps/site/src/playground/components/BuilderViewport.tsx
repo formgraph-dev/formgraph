@@ -30,6 +30,11 @@ export interface ViewportMetrics {
     readonly contentHeight: number;
 }
 
+export interface ViewportFocusRequest {
+    readonly path: readonly string[];
+    readonly seq: number;
+}
+
 type BuilderEngine = FormEngine & {
     readonly history: HistoryApi;
     wizard(): WizardController;
@@ -229,6 +234,7 @@ export interface BuilderViewportProps {
     readonly breakpoint: ViewportBreakpointId;
     readonly zoom: number;
     readonly resetViewSeq?: number;
+    readonly focusNodeRequest?: ViewportFocusRequest | null;
     readonly hasSchemaErrors: boolean;
     readonly conditionalPaths: ReadonlySet<string>;
     readonly dragging: () => PreviewDragState | null;
@@ -335,6 +341,103 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
             if (scrollEl) {
                 scrollEl.scrollTo({ top: 0, left: 0, behavior: "smooth" });
             }
+        },
+    );
+
+    createEffect(
+        () => props.focusNodeRequest,
+        (req) => {
+            if (!req || req.path.length === 0) return;
+            if (typeof requestAnimationFrame !== "function") return;
+            const pathKey = req.path.join("/");
+            let raf2 = 0;
+            const raf1 = requestAnimationFrame(() => {
+                raf2 = requestAnimationFrame(() => {
+                    if (!scrollEl || !frameEl) return;
+                    const escaped =
+                        typeof CSS !== "undefined" &&
+                        typeof CSS.escape === "function"
+                            ? CSS.escape(pathKey)
+                            : pathKey.replace(/"/g, '\\"');
+                    const nodeEl = frameEl.querySelector<HTMLElement>(
+                        `[data-preview-path="${escaped}"]`,
+                    );
+                    if (!nodeEl) return;
+
+                    const vpRect = scrollEl.getBoundingClientRect();
+                    const nodeRect = nodeEl.getBoundingClientRect();
+                    const vpLeft = vpRect.left - 2;
+                    const vpTop = vpRect.top - 2;
+                    const vpRight = vpRect.left + scrollEl.clientWidth + 2;
+                    const vpBottom = vpRect.top + scrollEl.clientHeight + 2;
+                    const isVerticallyInView =
+                        (nodeRect.top >= vpTop &&
+                            nodeRect.bottom <= vpBottom) ||
+                        (nodeRect.top <= vpTop && nodeRect.bottom >= vpBottom);
+                    const isHorizontallyInView =
+                        (nodeRect.left >= vpLeft &&
+                            nodeRect.right <= vpRight) ||
+                        (nodeRect.left <= vpLeft && nodeRect.right >= vpRight);
+                    if (isVerticallyInView && isHorizontallyInView) return;
+
+                    const dx =
+                        vpRect.left +
+                        scrollEl.clientWidth / 2 -
+                        (nodeRect.left + nodeRect.width / 2);
+                    const dy =
+                        vpRect.top +
+                        scrollEl.clientHeight / 2 -
+                        (nodeRect.top + nodeRect.height / 2);
+
+                    const maxScrollX = Math.max(
+                        0,
+                        scrollEl.scrollWidth - scrollEl.clientWidth,
+                    );
+                    const maxScrollY = Math.max(
+                        0,
+                        scrollEl.scrollHeight - scrollEl.clientHeight,
+                    );
+
+                    const targetScrollLeft = Math.max(
+                        0,
+                        Math.min(maxScrollX, scrollEl.scrollLeft - dx),
+                    );
+                    const targetScrollTop = Math.max(
+                        0,
+                        Math.min(maxScrollY, scrollEl.scrollTop - dy),
+                    );
+
+                    const appliedDx = scrollEl.scrollLeft - targetScrollLeft;
+                    const appliedDy = scrollEl.scrollTop - targetScrollTop;
+                    const remainingDx = dx - appliedDx;
+                    const remainingDy = dy - appliedDy;
+
+                    if (
+                        Math.abs(targetScrollLeft - scrollEl.scrollLeft) > 1 ||
+                        Math.abs(targetScrollTop - scrollEl.scrollTop) > 1
+                    ) {
+                        scrollEl.scrollTo({
+                            left: targetScrollLeft,
+                            top: targetScrollTop,
+                            behavior: "smooth",
+                        });
+                    }
+
+                    if (
+                        Math.abs(remainingDx) > 1 ||
+                        Math.abs(remainingDy) > 1
+                    ) {
+                        setPanOffset((prev) => ({
+                            x: Math.round(prev.x + remainingDx),
+                            y: Math.round(prev.y + remainingDy),
+                        }));
+                    }
+                });
+            });
+            return () => {
+                cancelAnimationFrame(raf1);
+                if (raf2) cancelAnimationFrame(raf2);
+            };
         },
     );
 

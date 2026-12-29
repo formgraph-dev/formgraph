@@ -44,6 +44,7 @@ import { BuilderPalette } from "../playground/components/BuilderPalette";
 import { BuilderToolbar } from "../playground/components/BuilderToolbar";
 import {
     BuilderViewport,
+    type ViewportFocusRequest,
     type ViewportMetrics,
 } from "../playground/components/BuilderViewport";
 import { DataSourcesPanel } from "../playground/components/DataSourcesPanel";
@@ -170,6 +171,13 @@ function FormBuilderPage(): SolidElement {
     const [activeNodePath, setActiveNodePath] = createSignal<
         readonly string[] | null
     >(null);
+    const [focusNodeRequest, setFocusNodeRequest] =
+        createSignal<ViewportFocusRequest | null>(null);
+    let focusSeq = 0;
+    const requestFocusNode = (path: readonly string[]) => {
+        focusSeq += 1;
+        setFocusNodeRequest({ path, seq: focusSeq });
+    };
     const [dragging, setDragging] = createSignal<PreviewDragState | null>(null);
 
     const [providers, setProviders] =
@@ -403,6 +411,7 @@ function FormBuilderPage(): SolidElement {
         if (res) {
             commitSchemaEdit(res.schemaText);
             handleSelectNode(res.insertedPath);
+            requestFocusNode(res.insertedPath);
             if (mode() !== "edit") setMode("edit");
         }
     };
@@ -423,6 +432,9 @@ function FormBuilderPage(): SolidElement {
         if (res) {
             commitSchemaEdit(res.schemaText);
             handleSelectNode(res.activePath);
+            if (payload.kind === "palette") {
+                requestFocusNode(res.activePath);
+            }
         }
     };
 
@@ -438,6 +450,9 @@ function FormBuilderPage(): SolidElement {
         if (res) {
             commitSchemaEdit(res.schemaText);
             handleSelectNode(res.activePath);
+            if (payload.kind === "palette") {
+                requestFocusNode(res.activePath);
+            }
         }
     };
 
@@ -478,6 +493,7 @@ function FormBuilderPage(): SolidElement {
         if (res) {
             commitSchemaEdit(res.schemaText);
             handleSelectNode(res.duplicatedPath);
+            requestFocusNode(res.duplicatedPath);
         }
     };
 
@@ -569,6 +585,7 @@ function FormBuilderPage(): SolidElement {
                                 if (res) {
                                     commitSchemaEdit(res.schemaText);
                                     handleSelectNode(res.insertedPath);
+                                    requestFocusNode(res.insertedPath);
                                     if (mode() !== "edit") setMode("edit");
                                 }
                             }}
@@ -590,6 +607,7 @@ function FormBuilderPage(): SolidElement {
                         breakpoint={breakpoint()}
                         zoom={zoom()}
                         resetViewSeq={resetViewSeq()}
+                        focusNodeRequest={focusNodeRequest()}
                         hasSchemaErrors={!validation().ok}
                         conditionalPaths={designSchemaResult().conditionalPaths}
                         dragging={dragging}
