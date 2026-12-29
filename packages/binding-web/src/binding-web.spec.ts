@@ -119,7 +119,7 @@ describe("@formgraph/binding-web", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "web-engine",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "name",

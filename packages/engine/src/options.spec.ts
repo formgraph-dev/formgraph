@@ -18,11 +18,11 @@ function makeBaseRegistry() {
     return createRegistry().evaluator("json-logic", createJsonLogicEvaluator());
 }
 
-function makeSchema(structure: FormSchema["structure"]): FormSchema {
+function makeSchema(nodes: FormSchema["nodes"]): FormSchema {
     return {
         schemaVersion: "1.0",
         formId: "options-test",
-        structure,
+        nodes,
     };
 }
 
@@ -567,9 +567,9 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
             });
 
         const reg = makeBaseRegistry()
-            .provider("openP", openProvider)
-            .provider("pagedP", pagedProvider)
-            .provider("searchP", searchProvider);
+            .optionsProvider("openP", openProvider)
+            .optionsProvider("pagedP", pagedProvider)
+            .optionsProvider("searchP", searchProvider);
 
         const schema = makeSchema([
             {
@@ -672,17 +672,21 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         let cachedCalls = 0;
         const cachedProvider: OptionsProvider = (_req, ctx) => {
             cachedCalls++;
+            const tenant =
+                typeof ctx.context.tenant === "string"
+                    ? ctx.context.tenant
+                    : "default";
             return [
                 {
-                    value: String(ctx.context.tenant ?? "default"),
-                    label: String(ctx.context.tenant ?? "default"),
+                    value: tenant,
+                    label: tenant,
                 },
             ];
         };
 
         const reg = makeBaseRegistry()
-            .provider("sharedP", sharedProvider)
-            .provider("cachedP", cachedProvider, { varies: ["context"] })
+            .optionsProvider("sharedP", sharedProvider)
+            .optionsProvider("cachedP", cachedProvider, { varies: ["context"] })
             .queryTransformer("skipOnEmpty", ({ deps }) =>
                 deps["/gate"] === "skip" ? null : { ok: true },
             )
@@ -700,7 +704,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 item: {
                     kind: "group",
                     id: "row",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "item",
@@ -828,7 +832,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         engine.dispose();
     });
 
-    it("verifies paginated/search selections via resolveSelectedSourceId + pendingValidity and falls back with W_CASCADE_UNVERIFIABLE when absent", async () => {
+    it("verifies paginated/search selections via selectedResolverId + pendingValidity and falls back with W_CASCADE_UNVERIFIABLE when absent", async () => {
         const diagnostics: Diagnostic[] = [];
         const resolveSelected: SelectedResolver = async ({ values, deps }) => {
             if (deps["/country"] === "US" && values.includes("ny")) {
@@ -843,7 +847,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         });
 
         const reg = makeBaseRegistry()
-            .provider("searchP", searchP)
+            .optionsProvider("searchP", searchP)
             .selectedResolver("resolveCity", resolveSelected);
 
         const schema = makeSchema([
@@ -857,7 +861,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 kind: "field",
                 id: "verifiedCity",
                 fieldType: "choice",
-                resolveSelectedSourceId: "resolveCity",
+                selectedResolverId: "resolveCity",
                 options: {
                     source: "provider",
                     providerId: "searchP",
@@ -1101,7 +1105,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
     it("refreshes options on reset(), keeps disableWhen-disabled values on cascade, guards search() when blocked, and keys cache by deps-query", async () => {
         let searchCalls = 0;
         const reg = makeBaseRegistry()
-            .provider("qProvider", () => {
+            .optionsProvider("qProvider", () => {
                 searchCalls++;
                 return [{ value: `r${String(searchCalls)}`, label: "R" }];
             })
@@ -1226,20 +1230,26 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         let selectedCalls = 0;
 
         const reg = makeBaseRegistry()
-            .provider("mountP", () => {
+            .optionsProvider("mountP", () => {
                 return new Promise((resolve) => {
                     resolveMount = resolve as (v: SelectOption[]) => void;
                 });
             })
-            .provider("badP", () => [null] as unknown as SelectOption[])
-            .provider("openP", () => [{ value: "valid", label: "Valid" }])
+            .optionsProvider("badP", () => [null] as unknown as SelectOption[])
+            .optionsProvider("openP", () => [
+                { value: "valid", label: "Valid" },
+            ])
             .selectedResolver(
                 "ctxSelected",
                 ({ values }, ctx) => {
                     selectedCalls++;
+                    const tenant =
+                        typeof ctx.context.tenant === "string"
+                            ? ctx.context.tenant
+                            : "t0";
                     return values.map((v) => ({
                         value: v,
-                        label: `${String(v)}-${String(ctx.context.tenant ?? "t0")}`,
+                        label: `${String(v)}-${tenant}`,
                     }));
                 },
                 { varies: ["context"] },
@@ -1283,7 +1293,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 kind: "field",
                 id: "ctxSelectedField",
                 fieldType: "choice",
-                resolveSelectedSourceId: "ctxSelected",
+                selectedResolverId: "ctxSelected",
                 options: {
                     source: "provider",
                     providerId: "openP",
@@ -1329,7 +1339,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 item: {
                     kind: "group",
                     id: "row",
-                    children: [
+                    nodes: [
                         { kind: "field", id: "name", fieldType: "text" },
                         {
                             kind: "field",
@@ -1459,8 +1469,8 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         engine.dispose();
     });
 
-    it("rejects unverifiable idle query providers without resolveSelectedSourceId on validate()", () => {
-        const reg = makeBaseRegistry().provider("qOnly", () => [
+    it("rejects unverifiable idle query providers without selectedResolverId on validate()", () => {
+        const reg = makeBaseRegistry().optionsProvider("qOnly", () => [
             { value: "a", label: "A" },
         ]);
         const schema = makeSchema([
@@ -1518,7 +1528,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 queryCalls++;
                 return null;
             })
-            .provider("openProv", () => [{ value: "a", label: "A" }]);
+            .optionsProvider("openProv", () => [{ value: "a", label: "A" }]);
         const schema = makeSchema([
             {
                 kind: "field",
@@ -1553,7 +1563,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         let resolverCalls = 0;
 
         const reg = makeBaseRegistry()
-            .provider(
+            .optionsProvider(
                 "pagedCities",
                 () => ({
                     options: [{ value: "p1", label: "Page 1" }],
@@ -1590,7 +1600,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 kind: "field",
                 id: "city",
                 fieldType: "choice",
-                resolveSelectedSourceId: "ctxResolver",
+                selectedResolverId: "ctxResolver",
                 options: {
                     source: "provider",
                     providerId: "pagedCities",
@@ -1631,7 +1641,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
     it("resolves selected value when search() on an open provider omits it with nextState: null", async () => {
         let resolverCalls = 0;
         const reg = makeBaseRegistry()
-            .provider("openSearchProv", (req) => {
+            .optionsProvider("openSearchProv", (req) => {
                 const q = (req as { query?: string }).query;
                 if (q === "zzz") {
                     return {
@@ -1657,7 +1667,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 kind: "field",
                 id: "item",
                 fieldType: "choice",
-                resolveSelectedSourceId: "selRes",
+                selectedResolverId: "selRes",
                 options: {
                     source: "provider",
                     providerId: "openSearchProv",
@@ -1691,7 +1701,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         // Case 1: delayed `reset` resolver must not overwrite a newer selection
         let resolveReset!: (items: readonly SelectOption[]) => void;
         const reg1 = makeBaseRegistry()
-            .provider("qProv", () => ({ options: [], nextState: null }))
+            .optionsProvider("qProv", () => ({ options: [], nextState: null }))
             .selectedResolver(
                 "resetRes",
                 () =>
@@ -1718,7 +1728,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 id: "child",
                 fieldType: "choice",
                 defaultValue: "def",
-                resolveSelectedSourceId: "resetRes",
+                selectedResolverId: "resetRes",
                 options: {
                     source: "provider",
                     providerId: "qProv",
@@ -1746,7 +1756,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         // Case 2: subscriber changing selection during #notifyEntry must not be overwritten
         let resolveKeep!: (items: readonly SelectOption[]) => void;
         const reg2 = makeBaseRegistry()
-            .provider("qProv2", () => ({ options: [], nextState: null }))
+            .optionsProvider("qProv2", () => ({ options: [], nextState: null }))
             .selectedResolver(
                 "keepRes",
                 () =>
@@ -1772,7 +1782,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 kind: "field",
                 id: "child",
                 fieldType: "choice",
-                resolveSelectedSourceId: "keepRes",
+                selectedResolverId: "keepRes",
                 options: {
                     source: "provider",
                     providerId: "qProv2",
@@ -1809,7 +1819,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
     it("preserves blur-triggered validation errors when async option updates refresh in-options", async () => {
         let resolveSel!: (items: readonly SelectOption[]) => void;
         const reg = makeBaseRegistry()
-            .provider("qProv", () => ({ options: [], nextState: null }))
+            .optionsProvider("qProv", () => ({ options: [], nextState: null }))
             .selectedResolver(
                 "sel",
                 () =>
@@ -1823,7 +1833,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 kind: "field",
                 id: "item",
                 fieldType: "choice",
-                resolveSelectedSourceId: "sel",
+                selectedResolverId: "sel",
                 options: {
                     source: "provider",
                     providerId: "qProv",
@@ -1925,7 +1935,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 item: {
                     kind: "group",
                     id: "row",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "country",
@@ -1976,7 +1986,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
     it("fails validation on selectedResolver rejection/malformed items, flushes waiters, and recovers via retry()", async () => {
         let attempt = 0;
         const reg = makeBaseRegistry()
-            .provider("qProv", () => ({ options: [], nextState: null }))
+            .optionsProvider("qProv", () => ({ options: [], nextState: null }))
             .selectedResolver("flaky", () => {
                 attempt += 1;
                 if (attempt === 1) {
@@ -1993,7 +2003,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 kind: "field",
                 id: "item",
                 fieldType: "choice",
-                resolveSelectedSourceId: "flaky",
+                selectedResolverId: "flaky",
                 options: {
                     source: "provider",
                     providerId: "qProv",
@@ -2031,7 +2041,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
         let resolveSecond!: (items: readonly SelectOption[]) => void;
         let callCount = 0;
         const reg = makeBaseRegistry()
-            .provider("qProv", () => ({ options: [], nextState: null }))
+            .optionsProvider("qProv", () => ({ options: [], nextState: null }))
             .selectedResolver(
                 "res",
                 () =>
@@ -2060,7 +2070,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 kind: "field",
                 id: "child",
                 fieldType: "choice",
-                resolveSelectedSourceId: "res",
+                selectedResolverId: "res",
                 options: {
                     source: "provider",
                     providerId: "qProv",
@@ -2110,7 +2120,7 @@ describe("Phase 7 — Option sources, cascading selects & provider async options
                 item: {
                     kind: "group",
                     id: "row",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "parent",

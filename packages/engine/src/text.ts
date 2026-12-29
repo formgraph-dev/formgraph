@@ -126,7 +126,11 @@ export function interpolateTemplate(
                     out +=
                         value === null || value === undefined
                             ? ""
-                            : String(value);
+                            : Array.isArray(value)
+                              ? value.join(",")
+                              : typeof value === "object"
+                                ? JSON.stringify(value)
+                                : String(value);
                 } else {
                     out += template.slice(i, end + 1);
                 }
@@ -274,7 +278,7 @@ export function resolveTextDetailed(
     }
 
     const evaluatedParams: Record<string, Json> = {
-        ...(options?.params ?? {}),
+        ...options?.params,
     };
     if (text.params) {
         for (const key of Object.keys(text.params)) {

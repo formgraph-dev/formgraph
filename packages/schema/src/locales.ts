@@ -332,8 +332,8 @@ export function collectSchemaMessages(
                 }
             }
         } else if (node.kind === "group") {
-            if (node.children) {
-                visitNodes(node.children, `${nodePtr}/children`);
+            if (node.nodes) {
+                visitNodes(node.nodes, `${nodePtr}/nodes`);
             }
             if (node.validations) {
                 for (let j = 0; j < node.validations.length; j++) {
@@ -382,7 +382,7 @@ export function collectSchemaMessages(
     };
 
     recordText(schema.title, "/title");
-    visitNodes(schema.structure, "/structure");
+    visitNodes(schema.nodes, "/nodes");
 
     if (schema.locales) {
         for (const [tag, bundle] of Object.entries(schema.locales)) {

@@ -306,6 +306,35 @@ export const ContentUiVariantSchema = z.union([
 ]);
 export type ContentUiVariant = z.infer<typeof ContentUiVariantSchema>;
 
+export type BuiltinUiVariant =
+    | (typeof TEXT_UI_VARIANTS)[number]
+    | (typeof NUMBER_UI_VARIANTS)[number]
+    | (typeof BOOLEAN_UI_VARIANTS)[number]
+    | (typeof DATE_TIME_UI_VARIANTS)[number]
+    | (typeof CHOICE_UI_VARIANTS)[number]
+    | (typeof ASSET_UI_VARIANTS)[number]
+    | (typeof GROUP_UI_VARIANTS)[number]
+    | (typeof ARRAY_UI_VARIANTS)[number]
+    | (typeof CONTENT_UI_VARIANTS)[number];
+
+export const BUILTIN_UI_VARIANTS: readonly BuiltinUiVariant[] = [
+    ...new Set<BuiltinUiVariant>([
+        ...TEXT_UI_VARIANTS,
+        ...NUMBER_UI_VARIANTS,
+        ...BOOLEAN_UI_VARIANTS,
+        ...DATE_TIME_UI_VARIANTS,
+        ...CHOICE_UI_VARIANTS,
+        ...ASSET_UI_VARIANTS,
+        ...GROUP_UI_VARIANTS,
+        ...ARRAY_UI_VARIANTS,
+        ...CONTENT_UI_VARIANTS,
+    ]),
+];
+
+export const BUILTIN_EXPRESSION_LANGS = ["json-logic", "fn"] as const;
+export type BuiltinExpressionLang = (typeof BUILTIN_EXPRESSION_LANGS)[number];
+export type ExpressionLang = BuiltinExpressionLang | (string & {});
+
 export const ContentCalloutToneSchema = z.enum([
     "info",
     "warning",
@@ -349,7 +378,7 @@ export const AllowableRegistrySchema = z.enum([
     "functions",
     "validators",
     "validationSources",
-    "providers",
+    "optionsProviders",
     "queryTransformers",
     "resultTransformers",
     "selectedResolvers",

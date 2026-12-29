@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import { toPayloadSchema } from "./payload-schema.js";
 import type { FormSchema } from "./types.js";
 
-const baseSchema = (structure: FormSchema["structure"]): FormSchema => ({
+const baseSchema = (nodes: FormSchema["nodes"]): FormSchema => ({
     schemaVersion: "1.0",
     formId: "payload-test",
-    structure,
+    nodes,
 });
 
 describe("toPayloadSchema", () => {
@@ -193,7 +193,7 @@ describe("toPayloadSchema", () => {
             schemaVersion: "1.0",
             formId: "ext-test",
             submission: { targetId: "api", transformerId: "x-wrap" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "color",
@@ -290,7 +290,7 @@ describe("toPayloadSchema", () => {
                 kind: "group",
                 id: "billing",
                 dataScope: true,
-                children: [
+                nodes: [
                     {
                         kind: "field",
                         id: "zip",
@@ -346,7 +346,7 @@ describe("toPayloadSchema", () => {
                 id: "grp",
                 dataScope: true,
                 serializeAs: "custom.grp",
-                children: [
+                nodes: [
                     {
                         kind: "field",
                         id: "x",

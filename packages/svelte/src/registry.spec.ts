@@ -19,7 +19,7 @@ const DummyFallback = (() => {}) as unknown as Component;
 const SCHEMA: FormSchema = {
     schemaVersion: "1.0",
     formId: "registry-spec",
-    structure: [
+    nodes: [
         {
             id: "name",
             kind: "field",
@@ -38,7 +38,7 @@ const SCHEMA: FormSchema = {
             id: "profile",
             kind: "group",
             label: "Profile",
-            children: [
+            nodes: [
                 {
                     id: "age",
                     kind: "field",

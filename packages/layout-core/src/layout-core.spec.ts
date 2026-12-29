@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-    clampGridColumns,
+    clampTracks,
     clampTrack,
     columnsToDefaultSpan,
-    DEFAULT_GRID_COLUMNS,
+    DEFAULT_TRACKS,
     needsRowBreak,
     normalizeContainerColumns,
     normalizeNodeLayout,
@@ -14,10 +14,10 @@ import {
 
 describe("@formgraph/layout-core", () => {
     it("clamps grid columns and track values", () => {
-        expect(DEFAULT_GRID_COLUMNS).toBe(12);
-        expect(clampGridColumns(undefined)).toBe(12);
-        expect(clampGridColumns(16)).toBe(16);
-        expect(clampGridColumns(0)).toBe(12);
+        expect(DEFAULT_TRACKS).toBe(12);
+        expect(clampTracks(undefined)).toBe(12);
+        expect(clampTracks(16)).toBe(16);
+        expect(clampTracks(0)).toBe(12);
         expect(clampTrack(0)).toBe(1);
         expect(clampTrack(18)).toBe(12);
         expect(clampTrack(14, 16)).toBe(14);
@@ -150,6 +150,25 @@ describe("@formgraph/layout-core", () => {
             ["d", 1, 4, 3],
             ["c", 1, 7, 3],
             ["a", 1, 10, 3],
+        ]);
+    });
+
+    it("supports custom tracks option and span 'full'", () => {
+        const solved = solveGridLayout(
+            [
+                { id: "hdr", layout: { span: "full" } },
+                { id: "a", layout: { span: { xs: "full", md: 16 } } },
+                { id: "b", layout: { span: { xs: "full", md: 8 } } },
+            ],
+            { breakpoint: "md", tracks: 24 },
+        );
+        expect(solved.gridColumns).toBe(24);
+        expect(
+            solved.items.map((i) => [i.id, i.row, i.colStart, i.colSpan]),
+        ).toEqual([
+            ["hdr", 1, 1, 24],
+            ["a", 2, 1, 16],
+            ["b", 2, 17, 8],
         ]);
     });
 });

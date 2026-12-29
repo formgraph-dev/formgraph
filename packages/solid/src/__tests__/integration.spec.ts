@@ -35,13 +35,13 @@ import {
 const BASIC_SCHEMA: FormSchema = {
     formId: "solid-int-basic",
     schemaVersion: "1.0",
-    structure: [
+    nodes: [
         { id: "first", kind: "field", fieldType: "text", label: "First" },
         { id: "last", kind: "field", fieldType: "text", label: "Last" },
         {
             id: "address",
             kind: "group",
-            children: [
+            nodes: [
                 { id: "city", kind: "field", fieldType: "text", label: "City" },
             ],
         },
@@ -51,7 +51,7 @@ const BASIC_SCHEMA: FormSchema = {
             item: {
                 id: "item",
                 kind: "group",
-                children: [
+                nodes: [
                     {
                         id: "title",
                         kind: "field",
@@ -390,7 +390,7 @@ describe("@formgraph/solid integration", () => {
         const schema: FormSchema = {
             formId: "solid-dyn-test",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 { id: "kind", kind: "field", fieldType: "text" },
                 {
                     id: "extra",
@@ -446,18 +446,18 @@ describe("@formgraph/solid integration", () => {
         const schema: FormSchema = {
             formId: "solid-wizard-test",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     id: "step1",
                     kind: "group",
                     step: true,
-                    children: [{ id: "a", kind: "field", fieldType: "text" }],
+                    nodes: [{ id: "a", kind: "field", fieldType: "text" }],
                 },
                 {
                     id: "step2",
                     kind: "group",
                     step: true,
-                    children: [{ id: "b", kind: "field", fieldType: "text" }],
+                    nodes: [{ id: "b", kind: "field", fieldType: "text" }],
                 },
             ],
         };

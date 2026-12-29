@@ -51,10 +51,12 @@ import type {
     ProviderOptionsSchema,
     ProviderSourceSchema,
     ResponsiveColumnsSchema,
+    ResponsiveSpanSchema,
     ScalarSchema,
     SchemaVersion,
     SelectOptionGroupSchema,
     SelectOptionSchema,
+    SpanValueSchema,
     StaticSourceSchema,
     SubmissionConfigSchema,
     TextConfigSchema,
@@ -93,6 +95,10 @@ export interface SelectOption
 export interface AssetRef extends z.infer<typeof AssetRefSchema> {}
 
 export interface FieldPolicies extends z.infer<typeof FieldPoliciesSchema> {}
+
+export type SpanValue = z.infer<typeof SpanValueSchema>;
+
+export type ResponsiveSpan = z.infer<typeof ResponsiveSpanSchema>;
 
 export type ResponsiveColumns = z.infer<typeof ResponsiveColumnsSchema>;
 
@@ -289,7 +295,7 @@ export interface Group<N = Node> extends Omit<NodeBase, "layout"> {
     kind: "group";
     step?: boolean;
     dataScope?: boolean;
-    children: N[];
+    nodes: N[];
     validations?: ValidationRule[];
     serializeAs?: string;
     layout?: GroupLayoutHints;
@@ -358,11 +364,11 @@ export interface FormSchema extends Extensible {
     submission?: SubmissionConfig;
     locales?: Record<LocaleTag, LocaleBundle>;
     localeSourceId?: string;
-    structure: Node[];
+    nodes: Node[];
 }
 
-export interface FormSchemaInput extends Omit<FormSchema, "structure"> {
-    structure: InputNode[];
+export interface FormSchemaInput extends Omit<FormSchema, "nodes"> {
+    nodes: InputNode[];
 }
 
 export interface MigrationContext {

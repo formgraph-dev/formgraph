@@ -14,7 +14,7 @@ import {
     createTestEngine,
     fakeAssetStore,
     fakeEntitySource,
-    fakeProvider,
+    fakeOptionsProvider,
     fakeSource,
     fakeSubmitTarget,
     fakeValidationSource,
@@ -31,12 +31,12 @@ function makeOrderSchema(): FormSchema {
             targetId: "submitOrder",
             mode: "full",
         },
-        structure: [
+        nodes: [
             {
                 kind: "group",
                 id: "customer",
                 dataScope: true,
-                children: [
+                nodes: [
                     {
                         kind: "field",
                         id: "email",
@@ -52,7 +52,7 @@ function makeOrderSchema(): FormSchema {
                 item: {
                     kind: "group",
                     id: "item",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "qty",
@@ -286,7 +286,7 @@ describe("createTestEngine & fixtures", () => {
             schemaVersion: "1.0",
             formId: "async-form",
             validation: { mode: "change" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "username",
@@ -327,7 +327,7 @@ describe("createTestEngine & fixtures", () => {
                 : [],
         ).delay(50);
 
-        const cities = fakeProvider(() => ({
+        const cities = fakeOptionsProvider(() => ({
             options: [{ value: "ber", label: "Berlin" }],
             nextState: null,
         })).delay(40);
@@ -339,7 +339,7 @@ describe("createTestEngine & fixtures", () => {
             schema,
             registry: {
                 validationSources: { checkUsername },
-                providers: { cities },
+                optionsProviders: { cities },
                 entitySources: { e: entity },
                 submitTargets: { s: submit },
             },
@@ -417,12 +417,12 @@ describe("createTestEngine & fixtures", () => {
             schema: {
                 schemaVersion: "1.0",
                 formId: "snap-regex",
-                structure: [
+                nodes: [
                     {
                         kind: "group",
                         id: "customer",
                         dataScope: true,
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "name",

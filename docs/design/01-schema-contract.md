@@ -170,7 +170,7 @@ interface ChoiceConfig {                                                 // see 
   options?: OptionsSource;            // input may also be a bare SelectOption[] (normalized, 15 §6)
   cascade?: CascadeConfig;
   autoSelectSingle?: boolean; onSelect?: Effect[];
-  resolveSelectedSourceId?: string; validateInOptions?: boolean;
+  selectedResolverId?: string; validateInOptions?: boolean;
 }
 interface MultiChoiceConfig extends ChoiceConfig { minSelected?: number; maxSelected?: number }
 interface AssetConfig       { accept?: string[]; maxBytes?: number; storeId: string; concurrency?: number }   // storeId required, no default; concurrency: 08 §2.1
@@ -372,19 +372,22 @@ export type ContentUi =
 ## 4. Layout vs. conditions
 
 ```ts
-/** Hints only. Renderers may ignore them (e.g. native stacks). Grid = 12 columns. */
+/** Hints only. Renderers may ignore them (e.g. native stacks). Default grid = 12 tracks. */
 export type LayoutBreakpoint = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 export type LayoutAlignment  = 'start' | 'center' | 'end' | 'stretch';
+export type SpanValue        = number | 'full';
+export type ResponsiveSpan   = SpanValue | Partial<Record<LayoutBreakpoint, SpanValue>>;
 export type ResponsiveColumns = number | Partial<Record<LayoutBreakpoint, number>>;
 export type ContainerColumns = number | Partial<Record<LayoutBreakpoint, number>>;
 
 export interface FormLayoutHints {
+  tracks?: number;                                     // column track count (int ≥ 1, default 12; non-inherited by nested groups)
   columns?: ContainerColumns;                          // default equal-width columns per row at top level (≥ 1, or per-breakpoint map)
 }
 
 export interface LayoutHints {
-  span?: ResponsiveColumns;                            // 1..12 column span (scalar for all breakpoints, or per-breakpoint map)
-  start?: ResponsiveColumns;                           // 1..12 grid-column-start (scalar for all breakpoints, or per-breakpoint map)
+  span?: ResponsiveSpan;                               // track span (≥ 1 or 'full'; scalar for all breakpoints, or per-breakpoint map)
+  start?: ResponsiveColumns;                           // grid-column-start (≥ 1; scalar for all breakpoints, or per-breakpoint map)
   newRow?: boolean;                                    // force onto a new row (fallback column start = 1)
   justify?: LayoutAlignment;                           // horizontal alignment within its grid track (justify-self)
   align?: LayoutAlignment;                             // vertical alignment within its row (align-self)
@@ -392,6 +395,7 @@ export interface LayoutHints {
 }
 
 export interface GroupLayoutHints extends LayoutHints {
+  tracks?: number;                                     // column track count for group children (int ≥ 1, default 12)
   columns?: ContainerColumns;                          // default equal-width columns per row for group children (≥ 1, or per-breakpoint map)
 }
 
@@ -418,7 +422,7 @@ export interface Group<N = Node> extends NodeBase {
   kind: 'group';
   step?: boolean;               // wizard step; the engine reads this (11 §5)
   dataScope?: boolean;          // default false (transparent). See 04 §3
-  children: N[];
+  nodes: N[];
   validations?: ValidationRule[];   // cross-field; errors attach to the group path
   serializeAs?: string;         // only meaningful with dataScope: true
   layout?: GroupLayoutHints;
@@ -488,7 +492,7 @@ export type InputField = InputFieldOf<Field>;   // includes CustomField without 
 export type InputNode = InputField | Group<InputNode> | ArrayNode<InputNode> | DynamicGroup | Content | MacroNode;
 ```
 
-`DynamicGroup` has no inline children (its sub-schema comes from a `schemaSource`), so it isn't generic. `FormSchemaInput` is `Omit<FormSchema, 'structure'> & { structure: InputNode[] }`; the published input JSON Schema is generated from these input-specific types. Normalized choice options remain `OptionsSource`-only. A macro in an array's single `item` slot must expand to exactly one non-content node, not a list of siblings ([15 §5](./15-macros.md#5-rules)). `expandSchema(input, { macros }) → { schema, pointers, sources, diagnostics }` is the only bridge ([15 §8](./15-macros.md#8-tooling)).
+`DynamicGroup` has no inline children (its sub-schema comes from a `schemaSource`), so it isn't generic. `FormSchemaInput` is `Omit<FormSchema, 'nodes'> & { nodes: InputNode[] }`; the published input JSON Schema is generated from these input-specific types. Normalized choice options remain `OptionsSource`-only. A macro in an array's single `item` slot must expand to exactly one non-content node, not a list of siblings ([15 §5](./15-macros.md#5-rules)). `expandSchema(input, { macros }) → { schema, pointers, sources, diagnostics }` is the only bridge ([15 §8](./15-macros.md#8-tooling)).
 
 **Custom fields at the wire boundary.** Both published input/core schemas have a distinct `fieldType: x-…` branch matching `CustomField`: shared field keys are checked, additional flat config keys and custom `ui` keys are allowed, and all values must be JSON. This envelope lets a `SchemaSource` return a locally registered `x-signature` without global augmentation; it does not claim that arbitrary config is valid. Validate-core resolves the actual registry entry and checks its value/config/ui schemas (or applies the documented missing-type fallback). Unknown names without `x-` still fail; only the custom branch is open. Statically authored `SchemaFor<E>`/`defineSchema` derives custom fields from `E`, not this permissive envelope, so ids and registered config remain checked ([21](./21-type-inference.md)). Normalization retains the same custom envelope; typed compiled schemas retain the stronger registry/contract brand.
 
@@ -508,7 +512,7 @@ export interface FormSchema extends Extensible {
   submission?: SubmissionConfig;  // 09
   locales?: Record<LocaleTag, LocaleBundle>;   // optional, rarely needed (10 §3)
   localeSourceId?: string;        // load bundles via a registry instead (10 §3.3)
-  structure: Node[];
+  nodes: Node[];
 }
 ```
 

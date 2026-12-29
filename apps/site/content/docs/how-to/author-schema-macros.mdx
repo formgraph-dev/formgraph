@@ -29,7 +29,7 @@ const engineRegistry = registerStandardMacros(createRegistry());
 
 ## 2. Use standard macros in a schema
 
-Place macro nodes anywhere a regular node is allowed inside `structure` (or `children`). Each macro node specifies `"macro"` plus its validated arguments.
+Place macro nodes anywhere a regular node is allowed inside `nodes`. Each macro node specifies `"macro"` plus its validated arguments.
 
 ```ts
 import { expandSchema, type FormSchemaInput } from "@formgraph/schema";
@@ -37,7 +37,7 @@ import { expandSchema, type FormSchemaInput } from "@formgraph/schema";
 const surveySchema: FormSchemaInput = {
     schemaVersion: "1.0",
     formId: "feedback-survey",
-    structure: [
+    nodes: [
         {
             macro: "yes-no",
             id: "recommend",
@@ -66,12 +66,12 @@ const expanded = expandSchema(surveySchema, { macros: macroRegistry });
 
 ## 3. Author a custom macro
 
-Implement the `Macro` interface from `@formgraph/schema` with an `id`, optional `version`, a Standard Schema v1 `args` validator, and a pure `expand(node, ctx)` function returning one or more `MacroOutputNode`s. Use `ctx.uniqueId(hint)` to avoid sibling ID collisions and throw `MacroExpansionError` when you need to emit a structured diagnostic.
+Use `defineMacro` from `@formgraph/schema` with an `id`, optional `version`, a Standard Schema v1 `args` validator, and a pure `expand(args, ctx)` function returning one or more `MacroOutputNode`s. `defineMacro` automatically infers the `args` parameter type from your `args` schema (`StandardSchemaV1.InferOutput<TSchema>`). Use `ctx.uniqueId(hint)` to avoid sibling ID collisions and throw `MacroExpansionError` when you need to emit a structured diagnostic.
 
 ```ts
 import {
+    defineMacro,
     MacroExpansionError,
-    type Macro,
     type MacroOutputNode,
 } from "@formgraph/schema";
 import { z } from "zod";
@@ -83,12 +83,12 @@ const AddressBlockArgs = z.object({
     required: z.boolean().optional(),
 });
 
-export const addressBlockMacro: Macro = {
+// Omit `: Macro` to preserve the inferred `TypedMacro` for `defineSchema(registry, schema)`
+export const addressBlockMacro = defineMacro({
     id: "x-address-block",
     version: "1.0.0",
     args: AddressBlockArgs,
-    expand(node): MacroOutputNode {
-        const args = node as unknown as z.infer<typeof AddressBlockArgs>;
+    expand(args): MacroOutputNode {
         if (args.id.startsWith("_")) {
             throw new MacroExpansionError(
                 "E_SCHEMA",
@@ -101,7 +101,7 @@ export const addressBlockMacro: Macro = {
             kind: "group",
             id: args.id,
             ...(args.label !== undefined ? { label: args.label } : {}),
-            children: [
+            nodes: [
                 {
                     kind: "field",
                     id: "street",
@@ -126,7 +126,7 @@ export const addressBlockMacro: Macro = {
             ],
         };
     },
-};
+});
 ```
 
 **Common failures:**
@@ -157,7 +157,7 @@ const loaded = await loadSchema(
     {
         schemaVersion: "1.0",
         formId: "shipping",
-        structure: [
+        nodes: [
             {
                 macro: "x-address-block",
                 id: "shippingAddress",
@@ -189,7 +189,7 @@ const engine = createFormEngine({
 ## Verify it works
 
 1. Run `expandSchema(schema, { macros: macroRegistry })` and confirm `expanded.diagnostics.filter((d) => d.code.startsWith("E_"))` is empty.
-2. Inspect `expanded.schema.structure` to confirm macro nodes expanded into plain `field` / `group` / `array` nodes.
+2. Inspect `expanded.schema.nodes` to confirm macro nodes expanded into plain `field` / `group` / `array` nodes.
 3. Inspect `expanded.sources` to confirm each expanded node path maps back to its originating macro ID and input pointer.
 
 ## Related docs

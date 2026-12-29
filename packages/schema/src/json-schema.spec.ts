@@ -108,10 +108,14 @@ describe("generateFormJsonSchema", () => {
         const formLayoutProps = defs["FormLayoutHints"]?.[
             "properties"
         ] as Record<string, Record<string, unknown>>;
+        expect(formLayoutProps["tracks"]?.["type"]).toBe("integer");
+        expect(formLayoutProps["tracks"]?.["minimum"]).toBe(1);
         expect(Array.isArray(formLayoutProps["columns"]?.["anyOf"])).toBe(true);
         const groupLayoutProps = defs["GroupLayoutHints"]?.[
             "properties"
         ] as Record<string, Record<string, unknown>>;
+        expect(groupLayoutProps["tracks"]?.["type"]).toBe("integer");
+        expect(groupLayoutProps["tracks"]?.["minimum"]).toBe(1);
         expect(Array.isArray(groupLayoutProps["columns"]?.["anyOf"])).toBe(
             true,
         );

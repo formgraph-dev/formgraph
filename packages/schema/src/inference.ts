@@ -1,4 +1,5 @@
 import type { Json } from "./diagnostics.js";
+import type { BuiltinFieldType, CoreEffectAction } from "./enums.js";
 import type {
     AssetRef,
     AssetUi,
@@ -149,17 +150,19 @@ export interface RegistryEntries {
     readonly macros: object;
     readonly outboundTransformers: object;
     readonly evaluators: string;
-    readonly providers: string;
+    readonly optionsProviders: string;
     readonly queryTransformers: string;
     readonly resultTransformers: string;
     readonly selectedResolvers: string;
-    readonly sources: string;
+    readonly validationSources: string;
     readonly schemaSources: string;
     readonly entitySources: string;
     readonly submitTargets: string;
     readonly inboundTransformers: string;
     readonly localeSources: string;
     readonly assetStores: string;
+    readonly functions: string;
+    readonly effectHandlers: string;
     readonly plugins: object;
 }
 
@@ -171,17 +174,19 @@ export type CoreRegistryEntries = {
     readonly macros: Record<never, MacroEntry>;
     readonly outboundTransformers: Record<never, OutboundTransformerEntry>;
     readonly evaluators: string;
-    readonly providers: never;
+    readonly optionsProviders: never;
     readonly queryTransformers: never;
     readonly resultTransformers: never;
     readonly selectedResolvers: never;
-    readonly sources: never;
+    readonly validationSources: never;
     readonly schemaSources: never;
     readonly entitySources: never;
     readonly submitTargets: never;
     readonly inboundTransformers: never;
     readonly localeSources: never;
     readonly assetStores: never;
+    readonly functions: never;
+    readonly effectHandlers: never;
     readonly plugins: Record<never, PluginEntry>;
 };
 
@@ -241,13 +246,86 @@ export interface RegistryLike<E extends RegistryEntries = CoreRegistryEntries> {
     readonly [schemaTypes]?: E;
 }
 
+type RegistryIdOrString<T extends string> = [T] extends [never] ? string : T;
+
+type ValidationRuleFor<E extends RegistryEntries> = {
+    readonly type: [keyof E["validators"] & string] extends [never]
+        ? string
+        : (keyof E["validators"] & string) | (string & {});
+    readonly severity?: E["severities"];
+} & Record<string, unknown>;
+
+type AsyncValidationRuleFor<E extends RegistryEntries> = {
+    readonly sourceId: RegistryIdOrString<E["validationSources"]>;
+    readonly severity?: E["severities"];
+} & Record<string, unknown>;
+
+type EffectFor<E extends RegistryEntries> = {
+    readonly action: [E["effectHandlers"]] extends [never]
+        ? CoreEffectAction | `x-${string}`
+        : CoreEffectAction | E["effectHandlers"];
+} & Record<string, unknown>;
+
+type NodeCommonFor<E extends RegistryEntries> = {
+    readonly validations?: readonly ValidationRuleFor<E>[];
+    readonly asyncValidations?: readonly AsyncValidationRuleFor<E>[];
+    readonly effects?: readonly EffectFor<E>[];
+};
+
+type ProviderOptionsFor<E extends RegistryEntries> = {
+    readonly source: "provider";
+    readonly providerId: RegistryIdOrString<E["optionsProviders"]>;
+    readonly queryTransformerId?: RegistryIdOrString<E["queryTransformers"]>;
+    readonly resultTransformerId?: RegistryIdOrString<E["resultTransformers"]>;
+} & Record<string, unknown>;
+
+type OptionsFor<E extends RegistryEntries> =
+    | ProviderOptionsFor<E>
+    | ({ readonly source: "static" | "map" } & Record<string, unknown>)
+    | readonly unknown[];
+
+type MacroNodeFor<E extends RegistryEntries> = [
+    keyof E["macros"] & string,
+] extends [never]
+    ? {
+          readonly macro: string;
+          readonly id: string;
+          readonly kind?: never;
+      } & Record<string, unknown>
+    : {
+          [M in keyof E["macros"] & string]: E["macros"][M] extends {
+              readonly params: infer P;
+          }
+              ? unknown extends P
+                  ? {
+                        readonly macro: M;
+                        readonly id: string;
+                        readonly kind?: never;
+                    } & Record<string, unknown>
+                  : P & {
+                        readonly macro: M;
+                        readonly id: string;
+                        readonly kind?: never;
+                    }
+              : {
+                    readonly macro: M;
+                    readonly id: string;
+                    readonly kind?: never;
+                } & Record<string, unknown>;
+      }[keyof E["macros"] & string];
+
 /**
  * Type-level constraint checking schema nodes against registry entries `E`.
  */
 export type SchemaFor<E extends RegistryEntries> = FormSchemaInput & {
     readonly schemaVersion: `${number}.${number}`;
     readonly formId: string;
-    readonly structure: readonly NodeFor<E>[];
+    readonly localeSourceId?: RegistryIdOrString<E["localeSources"]>;
+    readonly load?: {
+        readonly entitySourceId: RegistryIdOrString<E["entitySources"]>;
+        readonly transformerId?: RegistryIdOrString<E["inboundTransformers"]>;
+    };
+    readonly nodes: readonly NodeFor<E>[];
     readonly submission?: {
         readonly transformerId?: [E["outboundTransformers"]] extends [
             Record<never, OutboundTransformerEntry>,
@@ -256,9 +334,7 @@ export type SchemaFor<E extends RegistryEntries> = FormSchemaInput & {
             : keyof E["outboundTransformers"] extends never
               ? string
               : (keyof E["outboundTransformers"] & string) | (string & {});
-        readonly targetId?: [E["submitTargets"]] extends [never]
-            ? string
-            : E["submitTargets"];
+        readonly targetId?: RegistryIdOrString<E["submitTargets"]>;
         readonly gates?: Partial<
             Record<E["gates"] | (string & {}), "allow" | "confirm" | "block">
         >;
@@ -268,8 +344,13 @@ export type SchemaFor<E extends RegistryEntries> = FormSchemaInput & {
 type RegisteredCustomFieldEntries<E extends RegistryEntries> =
     FieldTypeRegistry & E["fieldTypes"];
 
+type CustomFieldKeys<E extends RegistryEntries> = Exclude<
+    keyof RegisteredCustomFieldEntries<E> & string,
+    BuiltinFieldType
+>;
+
 type CustomFieldNodeFor<E extends RegistryEntries> = {
-    [K in keyof RegisteredCustomFieldEntries<E> & string]: {
+    [K in CustomFieldKeys<E>]: {
         readonly kind: "field";
         readonly id: string;
         readonly fieldType: K;
@@ -278,46 +359,51 @@ type CustomFieldNodeFor<E extends RegistryEntries> = {
         }
             ? U & Record<string, unknown>
             : Record<string, unknown>;
-    } & (RegisteredCustomFieldEntries<E>[K] extends {
-        readonly config: infer C;
-    }
-        ? C
-        : Record<string, unknown>) &
+    } & NodeCommonFor<E> &
+        (RegisteredCustomFieldEntries<E>[K] extends {
+            readonly config: infer C;
+        }
+            ? C
+            : Record<string, unknown>) &
         Record<string, unknown>;
-}[keyof RegisteredCustomFieldEntries<E> & string];
+}[CustomFieldKeys<E>];
 
 type NodeFor<E extends RegistryEntries> =
     | ({
           readonly kind: "field";
           readonly id: string;
           readonly fieldType: FieldType;
-      } & Record<string, unknown>)
+          readonly options?: OptionsFor<E>;
+          readonly selectedResolverId?: RegistryIdOrString<
+              E["selectedResolvers"]
+          >;
+          readonly storeId?: RegistryIdOrString<E["assetStores"]>;
+      } & NodeCommonFor<E> &
+          Record<string, unknown>)
     | CustomFieldNodeFor<E>
     | ({
           readonly kind: "group";
           readonly id: string;
-          readonly children: readonly NodeFor<E>[];
-      } & Record<string, unknown>)
+          readonly nodes: readonly NodeFor<E>[];
+      } & NodeCommonFor<E> &
+          Record<string, unknown>)
     | ({
           readonly kind: "array";
           readonly id: string;
           readonly item: NodeFor<E>;
-      } & Record<string, unknown>)
+      } & NodeCommonFor<E> &
+          Record<string, unknown>)
     | ({
           readonly kind: "dynamic-group";
           readonly id: string;
-      } & Record<string, unknown>)
+          readonly schemaSourceId: RegistryIdOrString<E["schemaSources"]>;
+      } & NodeCommonFor<E> &
+          Record<string, unknown>)
     | ({
           readonly kind: "content";
           readonly id: string;
       } & Record<string, unknown>)
-    | ({
-          readonly kind: "macro";
-          readonly id?: string;
-          readonly macro: [keyof E["macros"]] extends [never]
-              ? string
-              : keyof E["macros"] & string;
-      } & Record<string, unknown>);
+    | MacroNodeFor<E>;
 
 /**
  * Identity at runtime; statically brands `schema` with registry entries `E` and
@@ -450,7 +536,7 @@ type InferNodeValue<
       ? FieldValueOf<E, FT>
       : Node extends {
               readonly kind: "group";
-              readonly children: readonly (infer Child)[];
+              readonly nodes: readonly (infer Child)[];
           }
         ? InferStructureValues<
               E,
@@ -465,7 +551,6 @@ type InferNodeValue<
           : Node extends { readonly kind: "dynamic-group" }
             ? Json
             : Node extends {
-                    readonly kind: "macro";
                     readonly macro: infer M extends keyof E["macros"];
                 }
               ? E["macros"][M] extends { readonly output: infer Out }
@@ -473,7 +558,9 @@ type InferNodeValue<
                       ? Json
                       : Out
                   : Json
-              : never;
+              : Node extends { readonly macro: string }
+                ? Json
+                : never;
 
 type NodeEntryValue<
     E extends RegistryEntries,
@@ -484,7 +571,7 @@ type NodeEntryValue<
     ? Record<never, never>
     : Node extends {
             readonly kind: "group";
-            readonly children: readonly (infer Child)[];
+            readonly nodes: readonly (infer Child)[];
         }
       ? IsTransparentGroup<Node> extends true
           ? InferStructureValues<
@@ -506,7 +593,9 @@ type NodeEntryValue<
         ? IsTransparentGroup<Node> extends true
             ? Record<string, Json>
             : Record<DataKeyOf<Node>, Json>
-        : Node extends { readonly kind: "field" | "array" | "macro" }
+        : Node extends
+                | { readonly kind: "field" | "array" }
+                | { readonly macro: string }
           ? Record<DataKeyOf<Node>, InferNodeValue<E, Node, Depth, MaxDepth>>
           : Record<never, never>;
 
@@ -546,7 +635,7 @@ type NodeEntryPayload<
     ? Record<never, never>
     : Node extends {
             readonly kind: "group";
-            readonly children: readonly (infer Child)[];
+            readonly nodes: readonly (infer Child)[];
         }
       ? IsTransparentGroup<Node> extends true
           ? InferStructurePayload<
@@ -579,7 +668,7 @@ type NodeEntryPayload<
                 Array<
                     Item extends {
                         readonly kind: "group";
-                        readonly children: readonly (infer Child)[];
+                        readonly nodes: readonly (infer Child)[];
                     }
                         ? InferStructurePayload<
                               E,
@@ -598,7 +687,7 @@ type NodeEntryPayload<
                 >,
                 EffectiveOptional<Node, InheritedOptional, FormPolicies>
             >
-          : Node extends { readonly kind: "field" | "macro" }
+          : Node extends { readonly kind: "field" } | { readonly macro: string }
             ? WireEntry<
                   WireKeyOf<Node>,
                   InferNodeValue<E, Node, Depth, MaxDepth>,
@@ -640,7 +729,7 @@ export type ValuesOf<C> = C extends {
     readonly [schemaTypes]: {
         readonly entries: infer E extends RegistryEntries;
         readonly input: {
-            readonly structure: infer S extends readonly unknown[];
+            readonly nodes: infer S extends readonly unknown[];
         };
         readonly inference: infer L extends InferenceLimits;
     };
@@ -672,7 +761,7 @@ export type PayloadOf<C> = C extends {
                 : Json
             : Json
         : Input extends {
-                readonly structure: infer S extends readonly unknown[];
+                readonly nodes: infer S extends readonly unknown[];
             }
           ? InferStructurePayload<
                 E,

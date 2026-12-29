@@ -146,13 +146,9 @@ function wrapPlainRegistryWithDefaults(
         }
     }
     if (plain.regex) wrapped.regex(plain.regex);
-    if (plain.providers) {
-        for (const [id, p] of plain.providers) {
-            if (typeof p === "function") {
-                wrapped.provider(id, p);
-            } else {
-                wrapped.provider(id, p.fn, { varies: p.varies });
-            }
+    if (plain.optionsProviders) {
+        for (const [id, p] of plain.optionsProviders) {
+            wrapped.optionsProvider(id, p);
         }
     }
     if (plain.queryTransformers) {
@@ -167,25 +163,12 @@ function wrapPlainRegistryWithDefaults(
     }
     if (plain.selectedResolvers) {
         for (const [id, r] of plain.selectedResolvers) {
-            if (typeof r === "function") {
-                wrapped.selectedResolver(id, r);
-            } else {
-                wrapped.selectedResolver(id, r.fn, { varies: r.varies });
-            }
+            wrapped.selectedResolver(id, r);
         }
     }
-    if (plain.sources) {
-        for (const [id, s] of plain.sources) {
-            if (typeof s === "function") {
-                wrapped.source(id, s);
-            } else {
-                wrapped.source(id, s.fn, {
-                    cacheSize: s.cacheSize,
-                    ...(s.cacheTtlMs !== undefined
-                        ? { cacheTtlMs: s.cacheTtlMs }
-                        : {}),
-                });
-            }
+    if (plain.validationSources) {
+        for (const [id, s] of plain.validationSources) {
+            wrapped.validationSource(id, s);
         }
     }
     if (plain.schemaSources) {
@@ -270,7 +253,9 @@ export function createRegistry<const Init extends RegistryInit>(
     init: Init,
 ): Registry<EntriesFromInit<CoreRegistryEntries, Init>>;
 export function createRegistry(init?: RegistryInit): AnyRegistry {
-    const reg = init ? coreCreateRegistry(init) : coreCreateRegistry();
+    const reg: AnyRegistry = init
+        ? coreCreateRegistry(init)
+        : coreCreateRegistry();
     for (const [name, factory] of DEFAULT_PLUGINS) {
         if (!reg.plugins.has(name)) {
             reg.plugin(factory);
@@ -285,6 +270,7 @@ export function loadSchema<
     L extends InferenceLimits,
 >(input: TypedSchema<E, C, L>, opts?: LoadOptions): Promise<LoadResult<C>>;
 export function loadSchema(
+    // oxlint-disable-next-line typescript/no-redundant-type-constituents -- keep accepted input types visible in overload docs
     input: string | FormSchemaInput | unknown,
     opts?: LoadOptions,
 ): Promise<LoadResult<unknown>>;
@@ -375,6 +361,7 @@ export function createFormEngineFrom<
         DefaultBuiltInMembers<O>
 >;
 export function createFormEngineFrom<C = unknown>(
+    // oxlint-disable-next-line typescript/no-redundant-type-constituents -- keep accepted input types visible in overload docs
     input: string | FormSchemaInput | CompiledSchema<C> | unknown,
     options?: Omit<
         CreateFormEngineOptions<EngineRegistry, C, undefined>,
@@ -400,6 +387,7 @@ export function createFormEngineFrom<
         | Readonly<Record<string, unknown>>
         | undefined,
 >(
+    // oxlint-disable-next-line typescript/no-redundant-type-constituents -- keep accepted input types visible in overload docs
     input: string | FormSchemaInput | CompiledSchema<C> | unknown,
     options?: Omit<CreateFormEngineOptions<EngineRegistry, C, O>, "schema"> & {
         readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;

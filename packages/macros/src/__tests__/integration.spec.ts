@@ -4,7 +4,9 @@ import {
     loadSchema,
 } from "@formgraph/engine";
 import { createJsonLogicEvaluator } from "@formgraph/expr-jsonlogic";
+import { defineMacro, defineSchema } from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { registerStandardMacros } from "../index.js";
 
@@ -23,7 +25,7 @@ describe("@formgraph/macros end-to-end engine integration", () => {
             {
                 schemaVersion: "1.0",
                 formId: "e2e-macros",
-                structure: [
+                nodes: [
                     {
                         macro: "choice-with-other",
                         id: "source",
@@ -119,7 +121,7 @@ describe("@formgraph/macros end-to-end engine integration", () => {
             {
                 schemaVersion: "1.0",
                 formId: "e2e-cascading",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "interests",
@@ -226,5 +228,67 @@ describe("@formgraph/macros end-to-end engine integration", () => {
         expect(engine.field("addons").get().value).toBe("default-addon");
 
         engine.dispose();
+    });
+
+    it("preserves standard macro types when chaining additional registry methods", () => {
+        const customMacro = defineMacro({
+            id: "x-custom",
+            args: z.object({ id: z.string(), label: z.string() }),
+            expand: (node) => [
+                {
+                    kind: "field",
+                    id: node.id,
+                    fieldType: "text",
+                    label: node.label,
+                },
+            ],
+        });
+
+        const chainedAfter = registerStandardMacros(createRegistry())
+            .macro("x-custom", customMacro)
+            .optionsProvider("cities", async () => ({ items: [] }));
+
+        const validAfter = defineSchema(chainedAfter, {
+            schemaVersion: "1.0",
+            formId: "chained-after",
+            nodes: [
+                { macro: "yes-no", id: "agree", required: true },
+                { macro: "x-custom", id: "note", label: "Note" },
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "choice",
+                    options: { source: "provider", providerId: "cities" },
+                },
+            ],
+        });
+        expect(validAfter.formId).toBe("chained-after");
+
+        defineSchema(chainedAfter, {
+            schemaVersion: "1.0",
+            formId: "bad-yes-no-after-chain",
+            // @ts-expect-error required must be boolean on yes-no even after chaining
+            nodes: [{ macro: "yes-no", id: "agree", required: "nope" }],
+        });
+
+        const chainedBefore = registerStandardMacros(
+            createRegistry().optionsProvider("cities", async () => ({
+                items: [],
+            })),
+        );
+        const validBefore = defineSchema(chainedBefore, {
+            schemaVersion: "1.0",
+            formId: "chained-before",
+            nodes: [
+                { macro: "yes-no", id: "agree", required: true },
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "choice",
+                    options: { source: "provider", providerId: "cities" },
+                },
+            ],
+        });
+        expect(validBefore.formId).toBe("chained-before");
     });
 });

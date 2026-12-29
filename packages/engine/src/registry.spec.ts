@@ -1,12 +1,18 @@
-import type { StandardSchemaV1 } from "@formgraph/schema";
+import { defineMacro, type StandardSchemaV1 } from "@formgraph/schema";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
     createFormEngine,
     createFormEngineFrom,
     createRegistry,
+    defineEvaluator,
+    defineFieldType,
+    defineOptionsProvider,
     definePlugin,
     defineSchema,
+    defineSelectedResolver,
+    defineValidationSource,
+    defineValidator,
     EngineDiagnosticError,
     loadSchema,
     SchemaLoadError,
@@ -25,6 +31,295 @@ function makeStandardSchema<Out, In = Out>(): StandardSchemaV1<In, Out> {
 }
 
 describe("Registry & typed schema loading (Phase 6)", () => {
+    it("infers types through defineFieldType, defineValidator, defineEvaluator, defineOptionsProvider, and defineValidationSource", () => {
+        const rating = defineFieldType({
+            value: makeStandardSchema<number>(),
+            config: makeStandardSchema<{ max: number }>(),
+            empty: 0,
+            equals: (a, b) => a === b,
+            isEmpty: (v) => v === 0,
+        });
+        expectTypeOf(rating.empty).toEqualTypeOf<number>();
+
+        const rangeValidator = defineValidator({
+            paramSchema: makeStandardSchema<{ min: number; max: number }>(),
+            validate(value, param) {
+                expectTypeOf(param).toEqualTypeOf<{
+                    min: number;
+                    max: number;
+                }>();
+                return (
+                    typeof value === "number" &&
+                    value >= param.min &&
+                    value <= param.max
+                );
+            },
+        });
+
+        const simpleValidator = defineValidator({
+            validate(value) {
+                return value !== null;
+            },
+        });
+
+        const customEval = defineEvaluator({
+            id: "x-const",
+            compile: (expr) => () => expr,
+            collectDeps: () => [],
+        });
+
+        const provider = defineOptionsProvider({
+            fn: () => [],
+        });
+        expect(provider.varies).toEqual(["locale", "context"]);
+
+        const selectedResolver = defineSelectedResolver({
+            fn: () => [],
+        });
+        expect(selectedResolver.varies).toEqual(["locale", "context"]);
+
+        const validationSource = defineValidationSource({
+            fn: () => true,
+            cacheTtlMs: 5_000,
+        });
+        expect(validationSource.cacheSize).toBe(100);
+        expect(validationSource.cacheTtlMs).toBe(5_000);
+
+        const reg = createRegistry()
+            .fieldType("x-rating", rating)
+            .validator("x-range", rangeValidator)
+            .validator("x-simple", simpleValidator)
+            .evaluator("x-const", customEval)
+            .optionsProvider("x-opts", provider)
+            .selectedResolver("x-sel", selectedResolver)
+            .validationSource("x-check", validationSource);
+
+        expect(reg.fieldTypes.has("x-rating")).toBe(true);
+        expect(reg.validators.has("x-range")).toBe(true);
+        expect(reg.validators.has("x-simple")).toBe(true);
+        expect(reg.evaluators.has("x-const")).toBe(true);
+        expect(reg.optionsProviders.has("x-opts")).toBe(true);
+        expect(reg.selectedResolvers.has("x-sel")).toBe(true);
+        expect(reg.validationSources.has("x-check")).toBe(true);
+    });
+
+    it("strongly types macro args and registry IDs in defineSchema(registry, schema)", () => {
+        const xTagged = defineMacro({
+            id: "x-tagged",
+            args: makeStandardSchema<{
+                macro: "x-tagged";
+                id: string;
+                count: number;
+            }>(),
+            expand(args) {
+                return {
+                    kind: "field",
+                    id: args.id,
+                    fieldType: "text",
+                    maxLength: args.count,
+                };
+            },
+        });
+
+        const reg = createRegistry()
+            .macro("x-tagged", xTagged)
+            .entitySource("order", () => ({}))
+            .inboundTransformer("orderIn", (x) => x as Record<string, never>)
+            .localeSource("i18n", () => ({}))
+            .schemaSource("dyn", () => [])
+            .optionsProvider("cities", () => [])
+            .selectedResolver("citiesSel", () => [])
+            .validationSource("checkEmail", () => true)
+            .assetStore("s3", {})
+            .effectHandler("x-track", () => undefined);
+
+        const validSchema = defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "typed-refs",
+            localeSourceId: "i18n",
+            load: {
+                entitySourceId: "order",
+                paramKey: "id",
+                transformerId: "orderIn",
+            },
+            nodes: [
+                { macro: "x-tagged", id: "tag", count: 5 },
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "choice",
+                    options: { source: "provider", providerId: "cities" },
+                    selectedResolverId: "citiesSel",
+                    asyncValidations: [{ sourceId: "checkEmail" }],
+                    effects: [{ target: "./city", action: "x-track" }],
+                },
+                {
+                    kind: "field",
+                    id: "avatar",
+                    fieldType: "asset",
+                    storeId: "s3",
+                },
+                {
+                    kind: "dynamic-group",
+                    id: "extra",
+                    discriminator: "./city",
+                    schemaSourceId: "dyn",
+                },
+            ],
+        });
+        expect(validSchema.formId).toBe("typed-refs");
+
+        // Rejects wrong macro arg type
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-macro-arg",
+            // @ts-expect-error wrong count type for x-tagged macro
+            nodes: [{ macro: "x-tagged", id: "tag", count: "not-a-number" }],
+        });
+
+        // Rejects unknown macro ID
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-macro-id",
+            // @ts-expect-error unknown macro ID
+            nodes: [{ macro: "x-unknown", id: "tag" }],
+        });
+
+        // Rejects unknown localeSourceId
+        const badLocaleSource = {
+            schemaVersion: "1.0",
+            formId: "bad-locale-source",
+            localeSourceId: "missingLocale",
+            nodes: [],
+        } as const;
+        // @ts-expect-error unknown localeSourceId
+        defineSchema(reg, badLocaleSource);
+
+        // Rejects unknown load.entitySourceId
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-entity-source",
+            // @ts-expect-error unknown entitySourceId
+            load: { entitySourceId: "nonexistent", paramKey: "id" },
+            nodes: [],
+        });
+
+        // Rejects unknown load.transformerId
+        const badInboundTransformer = {
+            schemaVersion: "1.0",
+            formId: "bad-inbound-transformer",
+            load: {
+                entitySourceId: "order",
+                transformerId: "missingInbound",
+                paramKey: "id",
+            },
+            nodes: [],
+        } as const;
+        // @ts-expect-error unknown inbound transformerId
+        defineSchema(reg, badInboundTransformer);
+
+        // Rejects unknown options.providerId on core choice field
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-provider",
+            // @ts-expect-error unknown providerId
+            nodes: [
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "choice",
+                    options: { source: "provider", providerId: "nope" },
+                },
+            ],
+        });
+
+        // Rejects unknown selectedResolverId on core choice field
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-selected-resolver",
+            // @ts-expect-error unknown selectedResolverId
+            nodes: [
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "choice",
+                    selectedResolverId: "missingResolver",
+                },
+            ],
+        });
+
+        // Rejects unknown asyncValidations[].sourceId
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-validation-source",
+            // @ts-expect-error unknown validationSource
+            nodes: [
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "text",
+                    asyncValidations: [{ sourceId: "missingSource" }],
+                },
+            ],
+        });
+
+        // Rejects unknown storeId on core asset field
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-store",
+            // @ts-expect-error unknown storeId
+            nodes: [
+                {
+                    kind: "field",
+                    id: "avatar",
+                    fieldType: "asset",
+                    storeId: "missingStore",
+                },
+            ],
+        });
+
+        // Rejects unknown schemaSourceId on dynamic-group
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-schema-source",
+            // @ts-expect-error unknown schemaSourceId
+            nodes: [
+                {
+                    kind: "dynamic-group",
+                    id: "extra",
+                    discriminator: "./city",
+                    schemaSourceId: "missingDyn",
+                },
+            ],
+        });
+
+        // Rejects unknown effect handler action when handlers are registered
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-effect-action",
+            // @ts-expect-error unknown effect action
+            nodes: [
+                {
+                    kind: "field",
+                    id: "city",
+                    fieldType: "text",
+                    effects: [{ target: "./city", action: "x-missing" }],
+                },
+            ],
+        });
+
+        // Rejects extra opts when passing a registration object
+        createRegistry().optionsProvider(
+            "p",
+            // @ts-expect-error opts cannot be passed alongside a registration object
+            defineOptionsProvider({
+                fn: async () => ({ items: [] }),
+                varies: [],
+            }),
+            { varies: ["locale"] },
+        );
+    });
+
     it("supports fluent registration, parent-chain extend, and duplicate rejection", () => {
         const parent = createRegistry()
             .validator("v1", { validate: () => [] })
@@ -34,17 +329,16 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         expect(parent.severities.has("x-info-custom")).toBe(true);
 
         // Duplicate on the same level throws E_REGISTRY_DUPLICATE.
-        expect(() =>
-            parent.validator("v1", { validate: () => [] }),
-        ).toThrowError(EngineDiagnosticError);
+        let caught: unknown;
         try {
             parent.validator("v1", { validate: () => [] });
         } catch (err) {
-            expect(err).toBeInstanceOf(EngineDiagnosticError);
-            expect((err as EngineDiagnosticError).diagnostic.code).toBe(
-                "E_REGISTRY_DUPLICATE",
-            );
+            caught = err;
         }
+        expect(caught).toBeInstanceOf(EngineDiagnosticError);
+        expect((caught as EngineDiagnosticError).diagnostic.code).toBe(
+            "E_REGISTRY_DUPLICATE",
+        );
 
         // Child overrides parent without mutating parent.
         const child = parent
@@ -81,7 +375,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
                 targetId: "api",
                 transformerId: "to-cents",
             },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "email",
@@ -99,7 +393,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
                     item: {
                         kind: "group",
                         id: "item",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "qty", fieldType: "number" },
                         ],
                     },
@@ -139,7 +433,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         const json = JSON.stringify({
             schemaVersion: "1.0",
             formId: "runtime-form",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "name",
@@ -178,7 +472,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "plain-reg",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "title",
@@ -200,7 +494,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "plain-reg-sev-only",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "title",
@@ -220,7 +514,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
             {
                 schemaVersion: "1.0",
                 formId: "unknown-submit",
-                structure: [{ kind: "field", id: "a", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "a", fieldType: "text" }],
                 submit: { target: "missing-target" },
             },
             { registry: typedReg },
@@ -283,7 +577,7 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         const json = JSON.stringify({
             schemaVersion: "1.0",
             formId: "from-req",
-            structure: [{ kind: "field", id: "a", fieldType: "text" }],
+            nodes: [{ kind: "field", id: "a", fieldType: "text" }],
         });
         const engine = await createFormEngineFrom(json, {
             registry: reg,

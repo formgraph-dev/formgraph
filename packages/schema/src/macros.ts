@@ -54,6 +54,26 @@ export interface Macro {
     ): MacroOutputNode | MacroOutputNode[];
 }
 
+export interface TypedMacro<
+    Id extends string = string,
+    TSchema extends StandardSchemaV1 = StandardSchemaV1,
+> extends Macro {
+    readonly id: Id;
+    readonly args: TSchema;
+}
+
+export interface MacroDefinition<
+    TSchema extends StandardSchemaV1 = StandardSchemaV1<unknown, MacroNode>,
+> {
+    readonly id: string;
+    readonly version?: string;
+    readonly args: TSchema;
+    expand(
+        node: StandardSchemaV1.InferOutput<TSchema>,
+        ctx: MacroContext,
+    ): MacroOutputNode | MacroOutputNode[];
+}
+
 export interface MacroRegistry {
     register(macro: Macro): void;
     get(id: string): Macro | undefined;
@@ -135,13 +155,31 @@ const SOURCE_CHAIN_SYMBOL = Symbol("formgraph.macroSourceChain");
  */
 const MACRO_ID_RE = /^[a-z][a-z0-9-]*(?:@[1-9][0-9]*)?$/;
 
-export function defineBuiltinMacro(macro: Macro): Macro {
-    return Object.defineProperty({ ...macro }, BUILTIN_MACRO_SYMBOL, {
-        value: true,
-        enumerable: false,
-        configurable: false,
-        writable: false,
-    });
+export function defineMacro<
+    const Id extends string,
+    TSchema extends StandardSchemaV1,
+>(
+    macro: MacroDefinition<TSchema> & { readonly id: Id },
+): TypedMacro<Id, TSchema> {
+    return { ...macro } as unknown as TypedMacro<Id, TSchema>;
+}
+
+export function defineBuiltinMacro<
+    const Id extends string,
+    TSchema extends StandardSchemaV1,
+>(
+    macro: MacroDefinition<TSchema> & { readonly id: Id },
+): TypedMacro<Id, TSchema> {
+    return Object.defineProperty(
+        { ...macro } as unknown as TypedMacro<Id, TSchema>,
+        BUILTIN_MACRO_SYMBOL,
+        {
+            value: true,
+            enumerable: false,
+            configurable: false,
+            writable: false,
+        },
+    );
 }
 
 export function isBuiltinMacro(macro: unknown): boolean {
@@ -265,8 +303,8 @@ function tagSourceChain(node: unknown, chain: readonly string[]): void {
     const existing = getSourceChain(node);
     const merged = existing ? [...chain, ...existing] : [...chain];
     (node as Record<symbol, unknown>)[SOURCE_CHAIN_SYMBOL] = merged;
-    if (node["kind"] === "group" && Array.isArray(node["children"])) {
-        for (const child of node["children"]) {
+    if (node["kind"] === "group" && Array.isArray(node["nodes"])) {
+        for (const child of node["nodes"]) {
             tagSourceChain(child, chain);
         }
     } else if (node["kind"] === "array" && isRecord(node["item"])) {
@@ -295,18 +333,18 @@ function stripSourceChainTags(
     if (relativeChains) {
         relativeChains.set(relPtr, chain);
     }
-    if (node["kind"] === "group" && Array.isArray(node["children"])) {
-        const children = node["children"] as unknown[];
-        for (let i = 0; i < children.length; i++) {
+    if (node["kind"] === "group" && Array.isArray(node["nodes"])) {
+        const childNodes = node["nodes"] as unknown[];
+        for (let i = 0; i < childNodes.length; i++) {
             stripSourceChainTags(
-                children[i],
-                joinPtr(joinPtr(outPtr, "children"), i),
+                childNodes[i],
+                joinPtr(joinPtr(outPtr, "nodes"), i),
                 macroInPtr,
                 outerChain,
                 sources,
                 pointers,
                 relativeChains,
-                joinPtr(joinPtr(relPtr, "children"), i),
+                joinPtr(joinPtr(relPtr, "nodes"), i),
             );
         }
     } else if (node["kind"] === "array" && isRecord(node["item"])) {
@@ -422,8 +460,8 @@ function countAndValidateOutputNodes(
                 ok = false;
                 return;
             }
-            if (n["kind"] === "group" && Array.isArray(n["children"])) {
-                for (const child of n["children"]) {
+            if (n["kind"] === "group" && Array.isArray(n["nodes"])) {
+                for (const child of n["nodes"]) {
                     walk(child);
                 }
             } else if (n["kind"] === "array" && isRecord(n["item"])) {
@@ -474,21 +512,15 @@ function checkScopedIdCollisions(
                     seen.add(id);
                 }
             }
-            if (n["kind"] === "group" && Array.isArray(n["children"])) {
+            if (n["kind"] === "group" && Array.isArray(n["nodes"])) {
                 const childScope =
                     n["dataScope"] === true ? new Set<string>() : seen;
-                checkScope(n["children"] as unknown[], childScope);
+                checkScope(n["nodes"] as unknown[], childScope);
             } else if (n["kind"] === "array" && isRecord(n["item"])) {
                 // Array item always starts a fresh row scope.
                 const item = n["item"];
-                if (
-                    item["kind"] === "group" &&
-                    Array.isArray(item["children"])
-                ) {
-                    checkScope(
-                        item["children"] as unknown[],
-                        new Set<string>(),
-                    );
+                if (item["kind"] === "group" && Array.isArray(item["nodes"])) {
+                    checkScope(item["nodes"] as unknown[], new Set<string>());
                 }
             }
         }
@@ -498,8 +530,8 @@ function checkScopedIdCollisions(
 }
 
 /**
- * Indexes `basePointers` once by owning node pointer (e.g. `/structure/0`,
- * `/structure/0/children/2`, `/structure/0/item`) so per-node pointer
+ * Indexes `basePointers` once by owning node pointer (e.g. `/nodes/0`,
+ * `/nodes/0/nodes/2`, `/nodes/0/item`) so per-node pointer
  * remapping is O(entries for that node) instead of O(total pointers).
  */
 function buildNodePointerIndex(
@@ -507,13 +539,13 @@ function buildNodePointerIndex(
 ): Map<string, Array<readonly [string, string]>> {
     const index = new Map<string, Array<readonly [string, string]>>();
     for (const [k, v] of basePointers.entries()) {
-        if (!k.startsWith("/structure/")) {
+        if (!k.startsWith("/nodes/")) {
             continue;
         }
         const segments = k.slice(1).split("/");
-        let i = 2; // after ["structure", "<idx>"]
+        let i = 2; // after ["nodes", "<idx>"]
         while (i < segments.length) {
-            if (segments[i] === "children" && i + 1 < segments.length) {
+            if (segments[i] === "nodes" && i + 1 < segments.length) {
                 i += 2;
             } else if (segments[i] === "item") {
                 i += 1;
@@ -537,7 +569,7 @@ function hasAnyMacroNode(nodes: readonly InputNode[]): boolean {
         if (isMacroNode(node)) {
             return true;
         }
-        if (node.kind === "group" && hasAnyMacroNode(node.children)) {
+        if (node.kind === "group" && hasAnyMacroNode(node.nodes)) {
             return true;
         }
         if (node.kind === "array") {
@@ -546,7 +578,7 @@ function hasAnyMacroNode(nodes: readonly InputNode[]): boolean {
             }
             if (
                 node.item.kind === "group" &&
-                hasAnyMacroNode(node.item.children)
+                hasAnyMacroNode(node.item.nodes)
             ) {
                 return true;
             }
@@ -591,7 +623,7 @@ export function expandSchema(
     const diagnostics: Diagnostic[] = [];
 
     // Fast path: when no macros exist in the schema, avoid rescanning pointers.
-    if (!hasAnyMacroNode(workingSchema.structure)) {
+    if (!hasAnyMacroNode(workingSchema.nodes)) {
         return {
             schema: workingSchema as unknown as FormSchema,
             pointers: new Map(basePointers),
@@ -601,9 +633,9 @@ export function expandSchema(
     }
 
     const outPointers = new Map<string, string>();
-    // Preserve non-structure top-level pointer entries (title, locales, etc.)
+    // Preserve non-nodes top-level pointer entries (title, locales, etc.)
     for (const [k, v] of basePointers.entries()) {
-        if (!k.startsWith("/structure")) {
+        if (!k.startsWith("/nodes")) {
             outPointers.set(k, v);
         }
     }
@@ -772,13 +804,13 @@ export function expandSchema(
                         }
                         if (
                             n["kind"] === "group" &&
-                            Array.isArray(n["children"])
+                            Array.isArray(n["nodes"])
                         ) {
-                            const kids = n["children"] as unknown[];
+                            const kids = n["nodes"] as unknown[];
                             for (let i = 0; i < kids.length; i++) {
                                 applyCachedChains(
                                     kids[i],
-                                    joinPtr(joinPtr(relPtr, "children"), i),
+                                    joinPtr(joinPtr(relPtr, "nodes"), i),
                                 );
                             }
                         } else if (
@@ -1150,14 +1182,14 @@ export function expandSchema(
         }
 
         if (node.kind === "group") {
-            const expandedChildren = expandNodeList(
-                node.children,
-                joinPtr(oldPtr, "children"),
-                joinPtr(newPtr, "children"),
+            const expandedNodes = expandNodeList(
+                node.nodes,
+                joinPtr(oldPtr, "nodes"),
+                joinPtr(newPtr, "nodes"),
             );
             return {
                 ...node,
-                children: expandedChildren,
+                nodes: expandedNodes,
             };
         }
 
@@ -1243,15 +1275,15 @@ export function expandSchema(
         return node as Node;
     };
 
-    const expandedStructure = expandNodeList(
-        workingSchema.structure,
-        "/structure",
-        "/structure",
+    const expandedNodes = expandNodeList(
+        workingSchema.nodes,
+        "/nodes",
+        "/nodes",
     );
 
     const expandedSchema: FormSchema = {
         ...(workingSchema as unknown as FormSchema),
-        structure: expandedStructure,
+        nodes: expandedNodes,
     };
 
     return {

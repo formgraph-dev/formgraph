@@ -24,7 +24,7 @@ function compile(schema: FormSchema) {
 const SCHEMA: FormSchema = {
     formId: "solid-reg-test",
     schemaVersion: "1.0",
-    structure: [
+    nodes: [
         {
             id: "name",
             kind: "field",
@@ -40,7 +40,7 @@ const SCHEMA: FormSchema = {
         {
             id: "bio",
             kind: "group",
-            children: [{ id: "city", kind: "field", fieldType: "text" }],
+            nodes: [{ id: "city", kind: "field", fieldType: "text" }],
         },
     ],
 };

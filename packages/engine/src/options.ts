@@ -38,11 +38,6 @@ import { createAbortController, type AbortControllerLike } from "./utils.js";
 
 type TimerHandle = unknown;
 
-const runtimeGlobals = globalThis as {
-    setTimeout?: (cb: () => void, delay: number) => TimerHandle;
-    clearTimeout?: (id: TimerHandle) => void;
-};
-
 // ─── Shared Function Shapes (08 §1.1, §2) ────────────────────────────────────
 
 export interface SourceCtx {
@@ -300,7 +295,7 @@ type ChoiceFieldNode = Field & {
         readonly onChange?: "keep-if-valid" | "clear" | "reset" | "keep";
     };
     readonly autoSelectSingle?: boolean;
-    readonly resolveSelectedSourceId?: string;
+    readonly selectedResolverId?: string;
     readonly validateInOptions?: boolean;
 };
 
@@ -321,7 +316,7 @@ interface OptionRuntimeEntry {
     query: string | undefined;
     generation: number;
     openCount: number;
-    debounceTimer: TimerHandle | null;
+    debounceTimer: TimerHandle;
     activeSharedKey: string | null;
     activeSharedSubId: number | null;
     validityAbort: AbortControllerLike | null;
@@ -547,7 +542,7 @@ export class OptionsManager {
                 if (entry.selectedFailedKey === valueKey) {
                     return { valid: false, skip: false };
                 }
-                if (choiceField.resolveSelectedSourceId) {
+                if (choiceField.selectedResolverId) {
                     this.#startProviderValidityCheck(
                         dp,
                         node,
@@ -576,7 +571,7 @@ export class OptionsManager {
                 this.#emitDiagnostic(
                     "W_CASCADE_UNVERIFIABLE",
                     node,
-                    `Query-triggered provider '${source.providerId}' at '${dp}' cannot verify selected value without 'resolveSelectedSourceId'.`,
+                    `Query-triggered provider '${source.providerId}' at '${dp}' cannot verify selected value without 'selectedResolverId'.`,
                 );
                 return { valid: false, skip: false };
             }
@@ -824,10 +819,8 @@ export class OptionsManager {
             const providerVaries = Boolean(
                 registration && registration.varies.includes(kind),
             );
-            const selectedReg = choiceField.resolveSelectedSourceId
-                ? this.#host.getSelectedResolver(
-                      choiceField.resolveSelectedSourceId,
-                  )
+            const selectedReg = choiceField.selectedResolverId
+                ? this.#host.getSelectedResolver(choiceField.selectedResolverId)
                 : undefined;
             const selectedVaries = Boolean(
                 selectedReg && selectedReg.varies.includes(kind),
@@ -1607,7 +1600,9 @@ export class OptionsManager {
 
         const keyStr =
             keyValue !== null && keyValue !== undefined
-                ? String(keyValue)
+                ? typeof keyValue === "object"
+                    ? JSON.stringify(keyValue)
+                    : String(keyValue)
                 : null;
         const list =
             keyStr !== null &&
@@ -2025,7 +2020,7 @@ export class OptionsManager {
         if (
             entry.status === "ready" &&
             !isCompleteFirstPage &&
-            choiceField.resolveSelectedSourceId
+            choiceField.selectedResolverId
         ) {
             const currentVal = this.#host.getValue(dp);
             if (
@@ -2100,10 +2095,8 @@ export class OptionsManager {
         }
 
         const resolverReg =
-            choiceField.resolveSelectedSourceId !== undefined
-                ? this.#host.getSelectedResolver(
-                      choiceField.resolveSelectedSourceId,
-                  )
+            choiceField.selectedResolverId !== undefined
+                ? this.#host.getSelectedResolver(choiceField.selectedResolverId)
                 : undefined;
 
         if (!resolverReg) {
@@ -2111,7 +2104,7 @@ export class OptionsManager {
             this.#emitDiagnostic(
                 "W_CASCADE_UNVERIFIABLE",
                 node,
-                `Paginated or search-based provider '${source.providerId}' at '${dp}' cannot verify current value without 'resolveSelectedSourceId'; clearing value.`,
+                `Paginated or search-based provider '${source.providerId}' at '${dp}' cannot verify current value without 'selectedResolverId'; clearing value.`,
             );
             this.#notifyEntry(entry, dp);
             if (shouldInvalidate) {
@@ -2249,7 +2242,7 @@ export class OptionsManager {
                     this.#emitDiagnostic(
                         "E_TRANSFORM_FAILED",
                         node,
-                        `Selected-option resolver '${choiceField.resolveSelectedSourceId}' failed: ${msg}`,
+                        `Selected-option resolver '${choiceField.selectedResolverId}' failed: ${msg}`,
                         { cause: msg },
                     );
                     const liveDp = this.#host.fromRowKeyPath(entry.rk);
@@ -2550,7 +2543,7 @@ export class OptionsManager {
             (target.source.trigger ?? "open") === "query" &&
             entry.status === "idle" &&
             entry.query === undefined &&
-            target.choiceField.resolveSelectedSourceId
+            target.choiceField.selectedResolverId
         ) {
             this.#startProviderValidityCheck(
                 target.dp,

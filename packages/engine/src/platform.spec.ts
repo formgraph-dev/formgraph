@@ -15,7 +15,7 @@ function makeSchema(): FormSchema {
     return {
         schemaVersion: "1.0.0",
         formId: "platform-test",
-        structure: [
+        nodes: [
             {
                 kind: "field",
                 id: "email",
@@ -28,7 +28,7 @@ function makeSchema(): FormSchema {
                 item: {
                     kind: "group",
                     id: "item",
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "city",
@@ -147,7 +147,7 @@ describe("Platform, FieldIds, testIds, and FocusDriver", () => {
             schema: {
                 schemaVersion: "1.0",
                 formId: "reveal-test",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "email",
@@ -181,7 +181,7 @@ describe("Platform, FieldIds, testIds, and FocusDriver", () => {
             schema: {
                 schemaVersion: "1.0",
                 formId: "elem-token",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "title",
@@ -195,7 +195,7 @@ describe("Platform, FieldIds, testIds, and FocusDriver", () => {
                             kind: "group",
                             id: "row",
                             dataScope: true,
-                            children: [
+                            nodes: [
                                 {
                                     kind: "field",
                                     id: "name",

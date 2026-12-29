@@ -627,7 +627,7 @@ function convertSchemaNode(
 
         // 2. Object -> group with dataScope: true
         if (jsType === "object" || isRecord(schema["properties"])) {
-            const children = convertObjectProperties(
+            const nodes = convertObjectProperties(
                 schema,
                 root,
                 schemaPtr,
@@ -646,7 +646,7 @@ function convertSchemaNode(
                 ...(Object.keys(baseConditions).length > 0
                     ? { conditions: baseConditions }
                     : {}),
-                children,
+                nodes,
             };
             applyUiHintToNode(grp, hint);
             return grp as unknown as Group<InputNode>;
@@ -1063,7 +1063,7 @@ function convertObjectProperties(
                 result.push({
                     kind: "group",
                     id: propHint.group,
-                    children: bucket,
+                    nodes: bucket,
                 });
             }
             bucket.push(node);
@@ -1302,7 +1302,7 @@ export function fromJsonSchema(
             });
         }
 
-        const structure = convertObjectProperties(
+        const nodes = convertObjectProperties(
             effectiveRoot,
             root,
             "",
@@ -1319,7 +1319,7 @@ export function fromJsonSchema(
             ...(typeof effectiveRoot["title"] === "string"
                 ? { title: effectiveRoot["title"] }
                 : {}),
-            structure,
+            nodes,
         };
 
         return { schema, unsupported };

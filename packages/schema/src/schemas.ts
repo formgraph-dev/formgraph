@@ -25,6 +25,7 @@ import {
     DisabledPolicySchema,
     EffectActionSchema,
     EffectEventSchema,
+    type ExpressionLang,
     GatePolicySchema,
     GranularitySchema,
     GroupUiVariantSchema,
@@ -215,7 +216,7 @@ const built = (() => {
 
     const ExpressionSchema = z
         .strictObject({
-            lang: z.string().min(1),
+            lang: z.string().min(1) as z.ZodType<ExpressionLang>,
             expr: JsonValueSchema,
         })
         .meta({ id: "Expression" });
@@ -285,45 +286,67 @@ const built = (() => {
         "FieldPolicies",
     );
 
+    const TrackNumberSchema = z.number().finite().min(1);
+
     const ResponsiveColumnsMapSchema = extensible(
         z.object({
-            xs: z.number().finite().min(1).max(12).optional(),
-            sm: z.number().finite().min(1).max(12).optional(),
-            md: z.number().finite().min(1).max(12).optional(),
-            lg: z.number().finite().min(1).max(12).optional(),
-            xl: z.number().finite().min(1).max(12).optional(),
+            xs: TrackNumberSchema.optional(),
+            sm: TrackNumberSchema.optional(),
+            md: TrackNumberSchema.optional(),
+            lg: TrackNumberSchema.optional(),
+            xl: TrackNumberSchema.optional(),
         }),
     );
 
     const ResponsiveColumnsSchema = z.union([
-        z.number().finite().min(1).max(12),
+        TrackNumberSchema,
         ResponsiveColumnsMapSchema,
+    ]);
+
+    const SpanValueSchema = z.union([TrackNumberSchema, z.literal("full")]);
+
+    const ResponsiveSpanMapSchema = extensible(
+        z.object({
+            xs: SpanValueSchema.optional(),
+            sm: SpanValueSchema.optional(),
+            md: SpanValueSchema.optional(),
+            lg: SpanValueSchema.optional(),
+            xl: SpanValueSchema.optional(),
+        }),
+    );
+
+    const ResponsiveSpanSchema = z.union([
+        SpanValueSchema,
+        ResponsiveSpanMapSchema,
     ]);
 
     const ResponsiveColumnCountSchema = extensible(
         z.object({
-            xs: z.number().finite().min(1).optional(),
-            sm: z.number().finite().min(1).optional(),
-            md: z.number().finite().min(1).optional(),
-            lg: z.number().finite().min(1).optional(),
-            xl: z.number().finite().min(1).optional(),
+            xs: TrackNumberSchema.optional(),
+            sm: TrackNumberSchema.optional(),
+            md: TrackNumberSchema.optional(),
+            lg: TrackNumberSchema.optional(),
+            xl: TrackNumberSchema.optional(),
         }),
     );
 
     const ContainerColumnsSchema = z.union([
-        z.number().finite().min(1),
+        TrackNumberSchema,
         ResponsiveColumnCountSchema,
     ]);
 
+    const TrackCountSchema = z.number().int().min(1);
+
     const FormLayoutHintsSchema = extensible(
         z.object({
+            tracks: TrackCountSchema.optional(),
             columns: ContainerColumnsSchema.optional(),
         }),
         "FormLayoutHints",
     );
 
     const LayoutHintsRawSchema = z.object({
-        span: ResponsiveColumnsSchema.optional(),
+        span: ResponsiveSpanSchema.optional(),
         start: ResponsiveColumnsSchema.optional(),
         newRow: z.boolean().optional(),
         justify: LayoutAlignmentSchema.optional(),
@@ -335,6 +358,7 @@ const built = (() => {
 
     const GroupLayoutHintsSchema = extensible(
         LayoutHintsRawSchema.extend({
+            tracks: TrackCountSchema.optional(),
             columns: ContainerColumnsSchema.optional(),
         }),
         "GroupLayoutHints",
@@ -697,7 +721,7 @@ const built = (() => {
         cascade: CascadeConfigSchema.optional(),
         autoSelectSingle: z.boolean().optional(),
         onSelect: z.array(EffectSchema).optional(),
-        resolveSelectedSourceId: z.string().min(1).optional(),
+        selectedResolverId: z.string().min(1).optional(),
         validateInOptions: z.boolean().optional(),
     });
 
@@ -1013,7 +1037,7 @@ const built = (() => {
             kind: z.literal("group"),
             step: z.boolean().optional(),
             dataScope: z.boolean().optional(),
-            children: z.array(NodeSchema),
+            nodes: z.array(NodeSchema),
             validations: z.array(ValidationRuleSchema).optional(),
             serializeAs: z.string().min(1).optional(),
             layout: GroupLayoutHintsSchema.optional(),
@@ -1065,7 +1089,7 @@ const built = (() => {
             kind: z.literal("group"),
             step: z.boolean().optional(),
             dataScope: z.boolean().optional(),
-            children: z.array(InputNodeSchema),
+            nodes: z.array(InputNodeSchema),
             validations: z.array(ValidationRuleSchema).optional(),
             serializeAs: z.string().min(1).optional(),
             layout: GroupLayoutHintsSchema.optional(),
@@ -1107,7 +1131,7 @@ const built = (() => {
     const FormSchemaValidator = extensible(
         z.object({
             ...FormSchemaBaseShape,
-            structure: z.array(NodeSchema),
+            nodes: z.array(NodeSchema),
         }),
         "FormSchema",
         { title: "FormSchema" },
@@ -1116,7 +1140,7 @@ const built = (() => {
     const FormSchemaInputValidator = extensible(
         z.object({
             ...FormSchemaBaseShape,
-            structure: z.array(InputNodeSchema),
+            nodes: z.array(InputNodeSchema),
         }),
         undefined,
         { title: "FormSchemaInput" },
@@ -1136,6 +1160,8 @@ const built = (() => {
         SelectOptionSchema,
         AssetRefSchema,
         FieldPoliciesSchema,
+        SpanValueSchema,
+        ResponsiveSpanSchema,
         ResponsiveColumnsSchema,
         ContainerColumnsSchema,
         FormLayoutHintsSchema,
@@ -1220,6 +1246,8 @@ export const {
     SelectOptionSchema,
     AssetRefSchema,
     FieldPoliciesSchema,
+    SpanValueSchema,
+    ResponsiveSpanSchema,
     ResponsiveColumnsSchema,
     ContainerColumnsSchema,
     FormLayoutHintsSchema,

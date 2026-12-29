@@ -17,8 +17,10 @@ import {
 
 import {
     applyContainerColumns,
+    applyContainerTracks,
     findNodeAtPath,
     parseSchemaForBuilder,
+    resolveContainerTracksAtPath,
     updateSchemaJsonWithNodes,
     validateBuilderId,
     type BuilderSchemaState,
@@ -134,6 +136,10 @@ export interface BuilderInspectorProps {
     readonly onDuplicateNode: (path: readonly string[]) => void;
     readonly onDeleteNode: (path: readonly string[]) => void;
     readonly onClearSelection: () => void;
+    readonly onTracksChange?: (containerPath: readonly string[]) => void;
+    readonly onTracksHoldChange?: (
+        containerPath: readonly string[] | null,
+    ) => void;
     readonly onChangeSubmitConfig: (next: MockSubmitConfig) => void;
     readonly onClearSubmissions: () => void;
 }
@@ -164,9 +170,18 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
         });
     });
 
+    const selectedContainerTracks = createMemo(() => {
+        const state = parsed();
+        const info = selectedInfo();
+        if (!state || !info) return 12;
+        return resolveContainerTracksAtPath(state, info.parentPath);
+    });
+
     const updateFormMeta = (patch: {
         readonly formId?: string;
         readonly title?: string;
+        readonly tracks?: number | undefined;
+        readonly hasTracks?: boolean;
         readonly columns?: ContainerColumns | undefined;
         readonly hasColumns?: boolean;
     }) => {
@@ -180,6 +195,9 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
             }
             if (patch.hasColumns) {
                 applyContainerColumns(schema, patch.columns);
+            }
+            if (patch.hasTracks) {
+                applyContainerTracks(schema, patch.tracks);
             }
         });
         if (next) props.onChangeSchemaText(next);
@@ -277,14 +295,36 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                                     }
                                                 />
                                                 <InspectorSection
-                                                    title="Grid Columns"
+                                                    title="Grid Layout"
                                                     icon={SlidersHorizontal}
                                                     summary={formatContainerColumnsSummary(
                                                         state().columns,
+                                                        state().tracks,
                                                     )}
                                                     defaultOpen
                                                 >
                                                     <ContainerColumnsControl
+                                                        tracks={state().tracks}
+                                                        onChangeTracks={(
+                                                            tracks,
+                                                        ) => {
+                                                            updateFormMeta({
+                                                                tracks,
+                                                                hasTracks: true,
+                                                            });
+                                                            props.onTracksChange?.(
+                                                                [],
+                                                            );
+                                                        }}
+                                                        onTracksHoldChange={(
+                                                            holding,
+                                                        ) =>
+                                                            props.onTracksHoldChange?.(
+                                                                holding
+                                                                    ? []
+                                                                    : null,
+                                                            )
+                                                        }
                                                         columns={
                                                             state().columns
                                                         }
@@ -397,6 +437,7 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                                 <FieldInspector
                                                     node={info().node}
                                                     idError={selectedIdError()}
+                                                    containerTracks={selectedContainerTracks()}
                                                     onUpdate={(next) =>
                                                         props.onUpdateNode(
                                                             currentPath(),
@@ -413,6 +454,21 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                                 <GroupInspector
                                                     node={info().node}
                                                     idError={selectedIdError()}
+                                                    containerTracks={selectedContainerTracks()}
+                                                    onTracksChange={() =>
+                                                        props.onTracksChange?.(
+                                                            currentPath(),
+                                                        )
+                                                    }
+                                                    onTracksHoldChange={(
+                                                        holding,
+                                                    ) =>
+                                                        props.onTracksHoldChange?.(
+                                                            holding
+                                                                ? currentPath()
+                                                                : null,
+                                                        )
+                                                    }
                                                     onUpdate={(next) =>
                                                         props.onUpdateNode(
                                                             currentPath(),
@@ -430,6 +486,7 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                                 <ContentInspector
                                                     node={info().node}
                                                     idError={selectedIdError()}
+                                                    containerTracks={selectedContainerTracks()}
                                                     onUpdate={(next) =>
                                                         props.onUpdateNode(
                                                             currentPath(),
@@ -446,6 +503,7 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                                 <ArrayInspector
                                                     node={info().node}
                                                     idError={selectedIdError()}
+                                                    containerTracks={selectedContainerTracks()}
                                                     onUpdate={(next) =>
                                                         props.onUpdateNode(
                                                             currentPath(),

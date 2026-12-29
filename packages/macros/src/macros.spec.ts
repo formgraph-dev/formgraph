@@ -10,13 +10,13 @@ import { describe, expect, it } from "vitest";
 
 import { registerStandardMacros, standardMacros } from "./index.js";
 
-function expand(structure: FormSchemaInput["structure"]) {
+function expand(nodes: FormSchemaInput["nodes"]) {
     const reg = registerStandardMacros(createMacroRegistry());
     return expandSchema(
         {
             schemaVersion: "1.0",
             formId: "std-macros-unit",
-            structure,
+            nodes,
         },
         { macros: reg },
     );
@@ -46,9 +46,9 @@ describe("@formgraph/macros unit tests", () => {
             },
         ]);
         expect(hasErrors(res.diagnostics)).toBe(false);
-        expect(res.schema.structure).toHaveLength(2);
-        const choice = res.schema.structure[0] as FieldOf<"choice">;
-        const other = res.schema.structure[1] as FieldOf<"text">;
+        expect(res.schema.nodes).toHaveLength(2);
+        const choice = res.schema.nodes[0] as FieldOf<"choice">;
+        const other = res.schema.nodes[1] as FieldOf<"text">;
         expect(choice.id).toBe("source");
         expect(choice.options).toEqual({
             source: "static",
@@ -81,7 +81,7 @@ describe("@formgraph/macros unit tests", () => {
             },
         ]);
         expect(hasErrors(res.diagnostics)).toBe(false);
-        const field = res.schema.structure[0] as FieldOf<"multi-choice">;
+        const field = res.schema.nodes[0] as FieldOf<"multi-choice">;
         expect(field.fieldType).toBe("multi-choice");
         expect(field.options).toEqual({
             source: "static",
@@ -122,7 +122,7 @@ describe("@formgraph/macros unit tests", () => {
             },
         ]);
         expect(hasErrors(res.diagnostics)).toBe(false);
-        const field = res.schema.structure[0] as FieldOf<"choice">;
+        const field = res.schema.nodes[0] as FieldOf<"choice">;
         expect(field.options).toEqual({
             source: "static",
             items: [
@@ -150,7 +150,7 @@ describe("@formgraph/macros unit tests", () => {
             },
         ]);
         expect(hasErrors(res.diagnostics)).toBe(false);
-        const field = res.schema.structure[0] as FieldOf<"number">;
+        const field = res.schema.nodes[0] as FieldOf<"number">;
         expect(field.conditions?.visible).toBe(false);
         expect(field.whenHidden).toBe("exclude");
         expect(field.computed?.expr).toEqual({
@@ -170,8 +170,8 @@ describe("@formgraph/macros unit tests", () => {
             },
         ]);
         expect(hasErrors(res.diagnostics)).toBe(false);
-        const f1 = res.schema.structure[0] as FieldOf<"choice">;
-        const f2 = res.schema.structure[1] as FieldOf<"choice">;
+        const f1 = res.schema.nodes[0] as FieldOf<"choice">;
+        const f2 = res.schema.nodes[1] as FieldOf<"choice">;
         expect(f1.ui?.variant).toBe("radio");
         expect(f1.options).toEqual({
             source: "static",
@@ -200,7 +200,7 @@ describe("@formgraph/macros unit tests", () => {
             },
         ]);
         expect(hasErrors(res.diagnostics)).toBe(false);
-        const arr = res.schema.structure[0] as ArrayNode;
+        const arr = res.schema.nodes[0] as ArrayNode;
         expect(arr.kind).toBe("array");
         expect(arr.minItems).toBe(1);
         expect(arr.item.kind).toBe("field");
@@ -232,9 +232,9 @@ describe("@formgraph/macros unit tests", () => {
             },
         ]);
         expect(hasErrors(res.diagnostics)).toBe(false);
-        expect(res.schema.structure).toHaveLength(2);
-        const plan = res.schema.structure[0] as FieldOf<"choice">;
-        const target = res.schema.structure[1] as FieldOf<"text">;
+        expect(res.schema.nodes).toHaveLength(2);
+        const plan = res.schema.nodes[0] as FieldOf<"choice">;
+        const target = res.schema.nodes[1] as FieldOf<"text">;
         expect(plan.id).toBe("plan");
         expect(plan.effects).toEqual([{ target: "./addons", action: "reset" }]);
         expect(target.id).toBe("addons");
@@ -291,10 +291,10 @@ describe("@formgraph/macros unit tests", () => {
             },
         ]);
         expect(hasErrors(res.diagnostics)).toBe(false);
-        expect(res.schema.structure).toHaveLength(3);
-        const country = res.schema.structure[0] as FieldOf<"choice">;
-        const state = res.schema.structure[1] as FieldOf<"choice">;
-        const city = res.schema.structure[2] as FieldOf<"choice">;
+        expect(res.schema.nodes).toHaveLength(3);
+        const country = res.schema.nodes[0] as FieldOf<"choice">;
+        const state = res.schema.nodes[1] as FieldOf<"choice">;
+        const city = res.schema.nodes[2] as FieldOf<"choice">;
 
         expect(country.options).toEqual({
             source: "static",
@@ -397,7 +397,7 @@ describe("@formgraph/macros unit tests", () => {
             },
         ]);
         expect(hasErrors(metaRes.diagnostics)).toBe(false);
-        const srcChoice = metaRes.schema.structure[0] as FieldOf<"choice">;
+        const srcChoice = metaRes.schema.nodes[0] as FieldOf<"choice">;
         const srcOpts = srcChoice.options;
         expect(
             srcOpts && !Array.isArray(srcOpts) && srcOpts.source === "static"
@@ -480,7 +480,7 @@ describe("@formgraph/macros unit tests", () => {
             },
         ]);
         expect(hasErrors(protoRes.diagnostics)).toBe(false);
-        const childField = protoRes.schema.structure[1] as FieldOf<"choice">;
+        const childField = protoRes.schema.nodes[1] as FieldOf<"choice">;
         const childOpts = childField.options;
         expect(
             childOpts &&

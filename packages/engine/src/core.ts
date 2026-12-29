@@ -219,11 +219,18 @@ export {
 } from "./regex.js";
 export {
     createRegistry,
+    defineEvaluator,
+    defineFieldType,
+    defineOptionsProvider,
+    defineSelectedResolver,
+    defineValidationSource,
+    defineValidator,
     type FieldTypeDef,
     isRegistry,
     KeyedRegistry,
     Registry,
     type RegistryInit,
+    type TypedValidatorRegistration,
 } from "./registry.js";
 export {
     type CommitHooks,

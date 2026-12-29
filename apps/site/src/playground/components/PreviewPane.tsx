@@ -31,7 +31,9 @@ import { ActionTooltip } from "./ActionTooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
 import {
     CanvasDropZone,
+    ContainerTracksProvider,
     PreviewLinkProvider,
+    TrackGuideOverlay,
     usePreviewSnapshot,
     type BuilderMode,
     type PreviewDragState,
@@ -79,6 +81,7 @@ const formCardStyles = css({
 });
 
 const formGridStyles = css({
+    "--fg-grid-columns": "initial",
     "--fg-span-xs": "initial",
     "--fg-span-sm": "initial",
     "--fg-span-md": "initial",
@@ -101,8 +104,9 @@ const formGridStyles = css({
     "--fg-default-span-md": "initial",
     "--fg-default-span-lg": "initial",
     "--fg-default-span-xl": "initial",
+    position: "relative",
     display: "grid",
-    gridTemplateColumns: "repeat(12, minmax(0, 1fr))",
+    gridTemplateColumns: "repeat(var(--fg-grid-columns, 12), minmax(0, 1fr))",
     gap: "1rem",
     alignItems: "start",
 });
@@ -154,7 +158,7 @@ function PreviewInner(props: {
     const canRedo = useReadable(() => props.engine.history.canRedo);
     const hasSteps = createMemo(() => wiz.steps().length > 1);
     const isEmptyStructure = createMemo(
-        () => props.engine.schema.schema.structure.length === 0,
+        () => props.engine.schema.schema.nodes.length === 0,
     );
     const [submitStatus, setSubmitStatus] = createSignal<string | null>(null);
     const [stepMsg, setStepMsg] = createSignal<string | null>(null);
@@ -312,9 +316,26 @@ function PreviewInner(props: {
                         class={formGridStyles}
                         style={resolveContainerColumnsStyle(
                             props.engine.schema.schema.layout?.columns,
+                            {
+                                tracks: props.engine.schema.schema.layout
+                                    ?.tracks,
+                            },
                         )}
                     >
-                        <FormRenderer renderers={playgroundRenderers} />
+                        <ContainerTracksProvider
+                            tracks={() =>
+                                props.engine.schema.schema.layout?.tracks ?? 12
+                            }
+                        >
+                            <TrackGuideOverlay
+                                tracks={
+                                    props.engine.schema.schema.layout?.tracks ??
+                                    12
+                                }
+                                gap="1rem"
+                            />
+                            <FormRenderer renderers={playgroundRenderers} />
+                        </ContainerTracksProvider>
                         <CanvasDropZone
                             parentPath={[]}
                             empty={isEmptyStructure()}
@@ -507,6 +528,7 @@ export interface PreviewPaneProps {
         toId: string,
     ) => void;
     readonly onResizeNode?: (nodePath: readonly string[], span: number) => void;
+    readonly trackGuidePath?: () => readonly string[] | null;
 }
 
 export function PreviewPane(props: PreviewPaneProps): SolidElement {
@@ -527,6 +549,7 @@ export function PreviewPane(props: PreviewPaneProps): SolidElement {
             onDropOnContainer={props.onDropOnContainer}
             onReorderNode={props.onReorderNode}
             onResizeNode={props.onResizeNode}
+            trackGuidePath={props.trackGuidePath}
         >
             <Show
                 when={props.engine}

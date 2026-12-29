@@ -13,7 +13,7 @@ import { mountDevtools } from "./panel.js";
 const BROWSER_SCHEMA: FormSchema = {
     schemaVersion: "1.0",
     formId: "devtools-browser",
-    structure: [
+    nodes: [
         {
             id: "country",
             kind: "field",

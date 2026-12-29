@@ -21,7 +21,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                 targetId: "playground-submit",
                 mode: "full",
             },
-            structure: [
+            nodes: [
                 {
                     kind: "content",
                     id: "intro",
@@ -65,7 +65,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                             expr: { "==": [{ var: "/needsShipping" }, true] },
                         },
                     },
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "street",
@@ -111,7 +111,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     item: {
                         kind: "group",
                         id: "item",
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "name",
@@ -219,7 +219,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                 mode: "full",
                 awaitAsync: true,
             },
-            structure: [
+            nodes: [
                 {
                     kind: "content",
                     id: "tip",
@@ -268,7 +268,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                         dependsOn: ["/country"],
                         trigger: "mount",
                     },
-                    resolveSelectedSourceId: "cities-selected",
+                    selectedResolverId: "cities-selected",
                     cascade: {
                         dependsOn: ["/country"],
                         whenEmpty: "disable",
@@ -306,13 +306,13 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                 targetId: "playground-submit",
                 mode: "full",
             },
-            structure: [
+            nodes: [
                 {
                     kind: "group",
                     id: "account",
                     label: "1. Workspace Details",
                     step: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "workspaceName",
@@ -347,7 +347,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     label: "2. Security Policy",
                     step: true,
                     dataScope: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "requireSso",
@@ -382,7 +382,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     id: "confirm",
                     label: "3. Review & Launch",
                     step: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "launchDate",
@@ -415,7 +415,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                 targetId: "playground-submit",
                 mode: "full",
             },
-            structure: [
+            nodes: [
                 {
                     kind: "content",
                     id: "privacy-note",
@@ -445,7 +445,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     id: "payment",
                     label: "Payment Details",
                     dataScope: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "card",
@@ -512,14 +512,14 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     warning: "allow",
                 },
             },
-            structure: [
+            nodes: [
                 {
                     kind: "group",
                     id: "applicantStep",
                     label: "1. Applicant & Location",
                     step: true,
                     layout: { columns: 2 },
-                    children: [
+                    nodes: [
                         {
                             kind: "content",
                             id: "showcaseIntro",
@@ -624,7 +624,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                                 dependsOn: ["/country"],
                                 trigger: "mount",
                             },
-                            resolveSelectedSourceId: "cities-selected",
+                            selectedResolverId: "cities-selected",
                             cascade: {
                                 dependsOn: ["/country"],
                                 whenEmpty: "disable",
@@ -675,7 +675,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     label: "2. Program & Schedule",
                     step: true,
                     layout: { columns: 2 },
-                    children: [
+                    nodes: [
                         {
                             kind: "content",
                             id: "programHeading",
@@ -903,7 +903,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                             label: "Event Schedule (dataScope)",
                             dataScope: true,
                             layout: { span: { sm: 12 }, columns: 3 },
-                            children: [
+                            nodes: [
                                 {
                                     kind: "field",
                                     id: "startDate",
@@ -966,7 +966,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     label: "3. Budget & Payment",
                     step: true,
                     layout: { columns: 2 },
-                    children: [
+                    nodes: [
                         {
                             kind: "content",
                             id: "budgetSummaryBanner",
@@ -1020,7 +1020,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                             item: {
                                 kind: "group",
                                 id: "budgetRow",
-                                children: [
+                                nodes: [
                                     {
                                         kind: "field",
                                         id: "title",
@@ -1147,7 +1147,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                             label: "Disbursement Account (dataScope)",
                             dataScope: true,
                             layout: { span: { sm: 12 }, columns: 2 },
-                            children: [
+                            nodes: [
                                 {
                                     kind: "field",
                                     id: "card",

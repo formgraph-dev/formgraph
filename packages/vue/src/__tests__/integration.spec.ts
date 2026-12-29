@@ -45,13 +45,13 @@ const testRegistry = {
 const SAMPLE_SCHEMA: FormSchema = {
     schemaVersion: "1.0",
     formId: "vue-integration",
-    structure: [
+    nodes: [
         { kind: "field", id: "name", fieldType: "text", label: "Name" },
         {
             kind: "group",
             id: "profile",
             dataScope: true,
-            children: [
+            nodes: [
                 {
                     kind: "field",
                     id: "bio",
@@ -66,7 +66,7 @@ const SAMPLE_SCHEMA: FormSchema = {
             item: {
                 kind: "group",
                 id: "item",
-                children: [
+                nodes: [
                     { kind: "field", id: "title", fieldType: "text" },
                     {
                         kind: "content",
@@ -238,12 +238,12 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
         const wizardSchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "vue-wizard",
-            structure: [
+            nodes: [
                 {
                     kind: "group",
                     id: "step1",
                     step: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -256,7 +256,7 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
                     kind: "group",
                     id: "step2",
                     step: true,
-                    children: [{ kind: "field", id: "b", fieldType: "text" }],
+                    nodes: [{ kind: "field", id: "b", fieldType: "text" }],
                 },
             ],
         };
@@ -331,7 +331,7 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
         const schemaWithContent: FormSchema = {
             schemaVersion: "1.0",
             formId: "content-selector",
-            structure: [
+            nodes: [
                 {
                     kind: "content",
                     id: "note",

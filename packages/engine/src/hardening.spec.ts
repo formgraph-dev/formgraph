@@ -56,7 +56,7 @@ describe("Phase 19 security hardening regressions", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "precompiled-allow",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",
@@ -82,7 +82,7 @@ describe("Phase 19 security hardening regressions", () => {
         const dynSchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "dyn-allow",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "kind",
@@ -130,7 +130,7 @@ describe("Phase 19 security hardening regressions", () => {
             schemaVersion: "1.0",
             formId: "notice-redaction",
             validation: { mode: "change" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "ssn",
@@ -226,7 +226,7 @@ describe("Phase 19 security hardening regressions", () => {
                     mode: "full",
                     reconcileTargetId: "check",
                 } as NonNullable<FormSchema["submission"]>,
-                structure: [{ kind: "field", id: "name", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "name", fieldType: "text" }],
             },
             values: { name: "Alice" },
             registry: reg,
@@ -257,7 +257,7 @@ describe("Phase 19 security hardening regressions", () => {
                 schemaVersion: "1.0",
                 formId: "url-check",
                 validation: { mode: "change" },
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "site",
@@ -296,7 +296,7 @@ describe("Phase 19 security hardening regressions", () => {
                 schema: {
                     schemaVersion: "1.0",
                     formId: "redos",
-                    structure: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "p",
@@ -323,12 +323,12 @@ describe("Phase 19 security hardening regressions", () => {
             schema: {
                 schemaVersion: "1.0",
                 formId: "proto-guard",
-                structure: [
+                nodes: [
                     {
                         kind: "group",
                         id: "profile",
                         dataScope: true,
-                        children: [
+                        nodes: [
                             { kind: "field", id: "name", fieldType: "text" },
                         ],
                     },
@@ -363,7 +363,7 @@ describe("Phase 19 security hardening regressions", () => {
             schema: {
                 schemaVersion: "1.0",
                 formId: "draft-guard",
-                structure: [{ kind: "field", id: "a", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "a", fieldType: "text" }],
             },
             registry: reg,
         });
@@ -395,7 +395,7 @@ describe("Phase 19 property suite: arrays, batches, history & export/resume inva
             schemaVersion: "1.0",
             formId: "prop-suite",
             validation: { mode: "change" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -408,7 +408,7 @@ describe("Phase 19 property suite: arrays, batches, history & export/resume inva
                     item: {
                         kind: "group",
                         id: "row",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "label", fieldType: "text" },
                             {
                                 kind: "field",
@@ -507,11 +507,11 @@ describe("Phase 19 performance smoke check: disabled-probe overhead on 1,000 fie
             schemaVersion: "1.0",
             formId: "perf-probe",
             validation: { mode: "change" },
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "rows",
-                    item: { kind: "group", id: "row", children: rowFields },
+                    item: { kind: "group", id: "row", nodes: rowFields },
                 },
             ],
         };

@@ -14,7 +14,7 @@ function makeSchema(version: FormSchema["schemaVersion"] = "1.0"): FormSchema {
     return {
         formId: "drafts-test",
         schemaVersion: version,
-        structure: [
+        nodes: [
             {
                 kind: "field",
                 id: "title",
@@ -38,7 +38,7 @@ describe("drafts plugin", () => {
             schema: {
                 formId: "slim",
                 schemaVersion: "1.0.0",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -137,7 +137,7 @@ describe("drafts plugin", () => {
             schema: {
                 formId: "f1",
                 schemaVersion: "1.0.0",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -168,7 +168,7 @@ describe("drafts plugin", () => {
             schema: {
                 formId: "stale-test",
                 schemaVersion: "1.0.0",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "title",
@@ -227,7 +227,7 @@ describe("drafts plugin", () => {
         const schema: FormSchema = {
             formId: "drafts-array-test",
             schemaVersion: "1.0.0",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "items",
@@ -286,7 +286,7 @@ describe("drafts plugin", () => {
             schema: {
                 formId: "drafts-array-clean-test",
                 schemaVersion: "1.0.0",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "title",
@@ -329,7 +329,7 @@ describe("drafts plugin", () => {
         const schema: FormSchema = {
             formId: "drafts-object-array-test",
             schemaVersion: "1.0.0",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "doc",
@@ -343,7 +343,7 @@ describe("drafts plugin", () => {
                         kind: "group",
                         id: "person",
                         dataScope: true,
-                        children: [
+                        nodes: [
                             { kind: "field", id: "name", fieldType: "text" },
                         ],
                     },
@@ -421,7 +421,7 @@ describe("drafts plugin", () => {
         const multiSchema: FormSchema = {
             formId: "drafts-multi-asset",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "files",
@@ -435,7 +435,7 @@ describe("drafts plugin", () => {
                         kind: "group",
                         id: "person",
                         dataScope: true,
-                        children: [
+                        nodes: [
                             { kind: "field", id: "name", fieldType: "text" },
                         ],
                     },
@@ -485,7 +485,7 @@ describe("drafts plugin", () => {
         e2.dispose();
 
         // 2. Delayed dynamic-group schema load keeps live state untouched until commit.
-        let resolveLoad!: (nodes: FormSchema["structure"]) => void;
+        let resolveLoad!: (nodes: FormSchema["nodes"]) => void;
         let loadStarted = false;
         const dgReg = createCoreRegistry().schemaSource(
             "branch",
@@ -502,7 +502,7 @@ describe("drafts plugin", () => {
         const dgSchema: FormSchema = {
             formId: "drafts-dg-atomic",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 { kind: "field", id: "kind", fieldType: "text" },
                 {
                     kind: "dynamic-group",
@@ -547,7 +547,7 @@ describe("drafts plugin", () => {
             formId: "drafts-ack-reorder-keys",
             schemaVersion: "1.0",
             submission: { targetId: "ack" },
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "people",
@@ -555,7 +555,7 @@ describe("drafts plugin", () => {
                         kind: "group",
                         id: "person",
                         dataScope: true,
-                        children: [
+                        nodes: [
                             { kind: "field", id: "name", fieldType: "text" },
                         ],
                     },
@@ -627,7 +627,7 @@ describe("drafts plugin", () => {
         const optSchema: FormSchema = {
             formId: "drafts-options-sub",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 { kind: "field", id: "country", fieldType: "text" },
                 {
                     kind: "field",
@@ -642,15 +642,17 @@ describe("drafts plugin", () => {
                 },
             ],
         };
-        const optReg = createCoreRegistry().provider("regions", (req) => {
-            const country = (req as { deps?: Record<string, unknown> }).deps?.[
-                "/country"
-            ];
-            providerCalls.push(country);
-            return country === "CA"
-                ? [{ value: "ON", label: "Ontario" }]
-                : [{ value: "NY", label: "New York" }];
-        });
+        const optReg = createCoreRegistry().optionsProvider(
+            "regions",
+            (req) => {
+                const country = (req as { deps?: Record<string, unknown> })
+                    .deps?.["/country"];
+                providerCalls.push(country);
+                return country === "CA"
+                    ? [{ value: "ON", label: "Ontario" }]
+                    : [{ value: "NY", label: "New York" }];
+            },
+        );
         const engine = createFormEngine({
             schema: optSchema,
             registry: optReg,
@@ -721,7 +723,7 @@ describe("drafts plugin", () => {
         const schema: FormSchema = {
             formId: "drafts-row-topology",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "items",
@@ -778,7 +780,7 @@ describe("drafts plugin", () => {
         const matrixSchema: FormSchema = {
             formId: "drafts-matrix-and-null",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "matrix",
@@ -850,21 +852,21 @@ describe("drafts plugin", () => {
             schema: {
                 formId: "typed-opts",
                 schemaVersion: "1.0",
-                structure: [{ kind: "field", id: "name", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "name", fieldType: "text" }],
             },
             plugins: { wizard: false },
         });
         await typedEngine.ready;
         expect(() =>
             (typedEngine as unknown as { wizard: () => void }).wizard(),
-        ).toThrow();
+        ).toThrow(Error);
         typedEngine.dispose();
 
         // 2. Shared-key reordered array restore keeps each row's baseline on reset.
         const arrSchema: FormSchema = {
             formId: "reordered-rows",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "items",
@@ -889,7 +891,7 @@ describe("drafts plugin", () => {
         arrEngine.dispose();
 
         // 3. Superseded restore during async dynamic-group staging throws E_SUPERSEDED.
-        let resolveSrc!: (nodes: FormSchema["structure"]) => void;
+        let resolveSrc!: (nodes: FormSchema["nodes"]) => void;
         const reg = createCoreRegistry().schemaSource(
             "slow-dg",
             () =>
@@ -900,7 +902,7 @@ describe("drafts plugin", () => {
         const dgSchema: FormSchema = {
             formId: "superseded-dg",
             schemaVersion: "1.0",
-            structure: [
+            nodes: [
                 { kind: "field", id: "kind", fieldType: "text" },
                 { kind: "field", id: "note", fieldType: "text" },
                 {
@@ -936,7 +938,7 @@ describe("drafts plugin", () => {
         dgEngine.dispose();
 
         // 4. Pending reload started while restore is staging supersedes the restore.
-        let resolveDg2!: (nodes: FormSchema["structure"]) => void;
+        let resolveDg2!: (nodes: FormSchema["nodes"]) => void;
         let resolveReload!: (entity: Record<string, string>) => void;
         let entityCalls = 0;
         const reloadReg = createCoreRegistry()
@@ -961,7 +963,7 @@ describe("drafts plugin", () => {
                 formId: "reload-supersedes-restore",
                 schemaVersion: "1.0",
                 load: { entitySourceId: "deferred-entity", paramKey: "id" },
-                structure: [
+                nodes: [
                     { kind: "field", id: "kind", fieldType: "text" },
                     { kind: "field", id: "note", fieldType: "text" },
                     {
@@ -1017,7 +1019,7 @@ describe("drafts plugin", () => {
                 formId: "imm-reload-supersedes-restore",
                 schemaVersion: "1.0",
                 load: { entitySourceId: "deferred-imm", paramKey: "id" },
-                structure: [
+                nodes: [
                     { kind: "field", id: "kind", fieldType: "text" },
                     { kind: "field", id: "note", fieldType: "text" },
                 ],
@@ -1074,7 +1076,7 @@ describe("drafts plugin", () => {
             schema: {
                 formId: "nested-dg-source-swap",
                 schemaVersion: "1.0",
-                structure: [
+                nodes: [
                     { kind: "field", id: "outerKind", fieldType: "text" },
                     {
                         kind: "dynamic-group",

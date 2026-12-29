@@ -242,7 +242,7 @@ function checkObjectBounds(
                         "detect",
                         `Schema node count exceeds limit ${String(maxNodes)}.`,
                         {
-                            location: { pointer: "/structure" },
+                            location: { pointer: "/nodes" },
                             detail: {
                                 limit: "nodes",
                                 max: maxNodes,
@@ -273,8 +273,8 @@ function checkObjectBounds(
                     return keyErr;
                 }
                 const childNodeSlot =
-                    (depth === 0 && k === "structure") ||
-                    (isNode && (k === "children" || k === "item"));
+                    (depth === 0 && k === "nodes") ||
+                    (isNode && (k === "nodes" || k === "item"));
                 stack.push({
                     value: v,
                     depth: depth + 1,

@@ -25,7 +25,7 @@ import {
 const SAMPLE_SCHEMA: FormSchema = {
     schemaVersion: "1.0",
     formId: "devtools-unit",
-    structure: [
+    nodes: [
         {
             id: "country",
             kind: "field",

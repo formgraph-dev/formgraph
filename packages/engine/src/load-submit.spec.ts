@@ -23,7 +23,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
     it("loads initial entity via EntitySource with reverse serializeAs, inbound transformer, and missing policy", async () => {
         const reg = createRegistry()
             .entitySource("user-loader", async ({ id }) => ({
-                user_name: `User ${String(id)}`,
+                user_name: `User ${typeof id === "object" ? JSON.stringify(id) : String(id)}`,
                 meta_tag: "vip",
             }))
             .inboundTransformer("enrich", (raw, mapped) => ({
@@ -40,7 +40,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                 transformerId: "enrich",
                 missing: "empty",
             },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "name",
@@ -91,7 +91,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
             schemaVersion: "0.1",
             formId: "reload-policies",
             load: { entitySourceId: "loader", paramKey: "id" },
-            structure: [
+            nodes: [
                 { kind: "field", id: "a", fieldType: "text" },
                 { kind: "field", id: "b", fieldType: "text" },
             ],
@@ -165,7 +165,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                 targetId: "noop",
                 transformerId: "wrap",
             },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "firstName",
@@ -269,7 +269,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                 mode: "full",
                 reconcileTargetId: "reconcile-check",
             } as NonNullable<FormSchema["submission"]>,
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "name",
@@ -293,16 +293,16 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         expect(engine.getFormState().submitting).toBe(true);
 
         // Mutations during submit throw E_SUBMIT_BUSY.
-        expect(() => engine.setValue("name", "Blocked")).toThrow(
-            EngineDiagnosticError,
-        );
+        let caught: unknown;
         try {
             engine.setValue("name", "Blocked");
         } catch (err) {
-            expect((err as EngineDiagnosticError).diagnostic.code).toBe(
-                "E_SUBMIT_BUSY",
-            );
+            caught = err;
         }
+        expect(caught).toBeInstanceOf(EngineDiagnosticError);
+        expect((caught as EngineDiagnosticError).diagnostic.code).toBe(
+            "E_SUBMIT_BUSY",
+        );
 
         // External update during submit is queued and drained after submit completes.
         engine.applyExternal([{ path: "name", value: "FromServer" }]);
@@ -350,7 +350,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "conflicts",
-            structure: [
+            nodes: [
                 { kind: "field", id: "clean", fieldType: "text" },
                 { kind: "field", id: "dirty", fieldType: "text" },
             ],
@@ -394,7 +394,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         const schemaV1: FormSchema = {
             schemaVersion: "0.1",
             formId: "resume-form",
-            structure: [{ kind: "field", id: "title", fieldType: "text" }],
+            nodes: [{ kind: "field", id: "title", fieldType: "text" }],
         };
 
         const engine1 = createFormEngine({
@@ -420,7 +420,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         const otherSchema: FormSchema = {
             schemaVersion: "0.1",
             formId: "other-form",
-            structure: [{ kind: "field", id: "title", fieldType: "text" }],
+            nodes: [{ kind: "field", id: "title", fieldType: "text" }],
         };
         expect(() =>
             createFormEngine({ schema: otherSchema, resume: exported }),
@@ -430,7 +430,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         const changedSchema: FormSchema = {
             schemaVersion: "0.1",
             formId: "resume-form",
-            structure: [
+            nodes: [
                 { kind: "field", id: "title", fieldType: "text" },
                 { kind: "field", id: "extra", fieldType: "text" },
             ],
@@ -451,7 +451,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "server-mode",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "email",
@@ -468,7 +468,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
         });
 
         await engine.ready;
-        const result = await engine.validate();
+        const result = engine.validate();
         expect(result.valid).toBe(false);
         expect(engine.field("email").get().errors[0]?.message).toBe("Required");
 
@@ -487,7 +487,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
             schemaVersion: "0.1",
             formId: "edge-cases",
             submission: { targetId: "save", conflicts: "block" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "evil",
@@ -505,7 +505,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                     item: {
                         kind: "group",
                         id: "row",
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "visibleField",
@@ -651,7 +651,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                 reconcileTargetId: "checkStatus",
                 timeoutMs: 30,
             } as NonNullable<FormSchema["submission"]>,
-            structure: [
+            nodes: [
                 { kind: "field", id: "title", fieldType: "text" },
                 {
                     kind: "field",
@@ -763,7 +763,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
             schemaVersion: "0.1",
             formId: "array-ack-removal",
             submission: { targetId: "save" },
-            structure: [
+            nodes: [
                 { kind: "field", id: "title", fieldType: "text" },
                 {
                     kind: "array",
@@ -771,7 +771,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                     item: {
                         kind: "group",
                         id: "item",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "label", fieldType: "text" },
                         ],
                     },
@@ -784,7 +784,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                     item: {
                         kind: "group",
                         id: "hiddenItem",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "label", fieldType: "text" },
                         ],
                     },
@@ -825,7 +825,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
 
     it("preserves mid-load edits across dynamic schema wait, matches reordered response rows by id, preserves loading phase on cancelled submit, and supports literal serializeAs '*'", async () => {
         const reg = createRegistry();
-        let resolveDynamic!: (nodes: FormSchema["structure"]) => void;
+        let resolveDynamic!: (nodes: FormSchema["nodes"]) => void;
         let resolveLoad!: (entity: Json) => void;
         reg.entitySource("slowEntity", () => {
             return new Promise<Json>((resolve) => {
@@ -833,7 +833,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
             });
         });
         reg.schemaSource("slowDyn", () => {
-            return new Promise<FormSchema["structure"]>((resolve) => {
+            return new Promise<FormSchema["nodes"]>((resolve) => {
                 resolveDynamic = resolve;
             });
         });
@@ -854,7 +854,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
             submission: {
                 targetId: "reorderTarget",
             },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "starField",
@@ -876,7 +876,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                     item: {
                         kind: "group",
                         id: "row",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "id", fieldType: "text" },
                             { kind: "field", id: "name", fieldType: "text" },
                             {
@@ -966,14 +966,14 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                 targetId: "save-nested",
                 mode: "patch",
             },
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "orders",
                     item: {
                         kind: "group",
                         id: "order",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "id", fieldType: "text" },
                             {
                                 kind: "array",
@@ -981,7 +981,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                                 item: {
                                     kind: "group",
                                     id: "line",
-                                    children: [
+                                    nodes: [
                                         {
                                             kind: "field",
                                             id: "id",
@@ -1052,14 +1052,14 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                 schemaVersion: "0.1",
                 formId: "empty-baseline-excluded-row",
                 submission: { targetId: "save-items", mode: "patch" },
-                structure: [
+                nodes: [
                     {
                         kind: "array",
                         id: "items",
                         item: {
                             kind: "group",
                             id: "item",
-                            children: [
+                            nodes: [
                                 {
                                     kind: "field",
                                     id: "secret",
@@ -1111,7 +1111,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                     transformerId: "badInbound",
                 },
                 submission: { targetId: "acceptTarget", mode: "patch" },
-                structure: [{ kind: "field", id: "title", fieldType: "text" }],
+                nodes: [{ kind: "field", id: "title", fieldType: "text" }],
             },
             registry: reg1,
             values: { title: "init" },
@@ -1143,14 +1143,14 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                 schemaVersion: "0.1",
                 formId: "strict-id-and-nested-excluded-array",
                 submission: { targetId: "save-orders", mode: "patch" },
-                structure: [
+                nodes: [
                     {
                         kind: "array",
                         id: "rows",
                         item: {
                             kind: "group",
                             id: "row",
-                            children: [
+                            nodes: [
                                 {
                                     kind: "field",
                                     id: "id",
@@ -1179,7 +1179,7 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                         item: {
                             kind: "group",
                             id: "order",
-                            children: [
+                            nodes: [
                                 { kind: "field", id: "id", fieldType: "text" },
                                 {
                                     kind: "field",
@@ -1247,14 +1247,14 @@ describe("Loading, reloading, submission, conflicts, resume & server mode (Phase
                 schemaVersion: "0.1",
                 formId: "ambig-no-id-form",
                 submission: { targetId: "ambig-no-id" },
-                structure: [
+                nodes: [
                     {
                         kind: "array",
                         id: "rows",
                         item: {
                             kind: "group",
                             id: "row",
-                            children: [
+                            nodes: [
                                 {
                                     kind: "field",
                                     id: "name",

@@ -15,7 +15,7 @@ describe("computed values and expression defaults", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "computed-basic",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "qty",
@@ -66,7 +66,7 @@ describe("computed values and expression defaults", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "computed-overridable",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "qty",
@@ -133,7 +133,7 @@ describe("computed values and expression defaults", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "expr-default",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "first",
@@ -188,7 +188,7 @@ describe("declarative effects", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "effects-suite",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "country",
@@ -274,7 +274,7 @@ describe("declarative effects", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "effects-arrays",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "lastKind",
@@ -287,7 +287,7 @@ describe("declarative effects", () => {
                     item: {
                         kind: "group",
                         id: "row",
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "kind",
@@ -344,7 +344,7 @@ describe("declarative effects", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "effects-hidden-depth",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "showDetails",
@@ -451,7 +451,7 @@ describe("declarative effects", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "array-computed-defaults",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "country",
@@ -471,7 +471,7 @@ describe("declarative effects", () => {
                     item: {
                         kind: "group",
                         id: "row",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "qty", fieldType: "number" },
                             { kind: "field", id: "price", fieldType: "number" },
                             {
@@ -575,14 +575,14 @@ describe("declarative effects", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "array-overridden-remap-revert",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "items",
                     item: {
                         kind: "group",
                         id: "row",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "qty", fieldType: "number" },
                             { kind: "field", id: "price", fieldType: "number" },
                             {
@@ -640,7 +640,7 @@ describe("declarative effects", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "wildcard-effect-target",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "clearAll",
@@ -664,7 +664,7 @@ describe("declarative effects", () => {
                     item: {
                         kind: "group",
                         id: "item",
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "discount",
@@ -691,7 +691,7 @@ describe("declarative effects", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "derived-topo-and-group-overlay",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",
@@ -715,7 +715,7 @@ describe("declarative effects", () => {
                     kind: "group",
                     id: "summary",
                     dataScope: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "total",
@@ -747,7 +747,7 @@ describe("declarative effects", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "override-state-invalidation",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "qty",
@@ -791,7 +791,7 @@ describe("declarative effects", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "effect-array-lifecycle",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "seed",
@@ -815,7 +815,7 @@ describe("declarative effects", () => {
                     item: {
                         kind: "group",
                         id: "item",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "qty", fieldType: "number" },
                             {
                                 kind: "field",
@@ -858,7 +858,7 @@ describe("declarative effects", () => {
         const schema: FormSchema = {
             schemaVersion: "0.1",
             formId: "resume-default-cells",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "country",

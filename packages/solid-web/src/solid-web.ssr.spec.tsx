@@ -12,7 +12,7 @@ import {
 const SSR_SCHEMA: FormSchema = {
     formId: "solid-web-ssr",
     schemaVersion: "1.0",
-    structure: [
+    nodes: [
         {
             id: "email",
             kind: "field",

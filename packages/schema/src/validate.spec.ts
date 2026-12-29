@@ -21,7 +21,7 @@ describe("validate & normalize", () => {
             formId: "demo",
             unknownRoot: 123,
             "x-custom": true,
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "123invalid",
@@ -58,7 +58,7 @@ describe("validate & normalize", () => {
                 schemaVersion: "0.2",
                 formId: "future",
                 futureFeature: "enabled",
-                structure: [],
+                nodes: [],
             },
             { newerMinor: true },
         );
@@ -73,7 +73,7 @@ describe("validate & normalize", () => {
         const { diagnostics } = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "content-checks",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "items",
@@ -100,7 +100,7 @@ describe("validate & normalize", () => {
             locales: {
                 "de-de": { translations: {} },
             },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "country",
@@ -117,7 +117,7 @@ describe("validate & normalize", () => {
         const { schema, pointers } = normalizeSchema(input);
         expect(schema.title).toEqual({ default: "Order Form" });
         expect(schema.locales).toHaveProperty("de-DE");
-        const field = schema.structure[0];
+        const field = schema.nodes[0];
         expect(field?.kind).toBe("field");
         if (field?.kind === "field" && field.fieldType === "choice") {
             expect(field.options).toEqual({
@@ -128,8 +128,8 @@ describe("validate & normalize", () => {
                 ],
             });
         }
-        expect(pointers.get("/structure/0/options/items/0")).toBe(
-            "/structure/0/options/0",
+        expect(pointers.get("/nodes/0/options/items/0")).toBe(
+            "/nodes/0/options/0",
         );
     });
 
@@ -137,14 +137,14 @@ describe("validate & normalize", () => {
         const okRes = schemaInputValidator["~standard"].validate({
             schemaVersion: "0.1",
             formId: "std",
-            structure: [{ kind: "field", id: "name", fieldType: "text" }],
+            nodes: [{ kind: "field", id: "name", fieldType: "text" }],
         });
         expect("value" in okRes).toBe(true);
 
         const failRes = schemaInputValidator["~standard"].validate({
             schemaVersion: "0.1",
             formId: "",
-            structure: "not-an-array",
+            nodes: "not-an-array",
         });
         expect("issues" in failRes).toBe(true);
     });
@@ -153,7 +153,7 @@ describe("validate & normalize", () => {
         const { schema, pointers } = normalizeSchema({
             schemaVersion: "0.1",
             formId: "core-checks",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "sig",
@@ -164,7 +164,7 @@ describe("validate & normalize", () => {
                     kind: "field",
                     id: "badPrefix",
                     fieldType: "signature",
-                } as unknown as FormSchemaInput["structure"][number],
+                } as unknown as FormSchemaInput["nodes"][number],
                 {
                     kind: "field",
                     id: "exprField",
@@ -197,7 +197,7 @@ describe("validate & normalize", () => {
             formId: "bad-types",
             localeSourceId: 7,
             "x-date": new Date(),
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "t",
@@ -217,7 +217,7 @@ describe("validate & normalize", () => {
                     id: "g",
                     dataScope: "yes",
                     step: 3,
-                    children: [],
+                    nodes: [],
                 },
                 {
                     kind: "array",
@@ -260,7 +260,7 @@ describe("validate & normalize", () => {
                     columns: { xs: 1, sm: 2, lg: 4, futureBp: 6 },
                     futureFormLayout: true,
                 },
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "f",
@@ -283,7 +283,7 @@ describe("validate & normalize", () => {
                             span: 12,
                             start: 1,
                         },
-                        children: [],
+                        nodes: [],
                     },
                 ],
             },
@@ -298,12 +298,12 @@ describe("validate & normalize", () => {
         expect(sanitized.layout).toEqual({
             columns: { xs: 1, sm: 2, lg: 4 },
         });
-        const g = sanitized.structure[1] as unknown as Record<string, unknown>;
+        const g = sanitized.nodes[1] as unknown as Record<string, unknown>;
         expect((g["layout"] as Record<string, unknown>)["columns"]).toEqual({
             sm: 2,
             xl: 3,
         });
-        const f = sanitized.structure[0] as unknown as Record<string, unknown>;
+        const f = sanitized.nodes[0] as unknown as Record<string, unknown>;
         expect(
             "futureCond" in (f["conditions"] as Record<string, unknown>),
         ).toBe(false);
@@ -332,7 +332,7 @@ describe("validate & normalize", () => {
 
     test("prevents prototype pollution via __proto__ on root and options.map", () => {
         const parsedRoot = JSON.parse(
-            '{"schemaVersion":"0.1","formId":"p","structure":[],"__proto__":{"polluted":true}}',
+            '{"schemaVersion":"0.1","formId":"p","nodes":[],"__proto__":{"polluted":true}}',
         ) as unknown;
         const rootRes = validateSchemaInput(parsedRoot);
         expect(
@@ -345,7 +345,7 @@ describe("validate & normalize", () => {
         ).toBeUndefined();
 
         const parsedMap = JSON.parse(
-            '{"schemaVersion":"0.1","formId":"m","structure":[{"kind":"field","id":"c","fieldType":"choice","options":{"source":"map","key":"/x","map":{"__proto__":[{"label":"a","value":"a"}]}}}]}',
+            '{"schemaVersion":"0.1","formId":"m","nodes":[{"kind":"field","id":"c","fieldType":"choice","options":{"source":"map","key":"/x","map":{"__proto__":[{"label":"a","value":"a"}]}}}]}',
         ) as unknown;
         const mapRes = validateSchemaInput(parsedMap);
         expect(
@@ -368,7 +368,7 @@ describe("validate & normalize", () => {
                 transformerId: "",
                 awaitAsync: "yes",
             },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "f",
@@ -384,7 +384,7 @@ describe("validate & normalize", () => {
                     fieldType: "multi-choice",
                     autoSelectSingle: "yes",
                     validateInOptions: 1,
-                    resolveSelectedSourceId: "",
+                    selectedResolverId: "",
                     minSelected: -1,
                     maxSelected: 1.5,
                     options: {
@@ -409,17 +409,17 @@ describe("validate & normalize", () => {
                 "/load/transformerId",
                 "/submission/transformerId",
                 "/submission/awaitAsync",
-                "/structure/0/maxBytes",
-                "/structure/0/concurrency",
-                "/structure/0/ui/showPreview",
-                "/structure/1/autoSelectSingle",
-                "/structure/1/validateInOptions",
-                "/structure/1/resolveSelectedSourceId",
-                "/structure/1/minSelected",
-                "/structure/1/maxSelected",
-                "/structure/1/options/initialState",
-                "/structure/2/customDate",
-                "/structure/2/ui",
+                "/nodes/0/maxBytes",
+                "/nodes/0/concurrency",
+                "/nodes/0/ui/showPreview",
+                "/nodes/1/autoSelectSingle",
+                "/nodes/1/validateInOptions",
+                "/nodes/1/selectedResolverId",
+                "/nodes/1/minSelected",
+                "/nodes/1/maxSelected",
+                "/nodes/1/options/initialState",
+                "/nodes/2/customDate",
+                "/nodes/2/ui",
             ]),
         );
     });
@@ -430,7 +430,7 @@ describe("validate & normalize", () => {
                 schemaVersion: "0.9",
                 formId: "nm",
                 locales: { en: { translations: {}, futureLocaleFlag: true } },
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "a",
@@ -465,11 +465,11 @@ describe("validate & normalize", () => {
         );
         const out = res.sanitized as unknown as {
             locales: { en: Record<string, unknown> };
-            structure: Array<Record<string, unknown>>;
+            nodes: Array<Record<string, unknown>>;
         };
         expect("futureLocaleFlag" in out.locales.en).toBe(false);
-        const firstNode = out.structure[0] ?? {};
-        const secondNode = out.structure[1] ?? {};
+        const firstNode = out.nodes[0] ?? {};
+        const secondNode = out.nodes[1] ?? {};
         const firstConditions = (firstNode["conditions"] ?? {}) as Record<
             string,
             Record<string, unknown>
@@ -496,9 +496,7 @@ describe("validate & normalize", () => {
         const res = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "deep",
-            structure: [
-                { kind: "field", id: "a", fieldType: "x-z", cfg: deep },
-            ],
+            nodes: [{ kind: "field", id: "a", fieldType: "x-z", cfg: deep }],
         });
         expect(res.diagnostics).toEqual([]);
 
@@ -507,9 +505,7 @@ describe("validate & normalize", () => {
         const cycRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "cyc",
-            structure: [
-                { kind: "field", id: "a", fieldType: "x-z", cfg: cyclic },
-            ],
+            nodes: [{ kind: "field", id: "a", fieldType: "x-z", cfg: cyclic }],
         });
         expect(cycRes.diagnostics.some((d) => d.code === "E_SCHEMA")).toBe(
             true,
@@ -522,20 +518,20 @@ describe("validate & normalize", () => {
             schemaVersion: "0.1",
             formId: "s1",
             title: { key: "k1", default: "Title 1" },
-            structure: [],
+            nodes: [],
         });
         const r2 = FormSchemaInputValidator.safeParse({
             schemaVersion: "0.1",
             formId: "s2",
             locales: { en: { translations: { k1: "Unused in s2" } } },
-            structure: [],
+            nodes: [],
         });
         expect(r1.success).toBe(true);
         expect(r2.success).toBe(true);
         const sRes = await schemaInputValidator["~standard"].validate({
             schemaVersion: "0.1",
             formId: "s3",
-            structure: [],
+            nodes: [],
         });
         expect("value" in sRes).toBe(true);
 
@@ -544,7 +540,7 @@ describe("validate & normalize", () => {
             schemaVersion: "0.1",
             formId: "both",
             locales: { "bad_locale!": { translations: {} } },
-            structure: [{ kind: "field", id: "123bad", fieldType: "text" }],
+            nodes: [{ kind: "field", id: "123bad", fieldType: "text" }],
         });
         expect(bothRes.diagnostics.some((d) => d.code === "E_INVALID_ID")).toBe(
             true,
@@ -558,7 +554,7 @@ describe("validate & normalize", () => {
             schemaVersion: "0.1",
             formId: "x-camel",
             "x-fooBar": 1,
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "f",
@@ -581,30 +577,30 @@ describe("validate & normalize", () => {
         const macroRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "macro-test",
-            structure: [macroNode],
+            nodes: [macroNode],
         });
         expect(macroRes.diagnostics).toEqual([]);
-        expect(macroRes.sanitized.structure[0]).toEqual(macroNode);
+        expect(macroRes.sanitized.nodes[0]).toEqual(macroNode);
 
         const macroNewerRes = validateSchemaInput(
             {
                 schemaVersion: "0.2",
                 formId: "macro-newer",
-                structure: [macroNode],
+                nodes: [macroNode],
             },
             { newerMinor: true },
         );
         expect(macroNewerRes.diagnostics).toEqual([]);
-        expect(macroNewerRes.sanitized.structure[0]).toEqual(macroNode);
+        expect(macroNewerRes.sanitized.nodes[0]).toEqual(macroNode);
 
         const macroMissingId = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "macro-no-id",
-            structure: [{ macro: "address", country: "US" }],
+            nodes: [{ macro: "address", country: "US" }],
         });
         expect(
             macroMissingId.diagnostics.some(
-                (d) => d.location?.pointer === "/structure/0/id",
+                (d) => d.location?.pointer === "/nodes/0/id",
             ),
         ).toBe(true);
 
@@ -617,7 +613,7 @@ describe("validate & normalize", () => {
         const partialInput = {
             schemaVersion: "0.2",
             formId: "partial",
-            structure: [
+            nodes: [
                 protoNode,
                 { kind: "field", id: "1bad", fieldType: "text" },
             ],
@@ -628,9 +624,9 @@ describe("validate & normalize", () => {
         expect(
             partialRes.diagnostics.some((d) => d.code === "E_INVALID_ID"),
         ).toBe(true);
-        expect(partialRes.sanitized.structure).not.toBe(partialInput.structure);
+        expect(partialRes.sanitized.nodes).not.toBe(partialInput.nodes);
         const firstSanitized = partialRes.sanitized
-            .structure[0] as unknown as Record<string, unknown>;
+            .nodes[0] as unknown as Record<string, unknown>;
         expect("futureOpt" in firstSanitized).toBe(false);
         expect(
             Object.prototype.hasOwnProperty.call(firstSanitized, "__proto__"),
@@ -647,7 +643,7 @@ describe("validate & normalize", () => {
         const nestedProtoRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "nested-proto",
-            structure: [
+            nodes: [
                 uiProtoNode,
                 mapProtoNode,
                 {
@@ -660,7 +656,7 @@ describe("validate & normalize", () => {
             ],
         });
         const sanUi = (
-            nestedProtoRes.sanitized.structure[0] as unknown as Record<
+            nestedProtoRes.sanitized.nodes[0] as unknown as Record<
                 string,
                 unknown
             >
@@ -671,7 +667,7 @@ describe("validate & normalize", () => {
         expect(sanUi["variant"]).toBe("input");
         const sanMap = (
             (
-                nestedProtoRes.sanitized.structure[1] as unknown as Record<
+                nestedProtoRes.sanitized.nodes[1] as unknown as Record<
                     string,
                     unknown
                 >
@@ -682,7 +678,7 @@ describe("validate & normalize", () => {
         );
         expect("ok" in sanMap).toBe(true);
         const sanCustom = nestedProtoRes.sanitized
-            .structure[2] as unknown as Record<string, unknown>;
+            .nodes[2] as unknown as Record<string, unknown>;
         expect(sanCustom["label"]).toBe("L");
         expect(sanCustom["cfg"]).toBe(1);
 
@@ -694,7 +690,7 @@ describe("validate & normalize", () => {
             {
                 schemaVersion: "0.2",
                 formId: "fb-proto",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "w",
@@ -706,10 +702,7 @@ describe("validate & normalize", () => {
             { newerMinor: true },
         );
         const sanFb = (
-            fbProtoRes.sanitized.structure[0] as unknown as Record<
-                string,
-                unknown
-            >
+            fbProtoRes.sanitized.nodes[0] as unknown as Record<string, unknown>
         )["fallback"] as Record<string, unknown>;
         expect("futureFb" in sanFb).toBe(false);
         const sanFbUi = sanFb["ui"] as Record<string, unknown>;
@@ -752,7 +745,7 @@ describe("validate & normalize", () => {
             const pipeRes = await runSchemaPipeline({
                 schemaVersion: "1.0",
                 formId: "bad-fb-pipe",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "w",
@@ -794,7 +787,7 @@ describe("validate & normalize", () => {
             const resPipe = await runSchemaPipeline({
                 schemaVersion: "1.0",
                 formId: "reserved-fb-pipe",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "w",
@@ -818,7 +811,7 @@ describe("validate & normalize", () => {
                 en: { zz: 1, translations: { k: "{bad", q: 3 } },
                 "en-US": { translations: {} },
             },
-            structure: [],
+            nodes: [],
         });
         expect(
             badBundleRes.diagnostics.some(
@@ -840,7 +833,7 @@ describe("validate & normalize", () => {
         const fbInput = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "builtin-fb",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "f",
@@ -861,7 +854,7 @@ describe("validate & normalize", () => {
         const nestedRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "nested-ptrs",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "c",
@@ -884,11 +877,11 @@ describe("validate & normalize", () => {
             expect.arrayContaining([
                 expect.objectContaining({
                     code: "E_UNKNOWN_PROPERTY",
-                    location: { pointer: "/structure/0/options/key/badKey" },
+                    location: { pointer: "/nodes/0/options/key/badKey" },
                 }),
                 expect.objectContaining({
                     code: "E_UNKNOWN_PROPERTY",
-                    location: { pointer: "/structure/1/min/extraMin" },
+                    location: { pointer: "/nodes/1/min/extraMin" },
                 }),
             ]),
         );
@@ -901,7 +894,7 @@ describe("validate & normalize", () => {
                 default: "Hi {x}",
                 params: { x: { lang: 5, expr: 1 } },
             },
-            structure: [],
+            nodes: [],
         });
         expect(paramRes.diagnostics).toEqual([]);
 
@@ -911,7 +904,7 @@ describe("validate & normalize", () => {
             {
                 schemaVersion: "0.2",
                 formId: "shared-ui",
-                structure: [
+                nodes: [
                     { kind: "field", id: "a", fieldType: "text", ui: sharedUi },
                     { kind: "field", id: "b", fieldType: "text", ui: sharedUi },
                 ],
@@ -920,8 +913,8 @@ describe("validate & normalize", () => {
         );
         expect(sharedRes.diagnostics.map((d) => d.location?.pointer)).toEqual(
             expect.arrayContaining([
-                "/structure/0/ui/futureOpt",
-                "/structure/1/ui/futureOpt",
+                "/nodes/0/ui/futureOpt",
+                "/nodes/1/ui/futureOpt",
             ]),
         );
 
@@ -930,7 +923,7 @@ describe("validate & normalize", () => {
             schemaVersion: "0.1",
             formId: "icu-detail",
             title: "{count, plural, one {# item} other {# items}}",
-            structure: [],
+            nodes: [],
         });
         expect(icuRes.diagnostics).toEqual(
             expect.arrayContaining([
@@ -948,13 +941,13 @@ describe("validate & normalize", () => {
         const cyclicGroup: Record<string, unknown> = {
             kind: "group",
             id: "g",
-            children: [],
+            nodes: [],
         };
-        (cyclicGroup["children"] as unknown[]).push(cyclicGroup);
+        (cyclicGroup["nodes"] as unknown[]).push(cyclicGroup);
         const cycNodeRes = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "cyc-node",
-            structure: [cyclicGroup],
+            nodes: [cyclicGroup],
         });
         expect(cycNodeRes.diagnostics.some((d) => d.code === "E_SCHEMA")).toBe(
             true,
@@ -962,14 +955,14 @@ describe("validate & normalize", () => {
         const cycCore = await validateSchemaCore({
             schemaVersion: "0.1",
             formId: "cyc-core",
-            structure: [cyclicGroup],
+            nodes: [cyclicGroup],
         } as unknown as Parameters<typeof validateSchemaCore>[0]);
         expect(Array.isArray(cycCore)).toBe(true);
 
         const throwingInput = {
             schemaVersion: "0.1",
             formId: "throw",
-            get structure() {
+            get nodes() {
                 throw new Error("boom");
             },
         };
@@ -991,7 +984,7 @@ describe("validate & normalize", () => {
         const revokedNested = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "revoked-meta",
-            structure: revokedRoot,
+            nodes: revokedRoot,
             meta: revokedRoot,
             policies: revokedRoot,
             title: revokedRoot,
@@ -1005,7 +998,7 @@ describe("validate & normalize", () => {
             schemaVersion: "1.1",
             formId: "fb-opt-minor",
             locales: { en: { translations: { "opt.a": "Option A" } } },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "f",
@@ -1047,7 +1040,7 @@ describe("validate & normalize", () => {
             ),
         ).toBe(true);
         if (fbOptPipe.ok) {
-            const fbField = fbOptPipe.schema.structure[0] as unknown as {
+            const fbField = fbOptPipe.schema.nodes[0] as unknown as {
                 fallback: {
                     options: { items: Array<Record<string, unknown>> };
                     onSelect: Array<{ when: Record<string, unknown> }>;
@@ -1066,7 +1059,7 @@ describe("validate & normalize", () => {
             schemaVersion: "0.1",
             formId: "ext-types",
             "x-root": true,
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "f",
@@ -1106,7 +1099,7 @@ describe("validate & normalize", () => {
             const cspInput = validateSchemaInput({
                 schemaVersion: "0.1",
                 formId: "csp-test",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "w",
@@ -1150,7 +1143,7 @@ describe("validate & normalize", () => {
             schemaVersion: "0.1",
             formId: "bad-ext",
             "x-extra": new Date(0),
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "t",
@@ -1162,17 +1155,14 @@ describe("validate & normalize", () => {
         const schemaPointers = badExt.diagnostics
             .filter((d) => d.code === "E_SCHEMA")
             .map((d) => d.location?.pointer);
-        expect(schemaPointers).toEqual([
-            "/x-extra",
-            "/structure/0/ui/unknownUi",
-        ]);
+        expect(schemaPointers).toEqual(["/x-extra", "/nodes/0/ui/unknownUi"]);
 
         // No duplicate E_UNKNOWN_PROPERTY diagnostics
         const dupUnknown = validateSchemaInput({
             schemaVersion: "0.1",
             formId: "dup-unknown",
             bogusRoot: 1,
-            structure: [],
+            nodes: [],
         });
         expect(
             dupUnknown.diagnostics.filter(
@@ -1184,7 +1174,7 @@ describe("validate & normalize", () => {
         const badFbPrefix = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "fb-prefix",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "m",
@@ -1201,7 +1191,7 @@ describe("validate & normalize", () => {
             badFbPrefix.diagnostics.some(
                 (d) =>
                     d.code === "E_FALLBACK_TARGET" &&
-                    d.location?.pointer === "/structure/0/fallback/ui/prefix",
+                    d.location?.pointer === "/nodes/0/fallback/ui/prefix",
             ),
         ).toBe(true);
 
@@ -1211,7 +1201,7 @@ describe("validate & normalize", () => {
             formId: "text-indep",
             title: { key: "greeting", default: "{bad", params: 5 },
             locales: { en: { translations: { greeting: "Hello" } } },
-            structure: [],
+            nodes: [],
         });
         expect(
             badParamsText.diagnostics.some(
@@ -1230,7 +1220,7 @@ describe("validate & normalize", () => {
                 {
                     schemaVersion: newerMinor ? "0.2" : "0.1",
                     formId: "custom-cfg",
-                    structure: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "price",
@@ -1251,7 +1241,7 @@ describe("validate & normalize", () => {
                 { newerMinor },
             );
             expect(customRes.diagnostics).toEqual([]);
-            const node = customRes.sanitized.structure[0] as unknown as Record<
+            const node = customRes.sanitized.nodes[0] as unknown as Record<
                 string,
                 unknown
             >;
@@ -1289,7 +1279,7 @@ describe("validate & normalize", () => {
             {
                 schemaVersion: "0.2",
                 formId: "bool-fb",
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "flag",
@@ -1303,8 +1293,10 @@ describe("validate & normalize", () => {
             },
             { newerMinor: true },
         );
-        const boolFbNode = boolFbRes.sanitized
-            .structure[0] as unknown as Record<string, unknown>;
+        const boolFbNode = boolFbRes.sanitized.nodes[0] as unknown as Record<
+            string,
+            unknown
+        >;
         expect(
             (
                 (boolFbNode["fallback"] as Record<string, unknown>)[
@@ -1312,5 +1304,77 @@ describe("validate & normalize", () => {
                 ] as Record<string, unknown>
             )["prefix"],
         ).toEqual({ symbol: "USD" });
+    });
+
+    test("accepts layout.tracks (int >= 1), arbitrary span/start >= 1, and span 'full'", () => {
+        const valid = validateSchemaInput({
+            schemaVersion: "1.0",
+            formId: "custom-tracks",
+            layout: { tracks: 24, columns: { xs: 1, md: 4 } },
+            nodes: [
+                {
+                    kind: "field",
+                    id: "wide",
+                    fieldType: "text",
+                    layout: { span: "full" },
+                },
+                {
+                    kind: "field",
+                    id: "dense",
+                    fieldType: "text",
+                    layout: {
+                        span: { xs: "full", md: 18 },
+                        start: { md: 7 },
+                    },
+                },
+                {
+                    kind: "group",
+                    id: "schedule",
+                    layout: { tracks: 5, columns: 5, span: "full" },
+                    nodes: [],
+                },
+            ],
+        });
+        expect(valid.diagnostics).toEqual([]);
+
+        const invalid = validateSchemaInput({
+            schemaVersion: "1.0",
+            formId: "bad-tracks",
+            layout: { tracks: 0 },
+            nodes: [
+                {
+                    kind: "field",
+                    id: "badSpan",
+                    fieldType: "text",
+                    layout: { span: 0, start: 0 },
+                },
+                {
+                    kind: "group",
+                    id: "floatTracks",
+                    layout: { tracks: 2.5 },
+                    nodes: [],
+                },
+            ],
+        });
+        expect(
+            invalid.diagnostics.some(
+                (d) => d.location?.pointer === "/layout/tracks",
+            ),
+        ).toBe(true);
+        expect(
+            invalid.diagnostics.some(
+                (d) => d.location?.pointer === "/nodes/0/layout/span",
+            ),
+        ).toBe(true);
+        expect(
+            invalid.diagnostics.some(
+                (d) => d.location?.pointer === "/nodes/0/layout/start",
+            ),
+        ).toBe(true);
+        expect(
+            invalid.diagnostics.some(
+                (d) => d.location?.pointer === "/nodes/1/layout/tracks",
+            ),
+        ).toBe(true);
     });
 });

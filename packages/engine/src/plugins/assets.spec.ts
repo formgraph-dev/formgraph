@@ -38,7 +38,7 @@ async function flushMicrotasks(): Promise<void> {
 const singleAssetSchema: FormSchema = {
     schemaVersion: "1.0",
     formId: "asset-form",
-    structure: [
+    nodes: [
         {
             kind: "field",
             id: "avatar",
@@ -401,7 +401,7 @@ describe("assets plugin", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "assets-retry-hidden",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "showAvatar",
@@ -545,7 +545,7 @@ describe("assets plugin", () => {
         const gallerySchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "gallery-form",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "gallery",
@@ -618,7 +618,7 @@ describe("assets plugin", () => {
         const gallerySchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "gallery-cancel-form",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "gallery",
@@ -761,6 +761,50 @@ describe("assets plugin", () => {
         expect(avatarCtrl.items()[0]?.ref).toBe("s3://a.png");
     });
 
+    it("does not loop infinitely when a deferred asset patch triggers a throwing subscriber", async () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "asset-throw-sub",
+            nodes: [
+                {
+                    kind: "field",
+                    id: "avatar",
+                    fieldType: "asset",
+                    storeId: "s3",
+                },
+                {
+                    kind: "field",
+                    id: "name",
+                    fieldType: "text",
+                },
+            ],
+        };
+        const uploadDeferred = makeDeferred<AssetUploadResult>();
+        const store: AssetStore = {
+            upload: () => uploadDeferred.promise,
+        };
+        const registry = createRegistry({ assetStores: { s3: store } });
+        const engine = createFormEngine({ schema, registry });
+
+        let calls = 0;
+        engine.field("avatar").subscribe(() => {
+            calls += 1;
+            if (calls > 1) {
+                throw new Error("subscriber failure");
+            }
+        });
+
+        const ctrl = engine.field("avatar").plugins
+            ?.assets as unknown as AssetController;
+        ctrl.add({ name: "pic.png", size: 10, type: "image/png" });
+        uploadDeferred.resolve({ ref: "s3://pic.png" });
+        await flushMicrotasks();
+
+        // Editing an unrelated field flushes deferred patches once without looping.
+        engine.setValue("name", "Alice");
+        expect(calls).toBeLessThan(10);
+    });
+
     it("re-runs submit-triggered async validation when an upload finishes during the initial async validation wait", async () => {
         const titleCheck = makeDeferred<true>();
         const avatarCheck = makeDeferred<{
@@ -778,7 +822,7 @@ describe("assets plugin", () => {
             formId: "submit-race-form",
             validation: { mode: "change" },
             submission: { targetId: "save" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -812,8 +856,8 @@ describe("assets plugin", () => {
                 s3: { upload: () => uploadDeferred.promise },
             },
         })
-            .source("checkTitle", () => titleCheck.promise)
-            .source("checkAvatar", ({ value }) => {
+            .validationSource("checkTitle", () => titleCheck.promise)
+            .validationSource("checkAvatar", ({ value }) => {
                 avatarCheckCalls += 1;
                 const ref = (value as { ref?: string } | null)?.ref;
                 if (!ref) return true;
@@ -877,7 +921,7 @@ describe("assets plugin", () => {
             formId: "submit-after-initial-wait-form",
             validation: { mode: "change" },
             submission: { targetId: "save" },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "title",
@@ -911,8 +955,8 @@ describe("assets plugin", () => {
                 s3: { upload: () => uploadDeferred.promise },
             },
         })
-            .source("checkTitle", () => titleCheck.promise)
-            .source("checkAvatar", ({ value }) => {
+            .validationSource("checkTitle", () => titleCheck.promise)
+            .validationSource("checkAvatar", ({ value }) => {
                 avatarCheckCalls += 1;
                 const ref = (value as { ref?: string } | null)?.ref;
                 if (!ref) return true;
@@ -968,7 +1012,7 @@ describe("assets plugin", () => {
                 schemaVersion: "1.0",
                 formId: `submit-comp-validator-race-${mode}`,
                 submission: { targetId: "save" },
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "avatar",

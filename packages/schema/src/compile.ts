@@ -98,7 +98,7 @@ export interface CompileRegistry {
     readonly functions?: ReadonlySet<string>;
     readonly validators?: ReadonlySet<string>;
     readonly validationSources?: ReadonlySet<string>;
-    readonly providers?: ReadonlySet<string>;
+    readonly optionsProviders?: ReadonlySet<string>;
     readonly queryTransformers?: ReadonlySet<string>;
     readonly resultTransformers?: ReadonlySet<string>;
     readonly selectedResolvers?: ReadonlySet<string>;
@@ -736,14 +736,14 @@ export function compileSchema(
             };
             nodes.set(groupPath, compiled);
 
-            for (let i = 0; i < node.children.length; i++) {
-                const child = node.children[i];
+            for (let i = 0; i < node.nodes.length; i++) {
+                const child = node.nodes[i];
                 if (!child) {
                     continue;
                 }
                 const childPath = walkNode(
                     child,
-                    `${pointer}/children/${String(i)}`,
+                    `${pointer}/nodes/${String(i)}`,
                     groupPath,
                     childDataScope,
                     childAncestors,
@@ -940,14 +940,14 @@ export function compileSchema(
         return fieldPath;
     }
 
-    for (let i = 0; i < schema.structure.length; i++) {
-        const node = schema.structure[i];
+    for (let i = 0; i < schema.nodes.length; i++) {
+        const node = schema.nodes[i];
         if (!node) {
             continue;
         }
         const path = walkNode(
             node,
-            `/structure/${String(i)}`,
+            `/nodes/${String(i)}`,
             undefined,
             ROOT_SCHEMA_PATH,
             [ROOT_SCHEMA_PATH],
@@ -966,7 +966,7 @@ export function compileSchema(
                 "compile",
                 `Compiled node count (${String(totalNodes)}) exceeds limit ${String(limits.nodes)}.`,
                 {
-                    location: { pointer: "/structure" },
+                    location: { pointer: "/nodes" },
                     detail: {
                         limit: "nodes",
                         max: limits.nodes,
@@ -1519,11 +1519,11 @@ export function compileSchema(
 
         if (options.source === "provider") {
             recordRef(
-                "providers",
+                "optionsProviders",
                 options.providerId,
                 `${pointer}/providerId`,
                 target,
-                registry?.providers,
+                registry?.optionsProviders,
             );
             if (options.queryTransformerId !== undefined) {
                 recordRef(
@@ -2539,11 +2539,11 @@ export function compileSchema(
                     `${pointer}/options`,
                 );
             }
-            if (choiceNode.resolveSelectedSourceId !== undefined) {
+            if (choiceNode.selectedResolverId !== undefined) {
                 recordRef(
                     "selectedResolvers",
-                    choiceNode.resolveSelectedSourceId,
-                    `${pointer}/resolveSelectedSourceId`,
+                    choiceNode.selectedResolverId,
+                    `${pointer}/selectedResolverId`,
                     schemaPath,
                     registry?.selectedResolvers,
                 );
@@ -2610,14 +2610,14 @@ export function compileSchema(
                 choiceNode.options.dependsOn !== undefined &&
                 choiceNode.options.dependsOn.length > 0 &&
                 onChange === "keep-if-valid" &&
-                choiceNode.resolveSelectedSourceId === undefined &&
+                choiceNode.selectedResolverId === undefined &&
                 choiceNode.options.trigger === "query"
             ) {
                 diagnostics.push(
                     createDiagnostic(
                         "W_CASCADE_UNVERIFIABLE",
                         "compile",
-                        `Search-based provider at '${schemaPath}' uses onChange='keep-if-valid' without 'resolveSelectedSourceId'; cascading will fall back to clearing the value.`,
+                        `Search-based provider at '${schemaPath}' uses onChange='keep-if-valid' without 'selectedResolverId'; cascading will fall back to clearing the value.`,
                         {
                             location: {
                                 pointer: mapPointer(pointer, pointers),

@@ -21,10 +21,10 @@ All registries share one shape: a typed `Map<string, T>` with `register`, `get`,
 | `functions` | `fn` name / JSON Logic op | `(…args) => Json` | yes |
 | `validators` | `ValidationRule.type` | `Validator` (06) | yes |
 | `validationSources` | `AsyncValidationRule.sourceId` | `ValidationSource` (06) | yes |
-| `providers` | `ProviderOptions.providerId` | `OptionsProvider` (below) | yes |
+| `optionsProviders` | `ProviderOptions.providerId` | `OptionsProvider` (below) | yes |
 | `queryTransformers` | `queryTransformerId` | `QueryTransformer` (§2) | yes |
 | `resultTransformers` | `resultTransformerId` | `ResultTransformer` (§2) | yes |
-| `selectedResolvers` | `resolveSelectedSourceId` | `SelectedResolver` (§2) | yes |
+| `selectedResolvers` | `selectedResolverId` | `SelectedResolver` (§2) | yes |
 | `schemaSources` | `DynamicGroup.schemaSourceId` | `SchemaSource` (§5) | yes |
 | `entitySources` | `LoadConfig.entitySourceId` | `EntitySource` (below, 09 §2) | yes |
 | `inboundTransformers` | `LoadConfig.transformerId` | `InboundTransformer` (below, 09 §2) | yes |
@@ -123,7 +123,7 @@ A query transformer can return `null` to **skip the call** (for example a partia
 
 Option state lives in `meta[path].options` (internal: `{ items, state, status, error, query, generation }`). It isn't stored in values. Renderers see it through the `OptionsState` handle defined in [13 §9](./13-option-sources-and-cascading.md#9-renderer-view).
 
-**Selected-label problem:** a loaded value like `"US"` may not be on the current page of options. Result transformers can return `selected?: SelectOption[]`, or the field can set `resolveSelectedSourceId` to load labels for the current values. Until a label is resolved, renderers show the raw value.
+**Selected-label problem:** a loaded value like `"US"` may not be on the current page of options. Result transformers can return `selected?: SelectOption[]`, or the field can set `selectedResolverId` to load labels for the current values. Until a label is resolved, renderers show the raw value.
 
 ```ts
 type SelectedResolver = AsyncSource<{ values: Scalar[]; deps: Record<string, Json> }, SelectOption[]>;
@@ -178,7 +178,7 @@ Every async call the engine makes (option loads, async validation, schema loads,
 **Locale and context.** A provider can return different results for a different `ctx.locale` or `ctx.context` (localized labels, role- or tenant-filtered lists). Each provider declares what it varies on when registered:
 
 ```ts
-registry.providers.register('countries', fn, { varies: ['locale'] });   // default ['locale', 'context']
+registry.optionsProvider('countries', fn, { varies: ['locale'] });   // default ['locale', 'context']
 ```
 
 - Every declared input is added to the cache key: `hash(providerId, transformedQuery, …, locale?, context?)`.

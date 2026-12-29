@@ -13,6 +13,7 @@ import {
     type RegistryLike,
     type schemaTypes,
     type StandardSchemaV1,
+    type Text,
     type ValidatorEntry,
 } from "@formgraph/schema";
 
@@ -46,7 +47,12 @@ import type {
     InboundTransformer,
     SubmitTarget,
 } from "./serialization.js";
-import type { ValidatorRegistration } from "./validation.js";
+import type { LocaleSource } from "./text.js";
+import type {
+    ValidatorContext,
+    ValidatorRegistration,
+    ValidatorReturn,
+} from "./validation.js";
 
 // ---------------------------------------------------------------------------
 // Standard Schema inference helpers (21 §1)
@@ -115,11 +121,117 @@ export type ValidatorEntryFromReg<Reg> = Reg extends {
       }
     : ValidatorEntry;
 
+export type MacroEntryFromDef<M, Out = unknown> = M extends {
+    readonly args: infer S extends StandardSchemaV1<any, any>;
+}
+    ? {
+          readonly params: InferSchemaInput<S>;
+          readonly output: Out;
+      }
+    : {
+          readonly params: unknown;
+          readonly output: Out;
+      };
+
 export type OutboundTransformerFn<P = Json, O = Json> = (input: {
     readonly payload: P;
     readonly mode: "full" | "patch";
     readonly confirmed: readonly string[];
 }) => O | Promise<O>;
+
+export interface TypedValidatorRegistration<
+    P extends StandardSchemaV1<any, any> | undefined = undefined,
+> {
+    readonly paramSchema?: P;
+    readonly validate: (
+        value: Json,
+        param: P extends StandardSchemaV1<any, infer POut>
+            ? POut
+            : Json | undefined,
+        ctx: ValidatorContext,
+    ) => ValidatorReturn;
+    readonly message?: Text;
+}
+
+/**
+ * Defines a typed custom field type, inferring `empty`, `equals`, `isEmpty`,
+ * `pending`, and `toSnapshot` directly from `value` while preserving `config`
+ * and `ui` schemas for `Registry` type inference.
+ */
+export function defineFieldType<
+    V extends StandardSchemaV1<any, any>,
+    C extends StandardSchemaV1<any, any> | undefined = undefined,
+    U extends StandardSchemaV1<any, any> | undefined = undefined,
+>(def: FieldTypeDef<V, C, U>): FieldTypeDef<V, C, U> {
+    return def;
+}
+
+/**
+ * Defines a typed sync validator, inferring the `param` argument of `validate`
+ * from `paramSchema` when provided and preserving `paramSchema` for `Registry`
+ * type inference.
+ */
+export function defineValidator<
+    P extends StandardSchemaV1<any, any> | undefined = undefined,
+>(
+    def: TypedValidatorRegistration<P>,
+): ValidatorRegistration &
+    (P extends StandardSchemaV1<any, any>
+        ? { readonly paramSchema: P }
+        : Record<never, never>) {
+    return def as unknown as ValidatorRegistration &
+        (P extends StandardSchemaV1<any, any>
+            ? { readonly paramSchema: P }
+            : Record<never, never>);
+}
+
+/**
+ * Defines a typed expression `Evaluator`.
+ */
+export function defineEvaluator<E extends Evaluator>(evaluator: E): E {
+    return evaluator;
+}
+
+/**
+ * Defines an options provider registration with default `varies` fallback.
+ */
+export function defineOptionsProvider(def: {
+    readonly fn: OptionsProvider;
+    readonly varies?: ProviderVaries;
+}): ProviderRegistration {
+    return {
+        fn: def.fn,
+        varies: def.varies ?? DEFAULT_PROVIDER_VARIES,
+    };
+}
+
+/**
+ * Defines a selected-option resolver registration with default `varies` fallback.
+ */
+export function defineSelectedResolver(def: {
+    readonly fn: SelectedResolver;
+    readonly varies?: ProviderVaries;
+}): SelectedResolverRegistration {
+    return {
+        fn: def.fn,
+        varies: def.varies ?? DEFAULT_PROVIDER_VARIES,
+    };
+}
+
+/**
+ * Defines an async validation source registration with default `cacheSize` fallback.
+ */
+export function defineValidationSource(def: {
+    readonly fn: ValidationSource;
+    readonly cacheSize?: number;
+    readonly cacheTtlMs?: number;
+}): ValidationSourceRegistration {
+    return {
+        fn: def.fn,
+        cacheSize: def.cacheSize ?? DEFAULT_VALIDATION_CACHE_SIZE,
+        ...(def.cacheTtlMs !== undefined ? { cacheTtlMs: def.cacheTtlMs } : {}),
+    };
+}
 
 // ---------------------------------------------------------------------------
 // Keyed sub-registry with parent-chain lookup & append-only duplicate guard
@@ -344,12 +456,12 @@ export interface RegistryInit {
     readonly validators?: Readonly<Record<string, ValidatorRegistration>>;
     readonly severities?: Readonly<Record<string, SeverityConfig>>;
     readonly evaluators?: Readonly<Record<string, Evaluator>>;
-    readonly macros?: Readonly<Record<string, unknown>>;
+    readonly macros?: Readonly<Record<string, Macro>>;
     readonly outboundTransformers?: Readonly<
         Record<string, OutboundTransformerFn<any, any>>
     >;
     readonly inboundTransformers?: Readonly<Record<string, InboundTransformer>>;
-    readonly providers?: Readonly<
+    readonly optionsProviders?: Readonly<
         Record<string, OptionsProvider | ProviderRegistration>
     >;
     readonly queryTransformers?: Readonly<Record<string, QueryTransformer>>;
@@ -357,13 +469,13 @@ export interface RegistryInit {
     readonly selectedResolvers?: Readonly<
         Record<string, SelectedResolver | SelectedResolverRegistration>
     >;
-    readonly sources?: Readonly<
+    readonly validationSources?: Readonly<
         Record<string, ValidationSource | ValidationSourceRegistration>
     >;
     readonly schemaSources?: Readonly<Record<string, SchemaSource>>;
     readonly entitySources?: Readonly<Record<string, EntitySource>>;
     readonly submitTargets?: Readonly<Record<string, SubmitTarget>>;
-    readonly localeSources?: Readonly<Record<string, unknown>>;
+    readonly localeSources?: Readonly<Record<string, LocaleSource>>;
     readonly assetStores?: Readonly<Record<string, unknown>>;
     readonly effectHandlers?: Readonly<Record<string, EffectHandler>>;
     readonly functions?: Readonly<Record<string, (...args: Json[]) => Json>>;
@@ -595,8 +707,12 @@ export type EntriesFromInit<
               : never)
         | MergePluginGatesFromInit<Init["plugins"]>;
     readonly macros: Base["macros"] &
-        (Init["macros"] extends Readonly<Record<string, unknown>>
-            ? Record<keyof Init["macros"] & string, MacroEntry>
+        (Init["macros"] extends Readonly<Record<string, Macro>>
+            ? {
+                  [K in keyof Init["macros"] & string]: MacroEntryFromDef<
+                      Init["macros"][K]
+                  >;
+              }
             : Record<never, MacroEntry>);
     readonly outboundTransformers: Overwrite<
         Base["outboundTransformers"],
@@ -617,10 +733,10 @@ export type EntriesFromInit<
         | (Init["evaluators"] extends Readonly<Record<string, Evaluator>>
               ? keyof Init["evaluators"] & string
               : never);
-    readonly providers:
-        | Base["providers"]
-        | (Init["providers"] extends Readonly<Record<string, unknown>>
-              ? keyof Init["providers"] & string
+    readonly optionsProviders:
+        | Base["optionsProviders"]
+        | (Init["optionsProviders"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["optionsProviders"] & string
               : never);
     readonly queryTransformers:
         | Base["queryTransformers"]
@@ -637,10 +753,10 @@ export type EntriesFromInit<
         | (Init["selectedResolvers"] extends Readonly<Record<string, unknown>>
               ? keyof Init["selectedResolvers"] & string
               : never);
-    readonly sources:
-        | Base["sources"]
-        | (Init["sources"] extends Readonly<Record<string, unknown>>
-              ? keyof Init["sources"] & string
+    readonly validationSources:
+        | Base["validationSources"]
+        | (Init["validationSources"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["validationSources"] & string
               : never);
     readonly schemaSources:
         | Base["schemaSources"]
@@ -672,6 +788,16 @@ export type EntriesFromInit<
         | (Init["assetStores"] extends Readonly<Record<string, unknown>>
               ? keyof Init["assetStores"] & string
               : never);
+    readonly functions:
+        | Base["functions"]
+        | (Init["functions"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["functions"] & string
+              : never);
+    readonly effectHandlers:
+        | Base["effectHandlers"]
+        | (Init["effectHandlers"] extends Readonly<Record<string, unknown>>
+              ? keyof Init["effectHandlers"] & string
+              : never);
     readonly plugins: Base["plugins"] & MergePluginsFromInit<Init["plugins"]>;
 };
 
@@ -693,20 +819,20 @@ export class Registry<
     readonly validators: KeyedRegistry<ValidatorRegistration>;
     readonly severities: KeyedRegistry<SeverityConfig>;
     readonly evaluators: KeyedRegistry<Evaluator>;
-    readonly macros: KeyedRegistry<unknown>;
+    readonly macros: KeyedRegistry<Macro>;
     readonly outboundTransformers: KeyedRegistry<
         OutboundTransformerFn<any, any>
     >;
     readonly inboundTransformers: KeyedRegistry<InboundTransformer>;
-    readonly providers: KeyedRegistry<ProviderRegistration>;
+    readonly optionsProviders: KeyedRegistry<ProviderRegistration>;
     readonly queryTransformers: KeyedRegistry<QueryTransformer>;
     readonly resultTransformers: KeyedRegistry<ResultTransformer>;
     readonly selectedResolvers: KeyedRegistry<SelectedResolverRegistration>;
-    readonly sources: KeyedRegistry<ValidationSourceRegistration>;
+    readonly validationSources: KeyedRegistry<ValidationSourceRegistration>;
     readonly schemaSources: KeyedRegistry<SchemaSource>;
     readonly entitySources: KeyedRegistry<EntitySource>;
     readonly submitTargets: KeyedRegistry<SubmitTarget>;
-    readonly localeSources: KeyedRegistry<unknown>;
+    readonly localeSources: KeyedRegistry<LocaleSource>;
     readonly assetStores: KeyedRegistry<unknown>;
     readonly effectHandlers: KeyedRegistry<EffectHandler>;
     readonly functions: KeyedRegistry<(...args: Json[]) => Json>;
@@ -726,8 +852,8 @@ export class Registry<
         const origMacroRegister = this.macros.register.bind(this.macros);
         this.macros.register = (
             id: string,
-            value: unknown,
-        ): KeyedRegistry<unknown> => {
+            value: Macro,
+        ): KeyedRegistry<Macro> => {
             if (
                 typeof value === "object" &&
                 value !== null &&
@@ -746,7 +872,10 @@ export class Registry<
             "inboundTransformer",
             parent?.inboundTransformers,
         );
-        this.providers = new KeyedRegistry("provider", parent?.providers);
+        this.optionsProviders = new KeyedRegistry(
+            "optionsProvider",
+            parent?.optionsProviders,
+        );
         this.queryTransformers = new KeyedRegistry(
             "queryTransformer",
             parent?.queryTransformers,
@@ -759,7 +888,10 @@ export class Registry<
             "selectedResolver",
             parent?.selectedResolvers,
         );
-        this.sources = new KeyedRegistry("source", parent?.sources);
+        this.validationSources = new KeyedRegistry(
+            "validationSource",
+            parent?.validationSources,
+        );
         this.schemaSources = new KeyedRegistry(
             "schemaSource",
             parent?.schemaSources,
@@ -806,15 +938,17 @@ export class Registry<
         V extends StandardSchemaV1<unknown, unknown>,
         C extends StandardSchemaV1<unknown, unknown> | undefined = undefined,
         U extends StandardSchemaV1<unknown, unknown> | undefined = undefined,
+        Cur extends RegistryEntries = E,
     >(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
-        def: CompatibleFieldTypeOverride<E, Id, FieldTypeDef<V, C, U>>,
+        def: CompatibleFieldTypeOverride<Cur, Id, FieldTypeDef<V, C, U>>,
     ): Registry<
         MergeEntryField<
-            E,
+            Cur,
             "fieldTypes",
             Overwrite<
-                E["fieldTypes"],
+                Cur["fieldTypes"],
                 Record<Id, FieldTypeEntryFromDef<FieldTypeDef<V, C, U>>>
             >
         >
@@ -825,44 +959,54 @@ export class Registry<
         );
         return this as unknown as Registry<
             MergeEntryField<
-                E,
+                Cur,
                 "fieldTypes",
                 Overwrite<
-                    E["fieldTypes"],
+                    Cur["fieldTypes"],
                     Record<Id, FieldTypeEntryFromDef<FieldTypeDef<V, C, U>>>
                 >
             >
         >;
     }
 
-    validator<const Id extends string, const Reg extends ValidatorRegistration>(
+    validator<
+        const Id extends string,
+        const Reg extends ValidatorRegistration,
+        Cur extends RegistryEntries = E,
+    >(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
         reg: Reg,
     ): Registry<
         MergeEntryField<
-            E,
+            Cur,
             "validators",
-            E["validators"] & Record<Id, ValidatorEntryFromReg<Reg>>
+            Cur["validators"] & Record<Id, ValidatorEntryFromReg<Reg>>
         >
     > {
         this.validators.register(id, reg);
         return this as unknown as Registry<
             MergeEntryField<
-                E,
+                Cur,
                 "validators",
-                E["validators"] & Record<Id, ValidatorEntryFromReg<Reg>>
+                Cur["validators"] & Record<Id, ValidatorEntryFromReg<Reg>>
             >
         >;
     }
 
-    severity<const Name extends string, const Cfg extends SeverityConfig>(
+    severity<
+        const Name extends string,
+        const Cfg extends SeverityConfig,
+        Cur extends RegistryEntries = E,
+    >(
+        this: Registry<E> & RegistryLike<Cur>,
         name: Name,
         config: Cfg,
     ): Registry<
-        Omit<E, "severities" | "gates"> & {
-            readonly severities: E["severities"] | Name;
+        Omit<Cur, "severities" | "gates"> & {
+            readonly severities: Cur["severities"] | Name;
             readonly gates:
-                | E["gates"]
+                | Cur["gates"]
                 | (Cfg extends { readonly gate: infer G extends string }
                       ? G
                       : never);
@@ -870,10 +1014,10 @@ export class Registry<
     > {
         this.severities.register(name, config);
         return this as unknown as Registry<
-            Omit<E, "severities" | "gates"> & {
-                readonly severities: E["severities"] | Name;
+            Omit<Cur, "severities" | "gates"> & {
+                readonly severities: Cur["severities"] | Name;
                 readonly gates:
-                    | E["gates"]
+                    | Cur["gates"]
                     | (Cfg extends { readonly gate: infer G extends string }
                           ? G
                           : never);
@@ -881,25 +1025,31 @@ export class Registry<
         >;
     }
 
-    evaluator<const Lang extends string>(
+    evaluator<const Lang extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
         lang: Lang,
         evaluator: Evaluator,
-    ): Registry<MergeEntryField<E, "evaluators", E["evaluators"] | Lang>> {
+    ): Registry<MergeEntryField<Cur, "evaluators", Cur["evaluators"] | Lang>> {
         this.evaluators.register(lang, evaluator);
         return this as unknown as Registry<
-            MergeEntryField<E, "evaluators", E["evaluators"] | Lang>
+            MergeEntryField<Cur, "evaluators", Cur["evaluators"] | Lang>
         >;
     }
 
-    macro<const Id extends string, Out = Json>(
+    macro<
+        const Id extends string,
+        const M extends Macro = Macro,
+        Out = Json,
+        Cur extends RegistryEntries = E,
+    >(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
-        macro: Macro | unknown,
+        macro: M,
     ): Registry<
         MergeEntryField<
-            E,
+            Cur,
             "macros",
-            E["macros"] &
-                Record<Id, { readonly params: unknown; readonly output: Out }>
+            Cur["macros"] & Record<Id, MacroEntryFromDef<M, Out>>
         >
     > {
         if (
@@ -908,31 +1058,33 @@ export class Registry<
             "expand" in macro &&
             typeof (macro as Macro).expand === "function"
         ) {
-            assertValidMacroId(macro as Macro, id);
+            assertValidMacroId(macro, id);
         }
         this.macros.register(id, macro);
         return this as unknown as Registry<
             MergeEntryField<
-                E,
+                Cur,
                 "macros",
-                E["macros"] &
-                    Record<
-                        Id,
-                        { readonly params: unknown; readonly output: Out }
-                    >
+                Cur["macros"] & Record<Id, MacroEntryFromDef<M, Out>>
             >
         >;
     }
 
-    outboundTransformer<const Id extends string, P = Json, O = Json>(
+    outboundTransformer<
+        const Id extends string,
+        P = Json,
+        O = Json,
+        Cur extends RegistryEntries = E,
+    >(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
-        fn: CompatibleOutboundOverride<E, Id, P, O>,
+        fn: CompatibleOutboundOverride<Cur, Id, P, O>,
     ): Registry<
         MergeEntryField<
-            E,
+            Cur,
             "outboundTransformers",
             Overwrite<
-                E["outboundTransformers"],
+                Cur["outboundTransformers"],
                 Record<Id, { readonly output: O }>
             >
         >
@@ -943,173 +1095,296 @@ export class Registry<
         );
         return this as unknown as Registry<
             MergeEntryField<
-                E,
+                Cur,
                 "outboundTransformers",
                 Overwrite<
-                    E["outboundTransformers"],
+                    Cur["outboundTransformers"],
                     Record<Id, { readonly output: O }>
                 >
             >
         >;
     }
 
-    inboundTransformer<const Id extends string>(
+    inboundTransformer<
+        const Id extends string,
+        Cur extends RegistryEntries = E,
+    >(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
         fn: InboundTransformer,
     ): Registry<
-        MergeEntryField<E, "inboundTransformers", E["inboundTransformers"] | Id>
+        MergeEntryField<
+            Cur,
+            "inboundTransformers",
+            Cur["inboundTransformers"] | Id
+        >
     > {
         this.inboundTransformers.register(id, fn);
         return this as unknown as Registry<
             MergeEntryField<
-                E,
+                Cur,
                 "inboundTransformers",
-                E["inboundTransformers"] | Id
+                Cur["inboundTransformers"] | Id
             >
         >;
     }
 
-    provider<const Id extends string>(
+    optionsProvider<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
         fn: OptionsProvider,
         opts?: { readonly varies?: ProviderVaries },
-    ): Registry<MergeEntryField<E, "providers", E["providers"] | Id>> {
-        this.providers.register(id, {
-            fn,
-            varies: opts?.varies ?? DEFAULT_PROVIDER_VARIES,
-        });
+    ): Registry<
+        MergeEntryField<Cur, "optionsProviders", Cur["optionsProviders"] | Id>
+    >;
+    optionsProvider<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
+        id: Id,
+        fnOrReg: OptionsProvider | ProviderRegistration,
+    ): Registry<
+        MergeEntryField<Cur, "optionsProviders", Cur["optionsProviders"] | Id>
+    >;
+    optionsProvider<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
+        id: Id,
+        fnOrReg: OptionsProvider | ProviderRegistration,
+        opts?: { readonly varies?: ProviderVaries },
+    ): Registry<
+        MergeEntryField<Cur, "optionsProviders", Cur["optionsProviders"] | Id>
+    > {
+        const reg: ProviderRegistration =
+            typeof fnOrReg === "function"
+                ? {
+                      fn: fnOrReg,
+                      varies: opts?.varies ?? DEFAULT_PROVIDER_VARIES,
+                  }
+                : fnOrReg;
+        this.optionsProviders.register(id, reg);
         return this as unknown as Registry<
-            MergeEntryField<E, "providers", E["providers"] | Id>
+            MergeEntryField<
+                Cur,
+                "optionsProviders",
+                Cur["optionsProviders"] | Id
+            >
         >;
     }
 
-    queryTransformer<const Id extends string>(
+    queryTransformer<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
         fn: QueryTransformer,
     ): Registry<
-        MergeEntryField<E, "queryTransformers", E["queryTransformers"] | Id>
+        MergeEntryField<Cur, "queryTransformers", Cur["queryTransformers"] | Id>
     > {
         this.queryTransformers.register(id, fn);
         return this as unknown as Registry<
-            MergeEntryField<E, "queryTransformers", E["queryTransformers"] | Id>
+            MergeEntryField<
+                Cur,
+                "queryTransformers",
+                Cur["queryTransformers"] | Id
+            >
         >;
     }
 
-    resultTransformer<const Id extends string>(
+    resultTransformer<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
         fn: ResultTransformer,
     ): Registry<
-        MergeEntryField<E, "resultTransformers", E["resultTransformers"] | Id>
+        MergeEntryField<
+            Cur,
+            "resultTransformers",
+            Cur["resultTransformers"] | Id
+        >
     > {
         this.resultTransformers.register(id, fn);
         return this as unknown as Registry<
             MergeEntryField<
-                E,
+                Cur,
                 "resultTransformers",
-                E["resultTransformers"] | Id
+                Cur["resultTransformers"] | Id
             >
         >;
     }
 
-    selectedResolver<const Id extends string>(
+    selectedResolver<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
         fn: SelectedResolver,
         opts?: { readonly varies?: ProviderVaries },
     ): Registry<
-        MergeEntryField<E, "selectedResolvers", E["selectedResolvers"] | Id>
+        MergeEntryField<Cur, "selectedResolvers", Cur["selectedResolvers"] | Id>
+    >;
+    selectedResolver<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
+        id: Id,
+        fnOrReg: SelectedResolver | SelectedResolverRegistration,
+    ): Registry<
+        MergeEntryField<Cur, "selectedResolvers", Cur["selectedResolvers"] | Id>
+    >;
+    selectedResolver<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
+        id: Id,
+        fnOrReg: SelectedResolver | SelectedResolverRegistration,
+        opts?: { readonly varies?: ProviderVaries },
+    ): Registry<
+        MergeEntryField<Cur, "selectedResolvers", Cur["selectedResolvers"] | Id>
     > {
-        this.selectedResolvers.register(id, {
-            fn,
-            varies: opts?.varies ?? DEFAULT_PROVIDER_VARIES,
-        });
+        const reg: SelectedResolverRegistration =
+            typeof fnOrReg === "function"
+                ? {
+                      fn: fnOrReg,
+                      varies: opts?.varies ?? DEFAULT_PROVIDER_VARIES,
+                  }
+                : fnOrReg;
+        this.selectedResolvers.register(id, reg);
         return this as unknown as Registry<
-            MergeEntryField<E, "selectedResolvers", E["selectedResolvers"] | Id>
+            MergeEntryField<
+                Cur,
+                "selectedResolvers",
+                Cur["selectedResolvers"] | Id
+            >
         >;
     }
 
-    source<const Id extends string>(
+    validationSource<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
         fn: ValidationSource,
         opts?: ValidationSourceOptions,
-    ): Registry<MergeEntryField<E, "sources", E["sources"] | Id>> {
-        this.sources.register(id, {
-            fn,
-            cacheSize: opts?.cacheSize ?? DEFAULT_VALIDATION_CACHE_SIZE,
-            ...(opts?.cacheTtlMs !== undefined
-                ? { cacheTtlMs: opts.cacheTtlMs }
-                : {}),
-        });
+    ): Registry<
+        MergeEntryField<Cur, "validationSources", Cur["validationSources"] | Id>
+    >;
+    validationSource<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
+        id: Id,
+        fnOrReg: ValidationSource | ValidationSourceRegistration,
+    ): Registry<
+        MergeEntryField<Cur, "validationSources", Cur["validationSources"] | Id>
+    >;
+    validationSource<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
+        id: Id,
+        fnOrReg: ValidationSource | ValidationSourceRegistration,
+        opts?: ValidationSourceOptions,
+    ): Registry<
+        MergeEntryField<Cur, "validationSources", Cur["validationSources"] | Id>
+    > {
+        const reg: ValidationSourceRegistration =
+            typeof fnOrReg === "function"
+                ? {
+                      fn: fnOrReg,
+                      cacheSize:
+                          opts?.cacheSize ?? DEFAULT_VALIDATION_CACHE_SIZE,
+                      ...(opts?.cacheTtlMs !== undefined
+                          ? { cacheTtlMs: opts.cacheTtlMs }
+                          : {}),
+                  }
+                : fnOrReg;
+        this.validationSources.register(id, reg);
         return this as unknown as Registry<
-            MergeEntryField<E, "sources", E["sources"] | Id>
+            MergeEntryField<
+                Cur,
+                "validationSources",
+                Cur["validationSources"] | Id
+            >
         >;
     }
 
-    schemaSource<const Id extends string>(
+    schemaSource<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
         fn: SchemaSource,
-    ): Registry<MergeEntryField<E, "schemaSources", E["schemaSources"] | Id>> {
+    ): Registry<
+        MergeEntryField<Cur, "schemaSources", Cur["schemaSources"] | Id>
+    > {
         this.schemaSources.register(id, fn);
         return this as unknown as Registry<
-            MergeEntryField<E, "schemaSources", E["schemaSources"] | Id>
+            MergeEntryField<Cur, "schemaSources", Cur["schemaSources"] | Id>
         >;
     }
 
-    entitySource<const Id extends string>(
+    entitySource<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
         fn: EntitySource,
-    ): Registry<MergeEntryField<E, "entitySources", E["entitySources"] | Id>> {
+    ): Registry<
+        MergeEntryField<Cur, "entitySources", Cur["entitySources"] | Id>
+    > {
         this.entitySources.register(id, fn);
         return this as unknown as Registry<
-            MergeEntryField<E, "entitySources", E["entitySources"] | Id>
+            MergeEntryField<Cur, "entitySources", Cur["entitySources"] | Id>
         >;
     }
 
-    submitTarget<const Id extends string>(
+    submitTarget<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
         fn: SubmitTarget,
-    ): Registry<MergeEntryField<E, "submitTargets", E["submitTargets"] | Id>> {
+    ): Registry<
+        MergeEntryField<Cur, "submitTargets", Cur["submitTargets"] | Id>
+    > {
         this.submitTargets.register(id, fn);
         return this as unknown as Registry<
-            MergeEntryField<E, "submitTargets", E["submitTargets"] | Id>
+            MergeEntryField<Cur, "submitTargets", Cur["submitTargets"] | Id>
         >;
     }
 
-    localeSource<const Id extends string>(
+    localeSource<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
-        fn: unknown,
-    ): Registry<MergeEntryField<E, "localeSources", E["localeSources"] | Id>> {
+        fn: LocaleSource,
+    ): Registry<
+        MergeEntryField<Cur, "localeSources", Cur["localeSources"] | Id>
+    > {
         this.localeSources.register(id, fn);
         return this as unknown as Registry<
-            MergeEntryField<E, "localeSources", E["localeSources"] | Id>
+            MergeEntryField<Cur, "localeSources", Cur["localeSources"] | Id>
         >;
     }
 
-    assetStore<const Id extends string>(
+    assetStore<const Id extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
         store: unknown,
-    ): Registry<MergeEntryField<E, "assetStores", E["assetStores"] | Id>> {
+    ): Registry<MergeEntryField<Cur, "assetStores", Cur["assetStores"] | Id>> {
         this.assetStores.register(id, store);
         return this as unknown as Registry<
-            MergeEntryField<E, "assetStores", E["assetStores"] | Id>
+            MergeEntryField<Cur, "assetStores", Cur["assetStores"] | Id>
         >;
     }
 
-    effectHandler<const Id extends `x-${string}`>(
+    effectHandler<
+        const Id extends `x-${string}`,
+        Cur extends RegistryEntries = E,
+    >(
+        this: Registry<E> & RegistryLike<Cur>,
         id: Id,
         handler: EffectHandler,
-    ): Registry<E> {
+    ): Registry<
+        MergeEntryField<Cur, "effectHandlers", Cur["effectHandlers"] | Id>
+    > {
         this.effectHandlers.register(id, handler);
-        return this;
+        return this as unknown as Registry<
+            MergeEntryField<Cur, "effectHandlers", Cur["effectHandlers"] | Id>
+        >;
     }
 
-    function(name: string, fn: (...args: Json[]) => Json): this {
+    function<const Name extends string, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
+        name: Name,
+        fn: (...args: Json[]) => Json,
+    ): Registry<MergeEntryField<Cur, "functions", Cur["functions"] | Name>> {
         this.functions.register(name, fn);
-        return this;
+        return this as unknown as Registry<
+            MergeEntryField<Cur, "functions", Cur["functions"] | Name>
+        >;
     }
 
-    plugin<const F extends AnyPluginFactory>(
-        factory: CompatiblePluginOverride<E, F>,
-    ): Registry<AddPluginToEntries<E, F>> {
+    plugin<const F extends AnyPluginFactory, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
+        factory: CompatiblePluginOverride<Cur, F>,
+    ): Registry<AddPluginToEntries<Cur, F>> {
         if (this.plugins.hasOwn(factory.name)) {
             throw new EngineDiagnosticError(
                 "E_PLUGIN_DUPLICATE",
@@ -1175,13 +1450,16 @@ export class Registry<
             }
         }
         this.plugins.register(factory.name, factory);
-        return this as unknown as Registry<AddPluginToEntries<E, F>>;
+        return this as unknown as Registry<AddPluginToEntries<Cur, F>>;
     }
 
-    extend(): Registry<E>;
-    extend<const Init extends RegistryInit>(
-        init: Init & CompatibleRegistryInit<E, Init>,
-    ): Registry<EntriesFromInit<E, Init>>;
+    extend<Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
+    ): Registry<Cur>;
+    extend<const Init extends RegistryInit, Cur extends RegistryEntries = E>(
+        this: Registry<E> & RegistryLike<Cur>,
+        init: Init & CompatibleRegistryInit<Cur, Init>,
+    ): Registry<EntriesFromInit<Cur, Init>>;
     extend(init?: RegistryInit): AnyRegistry {
         const child = new Registry<RegistryEntries>(
             this as unknown as Registry<RegistryEntries>,
@@ -1235,13 +1513,13 @@ function applyRegistryInit(
             reg.inboundTransformers.register(id, fn);
         }
     }
-    if (init.providers) {
-        for (const [id, entry] of Object.entries(init.providers)) {
+    if (init.optionsProviders) {
+        for (const [id, entry] of Object.entries(init.optionsProviders)) {
             const normalized: ProviderRegistration =
                 typeof entry === "function"
                     ? { fn: entry, varies: DEFAULT_PROVIDER_VARIES }
                     : entry;
-            reg.providers.register(id, normalized);
+            reg.optionsProviders.register(id, normalized);
         }
     }
     if (init.queryTransformers) {
@@ -1263,13 +1541,13 @@ function applyRegistryInit(
             reg.selectedResolvers.register(id, normalized);
         }
     }
-    if (init.sources) {
-        for (const [id, entry] of Object.entries(init.sources)) {
+    if (init.validationSources) {
+        for (const [id, entry] of Object.entries(init.validationSources)) {
             const normalized: ValidationSourceRegistration =
                 typeof entry === "function"
                     ? { fn: entry, cacheSize: DEFAULT_VALIDATION_CACHE_SIZE }
                     : entry;
-            reg.sources.register(id, normalized);
+            reg.validationSources.register(id, normalized);
         }
     }
     if (init.schemaSources) {

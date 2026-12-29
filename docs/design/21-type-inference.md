@@ -59,10 +59,10 @@ interface RegistryEntries {
 const contract = defineSchema(registry, {
   schemaVersion: '1.0',
   formId: 'profile',
-  structure: [
+  nodes: [
     { kind: 'field', id: 'name', fieldType: 'text', conditions: { required: true } },
     { kind: 'field', id: 'sig', fieldType: 'x-signature', minStrokes: 3 },
-    { kind: 'array', id: 'addresses', item: { kind: 'group', id: 'address', children: [
+    { kind: 'array', id: 'addresses', item: { kind: 'group', id: 'address', nodes: [
       { kind: 'field', id: 'city', fieldType: 'text' },
     ] } },
   ],

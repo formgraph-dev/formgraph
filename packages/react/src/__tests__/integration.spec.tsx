@@ -24,7 +24,7 @@ import {
 const schema: FormSchema = {
     schemaVersion: "1.0",
     formId: "headless-react",
-    structure: [
+    nodes: [
         {
             kind: "field",
             id: "alpha",
@@ -107,7 +107,7 @@ describe("@formgraph/react platform-agnostic integration", () => {
         const arrayContentSchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "row-content",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "trigger",
@@ -131,7 +131,7 @@ describe("@formgraph/react platform-agnostic integration", () => {
                     item: {
                         kind: "group",
                         id: "row",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "show", fieldType: "boolean" },
                             {
                                 kind: "content",

@@ -31,7 +31,7 @@ describe("signup form", () => {
                 schemaVersion: "1.0",
                 formId: "signup",
                 submission: { targetId: "save-signup" },
-                structure: [
+                nodes: [
                     {
                         kind: "field",
                         id: "email",
@@ -66,7 +66,7 @@ describe("signup form", () => {
 
 ## 2. Control virtual time and async fakes
 
-Use `fakeValidationSource`, `fakeProvider`, `fakeSubmitTarget`, or `fakeAssetStore` from `@formgraph/testing` to test debouncing, cancellation, retries, and loading states deterministically. Chain `.delay(ms)`, `.fail(err)`, `.failOnce(err)`, or `.pending()` on any `FakeSource`, and advance virtual time with `harness.clock.advance(ms)`.
+Use `fakeValidationSource`, `fakeOptionsProvider`, `fakeSubmitTarget`, or `fakeAssetStore` from `@formgraph/testing` to test debouncing, cancellation, retries, and loading states deterministically. Chain `.delay(ms)`, `.fail(err)`, `.failOnce(err)`, or `.pending()` on any `FakeSource`, and advance virtual time with `harness.clock.advance(ms)`.
 
 ```ts
 import { expect, it } from "vitest";
@@ -84,7 +84,7 @@ it("cancels superseded async validation requests", async () => {
         schema: {
             schemaVersion: "1.0",
             formId: "account",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "username",

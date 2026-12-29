@@ -1,7 +1,6 @@
 import {
     defineBuiltinMacro,
     type Conditions,
-    type Macro,
     type MacroOutputNode,
     type Scalar,
     type Text,
@@ -41,12 +40,11 @@ export type YesNoArgs = z.infer<typeof YesNoArgsSchema>;
  * Expands to a `choice` field with Yes / No options rendered as a radio group
  * by default (`ui.variant: "radio"`).
  */
-export const yesNo: Macro = defineBuiltinMacro({
+export const yesNo = defineBuiltinMacro({
     id: "yes-no",
     version: "1.0.0",
     args: YesNoArgsSchema,
-    expand(node): MacroOutputNode {
-        const args = node as unknown as YesNoArgs;
+    expand(args): MacroOutputNode {
         const yesLabel: Text = args.yesLabel ?? "Yes";
         const noLabel: Text = args.noLabel ?? "No";
         const yesValue: Scalar = args.yesValue ?? true;

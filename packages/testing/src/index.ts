@@ -10,7 +10,7 @@ export {
     fakeAssetStore,
     fakeEntitySource,
     fakeLocaleSource,
-    fakeProvider,
+    fakeOptionsProvider,
     fakeSchemaSource,
     fakeSelectedResolver,
     fakeSource,

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import {
     applyContainerColumns,
+    applyContainerTracks,
     applyDropOnContainer,
     applyDropOnNode,
     arrayDraftToNode,
@@ -337,7 +338,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const schemaText = JSON.stringify({
             schemaVersion: "1.0",
             formId: "builder-rich-test",
-            structure: [editedGroup, stepNode, editedArray, editedContent, dup],
+            nodes: [editedGroup, stepNode, editedArray, editedContent, dup],
         });
         const validated = validatePlaygroundSchema(schemaText, registry);
         expect(validated.ok).toBe(true);
@@ -415,7 +416,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         // Malformed structure entries return null instead of crashing.
         expect(
             parseSchemaForBuilder(
-                JSON.stringify({ formId: "bad", structure: [null] }),
+                JSON.stringify({ formId: "bad", nodes: [null] }),
             ),
         ).toBeNull();
 
@@ -611,15 +612,13 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         );
         expect(reorderedNested).not.toBeNull();
         const nestedParsed = JSON.parse(reorderedNested!) as {
-            structure: Array<Record<string, unknown>>;
+            nodes: Array<Record<string, unknown>>;
         };
-        const itemsNode = nestedParsed.structure.find(
-            (n) => n["id"] === "items",
-        );
+        const itemsNode = nestedParsed.nodes.find((n) => n["id"] === "items");
         expect(itemsNode).toBeDefined();
         const itemChildren = (
-            itemsNode!["item"] as { children: Array<{ id: string }> }
-        ).children;
+            itemsNode!["item"] as { nodes: Array<{ id: string }> }
+        ).nodes;
         expect(itemChildren[0]?.id).toBe("qty");
 
         const resized = resizeSchemaNodeSpan(orderJson, ["customerName"], 6);
@@ -787,7 +786,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
                 schemaVersion: "1.0",
                 formId: "grid-demo",
                 layout: { columns: { xs: 1, md: 3 } },
-                structure: [],
+                nodes: [],
             }),
         );
         expect(parsedResponsive?.columns).toEqual({ xs: 1, md: 3 });
@@ -840,12 +839,191 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             JSON.stringify({
                 schemaVersion: "1.0",
                 formId: "scalar-resize",
-                structure: [scalarField],
+                nodes: [scalarField],
             }),
             [scalarField.id],
             8,
         );
-        expect(JSON.parse(resized!).structure[0].layout.span).toBe(8);
+        expect(JSON.parse(resized!).nodes[0].layout.span).toBe(8);
+
+        // Custom tracks (24) and span "full" round-trip and resize clamping
+        const fullField = builderDraftToNode(
+            {
+                ...nodeToBuilderDraft(field)!,
+                layout: { spanXs: "full", spanMd: 18, startMd: 7 },
+            },
+            field,
+        );
+        expect((fullField as { layout?: unknown }).layout).toEqual({
+            span: { xs: "full", md: 18 },
+            start: { md: 7 },
+        });
+        expect(nodeToBuilderDraft(fullField)?.layout?.spanXs).toBe("full");
+        expect(nodeToBuilderDraft(fullField)?.layout?.spanMd).toBe(18);
+
+        const resized24 = resizeSchemaNodeSpan(
+            JSON.stringify({
+                schemaVersion: "1.0",
+                formId: "tracks-24",
+                layout: { tracks: 24 },
+                nodes: [scalarField],
+            }),
+            [scalarField.id],
+            18,
+        );
+        expect(JSON.parse(resized24!).nodes[0].layout.span).toBe(18);
+
+        // Lowering container tracks clamps direct children's numeric span/start & columns, preserving "full"
+        const containerDoc: Record<string, unknown> = {
+            schemaVersion: "1.0",
+            formId: "clamp-test",
+            layout: { tracks: 24, columns: 6 },
+            nodes: [fullField, scalarField],
+        };
+        applyContainerTracks(containerDoc, 5);
+        expect(containerDoc["layout"]).toEqual({ tracks: 5, columns: 5 });
+        const clampedNodes = containerDoc["nodes"] as Array<{
+            layout?: Record<string, unknown>;
+        }>;
+        expect(clampedNodes[0]?.layout).toEqual({
+            span: { xs: "full", md: 5 },
+            start: { md: 5 },
+        });
+
+        // Renaming a group without changing tracks preserves child layouts
+        const groupWithWideChild = {
+            kind: "group",
+            id: "grp",
+            label: "Original",
+            layout: { tracks: 5, columns: 4 },
+            nodes: [
+                {
+                    kind: "field",
+                    id: "f1",
+                    fieldType: "text",
+                    layout: { span: { md: 10 }, start: { md: 8 } },
+                },
+            ],
+        } as unknown as Parameters<typeof nodeToGroupDraft>[0];
+        const renamedGroup = groupDraftToNode(
+            { ...nodeToGroupDraft(groupWithWideChild)!, label: "Renamed" },
+            groupWithWideChild,
+        ) as unknown as {
+            nodes: Array<{ layout?: Record<string, unknown> }>;
+        };
+        expect(renamedGroup.nodes[0]?.layout).toEqual({
+            span: { md: 10 },
+            start: { md: 8 },
+        });
+
+        // Changing group tracks clamps both scalar and responsive columns from draft
+        const wideGroup = {
+            kind: "group",
+            id: "wide",
+            layout: { tracks: 24, columns: 8 },
+            nodes: [],
+        } as unknown as Parameters<typeof nodeToGroupDraft>[0];
+        const narrowedScalar = groupDraftToNode(
+            { ...nodeToGroupDraft(wideGroup)!, tracks: 5, columns: 8 },
+            wideGroup,
+        ) as unknown as { layout?: Record<string, unknown> };
+        expect(narrowedScalar.layout).toEqual({ tracks: 5, columns: 5 });
+
+        const narrowedResponsive = groupDraftToNode(
+            {
+                ...nodeToGroupDraft(wideGroup)!,
+                tracks: 5,
+                columns: { xs: 2, md: 12 },
+            },
+            wideGroup,
+        ) as unknown as { layout?: Record<string, unknown> };
+        expect(narrowedResponsive.layout).toEqual({
+            tracks: 5,
+            columns: { xs: 2, md: 5 },
+        });
+
+        // Switching between explicit 12 and Auto (undefined) preserves child layouts
+        const explicit12Group = {
+            kind: "group",
+            id: "g12",
+            layout: { tracks: 12 },
+            nodes: [
+                {
+                    kind: "field",
+                    type: "text",
+                    id: "c1",
+                    layout: { span: { md: 16 }, start: { md: 15 } },
+                },
+            ],
+        } as unknown as Parameters<typeof nodeToGroupDraft>[0];
+        const autoGroup = groupDraftToNode(
+            { ...nodeToGroupDraft(explicit12Group)!, tracks: undefined },
+            explicit12Group,
+        ) as unknown as {
+            layout?: Record<string, unknown>;
+            nodes: Array<{ layout?: Record<string, unknown> }>;
+        };
+        expect(autoGroup.layout).toBeUndefined();
+        expect(autoGroup.nodes[0]?.layout).toEqual({
+            span: { md: 16 },
+            start: { md: 15 },
+        });
+
+        const rootAutoDoc: Record<string, unknown> = {
+            schemaVersion: "1.0",
+            formId: "root-auto",
+            layout: { tracks: 12 },
+            nodes: [
+                {
+                    kind: "field",
+                    type: "text",
+                    id: "c1",
+                    layout: { span: { md: 16 }, start: { md: 15 } },
+                },
+            ],
+        };
+        applyContainerTracks(rootAutoDoc, undefined);
+        expect(rootAutoDoc["layout"]).toBeUndefined();
+        expect(
+            (
+                rootAutoDoc["nodes"] as Array<{
+                    layout?: Record<string, unknown>;
+                }>
+            )[0]?.layout,
+        ).toEqual({ span: { md: 16 }, start: { md: 15 } });
+        expect(clampedNodes[1]?.layout).toEqual({
+            span: 5,
+            start: 5,
+            newRow: true,
+        });
+
+        // Moving a node into a narrower-track group clamps its numeric span/start
+        const movedIntoNarrow = moveSchemaNode(
+            JSON.stringify({
+                schemaVersion: "1.0",
+                formId: "move-clamp",
+                layout: { tracks: 24 },
+                nodes: [
+                    fullField,
+                    {
+                        kind: "group",
+                        id: "narrow",
+                        layout: { tracks: 4 },
+                        nodes: [],
+                    },
+                ],
+            }),
+            [],
+            fullField.id,
+            ["narrow"],
+            0,
+        );
+        expect(movedIntoNarrow).not.toBeNull();
+        const movedParsed = JSON.parse(movedIntoNarrow!.schemaText);
+        expect(movedParsed.nodes[0].nodes[0].layout).toEqual({
+            span: { xs: "full", md: 4 },
+            start: { md: 4 },
+        });
     });
 
     it("strips FormGraph logic in edit mode while tracking conditional paths", () => {
@@ -955,13 +1133,13 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const schemaText = JSON.stringify({
             schemaVersion: "1.0",
             formId: "scope-move",
-            structure: [
+            nodes: [
                 { kind: "field", id: "name", fieldType: "text", label: "Root" },
                 {
                     kind: "group",
                     id: "source",
                     dataScope: true,
-                    children: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "name",
@@ -971,7 +1149,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
                         {
                             kind: "group",
                             id: "transparentSub",
-                            children: [
+                            nodes: [
                                 {
                                     kind: "field",
                                     id: "name",
@@ -985,7 +1163,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
                 {
                     kind: "group",
                     id: "target",
-                    children: [],
+                    nodes: [],
                 },
             ],
         });
@@ -1013,7 +1191,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const parsed = JSON.parse(movedGroup!.schemaText) as {
             schemaVersion: "1.0";
             formId: string;
-            structure: Array<Record<string, unknown>>;
+            nodes: Array<Record<string, unknown>>;
         };
         const engine = createFormEngine({ schema: parsed as never });
         expect(engine.field("name").get().visible).toBe(true);
@@ -1026,7 +1204,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const schemaText = JSON.stringify({
             schemaVersion: "1.0",
             formId: "rename-check",
-            structure: [
+            nodes: [
                 { kind: "field", id: "a", fieldType: "text", label: "A" },
                 { kind: "field", id: "b", fieldType: "text", label: "B" },
             ],
@@ -1058,7 +1236,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const schema = {
             schemaVersion: "1.0",
             formId: "array-item-logic",
-            structure: [
+            nodes: [
                 {
                     kind: "array",
                     id: "rows",
@@ -1066,7 +1244,7 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
                         kind: "group",
                         id: "rowItem",
                         conditions: { visible: false },
-                        children: [
+                        nodes: [
                             {
                                 kind: "field",
                                 id: "title",

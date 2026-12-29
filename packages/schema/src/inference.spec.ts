@@ -19,7 +19,7 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
         const raw = {
             schemaVersion: "1.0" as const,
             formId: "profile",
-            structure: [
+            nodes: [
                 {
                     kind: "field" as const,
                     id: "name",
@@ -47,7 +47,7 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
         const schema = defineSchema(reg, {
             schemaVersion: "1.0",
             formId: "profile",
-            structure: [
+            nodes: [
                 { kind: "field", id: "name", fieldType: "text" },
                 { kind: "field", id: "age", fieldType: "number" },
                 { kind: "field", id: "active", fieldType: "boolean" },
@@ -67,17 +67,13 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
                 {
                     kind: "group",
                     id: "layoutOnly",
-                    children: [
-                        { kind: "field", id: "email", fieldType: "text" },
-                    ],
+                    nodes: [{ kind: "field", id: "email", fieldType: "text" }],
                 },
                 {
                     kind: "group",
                     id: "billing",
                     dataScope: true,
-                    children: [
-                        { kind: "field", id: "city", fieldType: "text" },
-                    ],
+                    nodes: [{ kind: "field", id: "city", fieldType: "text" }],
                 },
                 {
                     kind: "array",
@@ -85,7 +81,7 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
                     item: {
                         kind: "group",
                         id: "address",
-                        children: [
+                        nodes: [
                             { kind: "field", id: "zip", fieldType: "text" },
                         ],
                     },
@@ -171,7 +167,7 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
                 targetId: "save",
                 transformerId: "json-patch",
             },
-            structure: [{ kind: "field", id: "name", fieldType: "text" }],
+            nodes: [{ kind: "field", id: "name", fieldType: "text" }],
         });
 
         type ExpectedOut = ReadonlyArray<{
@@ -196,17 +192,17 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
             {
                 schemaVersion: "1.0",
                 formId: "deep",
-                structure: [
+                nodes: [
                     {
                         kind: "group",
                         id: "a",
                         dataScope: true,
-                        children: [
+                        nodes: [
                             {
                                 kind: "group",
                                 id: "b",
                                 dataScope: true,
-                                children: [
+                                nodes: [
                                     {
                                         kind: "field",
                                         id: "leaf",
@@ -243,7 +239,7 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
             schemaVersion: "1.0",
             formId: "bad-config",
             // @ts-expect-error invalid minStrokes and ui.penColor types
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "s",
@@ -259,7 +255,7 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
         const schema = defineSchema(reg, {
             schemaVersion: "1.0",
             formId: "payload-edge-cases",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "name",
@@ -278,9 +274,7 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
                     id: "hiddenGroup",
                     conditions: { visible: false },
                     whenHidden: "exclude",
-                    children: [
-                        { kind: "field", id: "inside", fieldType: "text" },
-                    ],
+                    nodes: [{ kind: "field", id: "inside", fieldType: "text" }],
                 },
             ],
         });
@@ -306,7 +300,7 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
         const defaultPolicySchema = defineSchema(reg, {
             schemaVersion: "1.0",
             formId: "built-in-defaults",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "hiddenKeptByDefault",
@@ -337,7 +331,7 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
                 whenHidden: "exclude",
                 whenDisabled: "keep",
             },
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "excludedWhenHidden",

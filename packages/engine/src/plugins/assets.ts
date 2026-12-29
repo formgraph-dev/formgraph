@@ -393,7 +393,7 @@ export const assetsPlugin: PluginFactory<
 
         const unsubForm = eng.subscribeForm(() => {
             if (!deferred.size || eng.getFormState().submitting) return;
-            for (const [key, d] of [...deferred]) {
+            for (const [key, d] of Array.from(deferred)) {
                 deferred.delete(key);
                 patchItem(key, d[0], d[1], d[2], d[3]);
             }

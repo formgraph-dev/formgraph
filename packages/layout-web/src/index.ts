@@ -1,7 +1,7 @@
 import {
-    clampGridColumns,
+    clampTracks,
     clampTrack,
-    DEFAULT_GRID_COLUMNS,
+    DEFAULT_TRACKS,
     LAYOUT_BREAKPOINTS,
     needsRowBreak,
     normalizeContainerColumns,
@@ -10,10 +10,10 @@ import {
 import type { ContainerColumns, LayoutHints } from "@formgraph/schema";
 
 export {
-    clampGridColumns,
+    clampTracks,
     clampTrack,
     columnsToDefaultSpan,
-    DEFAULT_GRID_COLUMNS,
+    DEFAULT_TRACKS,
     isLayoutAlignment,
     LAYOUT_ALIGNMENTS,
     LAYOUT_BREAKPOINTS,
@@ -34,11 +34,13 @@ export {
 export const ROW_BREAK_ATTR = "data-fg-row-break";
 
 export interface NodeLayoutStyleOptions {
+    readonly tracks?: number;
     readonly gridColumns?: number;
 }
 
 export interface ContainerColumnsStyleOptions {
     readonly fallbackDefaultSpan?: number;
+    readonly tracks?: number;
     readonly gridColumns?: number;
 }
 
@@ -46,6 +48,7 @@ export interface PointerSpanInput {
     readonly clientX: number;
     readonly itemLeft: number;
     readonly gridWidth: number;
+    readonly tracks?: number;
     readonly gridColumns?: number;
 }
 
@@ -65,7 +68,7 @@ export function resolveNodeLayoutStyle(
     options?: NodeLayoutStyleOptions,
 ): Record<string, string | number> | undefined {
     if (!layout) return undefined;
-    const gridColumns = clampGridColumns(options?.gridColumns);
+    const gridColumns = clampTracks(options?.tracks ?? options?.gridColumns);
     const normalized = normalizeNodeLayout(layout, gridColumns);
     const style: Record<string, string | number> = {};
 
@@ -133,6 +136,7 @@ export function resolveNodeLayoutStyle(
  * when `gridColumns !== 12`) on a CSS Grid container.
  */
 export function resolveContainerColumnsStyle(
+    // oxlint-disable-next-line typescript/no-redundant-type-constituents -- keep ContainerColumns in signature for IDE docs while accepting untrusted runtime input
     columns: ContainerColumns | unknown,
     optionsOrFallback?: number | ContainerColumnsStyleOptions,
 ): Record<string, string> | undefined {
@@ -141,11 +145,11 @@ export function resolveContainerColumnsStyle(
             ? { fallbackDefaultSpan: optionsOrFallback }
             : (optionsOrFallback ?? {});
 
-    const gridColumns = clampGridColumns(options.gridColumns);
+    const gridColumns = clampTracks(options.tracks ?? options.gridColumns);
     const normalized = normalizeContainerColumns(columns, gridColumns);
     const style: Record<string, string> = {};
 
-    if (gridColumns !== DEFAULT_GRID_COLUMNS) {
+    if (gridColumns !== DEFAULT_TRACKS) {
         style["--fg-grid-columns"] = String(gridColumns);
     }
 
@@ -174,7 +178,7 @@ export function resolveContainerColumnsStyle(
  * during drag-resize interactions in visual form builders.
  */
 export function computeSpanFromPointer(input: PointerSpanInput): number {
-    const gridColumns = clampGridColumns(input.gridColumns);
+    const gridColumns = clampTracks(input.tracks ?? input.gridColumns);
     const safeWidth = Math.max(1, input.gridWidth);
     const widthPx = Math.max(1, input.clientX - input.itemLeft);
     return Math.min(

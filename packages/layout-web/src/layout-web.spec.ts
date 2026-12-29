@@ -136,4 +136,27 @@ describe("@formgraph/layout-web", () => {
             }),
         ).toBe(8);
     });
+
+    it("supports tracks option and span 'full' in CSS Grid style helpers", () => {
+        expect(resolveContainerColumnsStyle(5, { tracks: 5 })).toEqual({
+            "--fg-grid-columns": "5",
+            "--fg-default-span-xs": "1",
+        });
+        expect(
+            resolveNodeLayoutStyle(
+                { span: { xs: "full", md: 18 }, start: { md: 7 } },
+                { tracks: 24 },
+            ),
+        ).toEqual({
+            "--fg-start-md": "7",
+            "--fg-max-span-md": "18",
+            "--fg-span-xs": "24",
+            "--fg-span-md": "18",
+        });
+        expect(resolveNodeLayoutStyle({ span: "full" }, { tracks: 5 })).toEqual(
+            {
+                "--fg-span-xs": "5",
+            },
+        );
+    });
 });

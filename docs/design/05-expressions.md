@@ -102,13 +102,13 @@ interface EvalScope {
 ```ts
 type AllowableRegistry =
   | 'fieldTypes' | 'macros' | 'evaluators' | 'functions' | 'validators' | 'validationSources'
-  | 'providers' | 'queryTransformers' | 'resultTransformers' | 'selectedResolvers'
+  | 'optionsProviders' | 'queryTransformers' | 'resultTransformers' | 'selectedResolvers'
   | 'schemaSources' | 'entitySources' | 'inboundTransformers' | 'outboundTransformers'
   | 'submitTargets' | 'assetStores' | 'localeSources' | 'textFormatters' | 'effectHandlers';
 type AllowList = Partial<Record<AllowableRegistry, string[]>>;   // omitted key = all allowed
 
 loadSchema(input, {
-  allow: { functions: ['age'], providers: ['countries'], submitTargets: ['crm'] },
+  allow: { functions: ['age'], optionsProviders: ['countries'], submitTargets: ['crm'] },
 });
 ```
 

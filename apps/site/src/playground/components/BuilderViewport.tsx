@@ -262,6 +262,7 @@ export interface BuilderViewportProps {
         toId: string,
     ) => void;
     readonly onResizeNode: (nodePath: readonly string[], span: number) => void;
+    readonly trackGuidePath?: () => readonly string[] | null;
     readonly onOpenJsonInspector: () => void;
 }
 
@@ -728,6 +729,7 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                             onDropOnContainer={props.onDropOnContainer}
                             onReorderNode={props.onReorderNode}
                             onResizeNode={props.onResizeNode}
+                            trackGuidePath={props.trackGuidePath}
                         />
                         <Show when={spaceHeld() || isPanning()}>
                             <div

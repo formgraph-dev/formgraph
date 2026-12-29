@@ -456,6 +456,7 @@ describe("FunctionRegistry & createFnEvaluator", () => {
         functions.register("rejects", () => {
             const rejected = Promise.reject(new Error("async boom"));
             const origThen = rejected.then.bind(rejected);
+            // oxlint-disable-next-line unicorn/no-thenable -- spy on rejected promise observation
             rejected.then = ((onFulfilled?: unknown, onRejected?: unknown) => {
                 if (typeof onRejected === "function") {
                     observedRejection = true;

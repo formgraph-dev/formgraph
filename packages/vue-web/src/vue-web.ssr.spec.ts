@@ -9,7 +9,7 @@ import { FormProvider, FormRenderer, referenceRenderers } from "./index.js";
 const SSR_SCHEMA: FormSchema = {
     schemaVersion: "1.0",
     formId: "vue-web-ssr",
-    structure: [
+    nodes: [
         {
             kind: "field",
             id: "email",

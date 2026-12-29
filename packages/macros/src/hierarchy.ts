@@ -2,7 +2,6 @@ import {
     defineBuiltinMacro,
     MacroExpansionError,
     type CascadeConfig,
-    type Macro,
     type MacroOutputNode,
     type OptionsSource,
     type Scalar,
@@ -82,12 +81,11 @@ function toSelectOption(n: HierarchyTreeNode): SelectOption {
  * option sources keyed by compound ancestor paths (or immediate parent PathRef
  * below any `multi-choice` level).
  */
-export const hierarchy: Macro = defineBuiltinMacro({
+export const hierarchy = defineBuiltinMacro({
     id: "hierarchy",
     version: "1.0.0",
     args: HierarchyArgsSchema,
-    expand(node): MacroOutputNode[] {
-        const args = node as unknown as HierarchyArgs;
+    expand(args): MacroOutputNode[] {
         const levels = args.levels;
         const sep = args.keySeparator ?? "/";
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { createDiagnostic } from "./diagnostics";
 import {
+    defineMigration,
     MigrationRegistry,
     parseSchemaVersion,
     runMigrations,
@@ -21,6 +22,24 @@ describe("migrations", () => {
         });
         expect(parseSchemaVersion("1.0.0")).toBeNull();
         expect(parseSchemaVersion(1)).toBeNull();
+    });
+
+    test("defineMigration validates sequential major step", () => {
+        const m = defineMigration({
+            from: 1,
+            to: 2,
+            migrate: (json) => json,
+        });
+        expect(m.from).toBe(1);
+        expect(m.to).toBe(2);
+
+        expect(() =>
+            defineMigration({
+                from: 1,
+                to: 3,
+                migrate: (json) => json,
+            }),
+        ).toThrow("'to' must equal 'from + 1'");
     });
 
     test("chains migrations one major at a time and collects diagnostics", () => {
@@ -49,7 +68,7 @@ describe("migrations", () => {
             });
 
         const res = runMigrations(
-            { schemaVersion: "1.0", formId: "test", structure: [] },
+            { schemaVersion: "1.0", formId: "test", nodes: [] },
             1,
             3,
             reg.list(),
@@ -59,7 +78,7 @@ describe("migrations", () => {
         expect(res.json).toEqual({
             schemaVersion: "3.0",
             formId: "test",
-            structure: [],
+            nodes: [],
             migrated1to2: true,
             migrated2to3: true,
         });
@@ -67,7 +86,7 @@ describe("migrations", () => {
 
     test("reports E_MIGRATION_MISSING when a step is absent", () => {
         const res = runMigrations(
-            { schemaVersion: "1.0", formId: "test", structure: [] },
+            { schemaVersion: "1.0", formId: "test", nodes: [] },
             1,
             2,
             [],

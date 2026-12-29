@@ -9,7 +9,7 @@ Reference for the `@formgraph/schema` data model (`FormSchema` and `FormSchemaIn
 
 ## Top-Level `FormSchema`
 
-`FormSchema` is the normalized schema; `FormSchemaInput` additionally permits `MacroNode` entries in `structure` and bare `SelectOption[]` arrays for `choice` / `multi-choice` `options`.
+`FormSchema` is the normalized schema; `FormSchemaInput` additionally permits `MacroNode` entries in `nodes` and bare `SelectOption[]` arrays for `choice` / `multi-choice` `options`.
 
 | Property | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -18,14 +18,14 @@ Reference for the `@formgraph/schema` data model (`FormSchema` and `FormSchemaIn
 | `formId` | `string` | Yes | Stable form identifier used in snapshots and resume checks. |
 | `title` | `Text` | No | Form title. |
 | `meta` | `Record<string, Json>` | No | Arbitrary JSON metadata. |
-| `layout` | `FormLayoutHints` | No | Top-level container layout hints (`{ columns?: ContainerColumns }` where `ContainerColumns` is `number` (`>= 1`) or `Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number>>`). |
+| `layout` | `FormLayoutHints` | No | Top-level container layout hints (`{ tracks?: number, columns?: ContainerColumns }` where `tracks` is an integer `>= 1` defaulting to `12`, and `ContainerColumns` is `number` (`>= 1`) or `Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number>>`). |
 | `policies` | `FieldPolicies` | No | Form-wide defaults for hidden/disabled value and validation policies. |
 | `validation` | `ValidationConfig` | No | Default validation timing and bail behavior. |
 | `load` | `LoadConfig` | No | Remote entity loading configuration. |
 | `submission` | `SubmissionConfig` | No | Submission target, mode, gate, conflict, and timeout settings. |
 | `locales` | `Record<LocaleTag, LocaleBundle>` | No | Embedded BCP-47 locale translation bundles (`{ translations?: Record<string, string> }`). |
 | `localeSourceId` | `string` | No | Registered `localeSource` ID for dynamic locale loading. |
-| `structure` | `Node[]` (`InputNode[]` on input) | Yes | Root list of nodes. |
+| `nodes` | `Node[]` (`InputNode[]` on input) | Yes | Root list of nodes. |
 
 ## Node Kinds
 
@@ -40,7 +40,7 @@ Inherited by `field`, `group`, `array`, and `dynamic-group` (`content` supports 
 | `id` | `string` | Required. Node identifier within its parent scope. |
 | `label` | `Text` | Display label. |
 | `description` | `Text` | Help or description text. |
-| `layout` | `LayoutHints` | `{ span?: { xs..xl?: 1..12 }, start?: { xs..xl?: 1..12 }, newRow?: boolean, justify?: LayoutAlignment, align?: LayoutAlignment, order?: number }`. |
+| `layout` | `LayoutHints` | `{ span?: ResponsiveSpan, start?: ResponsiveColumns, newRow?: boolean, justify?: LayoutAlignment, align?: LayoutAlignment, order?: number }`. |
 | `conditions` | `Conditions` | `{ visible?, disabled?, readOnly?, required?: Condition }`. |
 | `whenHidden` | `"keep" \| "exclude" \| "clear"` | Policy override for hidden value retention/serialization. |
 | `whenDisabled` | `"keep" \| "exclude"` | Policy override for disabled value serialization. |
@@ -49,12 +49,12 @@ Inherited by `field`, `group`, `array`, and `dynamic-group` (`content` supports 
 
 #### `LayoutHints`
 
-Hints for 12-column grid placement and cell alignment. Renderers may ignore hints that do not apply to their target platform (for example, single-column native stacks).
+Hints for CSS Grid placement and cell alignment (default 12 tracks, customizable via container `layout.tracks`). Renderers may ignore hints that do not apply to their target platform (for example, single-column native stacks).
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `span` | `number \| Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number>>` | Column span (`1..12`) across all breakpoints (scalar) or per breakpoint. |
-| `start` | `number \| Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number>>` | Explicit starting column (`1..12`, maps to `grid-column-start`) across all breakpoints (scalar) or per breakpoint. For example, `{ span: { md: 4 }, start: { md: 9 } }` right-aligns a 4-column field on a 12-column grid while stacking cleanly on `xs`. |
+| `span` | `number \| "full" \| Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number \| "full">>` | Track span (`>= 1` or `"full"`) across all breakpoints (scalar) or per breakpoint. |
+| `start` | `number \| Partial<Record<"xs" \| "sm" \| "md" \| "lg" \| "xl", number>>` | Explicit starting track (`>= 1`, maps to `grid-column-start`) across all breakpoints (scalar) or per breakpoint. For example, `{ span: { md: 4 }, start: { md: 9 } }` right-aligns a 4-track field on a 12-track grid while stacking cleanly on `xs`. |
 | `newRow` | `boolean` | Forces the item onto a new row (fallback starting column `1` when no breakpoint `start` is set). |
 | `justify` | `"start" \| "center" \| "end" \| "stretch"` | Horizontal alignment within the item's grid track (`justify-self`). |
 | `align` | `"start" \| "center" \| "end" \| "stretch"` | Vertical alignment within the item's row (`align-self`). |
@@ -81,12 +81,12 @@ Hints for 12-column grid placement and cell alignment. Renderers may ignore hint
 | Property | Type | Description |
 | --- | --- | --- |
 | `kind` | `"group"` | Required. |
-| `children` | `Node[]` | Required. Child nodes. |
+| `nodes` | `Node[]` | Required. Child nodes. |
 | `step` | `boolean` | Marks the group as a wizard step (consumed by the `wizard` plugin). |
 | `dataScope` | `boolean` | When `false`, flattens child keys into the parent data scope (default `true`). |
 | `validations` | `ValidationRule[]` | Group-level validation rules. |
 | `serializeAs` | `string` | Wire key override. |
-| `layout` | `GroupLayoutHints` | Extends `LayoutHints` with `columns?: ContainerColumns` (`number >= 1` or per-breakpoint map) for default child column flow. |
+| `layout` | `GroupLayoutHints` | Extends `LayoutHints` with `tracks?: number` (integer `>= 1`, default `12`) and `columns?: ContainerColumns` (`number >= 1` or per-breakpoint map) for default child column flow. |
 | `ui` | `GroupUi` | `variant`: `"section" \| "card" \| "fieldset" \| "tabs" \| "none" \| "x-*"`; `collapsible?`, `defaultCollapsed?`. |
 
 ### `array`
@@ -134,7 +134,7 @@ Non-data display node (`kind: "content"`). Supports `id`, `label`, `description`
 
 ### `MacroNode` (Input Only)
 
-Permitted in `FormSchemaInput.structure` and expanded before compilation. See [Macros, Testing & Devtools](/docs/reference/macros-and-testing).
+Permitted in `FormSchemaInput.nodes` and expanded before compilation. See [Macros, Testing & Devtools](/docs/reference/macros-and-testing).
 
 ```json
 { "macro": "yes-no", "id": "consent", "label": "Do you agree?" }
@@ -148,7 +148,7 @@ Permitted in `FormSchemaInput.structure` and expanded before compilation. See [M
 | `number` | `number \| null` | `min?`, `max?`, `step?`, `precision?` | `variant?: "input" \| "slider" \| "x-*"`, `format?: "plain" \| "currency" \| "percent"`, `currency?`, `stepper?`, `prefix?`, `suffix?` |
 | `boolean` | `boolean` | — | `variant?: "checkbox" \| "switch" \| "x-*"` |
 | `date-time` | `string` | `granularity?: "date" \| "time" \| "date-time"`, `timezone?`, `min?: string \| Expression`, `max?: string \| Expression` | `variant?: "calendar" \| "input" \| "x-*"`, `displayFormat?` |
-| `choice` | `Scalar \| null` | `options?`, `cascade?`, `autoSelectSingle?`, `onSelect?`, `resolveSelectedSourceId?`, `validateInOptions?` | `variant?: "select" \| "radio" \| "buttons" \| "combobox" \| "x-*"`, `columns?`, `clearable?` |
+| `choice` | `Scalar \| null` | `options?`, `cascade?`, `autoSelectSingle?`, `onSelect?`, `selectedResolverId?`, `validateInOptions?` | `variant?: "select" \| "radio" \| "buttons" \| "combobox" \| "x-*"`, `columns?`, `clearable?` |
 | `multi-choice` | `Scalar[]` | All `choice` config plus `minSelected?`, `maxSelected?` | Same as `choice` (`ChoiceUi`) |
 | `asset` | `AssetRef \| null` | `storeId` (required), `accept?: string[]`, `maxBytes?`, `concurrency?` | `variant?: "dropzone" \| "button" \| "x-*"`, `showPreview?` |
 | `multi-asset` | `AssetRef[]` | All `asset` config plus `maxFiles?` | Same as `asset` (`AssetUi`) |
@@ -290,7 +290,7 @@ All properties on `Limits` are optional; omitted entries fall back to `DEFAULT_L
 
 `AllowList` is `Partial<Record<AllowableRegistry, readonly string[]>>`. When a registry kind is present in `allow`, referencing any ID not in the list emits `E_NOT_ALLOWED`.
 
-Valid `AllowableRegistry` keys: `fieldTypes`, `macros`, `evaluators`, `functions`, `validators`, `validationSources`, `providers`, `queryTransformers`, `resultTransformers`, `selectedResolvers`, `schemaSources`, `entitySources`, `inboundTransformers`, `outboundTransformers`, `submitTargets`, `assetStores`, `localeSources`, `textFormatters`, `effectHandlers`.
+Valid `AllowableRegistry` keys: `fieldTypes`, `macros`, `evaluators`, `functions`, `validators`, `validationSources`, `optionsProviders`, `queryTransformers`, `resultTransformers`, `selectedResolvers`, `schemaSources`, `entitySources`, `inboundTransformers`, `outboundTransformers`, `submitTargets`, `assetStores`, `localeSources`, `textFormatters`, `effectHandlers`.
 
 ## Diagnostics
 

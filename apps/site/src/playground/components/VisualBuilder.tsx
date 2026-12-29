@@ -499,15 +499,13 @@ function nodeBadges(node: Node): readonly {
         if (typeof ui?.["columns"] === "number") {
             badges.push({ text: `${ui["columns"]} cols` });
         }
-        const count = Array.isArray(raw["children"])
-            ? raw["children"].length
-            : 0;
+        const count = Array.isArray(raw["nodes"]) ? raw["nodes"].length : 0;
         badges.push({ text: `${count} ${count === 1 ? "item" : "items"}` });
     }
     if (node.kind === "array") {
         const item = raw["item"] as Record<string, unknown> | undefined;
-        if (item && Array.isArray(item["children"])) {
-            const count = item["children"].length;
+        if (item && Array.isArray(item["nodes"])) {
+            const count = item["nodes"].length;
             badges.push({
                 text: `${count} ${count === 1 ? "field" : "fields"}/row`,
             });
@@ -850,8 +848,8 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                     string,
                                     unknown
                                 >;
-                                return Array.isArray(raw["children"])
-                                    ? (raw["children"] as readonly Node[])
+                                return Array.isArray(raw["nodes"])
+                                    ? (raw["nodes"] as readonly Node[])
                                     : [];
                             };
 
@@ -868,9 +866,9 @@ function NodeListEditor(props: NodeListEditorProps): SolidElement {
                                 if (
                                     item &&
                                     item["kind"] === "group" &&
-                                    Array.isArray(item["children"])
+                                    Array.isArray(item["nodes"])
                                 ) {
-                                    return item["children"] as readonly Node[];
+                                    return item["nodes"] as readonly Node[];
                                 }
                                 return null;
                             };
@@ -1405,8 +1403,8 @@ function parseInternalBuilderState(
             formId: summary.formId,
             title: summary.title,
             columns: summary.columns,
-            nodes: Array.isArray(raw["structure"])
-                ? (raw["structure"] as readonly Node[])
+            nodes: Array.isArray(raw["nodes"])
+                ? (raw["nodes"] as readonly Node[])
                 : summary.nodes,
         };
     } catch {
@@ -1437,7 +1435,7 @@ export function VisualBuilder(props: VisualBuilderProps): SolidElement {
         const nextRaw: Record<string, unknown> = { ...current.raw };
         const nextStructure: Node[] = [...current.nodes];
         updater(nextRaw, nextStructure);
-        nextRaw["structure"] = nextStructure;
+        nextRaw["nodes"] = nextStructure;
         const nextState: InternalBuilderState = {
             raw: nextRaw,
             formId:

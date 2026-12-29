@@ -4,6 +4,7 @@ import type {
     LayoutAlignment,
     LayoutBreakpoint,
     Node,
+    SpanValue,
 } from "@formgraph/schema";
 
 export type BuilderFieldType =
@@ -27,12 +28,12 @@ export interface BuilderOption {
 }
 
 export interface BuilderLayoutDraft {
-    readonly spanAll?: number | undefined;
-    readonly spanXs?: number | undefined;
-    readonly spanSm?: number | undefined;
-    readonly spanMd?: number | undefined;
-    readonly spanLg?: number | undefined;
-    readonly spanXl?: number | undefined;
+    readonly spanAll?: SpanValue | undefined;
+    readonly spanXs?: SpanValue | undefined;
+    readonly spanSm?: SpanValue | undefined;
+    readonly spanMd?: SpanValue | undefined;
+    readonly spanLg?: SpanValue | undefined;
+    readonly spanXl?: SpanValue | undefined;
     readonly startAll?: number | undefined;
     readonly startXs?: number | undefined;
     readonly startSm?: number | undefined;
@@ -73,6 +74,7 @@ export interface BuilderGroupDraft {
     readonly label: string;
     readonly step: boolean;
     readonly dataScope: boolean;
+    readonly tracks?: number | undefined;
     readonly columns?: ContainerColumns | undefined;
     readonly visibleWhenPath: string;
     readonly visibleWhenValue: string;
@@ -102,6 +104,7 @@ export interface BuilderArrayDraft {
 export interface BuilderSchemaState {
     readonly formId: string;
     readonly title: string;
+    readonly tracks?: number | undefined;
     readonly columns?: ContainerColumns | undefined;
     readonly nodes: readonly Node[];
 }
@@ -113,6 +116,97 @@ const LAYOUT_BREAKPOINT_KEYS: readonly LayoutBreakpoint[] = [
     "lg",
     "xl",
 ];
+
+function clampLayoutTrackValue(value: unknown, maxTracks: number): unknown {
+    if (value === "full") return "full";
+    if (typeof value === "number" && Number.isFinite(value)) {
+        return Math.min(maxTracks, Math.max(1, Math.round(value)));
+    }
+    if (isPlainObject(value)) {
+        const next: Record<string, unknown> = { ...value };
+        for (const bp of LAYOUT_BREAKPOINT_KEYS) {
+            const v = next[bp];
+            if (typeof v === "number" && Number.isFinite(v)) {
+                next[bp] = Math.min(maxTracks, Math.max(1, Math.round(v)));
+            }
+        }
+        return next;
+    }
+    return value;
+}
+
+function clampNodeLayoutToTracks(node: Node, maxTracks: number): Node {
+    const raw = node as unknown as Record<string, unknown>;
+    if (!isPlainObject(raw["layout"])) return node;
+    const prevLayout = raw["layout"];
+    if (prevLayout["span"] === undefined && prevLayout["start"] === undefined) {
+        return node;
+    }
+    const nextLayout: Record<string, unknown> = { ...prevLayout };
+    if (prevLayout["span"] !== undefined) {
+        nextLayout["span"] = clampLayoutTrackValue(
+            prevLayout["span"],
+            maxTracks,
+        );
+    }
+    if (prevLayout["start"] !== undefined) {
+        nextLayout["start"] = clampLayoutTrackValue(
+            prevLayout["start"],
+            maxTracks,
+        );
+    }
+    return { ...raw, layout: nextLayout } as unknown as Node;
+}
+
+export function extractContainerTracks(rawLayout: unknown): number | undefined {
+    if (!isPlainObject(rawLayout)) return undefined;
+    const t = rawLayout["tracks"];
+    if (typeof t === "number" && Number.isFinite(t) && t >= 1) {
+        return Math.max(1, Math.round(t));
+    }
+    return undefined;
+}
+
+export function applyContainerTracks(
+    target: Record<string, unknown>,
+    tracks: number | undefined,
+): void {
+    const existingLayout = isPlainObject(target["layout"])
+        ? { ...target["layout"] }
+        : {};
+    const prevEffectiveTracks = extractContainerTracks(existingLayout) ?? 12;
+    const effectiveTracks =
+        typeof tracks === "number" && Number.isFinite(tracks) && tracks >= 1
+            ? Math.max(1, Math.round(tracks))
+            : 12;
+
+    if (typeof tracks === "number" && Number.isFinite(tracks) && tracks >= 1) {
+        existingLayout["tracks"] = effectiveTracks;
+    } else {
+        delete existingLayout["tracks"];
+    }
+
+    const effectiveTracksChanged = effectiveTracks !== prevEffectiveTracks;
+
+    if (effectiveTracksChanged && existingLayout["columns"] !== undefined) {
+        existingLayout["columns"] = clampLayoutTrackValue(
+            existingLayout["columns"],
+            effectiveTracks,
+        );
+    }
+
+    if (Object.keys(existingLayout).length > 0) {
+        target["layout"] = existingLayout;
+    } else {
+        delete target["layout"];
+    }
+
+    if (effectiveTracksChanged && Array.isArray(target["nodes"])) {
+        target["nodes"] = (target["nodes"] as Node[]).map((child) =>
+            clampNodeLayoutToTracks(child, effectiveTracks),
+        );
+    }
+}
 
 export function extractContainerColumns(
     rawLayout: unknown,
@@ -264,16 +358,17 @@ export function parseSchemaForBuilder(
         const parsed = JSON.parse(schemaText) as Partial<FormSchema>;
         if (
             !isPlainObject(parsed) ||
-            !Array.isArray(parsed.structure) ||
-            !parsed.structure.every(isValidBuilderNode)
+            !Array.isArray(parsed.nodes) ||
+            !parsed.nodes.every(isValidBuilderNode)
         ) {
             return null;
         }
         return {
             formId: typeof parsed.formId === "string" ? parsed.formId : "",
             title: typeof parsed.title === "string" ? parsed.title : "",
+            tracks: extractContainerTracks(parsed.layout),
             columns: extractContainerColumns(parsed.layout),
-            nodes: parsed.structure as readonly Node[],
+            nodes: parsed.nodes as readonly Node[],
         };
     } catch {
         return null;
@@ -337,16 +432,18 @@ function extractLayoutDraft(raw: Record<string, unknown>): BuilderLayoutDraft {
     const span = isPlainObject(rawSpan) ? rawSpan : undefined;
     const start = isPlainObject(rawStart) ? rawStart : undefined;
     const asCol = (v: unknown): number | undefined =>
-        typeof v === "number" && Number.isFinite(v) && v >= 1 && v <= 12
-            ? v
+        typeof v === "number" && Number.isFinite(v) && v >= 1
+            ? Math.max(1, Math.round(v))
             : undefined;
+    const asSpan = (v: unknown): SpanValue | undefined =>
+        v === "full" ? "full" : asCol(v);
     return {
-        spanAll: asCol(rawSpan),
-        spanXs: asCol(span?.["xs"]),
-        spanSm: asCol(span?.["sm"]),
-        spanMd: asCol(span?.["md"]),
-        spanLg: asCol(span?.["lg"]),
-        spanXl: asCol(span?.["xl"]),
+        spanAll: asSpan(rawSpan),
+        spanXs: asSpan(span?.["xs"]),
+        spanSm: asSpan(span?.["sm"]),
+        spanMd: asSpan(span?.["md"]),
+        spanLg: asSpan(span?.["lg"]),
+        spanXl: asSpan(span?.["xl"]),
         startAll: asCol(rawStart),
         startXs: asCol(start?.["xs"]),
         startSm: asCol(start?.["sm"]),
@@ -384,24 +481,45 @@ function applyLayoutDraft(
         key: "xs" | "sm" | "md" | "lg" | "xl",
         val: number | undefined,
     ) => {
-        if (typeof val === "number" && Number.isFinite(val)) {
-            target[key] = Math.min(12, Math.max(1, Math.round(val)));
+        if (typeof val === "number" && Number.isFinite(val) && val >= 1) {
+            target[key] = Math.max(1, Math.round(val));
         } else {
             delete target[key];
         }
     };
 
-    if (typeof draft.spanAll === "number" && Number.isFinite(draft.spanAll)) {
-        existingLayout["span"] = Math.min(
-            12,
-            Math.max(1, Math.round(draft.spanAll)),
-        );
+    const setSpanKey = (
+        target: Record<string, unknown>,
+        key: "xs" | "sm" | "md" | "lg" | "xl",
+        val: SpanValue | undefined,
+    ) => {
+        if (val === "full") {
+            target[key] = "full";
+        } else if (
+            typeof val === "number" &&
+            Number.isFinite(val) &&
+            val >= 1
+        ) {
+            target[key] = Math.max(1, Math.round(val));
+        } else {
+            delete target[key];
+        }
+    };
+
+    if (draft.spanAll === "full") {
+        existingLayout["span"] = "full";
+    } else if (
+        typeof draft.spanAll === "number" &&
+        Number.isFinite(draft.spanAll) &&
+        draft.spanAll >= 1
+    ) {
+        existingLayout["span"] = Math.max(1, Math.round(draft.spanAll));
     } else {
-        setColKey(existingSpan, "xs", draft.spanXs);
-        setColKey(existingSpan, "sm", draft.spanSm);
-        setColKey(existingSpan, "md", draft.spanMd);
-        setColKey(existingSpan, "lg", draft.spanLg);
-        setColKey(existingSpan, "xl", draft.spanXl);
+        setSpanKey(existingSpan, "xs", draft.spanXs);
+        setSpanKey(existingSpan, "sm", draft.spanSm);
+        setSpanKey(existingSpan, "md", draft.spanMd);
+        setSpanKey(existingSpan, "lg", draft.spanLg);
+        setSpanKey(existingSpan, "xl", draft.spanXl);
 
         if (Object.keys(existingSpan).length > 0) {
             existingLayout["span"] = existingSpan;
@@ -410,11 +528,12 @@ function applyLayoutDraft(
         }
     }
 
-    if (typeof draft.startAll === "number" && Number.isFinite(draft.startAll)) {
-        existingLayout["start"] = Math.min(
-            12,
-            Math.max(1, Math.round(draft.startAll)),
-        );
+    if (
+        typeof draft.startAll === "number" &&
+        Number.isFinite(draft.startAll) &&
+        draft.startAll >= 1
+    ) {
+        existingLayout["start"] = Math.max(1, Math.round(draft.startAll));
     } else {
         setColKey(existingStart, "xs", draft.startXs);
         setColKey(existingStart, "sm", draft.startSm);
@@ -856,11 +975,11 @@ export function updateSchemaJsonWithNodes(
     try {
         const parsed = JSON.parse(schemaText) as Record<string, unknown>;
         if (!parsed || typeof parsed !== "object") return null;
-        const structure = Array.isArray(parsed["structure"])
-            ? ([...(parsed["structure"] as Node[])] as Node[])
+        const structure = Array.isArray(parsed["nodes"])
+            ? ([...(parsed["nodes"] as Node[])] as Node[])
             : [];
         updater(parsed, structure);
-        parsed["structure"] = structure;
+        parsed["nodes"] = structure;
         return `${JSON.stringify(parsed, null, 2)}\n`;
     } catch {
         return null;
@@ -894,7 +1013,7 @@ export function createNewNode(
             label: kind === "step" ? "New Step" : "New Section",
             dataScope: true,
             ...(kind === "step" ? { step: true } : {}),
-            children: [builderDraftToNode(createNewFieldDraft("text", []))],
+            nodes: [builderDraftToNode(createNewFieldDraft("text", []))],
         } as unknown as Node;
     }
     if (kind === "content") {
@@ -917,7 +1036,7 @@ export function createNewNode(
             item: {
                 kind: "group",
                 id: "item",
-                children: [builderDraftToNode(createNewFieldDraft("text", []))],
+                nodes: [builderDraftToNode(createNewFieldDraft("text", []))],
             },
         } as unknown as Node;
     }
@@ -990,6 +1109,7 @@ export function nodeToGroupDraft(node: Node): BuilderGroupDraft | null {
         label: typeof raw["label"] === "string" ? raw["label"] : "",
         step: raw["step"] === true,
         dataScope: raw["dataScope"] === true,
+        tracks: extractContainerTracks(raw["layout"]),
         columns: extractContainerColumns(raw["layout"]),
         visibleWhenPath: simpleVisible ? simpleVisible.path : "",
         visibleWhenValue: simpleVisible
@@ -1021,6 +1141,7 @@ export function groupDraftToNode(
     );
     applyLayoutDraft(base, draft.layout);
     applyContainerColumns(base, draft.columns);
+    applyContainerTracks(base, draft.tracks);
     return base as unknown as Node;
 }
 
@@ -1148,15 +1269,15 @@ function findChildArrayAtPath(
         if (!container) return null;
         if (
             container["kind"] === "group" &&
-            Array.isArray(container["children"])
+            Array.isArray(container["nodes"])
         ) {
-            currentList = container["children"] as Node[];
+            currentList = container["nodes"] as Node[];
         } else if (
             container["kind"] === "array" &&
             isPlainObject(container["item"]) &&
-            Array.isArray(container["item"]["children"])
+            Array.isArray(container["item"]["nodes"])
         ) {
-            currentList = container["item"]["children"] as Node[];
+            currentList = container["item"]["nodes"] as Node[];
         } else {
             return null;
         }
@@ -1182,6 +1303,25 @@ export function reorderSchemaNode(
     });
 }
 
+export function resolveContainerTracksAtPath(
+    state: BuilderSchemaState,
+    parentPath: readonly string[],
+): number {
+    if (parentPath.length === 0) {
+        return state.tracks ?? 12;
+    }
+    const parentInfo = findNodeAtPath(state.nodes, parentPath);
+    if (!parentInfo) return 12;
+    const raw = parentInfo.node as unknown as Record<string, unknown>;
+    if (raw["kind"] === "group") {
+        return extractContainerTracks(raw["layout"]) ?? 12;
+    }
+    if (raw["kind"] === "array" && isPlainObject(raw["item"])) {
+        return extractContainerTracks(raw["item"]["layout"]) ?? 12;
+    }
+    return 12;
+}
+
 export function resizeSchemaNodeSpan(
     schemaText: string,
     nodePath: readonly string[],
@@ -1189,10 +1329,31 @@ export function resizeSchemaNodeSpan(
     breakpoint?: LayoutBreakpoint,
 ): string | null {
     if (nodePath.length === 0) return null;
-    const clamped = Math.min(12, Math.max(1, Math.round(span)));
     const parentPath = nodePath.slice(0, -1);
     const targetId = nodePath[nodePath.length - 1]!;
-    return updateSchemaJsonWithNodes(schemaText, (_schema, structure) => {
+    return updateSchemaJsonWithNodes(schemaText, (schema, structure) => {
+        let maxTracks = 12;
+        if (parentPath.length === 0) {
+            maxTracks = extractContainerTracks(schema["layout"]) ?? 12;
+        } else {
+            const parentInfo = findNodeAtPath(structure, parentPath);
+            if (parentInfo) {
+                const pRaw = parentInfo.node as unknown as Record<
+                    string,
+                    unknown
+                >;
+                if (pRaw["kind"] === "group") {
+                    maxTracks = extractContainerTracks(pRaw["layout"]) ?? 12;
+                } else if (
+                    pRaw["kind"] === "array" &&
+                    isPlainObject(pRaw["item"])
+                ) {
+                    maxTracks =
+                        extractContainerTracks(pRaw["item"]["layout"]) ?? 12;
+                }
+            }
+        }
+        const clamped = Math.min(maxTracks, Math.max(1, Math.round(span)));
         const list = findChildArrayAtPath(structure, parentPath);
         if (!list) return;
         const idx = list.findIndex((n) => n.id === targetId);
@@ -1202,7 +1363,10 @@ export function resizeSchemaNodeSpan(
             ? { ...raw["layout"] }
             : {};
         if (breakpoint) {
-            if (typeof prevLayout["span"] === "number") {
+            if (
+                typeof prevLayout["span"] === "number" ||
+                prevLayout["span"] === "full"
+            ) {
                 if (breakpoint === "xs") {
                     prevLayout["span"] = clamped;
                 } else {
@@ -1218,16 +1382,22 @@ export function resizeSchemaNodeSpan(
                 prevSpan[breakpoint] = clamped;
                 prevLayout["span"] = prevSpan;
             }
-        } else if (typeof prevLayout["span"] === "number") {
+        } else if (
+            typeof prevLayout["span"] === "number" ||
+            prevLayout["span"] === "full"
+        ) {
             prevLayout["span"] = clamped;
         } else {
             const prevSpan = isPlainObject(prevLayout["span"])
                 ? { ...prevLayout["span"] }
                 : {};
             prevSpan["sm"] = clamped;
-            if (typeof prevSpan["md"] === "number") prevSpan["md"] = clamped;
-            if (typeof prevSpan["lg"] === "number") prevSpan["lg"] = clamped;
-            if (typeof prevSpan["xl"] === "number") prevSpan["xl"] = clamped;
+            if (typeof prevSpan["md"] === "number" || prevSpan["md"] === "full")
+                prevSpan["md"] = clamped;
+            if (typeof prevSpan["lg"] === "number" || prevSpan["lg"] === "full")
+                prevSpan["lg"] = clamped;
+            if (typeof prevSpan["xl"] === "number" || prevSpan["xl"] === "full")
+                prevSpan["xl"] = clamped;
             prevLayout["span"] = prevSpan;
         }
         raw["layout"] = prevLayout;
@@ -1262,14 +1432,14 @@ export function findNodeAtPath(
             };
         }
         const raw = found as unknown as Record<string, unknown>;
-        if (raw["kind"] === "group" && Array.isArray(raw["children"])) {
-            currentList = raw["children"] as Node[];
+        if (raw["kind"] === "group" && Array.isArray(raw["nodes"])) {
+            currentList = raw["nodes"] as Node[];
         } else if (
             raw["kind"] === "array" &&
             isPlainObject(raw["item"]) &&
-            Array.isArray(raw["item"]["children"])
+            Array.isArray(raw["item"]["nodes"])
         ) {
-            currentList = raw["item"]["children"] as Node[];
+            currentList = raw["item"]["nodes"] as Node[];
         } else {
             return null;
         }
@@ -1347,13 +1517,13 @@ function findDataScopeNodes(
         if (!node) return scopeNodes;
         if (node.kind === "group") {
             if (node.dataScope === true) {
-                scopeNodes = node.children;
+                scopeNodes = node.nodes;
             }
-            currentList = node.children;
+            currentList = node.nodes;
         } else if (node.kind === "array") {
             if (node.item.kind === "group") {
-                scopeNodes = node.item.children;
-                currentList = node.item.children;
+                scopeNodes = node.item.nodes;
+                currentList = node.item.nodes;
             } else {
                 scopeNodes = [node.item];
                 currentList = [];
@@ -1372,7 +1542,7 @@ function collectDirectScopeDataKeys(
     for (const node of nodes) {
         if (node.kind === "content") continue;
         if (node.kind === "group" && node.dataScope !== true) {
-            collectDirectScopeDataKeys(node.children, out);
+            collectDirectScopeDataKeys(node.nodes, out);
         } else {
             out.add(node.id);
         }
@@ -1399,9 +1569,9 @@ function resolveMovedNodeCollisions(
         } as unknown as Node;
     }
     if (node.kind === "group" && node.dataScope !== true) {
-        const childSiblingIds = node.children.map((c) => c.id);
+        const childSiblingIds = node.nodes.map((c) => c.id);
         let childrenChanged = false;
-        const nextChildren = node.children.map((child, idx) => {
+        const nextChildren = node.nodes.map((child, idx) => {
             const otherSiblings = childSiblingIds.filter((_, i) => i !== idx);
             const resolved = resolveMovedNodeCollisions(
                 child,
@@ -1418,7 +1588,7 @@ function resolveMovedNodeCollisions(
         return {
             ...(node as unknown as Record<string, unknown>),
             id: nextId,
-            children: nextChildren,
+            nodes: nextChildren,
         } as unknown as Node;
     }
     if (nextId === node.id) return node;
@@ -1446,7 +1616,7 @@ export function moveSchemaNode(
     let changed = false;
     const nextText = updateSchemaJsonWithNodes(
         schemaText,
-        (_schema, structure) => {
+        (schema, structure) => {
             const sourceList = findChildArrayAtPath(
                 structure,
                 sourceParentPath,
@@ -1491,6 +1661,38 @@ export function moveSchemaNode(
                     moved,
                     targetIds,
                     scopeDataKeys,
+                );
+                let targetTracks = 12;
+                if (targetParentPath.length === 0) {
+                    targetTracks =
+                        extractContainerTracks(schema["layout"]) ?? 12;
+                } else {
+                    const targetParentInfo = findNodeAtPath(
+                        structure,
+                        targetParentPath,
+                    );
+                    if (targetParentInfo) {
+                        const pRaw = targetParentInfo.node as unknown as Record<
+                            string,
+                            unknown
+                        >;
+                        if (pRaw["kind"] === "group") {
+                            targetTracks =
+                                extractContainerTracks(pRaw["layout"]) ?? 12;
+                        } else if (
+                            pRaw["kind"] === "array" &&
+                            isPlainObject(pRaw["item"])
+                        ) {
+                            targetTracks =
+                                extractContainerTracks(
+                                    pRaw["item"]["layout"],
+                                ) ?? 12;
+                        }
+                    }
+                }
+                nodeToInsert = clampNodeLayoutToTracks(
+                    nodeToInsert,
+                    targetTracks,
                 );
             }
 
@@ -1663,8 +1865,8 @@ function stripLogicFromNode(
         }
     }
 
-    if (raw["kind"] === "group" && Array.isArray(raw["children"])) {
-        for (const child of raw["children"]) {
+    if (raw["kind"] === "group" && Array.isArray(raw["nodes"])) {
+        for (const child of raw["nodes"]) {
             if (isPlainObject(child)) {
                 stripLogicFromNode(child, currentPath, conditionalPaths);
             }
@@ -1767,14 +1969,14 @@ export function applyDropOnContainer(
         const found = findNodeAtPath(parsed.nodes, targetParentPath);
         if (!found) return null;
         const raw = found.node as unknown as Record<string, unknown>;
-        if (raw["kind"] === "group" && Array.isArray(raw["children"])) {
-            targetLength = raw["children"].length;
+        if (raw["kind"] === "group" && Array.isArray(raw["nodes"])) {
+            targetLength = raw["nodes"].length;
         } else if (
             raw["kind"] === "array" &&
             isPlainObject(raw["item"]) &&
-            Array.isArray(raw["item"]["children"])
+            Array.isArray(raw["item"]["nodes"])
         ) {
-            targetLength = raw["item"]["children"].length;
+            targetLength = raw["item"]["nodes"].length;
         } else {
             return null;
         }
@@ -1801,8 +2003,8 @@ export function createDesignSchema(schema: FormSchema): DesignSchemaResult {
     delete cloned["rules"];
     delete cloned["submission"];
     delete cloned["effects"];
-    if (Array.isArray(cloned["structure"])) {
-        for (const node of cloned["structure"]) {
+    if (Array.isArray(cloned["nodes"])) {
+        for (const node of cloned["nodes"]) {
             if (isPlainObject(node)) {
                 stripLogicFromNode(node, [], conditionalPaths);
             }

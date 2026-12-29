@@ -39,8 +39,8 @@ function randomJson(rand: () => number, depth = 0): unknown {
         "fieldType",
         "schemaVersion",
         "formId",
-        "structure",
-        "children",
+        "nodes",
+        "nodes",
         "validations",
         "conditions",
         "expr",
@@ -75,7 +75,7 @@ describe("@formgraph/schema contract fuzzing & security bounds", () => {
                 input = {
                     schemaVersion: rand() > 0.2 ? "1.0" : "9.9",
                     formId: `fuzz-${String(i)}`,
-                    structure: Array.from({ length: count }, (_, idx) =>
+                    nodes: Array.from({ length: count }, (_, idx) =>
                         rand() > 0.4
                             ? {
                                   kind: "field",
@@ -112,7 +112,7 @@ describe("@formgraph/schema contract fuzzing & security bounds", () => {
                 const base = JSON.stringify({
                     schemaVersion: "1.0",
                     formId: "str-fuzz",
-                    structure: [{ kind: "field", id: "a", fieldType: "text" }],
+                    nodes: [{ kind: "field", id: "a", fieldType: "text" }],
                 });
                 if (rand() > 0.5) {
                     input = base.slice(
@@ -120,14 +120,14 @@ describe("@formgraph/schema contract fuzzing & security bounds", () => {
                         Math.max(1, Math.floor(rand() * base.length)),
                     );
                 } else {
-                    input = `{"schemaVersion":"1.0","formId":"p","structure":[],"__proto__":{"polluted":true}}`;
+                    input = `{"schemaVersion":"1.0","formId":"p","nodes":[],"__proto__":{"polluted":true}}`;
                 }
             } else if (mode === 3) {
                 // Cyclic / invalid cross-field references
                 input = {
                     schemaVersion: "1.0",
                     formId: `cycle-${String(i)}`,
-                    structure: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "a",
@@ -160,7 +160,7 @@ describe("@formgraph/schema contract fuzzing & security bounds", () => {
                 input = {
                     schemaVersion: "1.0",
                     formId: `regex-${String(i)}`,
-                    structure: [
+                    nodes: [
                         {
                             kind: "field",
                             id: "r",
@@ -215,11 +215,11 @@ describe("@formgraph/schema contract fuzzing & security bounds", () => {
             deep = {
                 kind: "group",
                 id: `g${String(d)}`,
-                children: [deep],
+                nodes: [deep],
             };
         }
         const deepRes = await runSchemaPipeline(
-            { schemaVersion: "1.0", formId: "deep", structure: [deep] },
+            { schemaVersion: "1.0", formId: "deep", nodes: [deep] },
             { limits: { jsonDepth: 12 } },
         );
         expect(deepRes.ok).toBe(false);
@@ -234,7 +234,7 @@ describe("@formgraph/schema contract fuzzing & security bounds", () => {
             fieldType: "text" as const,
         }));
         const nodeRes = await runSchemaPipeline(
-            { schemaVersion: "1.0", formId: "many", structure: manyNodes },
+            { schemaVersion: "1.0", formId: "many", nodes: manyNodes },
             { limits: { nodes: 20 } },
         );
         expect(nodeRes.ok).toBe(false);
@@ -246,7 +246,7 @@ describe("@formgraph/schema contract fuzzing & security bounds", () => {
         const cycleRes = await runSchemaPipeline({
             schemaVersion: "1.0",
             formId: "cycle",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "a",

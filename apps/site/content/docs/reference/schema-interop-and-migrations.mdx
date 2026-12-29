@@ -11,7 +11,7 @@ Lookup reference for JSON Schema interoperability, Standard Schema v1 integratio
 
 | Import Path | Exported Interop Symbols |
 | --- | --- |
-| `@formgraph/schema` | All schema types, pipeline, `generateFormJsonSchema`, `fromJsonSchema`, `toPayloadSchema`, Standard Schema v1 types & `formatStandardPath`, and migration utilities (`CURRENT_SCHEMA_VERSION`, `parseSchemaVersion`, `MigrationRegistry`, `runMigrations`). |
+| `@formgraph/schema` | All schema types, pipeline, `generateFormJsonSchema`, `fromJsonSchema`, `toPayloadSchema`, Standard Schema v1 types & `formatStandardPath`, and migration utilities (`CURRENT_SCHEMA_VERSION`, `parseSchemaVersion`, `defineMigration`, `MigrationRegistry`, `runMigrations`). |
 | `@formgraph/schema/json-schema` | Lightweight JSON Schema interop subpath exporting `JsonSchema`, `fromJsonSchema` (and its option/result types), and `toPayloadSchema` (and its option types). Does not export `generateFormJsonSchema`. |
 
 ## Form Definition JSON Schema (`generateFormJsonSchema`)
@@ -143,7 +143,11 @@ export interface Migration {
     readonly to: number;
     migrate(json: unknown, ctx: MigrationContext): unknown;
 }
+
+export function defineMigration(migration: Migration): Migration;
 ```
+
+`defineMigration` validates that `from` is a non-negative safe integer and `to === from + 1` before returning the typed `Migration` object.
 
 ### `MigrationRegistry`
 

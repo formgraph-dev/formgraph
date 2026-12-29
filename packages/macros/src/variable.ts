@@ -1,7 +1,6 @@
 import {
     defineBuiltinMacro,
     type Expression,
-    type Macro,
     type MacroOutputNode,
     type Text,
 } from "@formgraph/schema";
@@ -36,12 +35,11 @@ export type VariableArgs = z.infer<typeof VariableArgsSchema>;
  * Expands to a hidden computed field with `whenHidden: "exclude"` (or `"keep"`
  * when `serialize: true`), readable by other expressions like any other path.
  */
-export const variable: Macro = defineBuiltinMacro({
+export const variable = defineBuiltinMacro({
     id: "variable",
     version: "1.0.0",
     args: VariableArgsSchema,
-    expand(node): MacroOutputNode {
-        const args = node as unknown as VariableArgs;
+    expand(args): MacroOutputNode {
         const fieldType = args.fieldType ?? "number";
         const whenHidden = args.serialize === true ? "keep" : "exclude";
 

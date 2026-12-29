@@ -1,7 +1,6 @@
 import {
     defineBuiltinMacro,
     type Conditions,
-    type Macro,
     type MacroOutputNode,
     type SelectOption,
     type Text,
@@ -46,12 +45,11 @@ export type CarryForwardArgs = z.infer<typeof CarryForwardArgsSchema>;
  * Expands to a `choice` or `multi-choice` field whose static options are
  * filtered to values currently selected in `from`.
  */
-export const carryForward: Macro = defineBuiltinMacro({
+export const carryForward = defineBuiltinMacro({
     id: "carry-forward",
     version: "1.0.0",
     args: CarryForwardArgsSchema,
-    expand(node): MacroOutputNode {
-        const args = node as unknown as CarryForwardArgs;
+    expand(args): MacroOutputNode {
         const fieldType = args.fieldType ?? "choice";
 
         const conditions: Conditions = {

@@ -19,7 +19,7 @@ describe("@formgraph/react-web", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "ssr-web",
-            structure: [
+            nodes: [
                 {
                     kind: "field",
                     id: "email",

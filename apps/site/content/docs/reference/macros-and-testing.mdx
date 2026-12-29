@@ -17,6 +17,10 @@ Macros expand `MacroNode` entries (`{ macro: string, id: string, ...args }`) int
 | Symbol | Signature / Shape |
 | --- | --- |
 | `Macro` | `{ readonly id: string; readonly version?: string; readonly args: StandardSchemaV1; expand(node: MacroNode, ctx: MacroContext): MacroOutputNode \| MacroOutputNode[] }` |
+| `TypedMacro<Id, TSchema>` | Extends `Macro` while preserving literal `id: Id` and concrete `args: TSchema` so `Registry.macro()` and `defineSchema()` can strongly type macro arguments. |
+| `MacroDefinition<TSchema>` | `{ readonly id: string; readonly version?: string; readonly args: TSchema; expand(node: StandardSchemaV1.InferOutput<TSchema>, ctx: MacroContext): MacroOutputNode \| MacroOutputNode[] }` — typed authoring shape used by `defineMacro` and `defineBuiltinMacro`. |
+| `defineMacro` | `defineMacro<const Id extends string, TSchema extends StandardSchemaV1>(macro): TypedMacro<Id, TSchema>` — defines a custom (`x-*`) macro with automatic `expand` node type inference and preserved `args` schema for `defineSchema`. |
+| `defineBuiltinMacro` | `defineBuiltinMacro<const Id extends string, TSchema extends StandardSchemaV1>(macro): TypedMacro<Id, TSchema>` — defines a built-in macro with automatic `expand` node type inference, preserved `args` schema, and the internal built-in brand. |
 | `MacroContext` | `{ readonly pointer: string; uniqueId(hint: string): string; expand(node: MacroNode): Node[] }` |
 | `MacroRegistry` | `{ register(macro: Macro): void; get(id): Macro \| undefined; has(id): boolean; keys(): string[]; entries(): IterableIterator<[string, Macro]> }` |
 | `createMacroRegistry` | `createMacroRegistry(initial?: Iterable<Macro>): MacroRegistry` |
@@ -26,7 +30,7 @@ Macros expand `MacroNode` entries (`{ macro: string, id: string, ...args }`) int
 ## Standard Macros (`@formgraph/macros`)
 
 - `standardMacros: readonly Macro[]` — Array of all 8 standard macros.
-- `registerStandardMacros<R extends MacroRegistrar>(registry: R): R` — Registers all 8 standard macros onto either a `@formgraph/schema` `MacroRegistry` or a `@formgraph/engine` `Registry`.
+- `registerStandardMacros<R extends MacroRegistrar>(registry: R): WithStandardMacros<R>` — Registers all 8 standard macros onto either a `@formgraph/schema` `MacroRegistry` or a `@formgraph/engine` `Registry`, preserving typed `StandardMacroEntries` for `defineSchema`.
 
 | Macro ID | Export | Key Arguments (beyond `macro` and `id`) | Expansion |
 | --- | --- | --- | --- |
@@ -77,7 +81,7 @@ Macros expand `MacroNode` entries (`{ macro: string, id: string, ...args }`) int
 All fakes record calls in `.calls: readonly FakeCallRecord[]` and support immediate responses, deferred manual resolution (`pending`), and abort simulation (`createAbortError()`):
 
 - `fakeSource` (generic)
-- `fakeProvider` (`OptionsProvider`)
+- `fakeOptionsProvider` (`OptionsProvider`)
 - `fakeSelectedResolver` (`SelectedResolver`)
 - `fakeValidationSource` (`ValidationSource`)
 - `fakeSchemaSource` (`SchemaSource`)
