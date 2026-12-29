@@ -1,0 +1,748 @@
+import { css, cva, cx } from "$css";
+import type {
+    FormEngine,
+    HistoryApi,
+    WizardController,
+} from "@formgraph/engine";
+import { LucideIcon } from "@pureform/icons-lucide/solid";
+import { AlertTriangle, Hand, PencilRuler, Play } from "lucide";
+import {
+    createEffect,
+    createMemo,
+    createSignal,
+    Show,
+    untrack,
+    type Element as SolidElement,
+} from "solid-js";
+
+import {
+    clampZoom,
+    resolveActiveLayoutBreakpoint,
+    resolveLogicalWidth,
+    type ViewportBreakpointId,
+} from "../viewport";
+import type { BuilderMode, PreviewDragState } from "./PreviewLinkContext";
+import { PreviewPane } from "./PreviewPane";
+
+export interface ViewportMetrics {
+    readonly viewportWidth: number;
+    readonly viewportHeight: number;
+    readonly contentHeight: number;
+}
+
+export interface ViewportFocusRequest {
+    readonly path: readonly string[];
+    readonly seq: number;
+}
+
+type BuilderEngine = FormEngine & {
+    readonly history: HistoryApi;
+    wizard(): WizardController;
+};
+
+const viewportShellStyles = css({
+    flex: "1 1 0",
+    minWidth: "0",
+    minHeight: "0",
+    display: "flex",
+    flexDirection: "column",
+    position: "relative",
+    overflow: "hidden",
+    backgroundColor: "surfaceContainerLowest",
+    backgroundImage:
+        "radial-gradient(color-mix(in srgb, var(--colors-outline-variant) 55%, transparent) 1px, transparent 1px)",
+    backgroundSize: "18px 18px",
+});
+
+const statusStripStyles = css({
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "0.5rem",
+    paddingBlock: "0.35rem",
+    paddingInline: "0.85rem",
+    borderBlockEndWidth: "1px",
+    borderBlockEndStyle: "solid",
+    borderBlockEndColor: "outlineVariant",
+    backgroundColor:
+        "color-mix(in srgb, var(--colors-surface-container-low) 90%, transparent)",
+    backdropFilter: "blur(6px)",
+    flexShrink: 0,
+    zIndex: 2,
+});
+
+const stripGroupStyles = css({
+    display: "flex",
+    alignItems: "center",
+    gap: "0.45rem",
+    flexWrap: "wrap",
+});
+
+const modePillStyles = cva({
+    base: {
+        display: "inline-flex",
+        alignItems: "center",
+        gap: "0.3rem",
+        paddingBlock: "0.15rem",
+        paddingInline: "0.55rem",
+        borderRadius: "full",
+        textStyle: "labelSmall",
+        fontWeight: "600",
+    },
+    variants: {
+        mode: {
+            edit: {
+                backgroundColor: "secondaryContainer",
+                color: "onSecondaryContainer",
+            },
+            active: {
+                backgroundColor: "primaryContainer",
+                color: "onPrimaryContainer",
+            },
+        },
+    },
+});
+
+const metaPillStyles = css({
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "0.25rem",
+    paddingBlock: "0.15rem",
+    paddingInline: "0.5rem",
+    borderRadius: "full",
+    backgroundColor: "surfaceContainerHigh",
+    color: "onSurfaceVariant",
+    textStyle: "labelSmall",
+    fontVariantNumeric: "tabular-nums",
+});
+
+const errorPillBtnStyles = css({
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "0.3rem",
+    paddingBlock: "0.15rem",
+    paddingInline: "0.55rem",
+    borderRadius: "full",
+    border: "none",
+    cursor: "pointer",
+    backgroundColor: "errorContainer",
+    color: "onErrorContainer",
+    textStyle: "labelSmall",
+    fontWeight: "600",
+});
+
+const scrollStageStyles = cva({
+    base: {
+        flex: "1 1 0",
+        minWidth: "0",
+        minHeight: "0",
+        overflow: "auto",
+        padding: "1.5rem",
+    },
+    variants: {
+        panState: {
+            idle: {
+                cursor: "grab",
+            },
+            spaceReady: {
+                cursor: "grab",
+                userSelect: "none",
+            },
+            panning: {
+                cursor: "grabbing",
+                userSelect: "none",
+            },
+        },
+    },
+});
+
+const scaledStageBoxStyles = css({
+    position: "relative",
+    marginInline: "auto",
+    flexShrink: 0,
+    transition:
+        "width 260ms cubic-bezier(0.2, 0, 0, 1), height 260ms cubic-bezier(0.2, 0, 0, 1), left 260ms cubic-bezier(0.2, 0, 0, 1), top 260ms cubic-bezier(0.2, 0, 0, 1)",
+    "@media (prefers-reduced-motion: reduce)": {
+        transition: "none",
+    },
+});
+
+const noTransitionStyles = css({
+    transition: "none !important",
+});
+
+const logicalFrameStyles = css({
+    position: "absolute",
+    top: "0",
+    left: "0",
+    cursor: "default",
+    transformOrigin: "top left",
+    containerName: "fg-form",
+    containerType: "inline-size",
+    transition:
+        "width 260ms cubic-bezier(0.2, 0, 0, 1), transform 220ms cubic-bezier(0.2, 0, 0, 1)",
+    // Counter-zoom fixed positioners so viewport coordinates from
+    // getBoundingClientRect() land directly under their trigger, then re-apply
+    // the builder zoom to the popover content so its size scales with the form.
+    "& [data-part='positioner'], & [style*='position: fixed'], & [style*='position:fixed']":
+        {
+            zoom: "calc(1 / var(--builder-zoom, 1))",
+            "& > *": {
+                zoom: "var(--builder-zoom, 1)",
+            },
+        },
+    "@media (prefers-reduced-motion: reduce)": {
+        transition: "none",
+    },
+});
+
+const panOverlayStyles = css({
+    position: "absolute",
+    inset: "0",
+    zIndex: 20,
+    cursor: "grab",
+});
+
+const panOverlayActiveStyles = css({
+    cursor: "grabbing",
+});
+
+const resetPanBtnStyles = css({
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "0.25rem",
+    paddingBlock: "0.15rem",
+    paddingInline: "0.5rem",
+    borderRadius: "full",
+    border: "none",
+    cursor: "pointer",
+    backgroundColor: "surfaceContainerHigh",
+    color: "primary",
+    textStyle: "labelSmall",
+    fontWeight: "600",
+    _hover: {
+        backgroundColor: "surfaceContainerHighest",
+    },
+});
+
+export interface BuilderViewportProps {
+    readonly engine: BuilderEngine | null;
+    readonly targetId: string;
+    readonly presetId: string;
+    readonly mode: BuilderMode;
+    readonly breakpoint: ViewportBreakpointId;
+    readonly zoom: number;
+    readonly resetViewSeq?: number;
+    readonly focusNodeRequest?: ViewportFocusRequest | null;
+    readonly hasSchemaErrors: boolean;
+    readonly conditionalPaths: ReadonlySet<string>;
+    readonly dragging: () => PreviewDragState | null;
+    readonly setDragging: (next: PreviewDragState | null) => void;
+    readonly activeNodePath: readonly string[] | null;
+    readonly onViewportMetricsChange?: (metrics: ViewportMetrics) => void;
+    readonly onZoomChange?: (zoom: number) => void;
+    readonly onSelectNode: (path: readonly string[]) => void;
+    readonly onClearSelection: () => void;
+    readonly onDuplicateNode: (path: readonly string[]) => void;
+    readonly onDeleteNode: (path: readonly string[]) => void;
+    readonly onDropOnNode: (
+        targetParentPath: readonly string[],
+        targetNodeId: string,
+        edge: "before" | "after",
+        payload: PreviewDragState,
+    ) => void;
+    readonly onDropOnContainer: (
+        targetParentPath: readonly string[],
+        payload: PreviewDragState,
+    ) => void;
+    readonly onReorderNode: (
+        parentPath: readonly string[],
+        fromId: string,
+        toId: string,
+    ) => void;
+    readonly onResizeNode: (nodePath: readonly string[], span: number) => void;
+    readonly onOpenJsonInspector: () => void;
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target.isContentEditable
+    );
+}
+
+export function BuilderViewport(props: BuilderViewportProps): SolidElement {
+    const [viewportWidth, setViewportWidth] = createSignal(960);
+    const [contentHeight, setContentHeight] = createSignal(480);
+    const [settledZoom, setSettledZoom] = createSignal(
+        untrack(() => props.zoom),
+    );
+    const [isSettlingZoom, setIsSettlingZoom] = createSignal(false);
+    const [panOffset, setPanOffset] = createSignal<{
+        readonly x: number;
+        readonly y: number;
+    }>({ x: 0, y: 0 });
+    const [isPanning, setIsPanning] = createSignal(false);
+    const [spaceHeld, setSpaceHeld] = createSignal(false);
+    let didPanDrag = false;
+    let scrollEl: HTMLDivElement | undefined;
+    let frameEl: HTMLDivElement | undefined;
+
+    createEffect(
+        () => props.zoom,
+        (targetZoom) => {
+            if (Math.abs(targetZoom - untrack(settledZoom)) < 0.0005) return;
+            let rafId = 0;
+            const timer = setTimeout(() => {
+                setIsSettlingZoom(true);
+                setSettledZoom(targetZoom);
+                if (typeof requestAnimationFrame === "function") {
+                    rafId = requestAnimationFrame(() => {
+                        setIsSettlingZoom(false);
+                    });
+                } else {
+                    setIsSettlingZoom(false);
+                }
+            }, 250);
+            return () => {
+                clearTimeout(timer);
+                if (rafId) cancelAnimationFrame(rafId);
+            };
+        },
+    );
+
+    const relativeScale = createMemo(() => {
+        const base = settledZoom();
+        return base > 0 ? props.zoom / base : 1;
+    });
+
+    const isZoomAnimating = createMemo(
+        () => Math.abs(relativeScale() - 1) > 0.0005,
+    );
+
+    const emitMetrics = (w: number, h: number, ch: number) => {
+        props.onViewportMetricsChange?.({
+            viewportWidth: w,
+            viewportHeight: h,
+            contentHeight: ch,
+        });
+    };
+
+    createEffect(
+        () => props.resetViewSeq,
+        (seq) => {
+            if (seq === undefined || seq === 0) return;
+            setPanOffset({ x: 0, y: 0 });
+            if (scrollEl) {
+                scrollEl.scrollTo({ top: 0, left: 0, behavior: "smooth" });
+            }
+        },
+    );
+
+    createEffect(
+        () => props.focusNodeRequest,
+        (req) => {
+            if (!req || req.path.length === 0) return;
+            if (typeof requestAnimationFrame !== "function") return;
+            const pathKey = req.path.join("/");
+            let raf2 = 0;
+            const raf1 = requestAnimationFrame(() => {
+                raf2 = requestAnimationFrame(() => {
+                    if (!scrollEl || !frameEl) return;
+                    const escaped =
+                        typeof CSS !== "undefined" &&
+                        typeof CSS.escape === "function"
+                            ? CSS.escape(pathKey)
+                            : pathKey.replace(/"/g, '\\"');
+                    const nodeEl = frameEl.querySelector<HTMLElement>(
+                        `[data-preview-path="${escaped}"]`,
+                    );
+                    if (!nodeEl) return;
+
+                    const vpRect = scrollEl.getBoundingClientRect();
+                    const nodeRect = nodeEl.getBoundingClientRect();
+                    const vpLeft = vpRect.left - 2;
+                    const vpTop = vpRect.top - 2;
+                    const vpRight = vpRect.left + scrollEl.clientWidth + 2;
+                    const vpBottom = vpRect.top + scrollEl.clientHeight + 2;
+                    const isVerticallyInView =
+                        (nodeRect.top >= vpTop &&
+                            nodeRect.bottom <= vpBottom) ||
+                        (nodeRect.top <= vpTop && nodeRect.bottom >= vpBottom);
+                    const isHorizontallyInView =
+                        (nodeRect.left >= vpLeft &&
+                            nodeRect.right <= vpRight) ||
+                        (nodeRect.left <= vpLeft && nodeRect.right >= vpRight);
+                    if (isVerticallyInView && isHorizontallyInView) return;
+
+                    const dx =
+                        vpRect.left +
+                        scrollEl.clientWidth / 2 -
+                        (nodeRect.left + nodeRect.width / 2);
+                    const dy =
+                        vpRect.top +
+                        scrollEl.clientHeight / 2 -
+                        (nodeRect.top + nodeRect.height / 2);
+
+                    const maxScrollX = Math.max(
+                        0,
+                        scrollEl.scrollWidth - scrollEl.clientWidth,
+                    );
+                    const maxScrollY = Math.max(
+                        0,
+                        scrollEl.scrollHeight - scrollEl.clientHeight,
+                    );
+
+                    const targetScrollLeft = Math.max(
+                        0,
+                        Math.min(maxScrollX, scrollEl.scrollLeft - dx),
+                    );
+                    const targetScrollTop = Math.max(
+                        0,
+                        Math.min(maxScrollY, scrollEl.scrollTop - dy),
+                    );
+
+                    const appliedDx = scrollEl.scrollLeft - targetScrollLeft;
+                    const appliedDy = scrollEl.scrollTop - targetScrollTop;
+                    const remainingDx = dx - appliedDx;
+                    const remainingDy = dy - appliedDy;
+
+                    if (
+                        Math.abs(targetScrollLeft - scrollEl.scrollLeft) > 1 ||
+                        Math.abs(targetScrollTop - scrollEl.scrollTop) > 1
+                    ) {
+                        scrollEl.scrollTo({
+                            left: targetScrollLeft,
+                            top: targetScrollTop,
+                            behavior: "smooth",
+                        });
+                    }
+
+                    if (
+                        Math.abs(remainingDx) > 1 ||
+                        Math.abs(remainingDy) > 1
+                    ) {
+                        setPanOffset((prev) => ({
+                            x: Math.round(prev.x + remainingDx),
+                            y: Math.round(prev.y + remainingDy),
+                        }));
+                    }
+                });
+            });
+            return () => {
+                cancelAnimationFrame(raf1);
+                if (raf2) cancelAnimationFrame(raf2);
+            };
+        },
+    );
+
+    createEffect(
+        () => undefined,
+        () => {
+            if (typeof window === "undefined") return;
+            const onKeyDown = (e: KeyboardEvent) => {
+                if (e.code === "Space" && !isEditableElement(e.target)) {
+                    setSpaceHeld(true);
+                }
+            };
+            const onKeyUp = (e: KeyboardEvent) => {
+                if (e.code === "Space") {
+                    setSpaceHeld(false);
+                }
+            };
+            const onBlur = () => setSpaceHeld(false);
+
+            window.addEventListener("keydown", onKeyDown);
+            window.addEventListener("keyup", onKeyUp);
+            window.addEventListener("blur", onBlur);
+            return () => {
+                window.removeEventListener("keydown", onKeyDown);
+                window.removeEventListener("keyup", onKeyUp);
+                window.removeEventListener("blur", onBlur);
+            };
+        },
+    );
+
+    createEffect(
+        () => undefined,
+        () => {
+            if (typeof ResizeObserver === "undefined") return;
+            const observers: ResizeObserver[] = [];
+            let rafId = 0;
+            let lastW = 960;
+            let lastH = 640;
+            let lastCh = 480;
+
+            const flushMetrics = () => {
+                rafId = 0;
+                if (scrollEl) {
+                    const w = Math.max(320, Math.floor(scrollEl.clientWidth));
+                    const h = Math.max(240, Math.floor(scrollEl.clientHeight));
+                    if (Math.abs(w - lastW) > 1) {
+                        lastW = w;
+                        setViewportWidth(w);
+                    }
+                    if (Math.abs(h - lastH) > 1) {
+                        lastH = h;
+                    }
+                }
+                if (frameEl) {
+                    const ch = Math.max(200, frameEl.offsetHeight);
+                    if (Math.abs(ch - lastCh) > 1) {
+                        lastCh = ch;
+                        setContentHeight(ch);
+                    }
+                }
+                emitMetrics(lastW, lastH, lastCh);
+            };
+
+            const scheduleFlush = () => {
+                if (rafId || typeof requestAnimationFrame !== "function")
+                    return;
+                rafId = requestAnimationFrame(flushMetrics);
+            };
+
+            flushMetrics();
+
+            if (scrollEl) {
+                const ro = new ResizeObserver(scheduleFlush);
+                ro.observe(scrollEl);
+                observers.push(ro);
+            }
+
+            if (frameEl) {
+                const ro = new ResizeObserver(scheduleFlush);
+                ro.observe(frameEl);
+                observers.push(ro);
+            }
+
+            return () => {
+                if (rafId) cancelAnimationFrame(rafId);
+                for (const ro of observers) ro.disconnect();
+            };
+        },
+    );
+
+    const startPan = (e: PointerEvent) => {
+        if (!scrollEl) return;
+        const isMiddle = e.button === 1;
+        const isBackdropLeft =
+            e.button === 0 &&
+            (spaceHeld() ||
+                e.target === scrollEl ||
+                e.target === e.currentTarget);
+        if (!isMiddle && !isBackdropLeft) return;
+
+        e.preventDefault();
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const originPan = panOffset();
+        didPanDrag = false;
+        setIsPanning(true);
+
+        const targetEl = e.currentTarget as HTMLElement;
+        try {
+            targetEl.setPointerCapture(e.pointerId);
+        } catch {
+            // Ignore capture errors on synthetic events
+        }
+
+        const onMove = (moveEvent: PointerEvent) => {
+            const dx = moveEvent.clientX - startX;
+            const dy = moveEvent.clientY - startY;
+            if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+                didPanDrag = true;
+            }
+            setPanOffset({
+                x: Math.round(originPan.x + dx),
+                y: Math.round(originPan.y + dy),
+            });
+        };
+
+        const finish = () => {
+            targetEl.removeEventListener("pointermove", onMove);
+            targetEl.removeEventListener("pointerup", finish);
+            targetEl.removeEventListener("pointercancel", finish);
+            setIsPanning(false);
+        };
+
+        targetEl.addEventListener("pointermove", onMove);
+        targetEl.addEventListener("pointerup", finish);
+        targetEl.addEventListener("pointercancel", finish);
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const nextZoom = clampZoom(props.zoom - e.deltaY * 0.0015);
+        props.onZoomChange?.(nextZoom);
+    };
+
+    const logicalWidth = createMemo(() =>
+        resolveLogicalWidth(props.breakpoint, viewportWidth()),
+    );
+
+    const activeBp = createMemo(() =>
+        resolveActiveLayoutBreakpoint(logicalWidth()).toUpperCase(),
+    );
+
+    const scaledWidth = createMemo(() =>
+        Math.round(logicalWidth() * props.zoom),
+    );
+    const scaledHeight = createMemo(() =>
+        Math.round(contentHeight() * props.zoom),
+    );
+
+    const isPanned = createMemo(
+        () => Math.abs(panOffset().x) > 1 || Math.abs(panOffset().y) > 1,
+    );
+
+    const panState = createMemo(() => {
+        if (isPanning()) return "panning" as const;
+        if (spaceHeld()) return "spaceReady" as const;
+        return "idle" as const;
+    });
+
+    return (
+        <section
+            class={viewportShellStyles}
+            aria-label="Form Builder canvas viewport"
+        >
+            <div class={statusStripStyles}>
+                <div class={stripGroupStyles}>
+                    <span class={modePillStyles({ mode: props.mode })}>
+                        <LucideIcon
+                            icon={props.mode === "edit" ? PencilRuler : Play}
+                            size={12}
+                        />
+                        <span>
+                            {props.mode === "edit"
+                                ? "Edit Mode · Logic Paused"
+                                : "Active Mode · Live FormGraph"}
+                        </span>
+                    </span>
+                    <Show when={props.hasSchemaErrors}>
+                        <button
+                            type="button"
+                            class={errorPillBtnStyles}
+                            onClick={() => props.onOpenJsonInspector()}
+                        >
+                            <LucideIcon icon={AlertTriangle} size={12} />
+                            <span>Schema error — open JSON inspector</span>
+                        </button>
+                    </Show>
+                </div>
+
+                <div class={stripGroupStyles}>
+                    <Show when={isPanned()}>
+                        <button
+                            type="button"
+                            class={resetPanBtnStyles}
+                            title="Re-center canvas"
+                            onClick={() => setPanOffset({ x: 0, y: 0 })}
+                        >
+                            <LucideIcon icon={Hand} size={12} />
+                            <span>Center canvas</span>
+                        </button>
+                    </Show>
+                    <span class={metaPillStyles}>
+                        {logicalWidth()}px · {activeBp()}
+                    </span>
+                    <Show when={Math.abs(props.zoom - 1) > 0.001}>
+                        <span class={metaPillStyles}>
+                            Zoom {Math.round(props.zoom * 100)}%
+                        </span>
+                    </Show>
+                </div>
+            </div>
+
+            <div
+                ref={(el) => {
+                    scrollEl = el;
+                }}
+                class={scrollStageStyles({ panState: panState() })}
+                onPointerDown={startPan}
+                onWheel={handleWheel}
+                onClick={() => {
+                    if (didPanDrag) {
+                        didPanDrag = false;
+                        return;
+                    }
+                    if (props.mode === "edit") props.onClearSelection();
+                }}
+            >
+                <div
+                    class={cx(
+                        scaledStageBoxStyles,
+                        isPanning() ? noTransitionStyles : undefined,
+                    )}
+                    style={{
+                        width: `${scaledWidth()}px`,
+                        height: `${scaledHeight()}px`,
+                        left: `${panOffset().x}px`,
+                        top: `${panOffset().y}px`,
+                    }}
+                >
+                    <div
+                        ref={(el) => {
+                            frameEl = el;
+                        }}
+                        class={cx(
+                            logicalFrameStyles,
+                            isPanning() || isSettlingZoom()
+                                ? noTransitionStyles
+                                : undefined,
+                        )}
+                        style={{
+                            width: `${logicalWidth()}px`,
+                            zoom: settledZoom(),
+                            "--builder-zoom": String(settledZoom()),
+                            transform: isZoomAnimating()
+                                ? `scale(${relativeScale()})`
+                                : undefined,
+                            "will-change": isZoomAnimating()
+                                ? "transform"
+                                : undefined,
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <PreviewPane
+                            engine={props.engine}
+                            targetId={props.targetId}
+                            presetId={props.presetId}
+                            mode={props.mode}
+                            conditionalPaths={props.conditionalPaths}
+                            dragging={props.dragging}
+                            setDragging={props.setDragging}
+                            activeNodePath={props.activeNodePath}
+                            onEditNode={props.onSelectNode}
+                            onExitEdit={props.onClearSelection}
+                            onDuplicateNode={props.onDuplicateNode}
+                            onDeleteNode={props.onDeleteNode}
+                            onDropOnNode={props.onDropOnNode}
+                            onDropOnContainer={props.onDropOnContainer}
+                            onReorderNode={props.onReorderNode}
+                            onResizeNode={props.onResizeNode}
+                        />
+                        <Show when={spaceHeld() || isPanning()}>
+                            <div
+                                class={cx(
+                                    panOverlayStyles,
+                                    isPanning()
+                                        ? panOverlayActiveStyles
+                                        : undefined,
+                                )}
+                                onPointerDown={startPan}
+                            />
+                        </Show>
+                    </div>
+                </div>
+            </div>
+        </section>
+    );
+}

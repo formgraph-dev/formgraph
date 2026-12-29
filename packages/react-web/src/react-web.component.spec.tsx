@@ -799,4 +799,332 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
             engine.dispose();
         }
     });
+
+    test("FormRenderer preserves mounted DOM nodes for unchanged fields across engine rebuild", () => {
+        const schemaA: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "swap-preserve",
+            structure: [
+                {
+                    kind: "field",
+                    id: "title",
+                    fieldType: "text",
+                    label: "Title A",
+                },
+                {
+                    kind: "field",
+                    id: "note",
+                    fieldType: "text",
+                    label: "Note",
+                },
+            ],
+        };
+        const schemaB: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "swap-preserve",
+            structure: [
+                {
+                    kind: "field",
+                    id: "title",
+                    fieldType: "text",
+                    label: "Title B",
+                },
+                {
+                    kind: "field",
+                    id: "note",
+                    fieldType: "text",
+                    label: "Note",
+                },
+                {
+                    kind: "field",
+                    id: "extra",
+                    fieldType: "text",
+                    label: "Extra",
+                },
+            ],
+        };
+
+        const engineA = createReactFormEngine({
+            schema: schemaA,
+            values: { title: "Hello" },
+            testIds: { prefix: "sp" },
+        });
+        const engineB = createReactFormEngine({
+            schema: schemaB,
+            values: { title: "Hello" },
+            testIds: { prefix: "sp" },
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+
+        try {
+            flushAct(() => {
+                root.render(
+                    <FormProvider engine={engineA}>
+                        <FormRenderer renderers={referenceRenderers} />
+                    </FormProvider>,
+                );
+            });
+
+            const titleBefore = container.querySelector<HTMLInputElement>(
+                '[data-testid="sp:title"]',
+            );
+            const noteBefore = container.querySelector<HTMLInputElement>(
+                '[data-testid="sp:note"]',
+            );
+            expect(titleBefore).not.toBeNull();
+            expect(noteBefore).not.toBeNull();
+
+            flushAct(() => {
+                root.render(
+                    <FormProvider engine={engineB}>
+                        <FormRenderer renderers={referenceRenderers} />
+                    </FormProvider>,
+                );
+            });
+
+            const titleAfter = container.querySelector<HTMLInputElement>(
+                '[data-testid="sp:title"]',
+            );
+            const noteAfter = container.querySelector<HTMLInputElement>(
+                '[data-testid="sp:note"]',
+            );
+            const extraAfter = container.querySelector<HTMLInputElement>(
+                '[data-testid="sp:extra"]',
+            );
+            expect(titleAfter).toBe(titleBefore);
+            expect(noteAfter).toBe(noteBefore);
+            expect(extraAfter).not.toBeNull();
+            expect(
+                container.querySelector(`label[for="${titleAfter!.id}"]`)
+                    ?.textContent,
+            ).toBe("Title B");
+        } finally {
+            flushAct(() => {
+                root.unmount();
+            });
+            container.remove();
+            engineA.dispose();
+            engineB.dispose();
+        }
+    });
+
+    test("FormRenderer handles fieldType changes, kind changes, group child mutations, and disjoint schema swaps across engine rebuilds", () => {
+        const schema1: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "react-swap-regressions",
+            structure: [
+                {
+                    kind: "field",
+                    id: "morph",
+                    fieldType: "text",
+                    label: "Morph Text",
+                },
+                {
+                    kind: "group",
+                    id: "sec",
+                    label: "Section",
+                    dataScope: false,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "a",
+                            fieldType: "text",
+                            label: "A",
+                        },
+                        {
+                            kind: "field",
+                            id: "b",
+                            fieldType: "text",
+                            label: "B",
+                        },
+                    ],
+                },
+            ],
+        };
+        const schema2: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "react-swap-regressions",
+            structure: [
+                {
+                    kind: "field",
+                    id: "morph",
+                    fieldType: "choice",
+                    label: "Morph Choice",
+                    options: {
+                        source: "static",
+                        items: [
+                            { value: "x", label: "Option X" },
+                            { value: "y", label: "Option Y" },
+                        ],
+                    },
+                },
+                {
+                    kind: "group",
+                    id: "sec",
+                    label: "Section",
+                    dataScope: false,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "a",
+                            fieldType: "text",
+                            label: "A Updated",
+                        },
+                        {
+                            kind: "field",
+                            id: "c",
+                            fieldType: "text",
+                            label: "C",
+                        },
+                    ],
+                },
+            ],
+        };
+        const schema3: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "react-swap-regressions",
+            structure: [
+                {
+                    kind: "content",
+                    id: "morph",
+                    label: "Morph Banner",
+                    description: "Now a callout",
+                },
+                {
+                    kind: "group",
+                    id: "sec",
+                    label: "Scoped Section",
+                    dataScope: true,
+                    children: [
+                        {
+                            kind: "field",
+                            id: "a",
+                            fieldType: "text",
+                            label: "Scoped A",
+                        },
+                    ],
+                },
+            ],
+        };
+        const schema4: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "react-swap-disjoint",
+            structure: [
+                {
+                    kind: "field",
+                    id: "other",
+                    fieldType: "boolean",
+                    label: "Other Flag",
+                },
+            ],
+        };
+
+        const e1 = createReactFormEngine({
+            schema: schema1,
+            values: { morph: "hi", a: "keep-me", b: "bye" },
+            testIds: { prefix: "sr" },
+        });
+        const e2 = createReactFormEngine({
+            schema: schema2,
+            values: { morph: "y", a: "still-here", c: "added" },
+            testIds: { prefix: "sr" },
+        });
+        const e3 = createReactFormEngine({
+            schema: schema3,
+            values: { sec: { a: "scoped-val" } },
+            testIds: { prefix: "sr" },
+        });
+        const e4 = createReactFormEngine({
+            schema: schema4,
+            values: { other: true },
+            testIds: { prefix: "sr" },
+        });
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+
+        try {
+            flushAct(() => {
+                root.render(
+                    <FormProvider engine={e1}>
+                        <FormRenderer renderers={referenceRenderers} />
+                    </FormProvider>,
+                );
+            });
+
+            const aBefore = container.querySelector<HTMLInputElement>(
+                '[data-testid="sr:a"]',
+            );
+            expect(aBefore?.value).toBe("keep-me");
+            expect(
+                container.querySelector('[data-testid="sr:morph"]')?.tagName,
+            ).toBe("INPUT");
+
+            flushAct(() => {
+                root.render(
+                    <FormProvider engine={e2}>
+                        <FormRenderer renderers={referenceRenderers} />
+                    </FormProvider>,
+                );
+            });
+            expect(
+                container.querySelector('[data-testid="sr:morph"]')?.tagName,
+            ).toBe("SELECT");
+            const aAfter2 = container.querySelector<HTMLInputElement>(
+                '[data-testid="sr:a"]',
+            );
+            expect(aAfter2).toBe(aBefore);
+            expect(aAfter2?.value).toBe("still-here");
+            expect(container.querySelector('[data-testid="sr:b"]')).toBeNull();
+            expect(
+                container.querySelector<HTMLInputElement>(
+                    '[data-testid="sr:c"]',
+                )?.value,
+            ).toBe("added");
+
+            flushAct(() => {
+                root.render(
+                    <FormProvider engine={e3}>
+                        <FormRenderer renderers={referenceRenderers} />
+                    </FormProvider>,
+                );
+            });
+            expect(container.textContent).toContain("Morph Banner");
+            expect(container.textContent).toContain("Now a callout");
+            expect(
+                container.querySelector<HTMLInputElement>(
+                    '[data-testid="sr:sec.a"]',
+                )?.value,
+            ).toBe("scoped-val");
+
+            flushAct(() => {
+                root.render(
+                    <FormProvider engine={e4}>
+                        <FormRenderer renderers={referenceRenderers} />
+                    </FormProvider>,
+                );
+            });
+            expect(
+                container.querySelector('[data-testid="sr:sec.a"]'),
+            ).toBeNull();
+            const otherCheckbox = container.querySelector<HTMLInputElement>(
+                '[data-testid="sr:other"]',
+            );
+            expect(otherCheckbox?.type).toBe("checkbox");
+            expect(otherCheckbox?.checked).toBe(true);
+        } finally {
+            flushAct(() => {
+                root.unmount();
+            });
+            container.remove();
+            e1.dispose();
+            e2.dispose();
+            e3.dispose();
+            e4.dispose();
+        }
+    });
 });

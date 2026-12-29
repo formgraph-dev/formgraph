@@ -218,10 +218,10 @@ function HomePage() {
                                 }
                             />
                         </Link>
-                        <Link to="/playground" class={linkResetStyles}>
+                        <Link to="/builder" class={linkResetStyles}>
                             <Button
                                 variant="outlined"
-                                label="Open Playground"
+                                label="Open Form Builder"
                             />
                         </Link>
                         <Link

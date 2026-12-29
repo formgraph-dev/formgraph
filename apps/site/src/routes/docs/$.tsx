@@ -35,13 +35,19 @@ export const Route = createFileRoute("/docs/$")({
 
 const commandActions: readonly CommandAction[] = [
     {
-        id: "open-playground",
-        title: "Open Playground",
+        id: "open-builder",
+        title: "Open Form Builder",
         description:
-            "Experiment with FormGraph schemas and the visual debugger",
-        keywords: ["playground", "sandbox", "editor", "debugger"],
+            "Design FormGraph forms visually, test live rules, and inspect JSON schemas",
+        keywords: [
+            "builder",
+            "form builder",
+            "playground",
+            "editor",
+            "debugger",
+        ],
         onSelect: () => {
-            window.location.assign("/playground");
+            window.location.assign("/builder");
         },
     },
     {

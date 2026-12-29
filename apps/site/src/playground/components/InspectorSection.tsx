@@ -403,7 +403,7 @@ export function ContainerColumnsControl(props: {
         return "all";
     };
 
-    const [scope, setScope] = createSignal<ColumnsScope>(initialScope());
+    const [scope, setScope] = createSignal<ColumnsScope>(untrack(initialScope));
 
     const activeValue = createMemo<number | undefined>(() => {
         const cols = props.columns;
@@ -528,7 +528,9 @@ export function LayoutSection(props: {
         return firstSet ? firstSet.key : "all";
     };
 
-    const [activeBp, setActiveBp] = createSignal<ColumnsScope>(initialBp());
+    const [activeBp, setActiveBp] = createSignal<ColumnsScope>(
+        untrack(initialBp),
+    );
     const current = () => props.layout ?? {};
 
     const activeBpConfig = () => {

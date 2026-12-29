@@ -124,11 +124,11 @@ export function SiteAppBar(props: SiteAppBarProps): JSX.Element {
                                 label="Reference"
                             />
                         </Link>
-                        <Link to="/playground" class={navLinkWrapStyles}>
+                        <Link to="/builder" class={navLinkWrapStyles}>
                             <Button
                                 variant="text"
                                 size="small"
-                                label="Playground"
+                                label="Form Builder"
                             />
                         </Link>
                         <a href="/llms.txt" class={navLinkWrapStyles}>

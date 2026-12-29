@@ -1186,6 +1186,7 @@ export function resizeSchemaNodeSpan(
     schemaText: string,
     nodePath: readonly string[],
     span: number,
+    breakpoint?: LayoutBreakpoint,
 ): string | null {
     if (nodePath.length === 0) return null;
     const clamped = Math.min(12, Math.max(1, Math.round(span)));
@@ -1200,7 +1201,24 @@ export function resizeSchemaNodeSpan(
         const prevLayout = isPlainObject(raw["layout"])
             ? { ...raw["layout"] }
             : {};
-        if (typeof prevLayout["span"] === "number") {
+        if (breakpoint) {
+            if (typeof prevLayout["span"] === "number") {
+                if (breakpoint === "xs") {
+                    prevLayout["span"] = clamped;
+                } else {
+                    prevLayout["span"] = {
+                        xs: prevLayout["span"],
+                        [breakpoint]: clamped,
+                    };
+                }
+            } else {
+                const prevSpan = isPlainObject(prevLayout["span"])
+                    ? { ...prevLayout["span"] }
+                    : {};
+                prevSpan[breakpoint] = clamped;
+                prevLayout["span"] = prevSpan;
+            }
+        } else if (typeof prevLayout["span"] === "number") {
             prevLayout["span"] = clamped;
         } else {
             const prevSpan = isPlainObject(prevLayout["span"])
@@ -1215,4 +1233,583 @@ export function resizeSchemaNodeSpan(
         raw["layout"] = prevLayout;
         list[idx] = raw as unknown as Node;
     });
+}
+
+export interface FoundNodeInfo {
+    readonly node: Node;
+    readonly siblings: readonly Node[];
+    readonly parentPath: readonly string[];
+    readonly index: number;
+}
+
+export function findNodeAtPath(
+    nodes: readonly Node[],
+    path: readonly string[],
+): FoundNodeInfo | null {
+    if (path.length === 0) return null;
+    let currentList: readonly Node[] = nodes;
+    for (let i = 0; i < path.length; i += 1) {
+        const seg = path[i]!;
+        const idx = currentList.findIndex((n) => n.id === seg);
+        if (idx === -1) return null;
+        const found = currentList[idx]!;
+        if (i === path.length - 1) {
+            return {
+                node: found,
+                siblings: currentList,
+                parentPath: path.slice(0, -1),
+                index: idx,
+            };
+        }
+        const raw = found as unknown as Record<string, unknown>;
+        if (raw["kind"] === "group" && Array.isArray(raw["children"])) {
+            currentList = raw["children"] as Node[];
+        } else if (
+            raw["kind"] === "array" &&
+            isPlainObject(raw["item"]) &&
+            Array.isArray(raw["item"]["children"])
+        ) {
+            currentList = raw["item"]["children"] as Node[];
+        } else {
+            return null;
+        }
+    }
+    return null;
+}
+
+export function insertSchemaNode(
+    schemaText: string,
+    parentPath: readonly string[],
+    index: number | null,
+    kind: BuilderAddKind,
+): {
+    readonly schemaText: string;
+    readonly insertedPath: readonly string[];
+} | null {
+    let insertedId: string | null = null;
+    const nextText = updateSchemaJsonWithNodes(
+        schemaText,
+        (_schema, structure) => {
+            const list = findChildArrayAtPath(structure, parentPath);
+            if (!list) return;
+            const created = createNewNode(
+                kind,
+                list.map((n) => n.id),
+            );
+            insertedId = created.id;
+            const pos =
+                index === null
+                    ? list.length
+                    : Math.max(0, Math.min(list.length, index));
+            list.splice(pos, 0, created);
+        },
+    );
+    if (!nextText || !insertedId) return null;
+    return {
+        schemaText: nextText,
+        insertedPath: [...parentPath, insertedId],
+    };
+}
+
+function isDescendantOrSelfPath(
+    candidatePath: readonly string[],
+    ancestorPath: readonly string[],
+): boolean {
+    if (candidatePath.length < ancestorPath.length) return false;
+    for (let i = 0; i < ancestorPath.length; i += 1) {
+        if (candidatePath[i] !== ancestorPath[i]) return false;
+    }
+    return true;
+}
+
+function samePath(a: readonly string[], b: readonly string[]): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+        if (a[i] !== b[i]) return false;
+    }
+    return true;
+}
+
+function isDataNodeInScope(node: Node): boolean {
+    if (node.kind === "content") return false;
+    if (node.kind === "group") return node.dataScope === true;
+    return true;
+}
+
+function findDataScopeNodes(
+    structure: readonly Node[],
+    targetParentPath: readonly string[],
+): readonly Node[] {
+    let scopeNodes: readonly Node[] = structure;
+    let currentList: readonly Node[] = structure;
+    for (const seg of targetParentPath) {
+        const node = currentList.find((n) => n.id === seg);
+        if (!node) return scopeNodes;
+        if (node.kind === "group") {
+            if (node.dataScope === true) {
+                scopeNodes = node.children;
+            }
+            currentList = node.children;
+        } else if (node.kind === "array") {
+            if (node.item.kind === "group") {
+                scopeNodes = node.item.children;
+                currentList = node.item.children;
+            } else {
+                scopeNodes = [node.item];
+                currentList = [];
+            }
+        } else {
+            return scopeNodes;
+        }
+    }
+    return scopeNodes;
+}
+
+function collectDirectScopeDataKeys(
+    nodes: readonly Node[],
+    out: Set<string>,
+): void {
+    for (const node of nodes) {
+        if (node.kind === "content") continue;
+        if (node.kind === "group" && node.dataScope !== true) {
+            collectDirectScopeDataKeys(node.children, out);
+        } else {
+            out.add(node.id);
+        }
+    }
+}
+
+function resolveMovedNodeCollisions(
+    node: Node,
+    siblingIds: readonly string[],
+    scopeDataKeys: Set<string>,
+): Node {
+    const isData = isDataNodeInScope(node);
+    const forbidden = isData ? [...siblingIds, ...scopeDataKeys] : siblingIds;
+    let nextId = node.id;
+    if (forbidden.includes(nextId)) {
+        nextId = makeUniqueId(nextId, forbidden);
+    }
+    if (isData) {
+        scopeDataKeys.add(nextId);
+        if (nextId === node.id) return node;
+        return {
+            ...(node as unknown as Record<string, unknown>),
+            id: nextId,
+        } as unknown as Node;
+    }
+    if (node.kind === "group" && node.dataScope !== true) {
+        const childSiblingIds = node.children.map((c) => c.id);
+        let childrenChanged = false;
+        const nextChildren = node.children.map((child, idx) => {
+            const otherSiblings = childSiblingIds.filter((_, i) => i !== idx);
+            const resolved = resolveMovedNodeCollisions(
+                child,
+                otherSiblings,
+                scopeDataKeys,
+            );
+            if (resolved !== child) {
+                childrenChanged = true;
+                childSiblingIds[idx] = resolved.id;
+            }
+            return resolved;
+        });
+        if (nextId === node.id && !childrenChanged) return node;
+        return {
+            ...(node as unknown as Record<string, unknown>),
+            id: nextId,
+            children: nextChildren,
+        } as unknown as Node;
+    }
+    if (nextId === node.id) return node;
+    return {
+        ...(node as unknown as Record<string, unknown>),
+        id: nextId,
+    } as unknown as Node;
+}
+
+export function moveSchemaNode(
+    schemaText: string,
+    sourceParentPath: readonly string[],
+    nodeId: string,
+    targetParentPath: readonly string[],
+    targetIndex: number,
+): {
+    readonly schemaText: string;
+    readonly movedPath: readonly string[];
+} | null {
+    const sourceNodePath = [...sourceParentPath, nodeId];
+    if (isDescendantOrSelfPath(targetParentPath, sourceNodePath)) {
+        return null;
+    }
+    let movedId: string | null = null;
+    let changed = false;
+    const nextText = updateSchemaJsonWithNodes(
+        schemaText,
+        (_schema, structure) => {
+            const sourceList = findChildArrayAtPath(
+                structure,
+                sourceParentPath,
+            );
+            const targetList = findChildArrayAtPath(
+                structure,
+                targetParentPath,
+            );
+            if (!sourceList || !targetList) return;
+            const fromIdx = sourceList.findIndex((n) => n.id === nodeId);
+            if (fromIdx === -1) return;
+
+            const isSameContainer = samePath(
+                sourceParentPath,
+                targetParentPath,
+            );
+            const clampedRawTarget = Math.max(
+                0,
+                Math.min(targetList.length, targetIndex),
+            );
+            if (
+                isSameContainer &&
+                (clampedRawTarget === fromIdx ||
+                    clampedRawTarget === fromIdx + 1)
+            ) {
+                return;
+            }
+
+            const [moved] = sourceList.splice(fromIdx, 1);
+            if (!moved) return;
+
+            let nodeToInsert = moved;
+            if (!isSameContainer) {
+                const targetIds = targetList.map((n) => n.id);
+                const scopeNodes = findDataScopeNodes(
+                    structure,
+                    targetParentPath,
+                );
+                const scopeDataKeys = new Set<string>();
+                collectDirectScopeDataKeys(scopeNodes, scopeDataKeys);
+                nodeToInsert = resolveMovedNodeCollisions(
+                    moved,
+                    targetIds,
+                    scopeDataKeys,
+                );
+            }
+
+            const adjustedIndex =
+                isSameContainer && fromIdx < clampedRawTarget
+                    ? clampedRawTarget - 1
+                    : clampedRawTarget;
+            targetList.splice(
+                Math.max(0, Math.min(targetList.length, adjustedIndex)),
+                0,
+                nodeToInsert,
+            );
+            movedId = nodeToInsert.id;
+            changed = true;
+        },
+    );
+    if (!nextText || !changed || !movedId) return null;
+    return {
+        schemaText: nextText,
+        movedPath: [...targetParentPath, movedId],
+    };
+}
+
+export function deleteSchemaNode(
+    schemaText: string,
+    nodePath: readonly string[],
+): string | null {
+    if (nodePath.length === 0) return null;
+    const parentPath = nodePath.slice(0, -1);
+    const targetId = nodePath[nodePath.length - 1]!;
+    let removed = false;
+    const nextText = updateSchemaJsonWithNodes(
+        schemaText,
+        (_schema, structure) => {
+            const list = findChildArrayAtPath(structure, parentPath);
+            if (!list) return;
+            const idx = list.findIndex((n) => n.id === targetId);
+            if (idx === -1) return;
+            list.splice(idx, 1);
+            removed = true;
+        },
+    );
+    return removed ? nextText : null;
+}
+
+export function duplicateSchemaNode(
+    schemaText: string,
+    nodePath: readonly string[],
+): {
+    readonly schemaText: string;
+    readonly duplicatedPath: readonly string[];
+} | null {
+    if (nodePath.length === 0) return null;
+    const parentPath = nodePath.slice(0, -1);
+    const targetId = nodePath[nodePath.length - 1]!;
+    let createdId: string | null = null;
+    const nextText = updateSchemaJsonWithNodes(
+        schemaText,
+        (_schema, structure) => {
+            const list = findChildArrayAtPath(structure, parentPath);
+            if (!list) return;
+            const idx = list.findIndex((n) => n.id === targetId);
+            if (idx === -1) return;
+            const copy = duplicateNode(
+                list[idx]!,
+                list.map((n) => n.id),
+            );
+            createdId = copy.id;
+            list.splice(idx + 1, 0, copy);
+        },
+    );
+    if (!nextText || !createdId) return null;
+    return {
+        schemaText: nextText,
+        duplicatedPath: [...parentPath, createdId],
+    };
+}
+
+export function updateSchemaNodeAtPath(
+    schemaText: string,
+    nodePath: readonly string[],
+    updater: (node: Node) => Node,
+): {
+    readonly schemaText: string;
+    readonly nextPath: readonly string[];
+} | null {
+    if (nodePath.length === 0) return null;
+    const parentPath = nodePath.slice(0, -1);
+    const targetId = nodePath[nodePath.length - 1]!;
+    let updatedId: string | null = null;
+    const nextText = updateSchemaJsonWithNodes(
+        schemaText,
+        (_schema, structure) => {
+            const list = findChildArrayAtPath(structure, parentPath);
+            if (!list) return;
+            const idx = list.findIndex((n) => n.id === targetId);
+            if (idx === -1) return;
+            const nextNode = updater(list[idx]!);
+            if (
+                nextNode.id !== targetId &&
+                (!nextNode.id.trim() ||
+                    list.some(
+                        (sibling, sIdx) =>
+                            sIdx !== idx && sibling.id === nextNode.id,
+                    ))
+            ) {
+                return;
+            }
+            list[idx] = nextNode;
+            updatedId = nextNode.id;
+        },
+    );
+    if (!nextText || !updatedId) return null;
+    return {
+        schemaText: nextText,
+        nextPath: [...parentPath, updatedId],
+    };
+}
+
+export interface DesignSchemaResult {
+    readonly schema: FormSchema;
+    readonly conditionalPaths: ReadonlySet<string>;
+}
+
+function stripLogicFromNode(
+    raw: Record<string, unknown>,
+    parentPath: readonly string[],
+    conditionalPaths: Set<string>,
+    options?: { readonly preserveParentPath?: boolean },
+): void {
+    const id = typeof raw["id"] === "string" ? raw["id"] : "";
+    const currentPath =
+        options?.preserveParentPath || !id ? parentPath : [...parentPath, id];
+
+    if (isPlainObject(raw["conditions"])) {
+        if ("visible" in raw["conditions"]) {
+            conditionalPaths.add(currentPath.join("/"));
+        }
+        delete raw["conditions"];
+    }
+
+    delete raw["rules"];
+    delete raw["validations"];
+    delete raw["validators"];
+    delete raw["asyncValidations"];
+    delete raw["asyncValidators"];
+    delete raw["computed"];
+    delete raw["compute"];
+    delete raw["derive"];
+    delete raw["effects"];
+    delete raw["onSelect"];
+    delete raw["onChange"];
+
+    if (raw["kind"] === "field" && isPlainObject(raw["options"])) {
+        const opts = raw["options"];
+        if (opts["source"] === "provider") {
+            const providerId =
+                typeof opts["providerId"] === "string"
+                    ? opts["providerId"]
+                    : "provider";
+            raw["options"] = {
+                source: "static",
+                items: [
+                    {
+                        value: "__preview__",
+                        label: `Dynamic options (${providerId})`,
+                    },
+                ],
+            };
+        }
+    }
+
+    if (raw["kind"] === "group" && Array.isArray(raw["children"])) {
+        for (const child of raw["children"]) {
+            if (isPlainObject(child)) {
+                stripLogicFromNode(child, currentPath, conditionalPaths);
+            }
+        }
+    } else if (raw["kind"] === "array") {
+        const minItems =
+            typeof raw["minItems"] === "number" ? raw["minItems"] : 0;
+        if (minItems < 1) {
+            raw["minItems"] = 1;
+        }
+        if (typeof raw["maxItems"] === "number" && raw["maxItems"] < 1) {
+            delete raw["maxItems"];
+        }
+        if (isPlainObject(raw["item"])) {
+            stripLogicFromNode(raw["item"], currentPath, conditionalPaths, {
+                preserveParentPath: true,
+            });
+        }
+    }
+}
+
+export type CanvasDropPayload =
+    | {
+          readonly kind: "node";
+          readonly parentPath: readonly string[];
+          readonly nodeId: string;
+      }
+    | {
+          readonly kind: "palette";
+          readonly addKind: BuilderAddKind;
+      };
+
+export function applyDropOnNode(
+    schemaText: string,
+    targetParentPath: readonly string[],
+    targetNodeId: string,
+    edge: "before" | "after",
+    payload: CanvasDropPayload,
+): {
+    readonly schemaText: string;
+    readonly activePath: readonly string[];
+} | null {
+    const parsed = parseSchemaForBuilder(schemaText);
+    if (!parsed) return null;
+    const found = findNodeAtPath(parsed.nodes, [
+        ...targetParentPath,
+        targetNodeId,
+    ]);
+    if (!found) return null;
+    const targetIndex = edge === "before" ? found.index : found.index + 1;
+
+    if (payload.kind === "palette") {
+        const res = insertSchemaNode(
+            schemaText,
+            targetParentPath,
+            targetIndex,
+            payload.addKind,
+        );
+        return res
+            ? { schemaText: res.schemaText, activePath: res.insertedPath }
+            : null;
+    }
+
+    const res = moveSchemaNode(
+        schemaText,
+        payload.parentPath,
+        payload.nodeId,
+        targetParentPath,
+        targetIndex,
+    );
+    return res
+        ? { schemaText: res.schemaText, activePath: res.movedPath }
+        : null;
+}
+
+export function applyDropOnContainer(
+    schemaText: string,
+    targetParentPath: readonly string[],
+    payload: CanvasDropPayload,
+): {
+    readonly schemaText: string;
+    readonly activePath: readonly string[];
+} | null {
+    if (payload.kind === "palette") {
+        const res = insertSchemaNode(
+            schemaText,
+            targetParentPath,
+            null,
+            payload.addKind,
+        );
+        return res
+            ? { schemaText: res.schemaText, activePath: res.insertedPath }
+            : null;
+    }
+
+    const parsed = parseSchemaForBuilder(schemaText);
+    if (!parsed) return null;
+    let targetLength = parsed.nodes.length;
+    if (targetParentPath.length > 0) {
+        const found = findNodeAtPath(parsed.nodes, targetParentPath);
+        if (!found) return null;
+        const raw = found.node as unknown as Record<string, unknown>;
+        if (raw["kind"] === "group" && Array.isArray(raw["children"])) {
+            targetLength = raw["children"].length;
+        } else if (
+            raw["kind"] === "array" &&
+            isPlainObject(raw["item"]) &&
+            Array.isArray(raw["item"]["children"])
+        ) {
+            targetLength = raw["item"]["children"].length;
+        } else {
+            return null;
+        }
+    }
+
+    const res = moveSchemaNode(
+        schemaText,
+        payload.parentPath,
+        payload.nodeId,
+        targetParentPath,
+        targetLength,
+    );
+    return res
+        ? { schemaText: res.schemaText, activePath: res.movedPath }
+        : null;
+}
+
+export function createDesignSchema(schema: FormSchema): DesignSchemaResult {
+    const cloned = structuredClone(schema) as unknown as Record<
+        string,
+        unknown
+    >;
+    const conditionalPaths = new Set<string>();
+    delete cloned["rules"];
+    delete cloned["submission"];
+    delete cloned["effects"];
+    if (Array.isArray(cloned["structure"])) {
+        for (const node of cloned["structure"]) {
+            if (isPlainObject(node)) {
+                stripLogicFromNode(node, [], conditionalPaths);
+            }
+        }
+    }
+    return {
+        schema: cloned as unknown as FormSchema,
+        conditionalPaths,
+    };
 }

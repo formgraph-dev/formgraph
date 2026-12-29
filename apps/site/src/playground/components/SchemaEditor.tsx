@@ -1,7 +1,6 @@
 import { css } from "$css";
 import { Button } from "@pureform/solid-web/button";
 import { CopyButton } from "@pureform/solid-web/copy-button";
-import { Select } from "@pureform/solid-web/select";
 import { Text } from "@pureform/solid-web/text";
 import {
     createMemo,
@@ -11,11 +10,7 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
-import {
-    formatPresetSchema,
-    getPresetById,
-    PLAYGROUND_PRESETS,
-} from "../presets";
+import { formatPresetSchema, getPresetById } from "../presets";
 import type { SchemaValidationResult } from "../validateSchema";
 import { ConfirmDialog } from "./ConfirmDialog";
 
@@ -31,7 +26,7 @@ const toolbarStyles = css({
     display: "flex",
     flexWrap: "wrap",
     alignItems: "center",
-    justifyContent: "space-between",
+    justifyContent: "flex-end",
     gap: "0.5rem",
 });
 
@@ -40,10 +35,6 @@ const toolbarGroupStyles = css({
     flexWrap: "wrap",
     alignItems: "center",
     gap: "0.5rem",
-});
-
-const presetSelectWrapStyles = css({
-    minWidth: "12rem",
 });
 
 const textareaStyles = css({
@@ -102,7 +93,6 @@ export interface SchemaEditorProps {
     readonly presetId: string;
     readonly schemaText: string;
     readonly validation: SchemaValidationResult;
-    readonly onSelectPreset: (id: string) => void;
     readonly onChangeSchemaText: (text: string) => void;
     readonly onFormat: () => void;
     readonly onReset: () => void;
@@ -110,9 +100,6 @@ export interface SchemaEditorProps {
 
 export function SchemaEditor(props: SchemaEditorProps): SolidElement {
     const [confirmResetOpen, setConfirmResetOpen] = createSignal(false);
-    const presetItems = createMemo(() =>
-        PLAYGROUND_PRESETS.map((p) => ({ value: p.id, label: p.title })),
-    );
     const presetSchemaText = createMemo(() =>
         formatPresetSchema(getPresetById(props.presetId).schema),
     );
@@ -134,20 +121,6 @@ export function SchemaEditor(props: SchemaEditorProps): SolidElement {
     return (
         <div class={editorContainerStyles}>
             <div class={toolbarStyles}>
-                <div class={toolbarGroupStyles}>
-                    <div class={presetSelectWrapStyles}>
-                        <Select
-                            variant="outlined"
-                            label="Preset"
-                            aria-label="Choose schema preset"
-                            value={props.presetId}
-                            items={presetItems()}
-                            onValueChange={(d) => {
-                                if (d.value) props.onSelectPreset(d.value);
-                            }}
-                        />
-                    </div>
-                </div>
                 <div class={toolbarGroupStyles}>
                     <Button
                         variant="outlined"

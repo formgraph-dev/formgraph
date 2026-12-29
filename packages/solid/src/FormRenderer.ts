@@ -27,7 +27,6 @@ import {
     createComponent,
     createMemo,
     dynamicComponent,
-    untrack,
     type Accessor,
     type Element as SolidElement,
 } from "solid-js";
@@ -184,6 +183,7 @@ function GroupNodeView(props: {
             return state().visible || resolved().renderHidden;
         },
         children: (_shown) => {
+            const parentAccessor = () => props.compiled;
             const renderBody = (): SolidElement =>
                 createComponent(Renderer, {
                     get controller() {
@@ -200,24 +200,33 @@ function GroupNodeView(props: {
                     },
                     get children() {
                         return renderChildren(
-                            props.compiled,
+                            parentAccessor,
                             props.rowIndices,
                             props.ctx,
                         );
                     },
                 });
 
-            if (props.compiled.isDataNode) {
-                return createComponent(ScopeProvider, {
-                    get scope() {
-                        return controller();
-                    },
-                    get children() {
-                        return renderBody();
-                    },
-                });
-            }
-            return renderBody();
+            return createComponent(Show, {
+                get when() {
+                    return props.compiled.isDataNode;
+                },
+                get fallback() {
+                    return renderBody();
+                },
+                // Parameter is required so Solid's <Show> sees fn.length > 0
+                // and invokes this as a render callback instead of inserting
+                // the function itself into a JSX hole (which breaks SSR hydration).
+                children: (_scoped) =>
+                    createComponent(ScopeProvider, {
+                        get scope() {
+                            return controller();
+                        },
+                        get children() {
+                            return renderBody();
+                        },
+                    }),
+            });
         },
     });
 }
@@ -258,12 +267,13 @@ function ArrayNodeView(props: {
             ...props.rowIndices(),
             indexAccessor(),
         ]);
+        const parentAccessor = () => props.compiled;
         return createComponent(ScopeProvider, {
             get scope() {
                 return controller().row(indexAccessor());
             },
             get children() {
-                return renderChildren(props.compiled, nextIndices, props.ctx);
+                return renderChildren(parentAccessor, nextIndices, props.ctx);
             },
         });
     };
@@ -465,47 +475,33 @@ function resolveCompiledChild(
 }
 
 function renderNode(
-    compiled: CompiledNode,
-    parent: CompiledNode | undefined,
+    kind: CompiledNode["kind"],
+    compiled: Accessor<CompiledNode>,
+    parent: Accessor<CompiledNode | undefined>,
     rowIndices: Accessor<readonly number[]>,
     ctx: Accessor<WalkContext>,
 ): SolidElement {
-    switch (compiled.kind) {
+    const nodeProps = {
+        get compiled() {
+            return compiled() as never;
+        },
+        get parent() {
+            return parent();
+        },
+        rowIndices,
+        ctx,
+    };
+    switch (kind) {
         case "field":
-            return createComponent(FieldNodeView, {
-                compiled: compiled as CompiledNode<Field>,
-                parent,
-                rowIndices,
-                ctx,
-            });
+            return createComponent(FieldNodeView, nodeProps);
         case "group":
-            return createComponent(GroupNodeView, {
-                compiled: compiled as CompiledNode<Group>,
-                parent,
-                rowIndices,
-                ctx,
-            });
+            return createComponent(GroupNodeView, nodeProps);
         case "array":
-            return createComponent(ArrayNodeView, {
-                compiled: compiled as CompiledNode<ArrayNode>,
-                parent,
-                rowIndices,
-                ctx,
-            });
+            return createComponent(ArrayNodeView, nodeProps);
         case "dynamic-group":
-            return createComponent(DynamicGroupNodeView, {
-                compiled: compiled as CompiledNode<DynamicGroup>,
-                parent,
-                rowIndices,
-                ctx,
-            });
+            return createComponent(DynamicGroupNodeView, nodeProps);
         case "content":
-            return createComponent(ContentNodeView, {
-                compiled: compiled as CompiledNode<Content>,
-                parent,
-                rowIndices,
-                ctx,
-            });
+            return createComponent(ContentNodeView, nodeProps);
     }
 }
 
@@ -516,22 +512,30 @@ function ChildNodeSlot(props: {
     readonly ctx: Accessor<WalkContext>;
     readonly version?: Accessor<unknown>;
 }): SolidElement {
+    let lastResolved: CompiledNode | undefined;
     const child = createMemo(() => {
         props.version?.();
-        return resolveCompiledChild(
+        const next = resolveCompiledChild(
             props.schemaPath(),
             props.rowIndices(),
             props.ctx(),
         );
+        if (next) lastResolved = next;
+        return next;
     });
+    const childKind = createMemo(() => child()?.kind);
+    const compiledAccessor: Accessor<CompiledNode> = () =>
+        child() ?? lastResolved!;
+
     return createKeyedShow({
         get when() {
-            return child();
+            return childKind();
         },
-        children: (resolvedChild) =>
+        children: (kind) =>
             renderNode(
-                resolvedChild,
-                untrack(() => props.parent()),
+                kind,
+                compiledAccessor,
+                props.parent,
                 props.rowIndices,
                 props.ctx,
             ),
@@ -539,20 +543,19 @@ function ChildNodeSlot(props: {
 }
 
 function renderChildren(
-    parent: CompiledNode,
+    parent: Accessor<CompiledNode>,
     rowIndices: Accessor<readonly number[]>,
     ctx: Accessor<WalkContext>,
 ): SolidElement {
-    const parentAccessor = () => parent;
     return createComponent(For, {
         get each() {
-            return parent.children;
+            return parent().children;
         },
         keyed: (p: SchemaPath) => p,
         children: (childPath) =>
             createComponent(ChildNodeSlot, {
                 schemaPath: childPath,
-                parent: parentAccessor,
+                parent,
                 rowIndices,
                 ctx,
             }),

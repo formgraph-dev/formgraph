@@ -73,4 +73,4 @@ When no debug probe is attached, hot paths check a single boolean flag (`host.ac
 - **No inline code in contracts.** Because contracts must remain serializable and safe to accept from untrusted sources, you cannot attach anonymous JavaScript callbacks inside a schema JSON document. Custom behavior must be registered by name on the host.
 - **Parsed values only in core.** The engine stores parsed domain values, not raw keystroke strings. Renderers own transient text state (such as a partially typed number or date) and report parse failures through input errors.
 
-To see the architecture in action, try the [Getting Started](/docs/tutorials/getting-started) tutorial, explore the [Playground](/playground), or look up concrete signatures in [Engine API](/docs/reference/engine-api) and [Schema Format](/docs/reference/schema-format).
+To see the architecture in action, try the [Getting Started](/docs/tutorials/getting-started) tutorial, explore the [Form Builder](/builder), or look up concrete signatures in [Engine API](/docs/reference/engine-api) and [Schema Format](/docs/reference/schema-format).
