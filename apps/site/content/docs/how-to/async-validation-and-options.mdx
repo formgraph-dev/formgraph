@@ -11,12 +11,12 @@ Wire asynchronous server checks into `asyncValidations` and populate choice fiel
 
 ## 1. Register an async validation source
 
-Register a `ValidationSource` on a registry with `registry.source(id, fn, opts)`. Return `true` when valid, or a notice object (`{ code, message, severity }`) when invalid. Pass `ctx.signal` to `fetch` (or check `ctx.signal.aborted`) so superseded requests cancel cleanly.
+Register a `ValidationSource` on a registry with `registry.validationSource(id, fn, opts)`. Return `true` when valid, or a notice object (`{ code, message, severity }`) when invalid. Pass `ctx.signal` to `fetch` (or check `ctx.signal.aborted`) so superseded requests cancel cleanly.
 
 ```ts
 import { createRegistry } from "@formgraph/engine";
 
-export const registry = createRegistry().source(
+export const registry = createRegistry().validationSource(
     "check-username",
     async ({ value, included }, ctx) => {
         if (typeof value !== "string" || value.length === 0) return true;
@@ -83,7 +83,7 @@ export const engine = createFormEngine({
 });
 ```
 
-> **Likely failure:** Leaving `ctx.signal` unused in `fetch` wastes server requests during rapid typing, and omitting a matching `registry.source("check-username", ...)` causes a missing-source diagnostic at compile/runtime.
+> **Likely failure:** Leaving `ctx.signal` unused in `fetch` wastes server requests during rapid typing, and omitting a matching `registry.validationSource("check-username", ...)` causes a missing-source diagnostic at compile/runtime.
 
 ## 3. Configure cascading options with `source: "map"`
 
@@ -130,13 +130,13 @@ For static parent-child option lists (such as country -> state), use `options: {
 
 ## 4. Register a remote options provider with pagination and search
 
-For server-backed selects, register a `provider` (and optional `queryTransformer`, `resultTransformer`, and `selectedResolver`) on your registry.
+For server-backed selects, register an `optionsProvider` (and optional `queryTransformer`, `resultTransformer`, and `selectedResolver`) on your registry.
 
 ```ts
 import { createRegistry } from "@formgraph/engine";
 
 export const optionsRegistry = createRegistry()
-    .provider(
+    .optionsProvider(
         "cities",
         async (request, ctx) => {
             const params = new URLSearchParams(
@@ -192,7 +192,7 @@ Reference the provider in the schema:
         queryDebounceMs: 250,
         cache: { ttlMs: 60_000 },
     },
-    resolveSelectedSourceId: "cities-selected",
+    selectedResolverId: "cities-selected",
     cascade: {
         dependsOn: ["/country"],
         whenEmpty: "disable",
@@ -201,7 +201,7 @@ Reference the provider in the schema:
 }
 ```
 
-> **Likely failure:** Loading an existing record whose saved `city` value is not on page 1 of a paginated provider—or changing `country` with `onChange: "keep-if-valid"`—leaves the label unresolved or emits `W_CASCADE_UNVERIFIABLE` and clears the city unless you both register a `selectedResolver` and wire its ID via `resolveSelectedSourceId`.
+> **Likely failure:** Loading an existing record whose saved `city` value is not on page 1 of a paginated provider—or changing `country` with `onChange: "keep-if-valid"`—leaves the label unresolved or emits `W_CASCADE_UNVERIFIABLE` and clears the city unless you both register a `selectedResolver` and wire its ID via `selectedResolverId`.
 
 ## 5. Drive search, pagination, and loading states in your UI
 

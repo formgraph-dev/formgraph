@@ -373,7 +373,7 @@ export function isFakeSourceHeldPending(candidate: unknown): boolean {
 
 // ─── Typed Aliases (11 §9) ────────────────────────────────────────────────────
 
-export function fakeProvider<I = Json, O = unknown>(
+export function fakeOptionsProvider<I = Json, O = unknown>(
     impl?: (input: I, ctx: SourceCtx) => O | Promise<O>,
 ): FakeSource<I, O> & OptionsProvider {
     return fakeSource<I, O>(impl) as FakeSource<I, O> & OptionsProvider;

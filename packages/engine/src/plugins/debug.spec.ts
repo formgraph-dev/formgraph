@@ -138,7 +138,7 @@ describe("debug plugin (22 §8 acceptance criteria)", () => {
         >(async () => [{ value: "US", label: "United States" }]);
         const reg = createCoreRegistry()
             .plugin(debug)
-            .provider("countries", providerFn);
+            .optionsProvider("countries", providerFn);
         const engine = createCoreEngine({
             schema: makeSchema(),
             registry: reg,

@@ -337,10 +337,10 @@ export function buildPlaygroundRegistry(
             createMockSelectedResolver(provider);
     }
 
-    const sources: Record<string, ValidationSource> = {};
+    const validationSources: Record<string, ValidationSource> = {};
     for (const source of options.validationSources) {
         if (!source.id.trim()) continue;
-        sources[source.id] = createMockValidationSource(source);
+        validationSources[source.id] = createMockValidationSource(source);
     }
 
     const targetIds = new Set<string>([
@@ -362,9 +362,9 @@ export function buildPlaygroundRegistry(
             "json-logic": createJsonLogicEvaluator(),
         },
         plugins: [debug, icu],
-        providers,
+        optionsProviders: providers,
         selectedResolvers,
-        sources,
+        validationSources,
         submitTargets,
     });
 }

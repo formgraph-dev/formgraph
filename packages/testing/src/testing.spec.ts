@@ -14,7 +14,7 @@ import {
     createTestEngine,
     fakeAssetStore,
     fakeEntitySource,
-    fakeProvider,
+    fakeOptionsProvider,
     fakeSource,
     fakeSubmitTarget,
     fakeValidationSource,
@@ -327,7 +327,7 @@ describe("createTestEngine & fixtures", () => {
                 : [],
         ).delay(50);
 
-        const cities = fakeProvider(() => ({
+        const cities = fakeOptionsProvider(() => ({
             options: [{ value: "ber", label: "Berlin" }],
             nextState: null,
         })).delay(40);
@@ -339,7 +339,7 @@ describe("createTestEngine & fixtures", () => {
             schema,
             registry: {
                 validationSources: { checkUsername },
-                providers: { cities },
+                optionsProviders: { cities },
                 entitySources: { e: entity },
                 submitTargets: { s: submit },
             },

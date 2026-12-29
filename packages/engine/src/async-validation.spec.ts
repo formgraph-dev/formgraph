@@ -29,7 +29,7 @@ describe("Async validation (Phase 8)", () => {
         const d2 = deferred<true | { message: string }>();
         let callIndex = 0;
 
-        const reg = createRegistry().source(
+        const reg = createRegistry().validationSource(
             "check-username",
             async ({ value }, ctx) => {
                 const entry = { value, aborted: false };
@@ -104,7 +104,7 @@ describe("Async validation (Phase 8)", () => {
         const spy = vi.fn<() => Promise<{ message: string }>>(async () => ({
             message: "Async error",
         }));
-        const reg = createRegistry().source("unique", spy);
+        const reg = createRegistry().validationSource("unique", spy);
 
         const schema: FormSchema = {
             schemaVersion: "0.1",
@@ -160,7 +160,7 @@ describe("Async validation (Phase 8)", () => {
         >(async ({ value }: { value: unknown }) =>
             value === "taken" ? { message: "Taken" } : (true as const),
         );
-        const reg = createRegistry().source("check", spy, {
+        const reg = createRegistry().validationSource("check", spy, {
             cacheSize: 2,
             cacheTtlMs: 60_000,
         });
@@ -221,7 +221,7 @@ describe("Async validation (Phase 8)", () => {
         >(async ({ value }: { value: unknown }) =>
             value === "bad" ? { message: "Still bad" } : (true as const),
         );
-        const reg = createRegistry().source("verify", spy);
+        const reg = createRegistry().validationSource("verify", spy);
 
         const schema: FormSchema = {
             schemaVersion: "0.1",
@@ -260,7 +260,7 @@ describe("Async validation (Phase 8)", () => {
 
     it("aborts stale in-flight blur async validation when value changes", async () => {
         const d1 = deferred<true | { message: string }>();
-        const reg = createRegistry().source(
+        const reg = createRegistry().validationSource(
             "check-blur",
             async () => d1.promise,
         );
@@ -307,7 +307,7 @@ describe("Async validation (Phase 8)", () => {
     it("applies rule-specific severity on shared cache hits, expires settled TTL, and skips submit when awaitAsync is false", async () => {
         const reg = createRegistry();
         let calls = 0;
-        reg.source(
+        reg.validationSource(
             "shared",
             () => {
                 calls += 1;
@@ -316,7 +316,7 @@ describe("Async validation (Phase 8)", () => {
             { cacheSize: 16, cacheTtlMs: 25 },
         );
         const pending = deferred<true | { message: string }>();
-        reg.source("slow", () => pending.promise);
+        reg.validationSource("slow", () => pending.promise);
         reg.submitTarget("noop", () => ({}));
 
         const schema: FormSchema = {

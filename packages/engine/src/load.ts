@@ -109,8 +109,8 @@ export function buildCompileRegistry(
             validators:
                 validatorNamesOverride ?? new Set(reg.validators.keys()),
             functions: new Set(reg.functions.keys()),
-            validationSources: new Set(reg.sources.keys()),
-            providers: new Set(reg.providers.keys()),
+            validationSources: new Set(reg.validationSources.keys()),
+            optionsProviders: new Set(reg.optionsProviders.keys()),
             queryTransformers: new Set(reg.queryTransformers.keys()),
             resultTransformers: new Set(reg.resultTransformers.keys()),
             selectedResolvers: new Set(reg.selectedResolvers.keys()),
@@ -137,7 +137,9 @@ export function buildCompileRegistry(
             : reg?.validators
               ? { validators: reg.validators.names() }
               : {}),
-        ...(reg?.providers ? { providers: new Set(reg.providers.keys()) } : {}),
+        ...(reg?.optionsProviders
+            ? { optionsProviders: new Set(reg.optionsProviders.keys()) }
+            : {}),
         ...(reg?.queryTransformers
             ? { queryTransformers: new Set(reg.queryTransformers.keys()) }
             : {}),
@@ -147,8 +149,8 @@ export function buildCompileRegistry(
         ...(reg?.selectedResolvers
             ? { selectedResolvers: new Set(reg.selectedResolvers.keys()) }
             : {}),
-        ...(reg?.sources
-            ? { validationSources: new Set(reg.sources.keys()) }
+        ...(reg?.validationSources
+            ? { validationSources: new Set(reg.validationSources.keys()) }
             : {}),
         ...(reg?.schemaSources
             ? { schemaSources: new Set(reg.schemaSources.keys()) }

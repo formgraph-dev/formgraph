@@ -642,15 +642,17 @@ describe("drafts plugin", () => {
                 },
             ],
         };
-        const optReg = createCoreRegistry().provider("regions", (req) => {
-            const country = (req as { deps?: Record<string, unknown> }).deps?.[
-                "/country"
-            ];
-            providerCalls.push(country);
-            return country === "CA"
-                ? [{ value: "ON", label: "Ontario" }]
-                : [{ value: "NY", label: "New York" }];
-        });
+        const optReg = createCoreRegistry().optionsProvider(
+            "regions",
+            (req) => {
+                const country = (req as { deps?: Record<string, unknown> })
+                    .deps?.["/country"];
+                providerCalls.push(country);
+                return country === "CA"
+                    ? [{ value: "ON", label: "Ontario" }]
+                    : [{ value: "NY", label: "New York" }];
+            },
+        );
         const engine = createFormEngine({
             schema: optSchema,
             registry: optReg,

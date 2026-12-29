@@ -101,7 +101,7 @@ validators.registerSchema(
 ```
 
 **Common failures:**
-- **Async Standard Schema throws in `registerSchema`:** `ValidatorRegistry.registerSchema` runs during synchronous validation and throws if `schema["~standard"].validate(value)` returns a `Promise`. For async checks, register a `ValidationSource` with `registry.source(...)` instead.
+- **Async Standard Schema throws in `registerSchema`:** `ValidatorRegistry.registerSchema` runs during synchronous validation and throws if `schema["~standard"].validate(value)` returns a `Promise`. For async checks, register a `ValidationSource` with `registry.validationSource(...)` instead.
 
 ## 4. Migrate persisted schemas across major versions
 

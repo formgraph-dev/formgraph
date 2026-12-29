@@ -521,12 +521,12 @@ createFormEngine({ …, testIds?: { prefix?: string; format?: (path: DataPath) =
 `@formgraph/testing` (dev dependency):
 
 ```ts
-import { createTestEngine, fakeEntitySource, fakeProvider } from '@formgraph/testing';
+import { createTestEngine, fakeEntitySource, fakeOptionsProvider } from '@formgraph/testing';
 
 const t = await createTestEngine({
   schema: fixture('order@1'),                 // contract fixtures: inline or from a fixtures folder; loaded with loadSchema
   registry: { entitySources: { order: fakeEntitySource(({ id }) => orders[id]) },
-              providers: { cities: fakeProvider((query) => cityList[query.deps.country]) } },   // identity transformer: query = { state, query, deps }
+              optionsProviders: { cities: fakeOptionsProvider((query) => cityList[query.deps.country]) } },   // identity transformer: query = { state, query, deps }
   params: { id: 42 },
 });
 await t.ready;
@@ -545,7 +545,7 @@ expect(t.submitted).toEqual([{ payload: { … }, mode: 'full' }]);   // recordin
     // .calls: { input, ctx, aborted }[]   .delay(ms)   .fail(err)   .pending() → resolve/reject a held call by hand
     ```
 
-    `fakeProvider`, `fakeEntitySource`, `fakeSchemaSource`, `fakeValidationSource`, `fakeLocaleSource`, `fakeSelectedResolver` and `fakeSubmitTarget` are typed aliases. Fakes honour `ctx.signal`: an aborted call rejects with `AbortError` and is recorded as `aborted`, so race and generation tests can assert on it.
+    `fakeOptionsProvider`, `fakeEntitySource`, `fakeSchemaSource`, `fakeValidationSource`, `fakeLocaleSource`, `fakeSelectedResolver` and `fakeSubmitTarget` are typed aliases. Fakes honour `ctx.signal`: an aborted call rejects with `AbortError` and is recorded as `aborted`, so race and generation tests can assert on it.
 
 - **Submit target.** Unless the test registers one, `createTestEngine` registers a recording `fakeSubmitTarget` under the contract's `targetId`; `t.submitted` reads its calls.
 - **`fill`** writes leaves only. A path into a missing row throws, with a hint to `insert()` first; rows are never created implicitly.

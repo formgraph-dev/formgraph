@@ -812,8 +812,8 @@ describe("assets plugin", () => {
                 s3: { upload: () => uploadDeferred.promise },
             },
         })
-            .source("checkTitle", () => titleCheck.promise)
-            .source("checkAvatar", ({ value }) => {
+            .validationSource("checkTitle", () => titleCheck.promise)
+            .validationSource("checkAvatar", ({ value }) => {
                 avatarCheckCalls += 1;
                 const ref = (value as { ref?: string } | null)?.ref;
                 if (!ref) return true;
@@ -911,8 +911,8 @@ describe("assets plugin", () => {
                 s3: { upload: () => uploadDeferred.promise },
             },
         })
-            .source("checkTitle", () => titleCheck.promise)
-            .source("checkAvatar", ({ value }) => {
+            .validationSource("checkTitle", () => titleCheck.promise)
+            .validationSource("checkAvatar", ({ value }) => {
                 avatarCheckCalls += 1;
                 const ref = (value as { ref?: string } | null)?.ref;
                 if (!ref) return true;

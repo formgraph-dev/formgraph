@@ -222,6 +222,7 @@ export {
     defineEvaluator,
     defineFieldType,
     defineOptionsProvider,
+    defineSelectedResolver,
     defineValidationSource,
     defineValidator,
     type FieldTypeDef,

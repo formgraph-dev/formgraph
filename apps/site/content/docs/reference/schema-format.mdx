@@ -148,7 +148,7 @@ Permitted in `FormSchemaInput.nodes` and expanded before compilation. See [Macro
 | `number` | `number \| null` | `min?`, `max?`, `step?`, `precision?` | `variant?: "input" \| "slider" \| "x-*"`, `format?: "plain" \| "currency" \| "percent"`, `currency?`, `stepper?`, `prefix?`, `suffix?` |
 | `boolean` | `boolean` | — | `variant?: "checkbox" \| "switch" \| "x-*"` |
 | `date-time` | `string` | `granularity?: "date" \| "time" \| "date-time"`, `timezone?`, `min?: string \| Expression`, `max?: string \| Expression` | `variant?: "calendar" \| "input" \| "x-*"`, `displayFormat?` |
-| `choice` | `Scalar \| null` | `options?`, `cascade?`, `autoSelectSingle?`, `onSelect?`, `resolveSelectedSourceId?`, `validateInOptions?` | `variant?: "select" \| "radio" \| "buttons" \| "combobox" \| "x-*"`, `columns?`, `clearable?` |
+| `choice` | `Scalar \| null` | `options?`, `cascade?`, `autoSelectSingle?`, `onSelect?`, `selectedResolverId?`, `validateInOptions?` | `variant?: "select" \| "radio" \| "buttons" \| "combobox" \| "x-*"`, `columns?`, `clearable?` |
 | `multi-choice` | `Scalar[]` | All `choice` config plus `minSelected?`, `maxSelected?` | Same as `choice` (`ChoiceUi`) |
 | `asset` | `AssetRef \| null` | `storeId` (required), `accept?: string[]`, `maxBytes?`, `concurrency?` | `variant?: "dropzone" \| "button" \| "x-*"`, `showPreview?` |
 | `multi-asset` | `AssetRef[]` | All `asset` config plus `maxFiles?` | Same as `asset` (`AssetUi`) |
@@ -290,7 +290,7 @@ All properties on `Limits` are optional; omitted entries fall back to `DEFAULT_L
 
 `AllowList` is `Partial<Record<AllowableRegistry, readonly string[]>>`. When a registry kind is present in `allow`, referencing any ID not in the list emits `E_NOT_ALLOWED`.
 
-Valid `AllowableRegistry` keys: `fieldTypes`, `macros`, `evaluators`, `functions`, `validators`, `validationSources`, `providers`, `queryTransformers`, `resultTransformers`, `selectedResolvers`, `schemaSources`, `entitySources`, `inboundTransformers`, `outboundTransformers`, `submitTargets`, `assetStores`, `localeSources`, `textFormatters`, `effectHandlers`.
+Valid `AllowableRegistry` keys: `fieldTypes`, `macros`, `evaluators`, `functions`, `validators`, `validationSources`, `optionsProviders`, `queryTransformers`, `resultTransformers`, `selectedResolvers`, `schemaSources`, `entitySources`, `inboundTransformers`, `outboundTransformers`, `submitTargets`, `assetStores`, `localeSources`, `textFormatters`, `effectHandlers`.
 
 ## Diagnostics
 

@@ -384,7 +384,7 @@ describe("validate & normalize", () => {
                     fieldType: "multi-choice",
                     autoSelectSingle: "yes",
                     validateInOptions: 1,
-                    resolveSelectedSourceId: "",
+                    selectedResolverId: "",
                     minSelected: -1,
                     maxSelected: 1.5,
                     options: {
@@ -414,7 +414,7 @@ describe("validate & normalize", () => {
                 "/nodes/0/ui/showPreview",
                 "/nodes/1/autoSelectSingle",
                 "/nodes/1/validateInOptions",
-                "/nodes/1/resolveSelectedSourceId",
+                "/nodes/1/selectedResolverId",
                 "/nodes/1/minSelected",
                 "/nodes/1/maxSelected",
                 "/nodes/1/options/initialState",

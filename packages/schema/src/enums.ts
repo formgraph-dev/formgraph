@@ -378,7 +378,7 @@ export const AllowableRegistrySchema = z.enum([
     "functions",
     "validators",
     "validationSources",
-    "providers",
+    "optionsProviders",
     "queryTransformers",
     "resultTransformers",
     "selectedResolvers",

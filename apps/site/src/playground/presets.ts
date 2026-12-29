@@ -268,7 +268,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                         dependsOn: ["/country"],
                         trigger: "mount",
                     },
-                    resolveSelectedSourceId: "cities-selected",
+                    selectedResolverId: "cities-selected",
                     cascade: {
                         dependsOn: ["/country"],
                         whenEmpty: "disable",
@@ -624,7 +624,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                                 dependsOn: ["/country"],
                                 trigger: "mount",
                             },
-                            resolveSelectedSourceId: "cities-selected",
+                            selectedResolverId: "cities-selected",
                             cascade: {
                                 dependsOn: ["/country"],
                                 whenEmpty: "disable",

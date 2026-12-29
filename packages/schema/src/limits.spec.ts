@@ -20,22 +20,28 @@ describe("limits & allow-list enforcement", () => {
 
     it("enforces allow-list per registry kind", () => {
         expect(
-            checkAllowId("providers", "countries", undefined, "compile", "/p"),
+            checkAllowId(
+                "optionsProviders",
+                "countries",
+                undefined,
+                "compile",
+                "/p",
+            ),
         ).toBeNull();
         expect(
             checkAllowId(
-                "providers",
+                "optionsProviders",
                 "countries",
-                { providers: ["countries"] },
+                { optionsProviders: ["countries"] },
                 "compile",
                 "/p",
             ),
         ).toBeNull();
 
         const denied = checkAllowId(
-            "providers",
+            "optionsProviders",
             "secrets",
-            { providers: ["countries"] },
+            { optionsProviders: ["countries"] },
             "compile",
             "/p",
         );
@@ -55,8 +61,11 @@ describe("limits & allow-list enforcement", () => {
         expect(limitDiags.every((d) => d.phase === "call")).toBe(true);
 
         const allowDiags = checkCompiledAllow(
-            { providers: ["countries", "internal"], submitTargets: ["crm"] },
-            { providers: ["countries"], submitTargets: ["crm"] },
+            {
+                optionsProviders: ["countries", "internal"],
+                submitTargets: ["crm"],
+            },
+            { optionsProviders: ["countries"], submitTargets: ["crm"] },
         );
         expect(allowDiags).toHaveLength(1);
         expect(allowDiags[0]?.code).toBe("E_NOT_ALLOWED");

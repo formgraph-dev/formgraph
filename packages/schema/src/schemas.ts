@@ -721,7 +721,7 @@ const built = (() => {
         cascade: CascadeConfigSchema.optional(),
         autoSelectSingle: z.boolean().optional(),
         onSelect: z.array(EffectSchema).optional(),
-        resolveSelectedSourceId: z.string().min(1).optional(),
+        selectedResolverId: z.string().min(1).optional(),
         validateInOptions: z.boolean().optional(),
     });
 

@@ -304,9 +304,9 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
         const res = compileSchema(schema, {
             registry: {
                 ...baseRegistry,
-                providers: new Set(["allowedProvider"]),
+                optionsProviders: new Set(["allowedProvider"]),
             },
-            allow: { providers: ["allowedProvider"] },
+            allow: { optionsProviders: ["allowedProvider"] },
         });
         expect(res.ok).toBe(false);
         if (!res.ok) {
@@ -471,7 +471,7 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
         }
     });
 
-    it("compiles group validations, built-in expr, equals PathRef, resolveSelectedSourceId, cascade.dependsOn, and array item dataScope", () => {
+    it("compiles group validations, built-in expr, equals PathRef, selectedResolverId, cascade.dependsOn, and array item dataScope", () => {
         const schema = makeSchema([
             { kind: "field", id: "country", fieldType: "text" },
             { kind: "field", id: "password", fieldType: "text" },
@@ -492,7 +492,7 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
                 id: "city",
                 fieldType: "choice",
                 options: { source: "static", items: [] },
-                resolveSelectedSourceId: "geo.resolve",
+                selectedResolverId: "geo.resolve",
                 cascade: { onChange: "clear", dependsOn: ["/country"] },
             },
             {
@@ -913,7 +913,7 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
             ).toBe(true);
         }
 
-        // 3. W_CASCADE_UNVERIFIABLE: trigger: 'query' provider with keep-if-valid and no resolveSelectedSourceId
+        // 3. W_CASCADE_UNVERIFIABLE: trigger: 'query' provider with keep-if-valid and no selectedResolverId
         const unverifiable = makeSchema([
             { kind: "field", id: "country", fieldType: "text" },
             {
@@ -932,9 +932,9 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
         const unverifiableRes = compileSchema(unverifiable, {
             registry: {
                 ...baseRegistry,
-                providers: new Set(["cities"]),
+                optionsProviders: new Set(["cities"]),
             },
-            allow: { providers: ["cities"] },
+            allow: { optionsProviders: ["cities"] },
         });
         expect(unverifiableRes.ok).toBe(true);
         if (unverifiableRes.ok) {

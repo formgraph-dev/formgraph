@@ -107,10 +107,10 @@ Pure, zero-DOM layout normalization and 2D grid placement (`packages/layout-core
 
 | Export | Signature / Value | Description |
 | --- | --- | --- |
-| `DEFAULT_GRID_COLUMNS` | `12` | Default number of grid tracks. |
+| `DEFAULT_TRACKS` | `12` | Default number of grid tracks. |
 | `LAYOUT_BREAKPOINTS` | `readonly ["xs", "sm", "md", "lg", "xl"]` | Ordered mobile-first breakpoint names. |
 | `LAYOUT_ALIGNMENTS` | `readonly ["start", "center", "end", "stretch"]` | Valid `justify` / `align` values. |
-| `clampGridColumns` | `(gridColumns?: number) => number` | Clamps a positive track count / `gridColumns` denominator (defaults to `12`). |
+| `clampTracks` | `(tracks?: number) => number` | Clamps a positive track count (defaults to `12`). |
 | `clampTrack` | `(value: unknown, gridColumns?: number) => number \| undefined` | Clamps a single span/start track number to `1..gridColumns`. |
 | `columnsToDefaultSpan` | `(columns: unknown, gridColumns?: number) => number \| undefined` | Converts a column count (`>= 1`) into a default child track span (`Math.max(1, Math.floor(gridColumns / columns))`). |
 | `normalizeResponsiveTracks` | `(tracks: ResponsiveColumns \| unknown, gridColumns?: number) => ResponsiveTrackMap \| undefined` | Normalizes a scalar track count (`{ xs: N }`) or `{ xs..xl }` map into clamped track values. |

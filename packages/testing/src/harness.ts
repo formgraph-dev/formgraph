@@ -202,22 +202,20 @@ type MapOrRecord<T> = ReadonlyMap<string, T> | Readonly<Record<string, T>>;
  */
 export interface TestRegistryRecord extends Omit<
     EngineRegistry,
-    | "providers"
+    | "optionsProviders"
     | "selectedResolvers"
-    | "sources"
+    | "validationSources"
     | "schemaSources"
     | "entitySources"
     | "localeSources"
     | "submitTargets"
 > {
-    readonly providers?: MapOrRecord<OptionsProvider | ProviderRegistration>;
+    readonly optionsProviders?: MapOrRecord<
+        OptionsProvider | ProviderRegistration
+    >;
     readonly selectedResolvers?: MapOrRecord<
         SelectedResolver | SelectedResolverRegistration
     >;
-    readonly sources?: MapOrRecord<
-        ValidationSource | ValidationSourceRegistration
-    >;
-    /** Alias for `sources` (async validation sources). */
     readonly validationSources?: MapOrRecord<
         ValidationSource | ValidationSourceRegistration
     >;
@@ -348,20 +346,9 @@ function normalizeTestRegistry(
     }
 
     const plain = (reg ?? {}) as TestRegistryRecord;
-    const providers = toMap(plain.providers);
+    const optionsProviders = toMap(plain.optionsProviders);
     const selectedResolvers = toMap(plain.selectedResolvers);
-    const sourcesMap = new Map<
-        string,
-        ValidationSource | ValidationSourceRegistration
-    >();
-    const rawSources = toMap(plain.sources);
-    if (rawSources) {
-        for (const [k, v] of rawSources.entries()) sourcesMap.set(k, v);
-    }
-    const rawValSources = toMap(plain.validationSources);
-    if (rawValSources) {
-        for (const [k, v] of rawValSources.entries()) sourcesMap.set(k, v);
-    }
+    const validationSources = toMap(plain.validationSources);
     const schemaSources = toMap(plain.schemaSources);
     const entitySources = toMap(plain.entitySources);
     const localeSources = toMap(plain.localeSources);
@@ -384,9 +371,8 @@ function normalizeTestRegistry(
     }
 
     const {
-        providers: _p,
+        optionsProviders: _p,
         selectedResolvers: _sr,
-        sources: _s,
         validationSources: _vs,
         schemaSources: _ss,
         entitySources: _es,
@@ -397,9 +383,9 @@ function normalizeTestRegistry(
 
     const normalized: EngineRegistry = {
         ...rest,
-        ...(providers ? { providers } : {}),
+        ...(optionsProviders ? { optionsProviders } : {}),
         ...(selectedResolvers ? { selectedResolvers } : {}),
-        ...(sourcesMap.size > 0 ? { sources: sourcesMap } : {}),
+        ...(validationSources ? { validationSources } : {}),
         ...(schemaSources ? { schemaSources } : {}),
         ...(entitySources ? { entitySources } : {}),
         ...(localeSources ? { localeSources } : {}),
@@ -450,12 +436,13 @@ function collectRegistryFakes(
     };
 
     if (isRegistry(reg)) {
-        for (const [, entry] of reg.providers.entries()) inspect(entry.fn);
+        for (const [, entry] of reg.optionsProviders.entries())
+            inspect(entry.fn);
         for (const [, entry] of reg.selectedResolvers.entries())
             inspect(typeof entry === "function" ? entry : entry.fn);
         for (const [, fn] of reg.entitySources.entries()) inspect(fn);
         for (const [, fn] of reg.schemaSources.entries()) inspect(fn);
-        for (const [, entry] of reg.sources.entries())
+        for (const [, entry] of reg.validationSources.entries())
             inspect(typeof entry === "function" ? entry : entry.fn);
         for (const [, fn] of reg.localeSources.entries()) inspect(fn);
         for (const [, fn] of reg.submitTargets.entries()) inspect(fn);
@@ -471,8 +458,8 @@ function collectRegistryFakes(
         }
     } else {
         const plain = reg;
-        if (plain.providers) {
-            for (const entry of plain.providers.values()) {
+        if (plain.optionsProviders) {
+            for (const entry of plain.optionsProviders.values()) {
                 inspect(typeof entry === "function" ? entry : entry.fn);
             }
         }
@@ -487,8 +474,8 @@ function collectRegistryFakes(
         if (plain.schemaSources) {
             for (const fn of plain.schemaSources.values()) inspect(fn);
         }
-        if (plain.sources) {
-            for (const entry of plain.sources.values()) {
+        if (plain.validationSources) {
+            for (const entry of plain.validationSources.values()) {
                 inspect(typeof entry === "function" ? entry : entry.fn);
             }
         }

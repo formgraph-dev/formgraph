@@ -5,7 +5,7 @@ import type {
     LayoutHints,
 } from "@formgraph/schema";
 
-export const DEFAULT_GRID_COLUMNS = 12;
+export const DEFAULT_TRACKS = 12;
 
 export const LAYOUT_BREAKPOINTS: readonly LayoutBreakpoint[] = [
     "xs",
@@ -79,7 +79,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Normalizes a total grid column count (default `12`, minimum `1`).
  */
-export function clampGridColumns(gridColumns?: unknown): number {
+export function clampTracks(gridColumns?: unknown): number {
     if (
         typeof gridColumns === "number" &&
         Number.isFinite(gridColumns) &&
@@ -87,7 +87,7 @@ export function clampGridColumns(gridColumns?: unknown): number {
     ) {
         return Math.max(1, Math.round(gridColumns));
     }
-    return DEFAULT_GRID_COLUMNS;
+    return DEFAULT_TRACKS;
 }
 
 /**
@@ -96,9 +96,9 @@ export function clampGridColumns(gridColumns?: unknown): number {
  */
 export function clampTrack(
     value: unknown,
-    gridColumns = DEFAULT_GRID_COLUMNS,
+    gridColumns = DEFAULT_TRACKS,
 ): number | undefined {
-    const max = clampGridColumns(gridColumns);
+    const max = clampTracks(gridColumns);
     if (value === "full") {
         return max;
     }
@@ -121,7 +121,7 @@ export function isLayoutAlignment(value: unknown): value is LayoutAlignment {
  */
 export function columnsToDefaultSpan(
     columns: unknown,
-    gridColumns = DEFAULT_GRID_COLUMNS,
+    gridColumns = DEFAULT_TRACKS,
 ): number | undefined {
     if (
         typeof columns !== "number" ||
@@ -130,7 +130,7 @@ export function columnsToDefaultSpan(
     ) {
         return undefined;
     }
-    const total = clampGridColumns(gridColumns);
+    const total = clampTracks(gridColumns);
     const count = Math.max(1, Math.round(columns));
     return Math.max(1, Math.min(total, Math.floor(total / count)));
 }
@@ -142,9 +142,9 @@ export function columnsToDefaultSpan(
  */
 export function normalizeResponsiveTracks(
     map: unknown,
-    gridColumns = DEFAULT_GRID_COLUMNS,
+    gridColumns = DEFAULT_TRACKS,
 ): ResponsiveTrackMap | undefined {
-    const total = clampGridColumns(gridColumns);
+    const total = clampTracks(gridColumns);
     if (typeof map === "number" || map === "full") {
         const clamped = clampTrack(map, total);
         return clamped !== undefined ? { xs: clamped } : undefined;
@@ -172,9 +172,9 @@ export function normalizeResponsiveTracks(
 export function normalizeContainerColumns(
     // oxlint-disable-next-line typescript/no-redundant-type-constituents -- keep ContainerColumns in signature for IDE docs while accepting untrusted runtime input
     columns: ContainerColumns | unknown,
-    gridColumns = DEFAULT_GRID_COLUMNS,
+    gridColumns = DEFAULT_TRACKS,
 ): ResponsiveTrackMap | undefined {
-    const total = clampGridColumns(gridColumns);
+    const total = clampTracks(gridColumns);
     if (typeof columns === "number") {
         const span = columnsToDefaultSpan(columns, total);
         return span !== undefined ? { xs: span } : undefined;
@@ -219,12 +219,12 @@ export function resolveBreakpointValue<T>(
  */
 export function normalizeNodeLayout(
     layout: LayoutHints | undefined,
-    gridColumns = DEFAULT_GRID_COLUMNS,
+    gridColumns = DEFAULT_TRACKS,
 ): NormalizedNodeLayout {
     if (!layout) {
         return { newRow: false };
     }
-    const total = clampGridColumns(gridColumns);
+    const total = clampTracks(gridColumns);
     const span = normalizeResponsiveTracks(layout.span, total);
     const start = normalizeResponsiveTracks(layout.start, total);
     const justify = isLayoutAlignment(layout.justify)
@@ -278,7 +278,7 @@ export function solveGridLayout<T extends GridLayoutInputItem>(
     items: readonly T[],
     options: GridSolveOptions = {},
 ): SolvedGridLayout<T> {
-    const gridColumns = clampGridColumns(options.tracks ?? options.gridColumns);
+    const gridColumns = clampTracks(options.tracks ?? options.gridColumns);
     const breakpoint = options.breakpoint ?? "sm";
     const containerSpans = normalizeContainerColumns(
         options.columns,

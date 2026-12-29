@@ -10,6 +10,7 @@ import {
     defineOptionsProvider,
     definePlugin,
     defineSchema,
+    defineSelectedResolver,
     defineValidationSource,
     defineValidator,
     EngineDiagnosticError,
@@ -72,6 +73,11 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         });
         expect(provider.varies).toEqual(["locale", "context"]);
 
+        const selectedResolver = defineSelectedResolver({
+            fn: () => [],
+        });
+        expect(selectedResolver.varies).toEqual(["locale", "context"]);
+
         const validationSource = defineValidationSource({
             fn: () => true,
             cacheTtlMs: 5_000,
@@ -83,12 +89,18 @@ describe("Registry & typed schema loading (Phase 6)", () => {
             .fieldType("x-rating", rating)
             .validator("x-range", rangeValidator)
             .validator("x-simple", simpleValidator)
-            .evaluator("x-const", customEval);
+            .evaluator("x-const", customEval)
+            .optionsProvider("x-opts", provider)
+            .selectedResolver("x-sel", selectedResolver)
+            .validationSource("x-check", validationSource);
 
         expect(reg.fieldTypes.has("x-rating")).toBe(true);
         expect(reg.validators.has("x-range")).toBe(true);
         expect(reg.validators.has("x-simple")).toBe(true);
         expect(reg.evaluators.has("x-const")).toBe(true);
+        expect(reg.optionsProviders.has("x-opts")).toBe(true);
+        expect(reg.selectedResolvers.has("x-sel")).toBe(true);
+        expect(reg.validationSources.has("x-check")).toBe(true);
     });
 
     it("supports fluent registration, parent-chain extend, and duplicate rejection", () => {

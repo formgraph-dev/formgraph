@@ -81,11 +81,11 @@ Async helper that calls `loadSchema(input, options)` and returns `Promise<FormEn
 | `evaluator` | `.evaluator(lang, evaluator: Evaluator)` |
 | `macro` | `.macro(id, macro: Macro)` |
 | `function` | `.function(name, fn: (...args: Json[]) => Json)` |
-| `provider` | `.provider(id, fnOrReg, opts?)` |
+| `optionsProvider` | `.optionsProvider(id, fnOrReg, opts?)` |
 | `queryTransformer` | `.queryTransformer(id, fn: QueryTransformer)` |
 | `resultTransformer` | `.resultTransformer(id, fn: ResultTransformer)` |
 | `selectedResolver` | `.selectedResolver(id, fnOrReg, opts?)` |
-| `source` | `.source(id, fnOrReg, opts?)` (async validation source) |
+| `validationSource` | `.validationSource(id, fnOrReg, opts?)` (async validation source) |
 | `schemaSource` | `.schemaSource(id, fn: SchemaSource)` |
 | `entitySource` | `.entitySource(id, fn: EntitySource)` |
 | `inboundTransformer` | `.inboundTransformer(id, fn: InboundTransformer)` |
@@ -98,7 +98,7 @@ Async helper that calls `loadSchema(input, options)` and returns `Promise<FormEn
 | `plugin` | `.plugin(factory: PluginFactory)` |
 | `extend` | `.extend(init?: RegistryInit)` |
 
-`createRegistry(init?)` and `registry.extend(init)` accept declarative collection keys in `RegistryInit`: `fieldTypes`, `validators`, `severities`, `evaluators`, `macros`, `functions`, `providers`, `queryTransformers`, `resultTransformers`, `selectedResolvers`, `sources` (for `validationSource`), `schemaSources`, `entitySources`, `inboundTransformers`, `outboundTransformers`, `submitTargets`, `localeSources`, `assetStores`, `effectHandlers`, `regex`, and `plugins`.
+`createRegistry(init?)` and `registry.extend(init)` accept declarative collection keys in `RegistryInit`: `fieldTypes`, `validators`, `severities`, `evaluators`, `macros`, `functions`, `optionsProviders`, `queryTransformers`, `resultTransformers`, `selectedResolvers`, `validationSources`, `schemaSources`, `entitySources`, `inboundTransformers`, `outboundTransformers`, `submitTargets`, `localeSources`, `assetStores`, `effectHandlers`, `regex`, and `plugins`.
 
 ### Standalone Typed Definer Helpers
 
@@ -110,6 +110,7 @@ Exported from `@formgraph/engine/core` (and re-exported from `@formgraph/engine`
 | `defineValidator` | `defineValidator<P>(def: TypedValidatorRegistration<P>)` | Infers `validate`'s `param` type from `paramSchema` when provided and preserves `paramSchema` for `Registry` inference. |
 | `defineEvaluator` | `defineEvaluator<E extends Evaluator>(evaluator: E): E` | Strongly types standalone expression `Evaluator` definitions. |
 | `defineOptionsProvider` | `defineOptionsProvider(def: { fn: OptionsProvider; varies?: ProviderVaries }): ProviderRegistration` | Creates a `ProviderRegistration` with `DEFAULT_PROVIDER_VARIES` fallback. |
+| `defineSelectedResolver` | `defineSelectedResolver(def: { fn: SelectedResolver; varies?: ProviderVaries }): SelectedResolverRegistration` | Creates a `SelectedResolverRegistration` with `DEFAULT_PROVIDER_VARIES` fallback. |
 | `defineValidationSource` | `defineValidationSource(def: { fn: ValidationSource; cacheSize?: number; cacheTtlMs?: number }): ValidationSourceRegistration` | Creates a `ValidationSourceRegistration` with `DEFAULT_VALIDATION_CACHE_SIZE` fallback. |
 
 ## `FormEngine` API

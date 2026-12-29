@@ -214,7 +214,7 @@ export interface EngineRegistry {
     readonly severities?: SeverityRegistry;
     readonly regex?: RegexEngine;
     readonly textResolver?: TextResolver;
-    readonly providers?: ReadonlyMap<
+    readonly optionsProviders?: ReadonlyMap<
         string,
         OptionsProvider | ProviderRegistration
     >;
@@ -224,7 +224,7 @@ export interface EngineRegistry {
         string,
         SelectedResolver | SelectedResolverRegistration
     >;
-    readonly sources?: ReadonlyMap<
+    readonly validationSources?: ReadonlyMap<
         string,
         ValidationSource | ValidationSourceRegistration
     >;
@@ -951,7 +951,7 @@ export class FormEngine<
                 }
                 this._evaluators = map;
             }
-            for (const [id, regEntry] of typedReg.providers.entries()) {
+            for (const [id, regEntry] of typedReg.optionsProviders.entries()) {
                 this._providers.set(id, regEntry);
             }
             for (const [id, fn] of typedReg.queryTransformers.entries()) {
@@ -963,7 +963,7 @@ export class FormEngine<
             for (const [id, regEntry] of typedReg.selectedResolvers.entries()) {
                 this._selectedResolvers.set(id, regEntry);
             }
-            for (const [id, regEntry] of typedReg.sources.entries()) {
+            for (const [id, regEntry] of typedReg.validationSources.entries()) {
                 this._validationSources.set(id, regEntry);
             }
             for (const [id, fn] of typedReg.schemaSources.entries()) {
@@ -1009,8 +1009,8 @@ export class FormEngine<
             if (plainReg?.textResolver) {
                 this._textResolver = plainReg.textResolver;
             }
-            if (plainReg?.providers) {
-                for (const [id, entry] of plainReg.providers) {
+            if (plainReg?.optionsProviders) {
+                for (const [id, entry] of plainReg.optionsProviders) {
                     this._providers.set(
                         id,
                         typeof entry === "function"
@@ -1039,8 +1039,8 @@ export class FormEngine<
                     );
                 }
             }
-            if (plainReg?.sources) {
-                for (const [id, entry] of plainReg.sources) {
+            if (plainReg?.validationSources) {
+                for (const [id, entry] of plainReg.validationSources) {
                     this._validationSources.set(
                         id,
                         typeof entry === "function"

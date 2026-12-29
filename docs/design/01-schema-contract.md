@@ -170,7 +170,7 @@ interface ChoiceConfig {                                                 // see 
   options?: OptionsSource;            // input may also be a bare SelectOption[] (normalized, 15 §6)
   cascade?: CascadeConfig;
   autoSelectSingle?: boolean; onSelect?: Effect[];
-  resolveSelectedSourceId?: string; validateInOptions?: boolean;
+  selectedResolverId?: string; validateInOptions?: boolean;
 }
 interface MultiChoiceConfig extends ChoiceConfig { minSelected?: number; maxSelected?: number }
 interface AssetConfig       { accept?: string[]; maxBytes?: number; storeId: string; concurrency?: number }   // storeId required, no default; concurrency: 08 §2.1

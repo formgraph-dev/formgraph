@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-    clampGridColumns,
+    clampTracks,
     clampTrack,
     columnsToDefaultSpan,
-    DEFAULT_GRID_COLUMNS,
+    DEFAULT_TRACKS,
     needsRowBreak,
     normalizeContainerColumns,
     normalizeNodeLayout,
@@ -14,10 +14,10 @@ import {
 
 describe("@formgraph/layout-core", () => {
     it("clamps grid columns and track values", () => {
-        expect(DEFAULT_GRID_COLUMNS).toBe(12);
-        expect(clampGridColumns(undefined)).toBe(12);
-        expect(clampGridColumns(16)).toBe(16);
-        expect(clampGridColumns(0)).toBe(12);
+        expect(DEFAULT_TRACKS).toBe(12);
+        expect(clampTracks(undefined)).toBe(12);
+        expect(clampTracks(16)).toBe(16);
+        expect(clampTracks(0)).toBe(12);
         expect(clampTrack(0)).toBe(1);
         expect(clampTrack(18)).toBe(12);
         expect(clampTrack(14, 16)).toBe(14);

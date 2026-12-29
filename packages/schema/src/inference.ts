@@ -149,17 +149,19 @@ export interface RegistryEntries {
     readonly macros: object;
     readonly outboundTransformers: object;
     readonly evaluators: string;
-    readonly providers: string;
+    readonly optionsProviders: string;
     readonly queryTransformers: string;
     readonly resultTransformers: string;
     readonly selectedResolvers: string;
-    readonly sources: string;
+    readonly validationSources: string;
     readonly schemaSources: string;
     readonly entitySources: string;
     readonly submitTargets: string;
     readonly inboundTransformers: string;
     readonly localeSources: string;
     readonly assetStores: string;
+    readonly functions: string;
+    readonly effectHandlers: string;
     readonly plugins: object;
 }
 
@@ -171,17 +173,19 @@ export type CoreRegistryEntries = {
     readonly macros: Record<never, MacroEntry>;
     readonly outboundTransformers: Record<never, OutboundTransformerEntry>;
     readonly evaluators: string;
-    readonly providers: never;
+    readonly optionsProviders: never;
     readonly queryTransformers: never;
     readonly resultTransformers: never;
     readonly selectedResolvers: never;
-    readonly sources: never;
+    readonly validationSources: never;
     readonly schemaSources: never;
     readonly entitySources: never;
     readonly submitTargets: never;
     readonly inboundTransformers: never;
     readonly localeSources: never;
     readonly assetStores: never;
+    readonly functions: never;
+    readonly effectHandlers: never;
     readonly plugins: Record<never, PluginEntry>;
 };
 
