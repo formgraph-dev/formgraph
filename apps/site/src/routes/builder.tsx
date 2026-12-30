@@ -682,13 +682,24 @@ function FormBuilderPage(): SolidElement {
         options?: ContainerDropOptions,
     ) => {
         const cw = customWidth();
+        const currentBp = breakpoint();
         const bp =
-            cw !== null ? resolveActiveLayoutBreakpoint(cw) : breakpoint();
+            cw !== null
+                ? resolveActiveLayoutBreakpoint(cw)
+                : currentBp === "auto"
+                  ? resolveActiveLayoutBreakpoint(
+                        resolveLogicalWidth(
+                            "auto",
+                            viewportMetrics.viewportWidth,
+                        ),
+                    )
+                  : currentBp;
         const resolvedOptions: ContainerDropOptions | undefined =
-            options?.span !== undefined && options.breakpoint === undefined
+            (options?.span !== undefined || options?.maxSpan !== undefined) &&
+            options.breakpoint === undefined
                 ? {
                       ...options,
-                      breakpoint: bp === "auto" ? undefined : bp,
+                      breakpoint: bp,
                   }
                 : options;
         const res = applyDropOnContainer(

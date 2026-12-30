@@ -229,6 +229,7 @@ export function PreviewLinkProvider(props: {
         { readonly el: HTMLElement; readonly gen: number }
     >();
     const prevRects = new Map<string, DocRect>();
+    const prevHeights = new Map<string, number>();
     const newlyMounted = new Set<string>();
     const unmountedDuringSwap = new Map<
         string,
@@ -269,6 +270,7 @@ export function PreviewLinkProvider(props: {
         suppressExitGhosts = true;
         releaseLockedContainers();
         prevRects.clear();
+        prevHeights.clear();
         newlyMounted.clear();
         unmountedDuringSwap.clear();
         prevFormHeight = null;
@@ -278,11 +280,12 @@ export function PreviewLinkProvider(props: {
         for (const [key, entry] of elements) {
             if (entry.el.isConnected && entry.el.offsetParent !== null) {
                 prevRects.set(key, getDocRect(entry.el));
+                prevHeights.set(key, entry.el.offsetHeight);
             }
         }
         const formEl = getFormElement();
         if (formEl) {
-            prevFormHeight = formEl.getBoundingClientRect().height;
+            prevFormHeight = formEl.offsetHeight;
         }
     };
 
@@ -347,9 +350,10 @@ export function PreviewLinkProvider(props: {
             const nextRect = nextRects.get(key);
             if (!nextRect) continue;
 
-            const prevRect = prevRects.get(key);
-            if (prevRect && prevRect.height > nextRect.height + 1.5) {
-                shrunkContainers.push({ el, prevHeight: prevRect.height });
+            const prevHeight = prevHeights.get(key);
+            const nextHeight = el.offsetHeight;
+            if (prevHeight !== undefined && prevHeight > nextHeight + 1.5) {
+                shrunkContainers.push({ el, prevHeight });
             }
 
             if (shouldAnimate && typeof el.animate === "function") {
@@ -397,6 +401,7 @@ export function PreviewLinkProvider(props: {
             }
 
             prevRects.set(key, nextRect);
+            prevHeights.set(key, nextHeight);
         }
 
         let spawnedExitGhosts = 0;
@@ -440,7 +445,7 @@ export function PreviewLinkProvider(props: {
                 readonly prevHeight: number;
             }> = [...shrunkContainers];
             if (formEl && prevFormHeight !== null) {
-                const nextFormHeight = formEl.getBoundingClientRect().height;
+                const nextFormHeight = formEl.offsetHeight;
                 if (prevFormHeight > nextFormHeight + 1.5) {
                     toLock.push({ el: formEl, prevHeight: prevFormHeight });
                 }
@@ -462,19 +467,19 @@ export function PreviewLinkProvider(props: {
                     releaseLockedContainers();
                     const latestForm = getFormElement();
                     if (latestForm) {
-                        prevFormHeight =
-                            latestForm.getBoundingClientRect().height;
+                        prevFormHeight = latestForm.offsetHeight;
                     }
                 }, holdMs);
             }
         } else if (formEl) {
-            prevFormHeight = formEl.getBoundingClientRect().height;
+            prevFormHeight = formEl.offsetHeight;
         }
 
         // Prune keys no longer mounted
         for (const key of prevRects.keys()) {
             if (!elements.has(key)) {
                 prevRects.delete(key);
+                prevHeights.delete(key);
             }
         }
 
@@ -1221,6 +1226,7 @@ function DropZoneSlot(props: {
     readonly label: string;
     readonly hoverLabel: string;
     readonly disabledReason?: string;
+    readonly defaultDisabledReason?: string;
     readonly splitSpan?: SplitSpanConfig;
     readonly isDraggingAny: () => boolean;
     readonly canAccept: (payload: PreviewDragState | null) => boolean;
@@ -1233,6 +1239,8 @@ function DropZoneSlot(props: {
     );
 
     const isDisabled = () => Boolean(props.disabledReason);
+    const isDefaultDisabled = () =>
+        isDisabled() || Boolean(props.defaultDisabledReason);
 
     const resolveHoverMode = (
         e: DragEvent & { currentTarget: HTMLDivElement },
@@ -1263,6 +1271,9 @@ function DropZoneSlot(props: {
     const visualState = createMemo(() => {
         if (isDisabled()) return "disabled" as const;
         const mode = hoverMode();
+        if (mode === "default" && isDefaultDisabled()) {
+            return "disabled" as const;
+        }
         if (mode === "fill" || (mode === "default" && defaultPct() === null)) {
             return "over" as const;
         }
@@ -1290,13 +1301,21 @@ function DropZoneSlot(props: {
                 }
                 const payload = readDragPayload(props.link, e.dataTransfer);
                 if (!props.canAccept(payload)) return;
+                const nextMode = resolveHoverMode(e);
+                if (nextMode === "default" && isDefaultDisabled()) {
+                    e.stopPropagation();
+                    if (e.dataTransfer) {
+                        e.dataTransfer.dropEffect = "none";
+                    }
+                    if (hoverMode() !== nextMode) setHoverMode(nextMode);
+                    return;
+                }
                 e.preventDefault();
                 e.stopPropagation();
                 if (e.dataTransfer) {
                     e.dataTransfer.dropEffect =
                         payload?.kind === "palette" ? "copy" : "move";
                 }
-                const nextMode = resolveHoverMode(e);
                 if (hoverMode() !== nextMode) setHoverMode(nextMode);
             }}
             onDragLeave={() => setHoverMode(null)}
@@ -1307,17 +1326,26 @@ function DropZoneSlot(props: {
                 }
                 const payload = readDragPayload(props.link, e.dataTransfer);
                 const mode = resolveHoverMode(e);
+                if (mode === "default" && isDefaultDisabled()) {
+                    setHoverMode(null);
+                    e.stopPropagation();
+                    return;
+                }
                 setHoverMode(null);
                 props.link?.setDragging(null);
                 if (!payload || !props.canAccept(payload)) return;
                 e.preventDefault();
                 e.stopPropagation();
                 const split = props.splitSpan;
+                const activeBp = props.link?.activeBreakpoint();
                 const finalOptions: ContainerDropOptions | undefined =
                     mode === "fill" && split
                         ? {
                               ...props.dropOptions,
                               span: split.remainingTracks,
+                              ...(activeBp !== undefined
+                                  ? { breakpoint: activeBp }
+                                  : {}),
                           }
                         : props.dropOptions;
                 props.link?.onDropOnContainer?.(
@@ -1328,7 +1356,11 @@ function DropZoneSlot(props: {
             }}
         >
             <Show
-                when={defaultPct() !== null && hoverMode() === "default"}
+                when={
+                    defaultPct() !== null &&
+                    hoverMode() === "default" &&
+                    !isDefaultDisabled()
+                }
                 fallback={
                     <>
                         <Show
@@ -1343,17 +1375,32 @@ function DropZoneSlot(props: {
                             />
                         </Show>
                         <span class={dropZoneContentStyles}>
-                            <Show when={!isDisabled()}>
+                            <Show
+                                when={
+                                    !isDisabled() &&
+                                    !(
+                                        hoverMode() === "default" &&
+                                        isDefaultDisabled()
+                                    )
+                                }
+                            >
                                 <LucideIcon icon={Plus} size={15} />
                             </Show>
                             <span>
                                 {props.disabledReason
                                     ? props.disabledReason
-                                    : hoverMode() === "fill" && props.splitSpan
-                                      ? `Fill row (${props.splitSpan.remainingTracks}/${props.splitSpan.gridColumns})`
-                                      : hoverMode() !== null
-                                        ? props.hoverLabel
-                                        : props.label}
+                                    : hoverMode() === "default" &&
+                                        props.defaultDisabledReason
+                                      ? props.defaultDisabledReason
+                                      : hoverMode() === "fill" &&
+                                          props.splitSpan
+                                        ? `Fill row (${props.splitSpan.remainingTracks}/${props.splitSpan.gridColumns})`
+                                        : hoverMode() !== null
+                                          ? props.hoverLabel
+                                          : props.defaultDisabledReason &&
+                                              props.splitSpan
+                                            ? `Fill row (${props.splitSpan.remainingTracks}/${props.splitSpan.gridColumns})`
+                                            : props.label}
                             </span>
                         </span>
                     </>
@@ -1426,18 +1473,32 @@ export function CanvasDropZone(props: CanvasDropZoneProps): SolidElement {
         if (!d || d.kind !== "node") return null;
         return pathsEqual(d.parentPath, targetParentPath()) ? d.nodeId : null;
     });
-
-    const bottomDisabledReason = createMemo<string | undefined>(() => {
+    const draggedSameContainerSpan = createMemo<number | null>(() => {
         const draggedId = draggedSameContainerNodeId();
-        if (!draggedId) return undefined;
+        if (!draggedId) return null;
+        return dropGeometry().itemSpans.get(draggedId) ?? null;
+    });
+
+    const bottomDisableState = createMemo<{
+        readonly full?: string;
+        readonly defaultOnly?: string;
+    }>(() => {
+        const draggedId = draggedSameContainerNodeId();
+        if (!draggedId) return {};
         const geo = dropGeometry();
-        if (draggedId !== geo.lastNodeId) return undefined;
+        if (draggedId !== geo.lastNodeId) return {};
+        const canFillRow =
+            fullRowSplitSpan() !== undefined &&
+            (draggedSameContainerSpan() ?? geo.defaultSpan) < geo.gridColumns;
         if (hasLastRowTrailingSpace()) {
-            return geo.lastRowItemCount === 1
-                ? "Already on its own row"
-                : undefined;
+            if (geo.lastRowItemCount !== 1) return {};
+            return canFillRow
+                ? { defaultOnly: "Already on its own row" }
+                : { full: "Already on its own row" };
         }
-        return "Already at the end";
+        return canFillRow
+            ? { defaultOnly: "Already at the end" }
+            : { full: "Already at the end" };
     });
 
     const zoneKey = createMemo(() => targetParentPath().join("/") || "root");
@@ -1448,13 +1509,22 @@ export function CanvasDropZone(props: CanvasDropZoneProps): SolidElement {
                 <>
                     <For each={trailingSpaces()} keyed={(s) => s.row}>
                         {(space) => {
+                            const effectiveSpan = () =>
+                                draggedSameContainerSpan() ??
+                                space().defaultSpan;
                             const needsAutoSpan = () =>
-                                space().remainingTracks < space().defaultSpan;
+                                space().remainingTracks < effectiveSpan();
+                            const autoSpan = () =>
+                                Math.min(
+                                    space().defaultSpan,
+                                    space().remainingTracks,
+                                );
                             const disabledReason = () =>
                                 draggedSameContainerNodeId() ===
                                 space().afterNodeId
                                     ? "Already at end of this row"
                                     : undefined;
+                            const activeBp = () => link?.activeBreakpoint();
                             return (
                                 <DropZoneSlot
                                     zoneId={`${zoneKey()}:row-${space().row}`}
@@ -1465,12 +1535,12 @@ export function CanvasDropZone(props: CanvasDropZoneProps): SolidElement {
                                     }}
                                     label={
                                         needsAutoSpan()
-                                            ? `Fill remaining (${space().remainingTracks}/${space().gridColumns})`
+                                            ? `Fill remaining (${autoSpan()}/${space().gridColumns})`
                                             : "Drop on this row"
                                     }
                                     hoverLabel={
                                         needsAutoSpan()
-                                            ? `Release to fill (${space().remainingTracks}/${space().gridColumns})`
+                                            ? `Release to fit (${autoSpan()}/${space().gridColumns})`
                                             : "Release to drop on this row"
                                     }
                                     disabledReason={disabledReason()}
@@ -1501,8 +1571,14 @@ export function CanvasDropZone(props: CanvasDropZoneProps): SolidElement {
                                         newRow: false,
                                         ...(needsAutoSpan()
                                             ? {
-                                                  span: space().remainingTracks,
+                                                  span: autoSpan(),
                                               }
+                                            : {
+                                                  maxSpan:
+                                                      space().remainingTracks,
+                                              }),
+                                        ...(activeBp() !== undefined
+                                            ? { breakpoint: activeBp() }
                                             : {}),
                                     }}
                                 />
@@ -1532,7 +1608,8 @@ export function CanvasDropZone(props: CanvasDropZoneProps): SolidElement {
                                 ? "Release to start a new row"
                                 : "Release to drop here"
                         }
-                        disabledReason={bottomDisabledReason()}
+                        disabledReason={bottomDisableState().full}
+                        defaultDisabledReason={bottomDisableState().defaultOnly}
                         splitSpan={fullRowSplitSpan()}
                         isDraggingAny={isDraggingAny}
                         canAccept={canAccept}

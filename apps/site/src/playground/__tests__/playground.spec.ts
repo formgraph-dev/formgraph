@@ -1,5 +1,6 @@
 import { REDACTED_MARKER } from "@formgraph/devtools";
 import { createFormEngine } from "@formgraph/engine";
+import { solveGridLayout } from "@formgraph/layout-web";
 import type { FormSchema } from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
@@ -10,6 +11,7 @@ import {
     applyDropOnNode,
     arrayDraftToNode,
     builderDraftToNode,
+    computeContainerDropGeometry,
     computeRowTrailingSpaces,
     contentDraftToNode,
     createDesignSchema,
@@ -30,6 +32,7 @@ import {
     parseSchemaForBuilder,
     reorderSchemaNode,
     resizeSchemaNodeSpan,
+    swapSchemaNodes,
     updateSchemaJsonWithNodes,
     updateSchemaNodeAtPath,
     validateBuilderId,
@@ -1794,5 +1797,148 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         const updatedDraft = nodeToArrayDraft(updated)!;
         expect(updatedDraft.itemTracks).toBe(6);
         expect(updatedDraft.itemColumns).toEqual({ xs: 1, md: 3 });
+    });
+
+    it("preserves data keys when swapping fields across a transparent group in the same data scope", () => {
+        const schemaText = JSON.stringify({
+            schemaVersion: "1.0",
+            formId: "transparent-swap",
+            nodes: [
+                { kind: "field", id: "a", fieldType: "text" },
+                {
+                    kind: "group",
+                    id: "g",
+                    nodes: [{ kind: "field", id: "b", fieldType: "text" }],
+                },
+            ],
+        });
+
+        const swapped = swapSchemaNodes(schemaText, [], "a", ["g"], "b");
+        expect(swapped).not.toBeNull();
+        expect(swapped!.activePath).toEqual(["g", "a"]);
+
+        const parsed = parseSchemaForBuilder(swapped!.schemaText)!;
+        expect(parsed.nodes[0]?.id).toBe("b");
+        const group = parsed.nodes[1] as {
+            kind: "group";
+            nodes: Array<{ id: string }>;
+        };
+        expect(group.nodes[0]?.id).toBe("a");
+    });
+
+    it("assigns destination-relative layout.order when dropping onto ordered rows or container ends", () => {
+        const schemaText = JSON.stringify({
+            schemaVersion: "1.0",
+            formId: "ordered-drop",
+            layout: { tracks: 12, columns: 4 },
+            nodes: [
+                {
+                    kind: "field",
+                    id: "a",
+                    fieldType: "text",
+                    layout: { order: 1 },
+                },
+                {
+                    kind: "field",
+                    id: "b",
+                    fieldType: "text",
+                    layout: { order: 2 },
+                },
+                {
+                    kind: "field",
+                    id: "c",
+                    fieldType: "text",
+                    layout: { order: 3, newRow: true },
+                },
+            ],
+        });
+
+        const row1Drop = applyDropOnContainer(
+            schemaText,
+            [],
+            { kind: "palette", addKind: "text" },
+            { afterNodeId: "b", newRow: false },
+        );
+        expect(row1Drop).not.toBeNull();
+        const row1Nodes = parseSchemaForBuilder(row1Drop!.schemaText)!.nodes;
+        const solvedRow1 = solveGridLayout(row1Nodes, {
+            tracks: 12,
+            columns: 4,
+            breakpoint: "lg",
+        });
+        expect(solvedRow1.items.map((i) => i.id)).toEqual([
+            "a",
+            "b",
+            row1Drop!.activePath[0],
+            "c",
+        ]);
+        expect(solvedRow1.items[2]?.row).toBe(1);
+
+        // End-of-container drop lands after `c` instead of jumping before `a`
+        const endDrop = applyDropOnContainer(
+            schemaText,
+            [],
+            { kind: "palette", addKind: "text" },
+            { newRow: true },
+        );
+        expect(endDrop).not.toBeNull();
+        const endNodes = parseSchemaForBuilder(endDrop!.schemaText)!.nodes;
+        const solvedEnd = solveGridLayout(endNodes, {
+            tracks: 12,
+            columns: 4,
+            breakpoint: "lg",
+        });
+        expect(solvedEnd.items.map((i) => i.id)).toEqual([
+            "a",
+            "b",
+            "c",
+            endDrop!.activePath[0],
+        ]);
+    });
+
+    it("fits existing wide nodes into trailing row space and respects xs breakpoint spans", () => {
+        const schemaText = JSON.stringify({
+            schemaVersion: "1.0",
+            formId: "fit-wide-node",
+            layout: { tracks: 12, columns: 2 },
+            nodes: [
+                {
+                    kind: "field",
+                    id: "a",
+                    fieldType: "text",
+                    layout: { span: 6 },
+                },
+                {
+                    kind: "field",
+                    id: "b",
+                    fieldType: "text",
+                    layout: { span: 12 },
+                },
+            ],
+        });
+
+        const geo = computeContainerDropGeometry(
+            parseSchemaForBuilder(schemaText)!.nodes,
+            { tracks: 12, columns: 2, breakpoint: "sm" },
+        );
+        expect(geo.itemSpans.get("a")).toBe(6);
+        expect(geo.itemSpans.get("b")).toBe(12);
+
+        const fitted = applyDropOnContainer(
+            schemaText,
+            [],
+            { kind: "node", parentPath: [], nodeId: "b" },
+            { afterNodeId: "a", newRow: false, maxSpan: 6, breakpoint: "xs" },
+        );
+        expect(fitted).not.toBeNull();
+        const fittedNodes = parseSchemaForBuilder(fitted!.schemaText)!.nodes;
+        const solved = solveGridLayout(fittedNodes, {
+            tracks: 12,
+            columns: 2,
+            breakpoint: "xs",
+        });
+        expect(solved.items.find((i) => i.id === "a")?.row).toBe(1);
+        expect(solved.items.find((i) => i.id === "b")?.row).toBe(1);
+        expect(solved.items.find((i) => i.id === "b")?.colSpan).toBe(6);
     });
 });

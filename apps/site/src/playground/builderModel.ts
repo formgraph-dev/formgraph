@@ -1587,11 +1587,13 @@ function findDataScopeNodes(
 function collectDirectScopeDataKeys(
     nodes: readonly Node[],
     out: Set<string>,
+    exclude?: ReadonlySet<Node>,
 ): void {
     for (const node of nodes) {
+        if (exclude?.has(node)) continue;
         if (node.kind === "content") continue;
         if (node.kind === "group" && node.dataScope !== true) {
-            collectDirectScopeDataKeys(node.nodes, out);
+            collectDirectScopeDataKeys(node.nodes, out, exclude);
         } else {
             out.add(node.id);
         }
@@ -2154,12 +2156,17 @@ export function swapSchemaNodes(
                     .filter((_, i) => i !== sourceIdx)
                     .map((n) => n.id);
 
+                const outgoing = new Set<Node>([sourceNode, targetNode]);
                 const targetScopeNodes = findDataScopeNodes(
                     structure,
                     targetParentPath,
-                ).filter((n) => n !== targetNode);
+                );
                 const targetScopeKeys = new Set<string>();
-                collectDirectScopeDataKeys(targetScopeNodes, targetScopeKeys);
+                collectDirectScopeDataKeys(
+                    targetScopeNodes,
+                    targetScopeKeys,
+                    outgoing,
+                );
                 nextSource = resolveMovedNodeCollisions(
                     nextSource,
                     targetSiblings,
@@ -2177,9 +2184,16 @@ export function swapSchemaNodes(
                 const sourceScopeNodes = findDataScopeNodes(
                     structure,
                     sourceParentPath,
-                ).filter((n) => n !== sourceNode);
+                );
                 const sourceScopeKeys = new Set<string>();
-                collectDirectScopeDataKeys(sourceScopeNodes, sourceScopeKeys);
+                collectDirectScopeDataKeys(
+                    sourceScopeNodes,
+                    sourceScopeKeys,
+                    outgoing,
+                );
+                if (sourceScopeNodes === targetScopeNodes) {
+                    collectDirectScopeDataKeys([nextSource], sourceScopeKeys);
+                }
                 nextTarget = resolveMovedNodeCollisions(
                     nextTarget,
                     sourceSiblings,
@@ -2266,6 +2280,7 @@ export interface ContainerDropOptions {
     readonly newRow?: boolean;
     readonly afterNodeId?: string;
     readonly span?: number;
+    readonly maxSpan?: number;
     readonly breakpoint?: LayoutBreakpoint;
 }
 
@@ -2287,6 +2302,7 @@ export interface ContainerDropGeometry {
     readonly maxOrder: number;
     readonly lastNodeId: string | null;
     readonly lastRowItemCount: number;
+    readonly itemSpans: ReadonlyMap<string, number>;
     readonly trailingSpaces: readonly RowTrailingSpace[];
 }
 
@@ -2305,6 +2321,10 @@ export function computeContainerDropGeometry(
         defaultSpan: options.defaultSpan,
         breakpoint: options.breakpoint,
     });
+    const itemSpans = new Map<string, number>();
+    for (const placed of solved.items) {
+        itemSpans.set(placed.id, placed.colSpan);
+    }
     if (solved.gridColumns <= 1 || solved.items.length === 0) {
         const lastItem = solved.items[solved.items.length - 1] ?? null;
         return {
@@ -2313,6 +2333,7 @@ export function computeContainerDropGeometry(
             maxOrder: lastItem?.order ?? 0,
             lastNodeId: lastItem?.id ?? null,
             lastRowItemCount: lastItem ? 1 : 0,
+            itemSpans,
             trailingSpaces: [],
         };
     }
@@ -2371,6 +2392,7 @@ export function computeContainerDropGeometry(
         maxOrder,
         lastNodeId: lastPlaced.id,
         lastRowItemCount,
+        itemSpans,
         trailingSpaces,
     };
 }
@@ -2429,6 +2451,146 @@ function applyNodeNewRowFlag(
     return changed ? nextText : null;
 }
 
+function readRawNodeOrder(node: Node): number {
+    const raw = node as unknown as Record<string, unknown>;
+    const layout = isPlainObject(raw["layout"]) ? raw["layout"] : undefined;
+    return typeof layout?.["order"] === "number" &&
+        Number.isFinite(layout["order"])
+        ? layout["order"]
+        : 0;
+}
+
+function applyDestinationOrder(
+    schemaText: string,
+    nodePath: readonly string[],
+    afterNodeId?: string,
+): string | null {
+    if (nodePath.length === 0) return null;
+    const parentPath = nodePath.slice(0, -1);
+    const targetId = nodePath[nodePath.length - 1]!;
+    let changed = false;
+    const nextText = updateSchemaJsonWithNodes(
+        schemaText,
+        (_schema, structure) => {
+            const list = findChildArrayAtPath(structure, parentPath);
+            if (!list) return;
+            const idx = list.findIndex((n) => n.id === targetId);
+            if (idx === -1) return;
+
+            let desiredOrder: number | undefined;
+            if (afterNodeId !== undefined) {
+                const afterNode = list.find((n) => n.id === afterNodeId);
+                if (!afterNode) return;
+                const afterOrder = readRawNodeOrder(afterNode);
+                desiredOrder = afterOrder === 0 ? undefined : afterOrder;
+            } else {
+                let maxSiblingOrder = Number.NEGATIVE_INFINITY;
+                for (let i = 0; i < list.length; i++) {
+                    if (i === idx) continue;
+                    const ord = readRawNodeOrder(list[i]!);
+                    if (ord > maxSiblingOrder) maxSiblingOrder = ord;
+                }
+                desiredOrder =
+                    maxSiblingOrder > 0 ? maxSiblingOrder : undefined;
+            }
+
+            const raw = {
+                ...(list[idx] as unknown as Record<string, unknown>),
+            };
+            const prevLayout = isPlainObject(raw["layout"])
+                ? { ...raw["layout"] }
+                : {};
+            const prevOrder =
+                typeof prevLayout["order"] === "number" &&
+                Number.isFinite(prevLayout["order"])
+                    ? prevLayout["order"]
+                    : undefined;
+            if (prevOrder === desiredOrder) return;
+            if (desiredOrder !== undefined) {
+                prevLayout["order"] = desiredOrder;
+                raw["layout"] = prevLayout;
+            } else {
+                delete prevLayout["order"];
+                if (Object.keys(prevLayout).length > 0) {
+                    raw["layout"] = prevLayout;
+                } else {
+                    delete raw["layout"];
+                }
+            }
+            list[idx] = raw as unknown as Node;
+            changed = true;
+        },
+    );
+    return changed ? nextText : null;
+}
+
+function fitNodeSpanToMax(
+    schemaText: string,
+    nodePath: readonly string[],
+    maxSpan: number,
+    breakpoint?: LayoutBreakpoint,
+): string | null {
+    const parsed = parseSchemaForBuilder(schemaText);
+    if (!parsed || nodePath.length === 0) return null;
+    const parentPath = nodePath.slice(0, -1);
+    const targetId = nodePath[nodePath.length - 1]!;
+    let containerLayout: Record<string, unknown> | undefined;
+    let siblingNodes: readonly Node[] = parsed.nodes;
+    if (parentPath.length === 0) {
+        let rawRoot: unknown;
+        try {
+            rawRoot = JSON.parse(schemaText);
+        } catch {
+            return null;
+        }
+        containerLayout =
+            isPlainObject(rawRoot) && isPlainObject(rawRoot["layout"])
+                ? rawRoot["layout"]
+                : undefined;
+    } else {
+        const parentInfo = findNodeAtPath(parsed.nodes, parentPath);
+        if (!parentInfo) return null;
+        const pRaw = parentInfo.node as unknown as Record<string, unknown>;
+        if (pRaw["kind"] === "group" && Array.isArray(pRaw["nodes"])) {
+            containerLayout = isPlainObject(pRaw["layout"])
+                ? pRaw["layout"]
+                : undefined;
+            siblingNodes = pRaw["nodes"] as Node[];
+        } else if (
+            pRaw["kind"] === "array" &&
+            isPlainObject(pRaw["item"]) &&
+            Array.isArray(pRaw["item"]["nodes"])
+        ) {
+            containerLayout = isPlainObject(pRaw["item"]["layout"])
+                ? (pRaw["item"]["layout"] as Record<string, unknown>)
+                : undefined;
+            siblingNodes = pRaw["item"]["nodes"] as Node[];
+        } else {
+            return null;
+        }
+    }
+    const geo = computeContainerDropGeometry(
+        siblingNodes as readonly {
+            readonly id: string;
+            readonly layout?: LayoutHints;
+        }[],
+        {
+            tracks: extractContainerTracks(containerLayout),
+            columns: containerLayout?.["columns"] as
+                | ContainerColumns
+                | undefined,
+            defaultSpan:
+                typeof containerLayout?.["defaultSpan"] === "number"
+                    ? containerLayout["defaultSpan"]
+                    : undefined,
+            breakpoint: breakpoint ?? "sm",
+        },
+    );
+    const currentSpan = geo.itemSpans.get(targetId);
+    if (currentSpan === undefined || currentSpan <= maxSpan) return null;
+    return resizeSchemaNodeSpan(schemaText, nodePath, maxSpan, breakpoint);
+}
+
 function finalizeContainerDrop(
     schemaText: string,
     activePath: readonly string[],
@@ -2438,6 +2600,9 @@ function finalizeContainerDrop(
     readonly activePath: readonly string[];
 } {
     let nextText = schemaText;
+    nextText =
+        applyDestinationOrder(nextText, activePath, options?.afterNodeId) ??
+        nextText;
     if (options?.newRow !== undefined) {
         nextText =
             applyNodeNewRowFlag(nextText, activePath, options.newRow) ??
@@ -2449,6 +2614,14 @@ function finalizeContainerDrop(
                 nextText,
                 activePath,
                 options.span,
+                options.breakpoint,
+            ) ?? nextText;
+    } else if (options?.maxSpan !== undefined) {
+        nextText =
+            fitNodeSpanToMax(
+                nextText,
+                activePath,
+                options.maxSpan,
                 options.breakpoint,
             ) ?? nextText;
     }
@@ -2481,7 +2654,6 @@ export function applyDropOnContainer(
         }
         if (
             payload.kind === "node" &&
-            (options.newRow !== undefined || options.span !== undefined) &&
             samePath(payload.parentPath, targetParentPath)
         ) {
             const nodePath = [...targetParentPath, payload.nodeId];
@@ -2539,10 +2711,7 @@ export function applyDropOnContainer(
         return finalizeContainerDrop(res.schemaText, res.movedPath, options);
     }
 
-    if (
-        (options?.newRow !== undefined || options?.span !== undefined) &&
-        samePath(payload.parentPath, targetParentPath)
-    ) {
+    if (samePath(payload.parentPath, targetParentPath)) {
         const nodePath = [...targetParentPath, payload.nodeId];
         const finalized = finalizeContainerDrop(schemaText, nodePath, options);
         if (finalized.schemaText !== schemaText) {
