@@ -1,4 +1,5 @@
 import { css } from "$css";
+import type { FormMetadataPatch } from "@formgraph/builder-core";
 import type { ContainerColumns, Node } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { IconButton } from "@pureform/solid-web/icon-button";
@@ -128,6 +129,7 @@ export interface BuilderInspectorProps {
     readonly onChangeSchemaText: (text: string) => void;
     readonly onFormatSchema: () => void;
     readonly onResetSchema: () => void;
+    readonly onUpdateFormMetadata?: (patch: FormMetadataPatch) => void;
     readonly onUpdateNode: (path: readonly string[], next: Node) => void;
     readonly onDuplicateNode: (path: readonly string[]) => void;
     readonly onDeleteNode: (path: readonly string[]) => void;
@@ -179,6 +181,20 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
         readonly columns?: ContainerColumns | undefined;
         readonly hasColumns?: boolean;
     }) => {
+        if (props.onUpdateFormMetadata) {
+            const storePatch: {
+                formId?: string;
+                title?: string;
+                tracks?: number | undefined;
+                columns?: ContainerColumns | undefined;
+            } = {};
+            if (patch.formId !== undefined) storePatch.formId = patch.formId;
+            if (patch.title !== undefined) storePatch.title = patch.title;
+            if (patch.hasTracks) storePatch.tracks = patch.tracks;
+            if (patch.hasColumns) storePatch.columns = patch.columns;
+            props.onUpdateFormMetadata(storePatch);
+            return;
+        }
         const next = updateSchemaJsonWithNodes(props.schemaText, (schema) => {
             if (patch.formId !== undefined) {
                 schema["formId"] = patch.formId;

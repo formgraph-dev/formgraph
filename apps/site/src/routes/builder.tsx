@@ -1,4 +1,16 @@
 import { css } from "$css";
+import {
+    createBuilderStore,
+    createSchemaTextBridge,
+    findNodeAtPath,
+    isWizardStepNode,
+    type BuilderAddKind,
+    type BuilderStore,
+    type ContainerDropOptions,
+    type FormMetadataPatch,
+    type NodeDropEdge,
+    type SchemaTextBridge,
+} from "@formgraph/builder-core";
 import type { DebugApi } from "@formgraph/devtools";
 import {
     createRegistry,
@@ -6,7 +18,8 @@ import {
     type HistoryApi,
 } from "@formgraph/engine";
 import { wizard, type WizardController } from "@formgraph/plugins/wizard";
-import type { Node } from "@formgraph/schema";
+import type { FormSchema, Node } from "@formgraph/schema";
+import { useReadable } from "@formgraph/solid";
 import { createSolidWebFormEngine } from "@formgraph/solid-web";
 import { SearchDialog } from "@pureform-docs/solid-web";
 import { Button } from "@pureform/solid-web/button";
@@ -24,23 +37,7 @@ import {
 } from "solid-js";
 
 import { SiteAppBar } from "../components/SiteAppBar";
-import {
-    applyDropOnContainer,
-    applyDropOnNode,
-    createDesignSchema,
-    deleteSchemaNode,
-    duplicateSchemaNode,
-    findNodeAtPath,
-    insertSchemaNode,
-    parseSchemaForBuilder,
-    reorderSchemaNode,
-    resizeSchemaNodeSpan,
-    isWizardStepNode,
-    updateSchemaNodeAtPath,
-    type BuilderAddKind,
-    type ContainerDropOptions,
-    type NodeDropEdge,
-} from "../playground/builderModel";
+import { parseSchemaForBuilder } from "../playground/builderModel";
 import {
     BuilderInspector,
     type InspectorTabId,
@@ -78,11 +75,7 @@ import {
     getHighestSeverity,
     summarizeNoticesByNode,
 } from "../playground/notices";
-import {
-    formatPresetSchema,
-    getPresetById,
-    PLAYGROUND_PRESETS,
-} from "../playground/presets";
+import { getPresetById, PLAYGROUND_PRESETS } from "../playground/presets";
 import {
     extractSubmitTargetId,
     validatePlaygroundSchema,
@@ -198,18 +191,67 @@ export const Route = createFileRoute("/builder")({
 const PREVIEW_DEBOUNCE_MS = 220;
 const MAX_SCHEMA_HISTORY = 50;
 
+interface BuilderSession {
+    readonly store: BuilderStore;
+    readonly textBridge: SchemaTextBridge;
+}
+
+function createBuilderSession(schema: FormSchema): BuilderSession {
+    const store = createBuilderStore({
+        initialSchema: schema,
+        historyLimit: MAX_SCHEMA_HISTORY,
+        historyCoalesceMs: 500,
+    });
+    const textBridge = createSchemaTextBridge(store, {
+        trailingNewline: true,
+    });
+    return { store, textBridge };
+}
+
 function FormBuilderPage(): SolidElement {
     const initialPreset = PLAYGROUND_PRESETS[0]!;
-    const initialSchemaText = formatPresetSchema(initialPreset.schema);
+    const initialSession = createBuilderSession(initialPreset.schema);
 
     const [presetId, setPresetId] = createSignal(initialPreset.id);
-    const [schemaText, setSchemaText] = createSignal(initialSchemaText);
-    const [canvasSchemaText, setCanvasSchemaText] =
-        createSignal(initialSchemaText);
-    const [debouncedSchemaText, setDebouncedSchemaText] =
-        createSignal(initialSchemaText);
-    const [undoStack, setUndoStack] = createSignal<readonly string[]>([]);
-    const [redoStack, setRedoStack] = createSignal<readonly string[]>([]);
+    const [session, setSession] = createSignal<BuilderSession>(initialSession);
+    onCleanup(() => {
+        const current = untrack(session);
+        current.textBridge.dispose();
+        current.store.dispose();
+    });
+
+    const schemaText = useReadable(() => session().textBridge.text);
+    const textParseError = useReadable(() => session().textBridge.parseError);
+    const storeSchema = useReadable(() => session().store.schema);
+    const storeState = useReadable(() => session().store.state);
+    const activeNodePath = useReadable(() => session().store.selectedPath);
+    const canUndoSchema = useReadable(() => session().store.canUndo);
+    const canRedoSchema = useReadable(() => session().store.canRedo);
+    const storeDesignSchema = useReadable(() => session().store.designSchema);
+    const [designSchemaResult, setDesignSchemaResult] = createSignal(
+        untrack(storeDesignSchema),
+    );
+    let immediateCanvasUpdate = true;
+
+    createEffect(
+        () => storeDesignSchema(),
+        (nextDesign) => {
+            if (immediateCanvasUpdate) {
+                setDesignSchemaResult(nextDesign);
+                return;
+            }
+            const timer = setTimeout(() => {
+                setDesignSchemaResult(nextDesign);
+            }, PREVIEW_DEBOUNCE_MS);
+            return () => {
+                clearTimeout(timer);
+            };
+        },
+    );
+
+    const [debouncedSchemaText, setDebouncedSchemaText] = createSignal(
+        untrack(schemaText),
+    );
 
     const [mode, setMode] = createSignal<BuilderMode>("edit");
     const [breakpoint, setBreakpoint] =
@@ -239,9 +281,6 @@ function FormBuilderPage(): SolidElement {
         string | null
     >(null);
 
-    const [activeNodePath, setActiveNodePath] = createSignal<
-        readonly string[] | null
-    >(null);
     const [focusNodeRequest, setFocusNodeRequest] =
         createSignal<ViewportFocusRequest | null>(null);
     let focusSeq = 0;
@@ -348,57 +387,26 @@ function FormBuilderPage(): SolidElement {
         "/payment/card",
     ]);
 
-    let lastUndoPushAt = 0;
-
-    const commitSchemaEdit = (nextText: string, immediate = true) => {
-        const prev = untrack(schemaText);
-        if (nextText === prev) return;
-        const now = Date.now();
-        if (immediate || now - lastUndoPushAt > 500) {
-            setUndoStack((stack) => [
-                ...stack.slice(-(MAX_SCHEMA_HISTORY - 1)),
-                prev,
-            ]);
-            lastUndoPushAt = now;
-        }
-        setRedoStack([]);
-        setSchemaText(nextText);
-        if (immediate) {
-            setCanvasSchemaText(nextText);
-        }
-    };
-
     const handleUndoSchema = () => {
-        const stack = undoStack();
-        if (stack.length === 0) return;
-        const previous = stack[stack.length - 1]!;
-        lastUndoPushAt = 0;
-        setUndoStack(stack.slice(0, -1));
-        setRedoStack((redo) => [...redo, schemaText()]);
-        setSchemaText(previous);
-        setCanvasSchemaText(previous);
+        if (textParseError()) {
+            session().textBridge.sync();
+            return;
+        }
+        immediateCanvasUpdate = true;
+        session().store.undo();
     };
 
     const handleRedoSchema = () => {
-        const stack = redoStack();
-        if (stack.length === 0) return;
-        const next = stack[stack.length - 1]!;
-        lastUndoPushAt = 0;
-        setRedoStack(stack.slice(0, -1));
-        setUndoStack((undo) => [...undo, schemaText()]);
-        setSchemaText(next);
-        setCanvasSchemaText(next);
+        immediateCanvasUpdate = true;
+        session().store.redo();
     };
 
     createEffect(
         () => schemaText(),
         (nextText) => {
-            const needCanvas = nextText !== untrack(canvasSchemaText);
-            const needValidation = nextText !== untrack(debouncedSchemaText);
-            if (!needCanvas && !needValidation) return;
+            if (nextText === untrack(debouncedSchemaText)) return;
             const timer = setTimeout(() => {
-                if (needCanvas) setCanvasSchemaText(nextText);
-                if (needValidation) setDebouncedSchemaText(nextText);
+                setDebouncedSchemaText(nextText);
             }, PREVIEW_DEBOUNCE_MS);
             return () => {
                 clearTimeout(timer);
@@ -407,19 +415,12 @@ function FormBuilderPage(): SolidElement {
     );
 
     const parsedBuilderState = createMemo(() =>
-        parseSchemaForBuilder(schemaText()),
+        textParseError() ? null : storeState(),
     );
 
-    const detectedTargetId = createMemo(() => {
-        try {
-            return (
-                extractSubmitTargetId(JSON.parse(debouncedSchemaText())) ??
-                "playground-submit"
-            );
-        } catch {
-            return "playground-submit";
-        }
-    });
+    const detectedTargetId = createMemo(
+        () => extractSubmitTargetId(storeSchema()) ?? "playground-submit",
+    );
 
     const registry = createMemo(() =>
         buildPlaygroundRegistry({
@@ -466,27 +467,6 @@ function FormBuilderPage(): SolidElement {
             prevValidSchema = res.schema;
         }
         return prevValidSchema;
-    });
-
-    const designSchemaResult = createMemo(() => {
-        try {
-            const parsed = JSON.parse(canvasSchemaText()) as Record<
-                string,
-                unknown
-            >;
-            if (
-                parsed &&
-                typeof parsed === "object" &&
-                Array.isArray(parsed["nodes"])
-            ) {
-                return createDesignSchema(
-                    parsed as unknown as typeof initialPreset.schema,
-                );
-            }
-        } catch {
-            // Fall back to last valid schema while editing invalid JSON
-        }
-        return createDesignSchema(lastValidSchema());
     });
 
     const activeStepEntries = createMemo(() => {
@@ -595,44 +575,44 @@ function FormBuilderPage(): SolidElement {
 
     const handleSelectPreset = (id: string) => {
         const preset = getPresetById(id);
-        const formatted = formatPresetSchema(preset.schema);
-        lastUndoPushAt = 0;
+        const prev = untrack(session);
+        const next = createBuilderSession(preset.schema);
+        immediateCanvasUpdate = true;
         setPresetId(preset.id);
-        setUndoStack([]);
-        setRedoStack([]);
-        setSchemaText(formatted);
-        setCanvasSchemaText(formatted);
-        setDebouncedSchemaText(formatted);
-        setActiveNodePath(null);
+        setSession(next);
+        setDesignSchemaResult(next.store.designSchema.get());
+        setDebouncedSchemaText(next.textBridge.text.get());
+        prev.textBridge.dispose();
+        prev.store.dispose();
     };
 
     const handleFormat = () => {
-        try {
-            const parsed = JSON.parse(schemaText());
-            commitSchemaEdit(`${JSON.stringify(parsed, null, 2)}\n`);
-        } catch {
-            // Keep invalid text untouched so user can fix syntax error
-        }
+        session().textBridge.format();
     };
 
     const handleReset = () => {
         const preset = getPresetById(presetId());
-        const formatted = formatPresetSchema(preset.schema);
-        commitSchemaEdit(formatted);
-        setActiveNodePath(null);
+        immediateCanvasUpdate = true;
+        session().store.replaceSchema(preset.schema, {
+            recordHistory: true,
+            resetSelection: true,
+            coalesce: false,
+        });
+        session().textBridge.sync();
     };
 
     const handleSelectNode = (path: readonly string[]) => {
-        setActiveNodePath(path);
+        session().store.select(path);
         setRightPanelOpen(true);
         setInspectorTab("inspector");
     };
 
     const handleClearSelection = () => {
-        setActiveNodePath(null);
+        session().store.select(null);
     };
 
     const handleAddKind = (kind: BuilderAddKind) => {
+        if (textParseError()) return;
         let parentPath: readonly string[] = [];
         const current = activeNodePath();
         const state = parsedBuilderState();
@@ -645,11 +625,12 @@ function FormBuilderPage(): SolidElement {
                 parentPath = current;
             }
         }
-        const res = insertSchemaNode(schemaText(), parentPath, null, kind);
-        if (res) {
-            commitSchemaEdit(res.schemaText);
-            handleSelectNode(res.insertedPath);
-            requestFocusNode(res.insertedPath);
+        immediateCanvasUpdate = true;
+        const res = session().store.insertNode(parentPath, kind);
+        if (res.ok && res.activePath) {
+            setRightPanelOpen(true);
+            setInspectorTab("inspector");
+            requestFocusNode(res.activePath);
             if (mode() !== "edit") setMode("edit");
         }
     };
@@ -660,16 +641,17 @@ function FormBuilderPage(): SolidElement {
         edge: NodeDropEdge,
         payload: PreviewDragState,
     ) => {
-        const res = applyDropOnNode(
-            schemaText(),
+        if (textParseError()) return;
+        immediateCanvasUpdate = true;
+        const res = session().store.dropOnNode(
             targetParentPath,
             targetNodeId,
             edge,
             payload,
         );
-        if (res) {
-            commitSchemaEdit(res.schemaText);
-            handleSelectNode(res.activePath);
+        if (res.ok && res.activePath) {
+            setRightPanelOpen(true);
+            setInspectorTab("inspector");
             if (payload.kind === "palette") {
                 requestFocusNode(res.activePath);
             }
@@ -681,6 +663,7 @@ function FormBuilderPage(): SolidElement {
         payload: PreviewDragState,
         options?: ContainerDropOptions,
     ) => {
+        if (textParseError()) return;
         const cw = customWidth();
         const currentBp = breakpoint();
         const bp =
@@ -702,15 +685,15 @@ function FormBuilderPage(): SolidElement {
                       breakpoint: bp,
                   }
                 : options;
-        const res = applyDropOnContainer(
-            schemaText(),
+        immediateCanvasUpdate = true;
+        const res = session().store.dropOnContainer(
             targetParentPath,
             payload,
             resolvedOptions,
         );
-        if (res) {
-            commitSchemaEdit(res.schemaText);
-            handleSelectNode(res.activePath);
+        if (res.ok && res.activePath) {
+            setRightPanelOpen(true);
+            setInspectorTab("inspector");
             if (payload.kind === "palette") {
                 requestFocusNode(res.activePath);
             }
@@ -722,50 +705,57 @@ function FormBuilderPage(): SolidElement {
         fromId: string,
         toId: string,
     ) => {
-        const next = reorderSchemaNode(schemaText(), parentPath, fromId, toId);
-        if (next) {
-            commitSchemaEdit(next);
-        }
+        if (textParseError() || fromId === toId) return;
+        const nodes = session().store.state.get().nodes;
+        const fromInfo = findNodeAtPath(nodes, [...parentPath, fromId]);
+        const toInfo = findNodeAtPath(nodes, [...parentPath, toId]);
+        if (!fromInfo || !toInfo) return;
+        const targetIndex =
+            toInfo.index > fromInfo.index ? toInfo.index + 1 : toInfo.index;
+        immediateCanvasUpdate = true;
+        session().store.moveNode(parentPath, fromId, parentPath, targetIndex);
     };
 
     const handleResizeNode = (nodePath: readonly string[], span: number) => {
+        if (textParseError()) return;
         const cw = customWidth();
         const bp =
             cw !== null ? resolveActiveLayoutBreakpoint(cw) : breakpoint();
-        const next = resizeSchemaNodeSpan(
-            schemaText(),
+        immediateCanvasUpdate = true;
+        session().store.resizeNodeSpan(
             nodePath,
             span,
             bp === "auto" ? undefined : bp,
         );
-        if (next) {
-            commitSchemaEdit(next);
-        }
+    };
+
+    const handleUpdateFormMetadata = (patch: FormMetadataPatch) => {
+        if (textParseError()) return;
+        immediateCanvasUpdate = false;
+        session().store.updateFormMetadata(patch);
     };
 
     const handleUpdateNode = (path: readonly string[], nextNode: Node) => {
-        const res = updateSchemaNodeAtPath(schemaText(), path, () => nextNode);
-        if (res) {
-            commitSchemaEdit(res.schemaText, false);
-            setActiveNodePath(res.nextPath);
-        }
+        if (textParseError()) return;
+        immediateCanvasUpdate = false;
+        session().store.updateNode(path, nextNode);
     };
 
     const handleDuplicateNode = (path: readonly string[]) => {
-        const res = duplicateSchemaNode(schemaText(), path);
-        if (res) {
-            commitSchemaEdit(res.schemaText);
-            handleSelectNode(res.duplicatedPath);
-            requestFocusNode(res.duplicatedPath);
+        if (textParseError()) return;
+        immediateCanvasUpdate = true;
+        const res = session().store.duplicateNode(path);
+        if (res.ok && res.activePath) {
+            setRightPanelOpen(true);
+            setInspectorTab("inspector");
+            requestFocusNode(res.activePath);
         }
     };
 
     const handleDeleteNode = (path: readonly string[]) => {
-        const next = deleteSchemaNode(schemaText(), path);
-        if (next) {
-            commitSchemaEdit(next);
-            setActiveNodePath(null);
-        }
+        if (textParseError()) return;
+        immediateCanvasUpdate = true;
+        session().store.deleteNode(path);
     };
 
     const handleChangeBreakpoint = (bp: ViewportBreakpointId) => {
@@ -814,8 +804,8 @@ function FormBuilderPage(): SolidElement {
                     zoom={zoom()}
                     leftPanelOpen={leftPanelOpen()}
                     rightPanelOpen={rightPanelOpen()}
-                    canUndoSchema={undoStack().length > 0}
-                    canRedoSchema={redoStack().length > 0}
+                    canUndoSchema={canUndoSchema() || textParseError() !== null}
+                    canRedoSchema={canRedoSchema()}
                     noticeCount={schemaNotices().length}
                     highestNoticeSeverity={highestNoticeSeverity()}
                     submissionCount={submissions().length}
@@ -847,16 +837,16 @@ function FormBuilderPage(): SolidElement {
                             dragging={dragging}
                             onAddKind={handleAddKind}
                             onAddKindInto={(parentPath, kind) => {
-                                const res = insertSchemaNode(
-                                    schemaText(),
+                                if (textParseError()) return;
+                                immediateCanvasUpdate = true;
+                                const res = session().store.insertNode(
                                     parentPath,
-                                    null,
                                     kind,
                                 );
-                                if (res) {
-                                    commitSchemaEdit(res.schemaText);
-                                    handleSelectNode(res.insertedPath);
-                                    requestFocusNode(res.insertedPath);
+                                if (res.ok && res.activePath) {
+                                    setRightPanelOpen(true);
+                                    setInspectorTab("inspector");
+                                    requestFocusNode(res.activePath);
                                     if (mode() !== "edit") setMode("edit");
                                 }
                             }}
@@ -916,11 +906,13 @@ function FormBuilderPage(): SolidElement {
                             parsedState={parsedBuilderState()}
                             validation={validation()}
                             activePath={activeNodePath()}
-                            onChangeSchemaText={(text) =>
-                                commitSchemaEdit(text, false)
-                            }
+                            onChangeSchemaText={(text) => {
+                                immediateCanvasUpdate = false;
+                                session().textBridge.setText(text);
+                            }}
                             onFormatSchema={handleFormat}
                             onResetSchema={handleReset}
+                            onUpdateFormMetadata={handleUpdateFormMetadata}
                             onUpdateNode={handleUpdateNode}
                             onDuplicateNode={handleDuplicateNode}
                             onDeleteNode={handleDeleteNode}

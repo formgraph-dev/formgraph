@@ -12,6 +12,7 @@ dependencies:
     - "@formgraph/engine"
     - "@formgraph/plugins"
     - "@formgraph/binding-web"
+    - "@formgraph/builder-core"
     - "@formgraph/layout-web"
     - "@formgraph/solid"
     - "@formgraph/solid-web"
