@@ -30,6 +30,7 @@ const CORE_PACKAGES = [
     "packages/engine",
     "packages/plugins",
     "packages/layout-core",
+    "packages/builder-core",
 ] as const;
 
 const FORBIDDEN_GLOBALS: ReadonlySet<string> = new Set([

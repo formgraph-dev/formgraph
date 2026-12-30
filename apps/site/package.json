@@ -16,6 +16,7 @@
     },
     "dependencies": {
         "@formgraph/binding-web": "workspace:*",
+        "@formgraph/builder-core": "workspace:*",
         "@formgraph/devtools": "workspace:*",
         "@formgraph/engine": "workspace:*",
         "@formgraph/expr-fn": "workspace:*",

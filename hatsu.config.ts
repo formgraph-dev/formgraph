@@ -11,6 +11,7 @@ const CORE_NPM_PACKAGES: ReadonlyArray<{ name: string; dir: string }> = [
     { name: "@formgraph/layout-core", dir: "packages/layout-core" },
     { name: "@formgraph/layout-web", dir: "packages/layout-web" },
     { name: "@formgraph/plugins", dir: "packages/plugins" },
+    { name: "@formgraph/builder-core", dir: "packages/builder-core" },
     // @anchor:new-core-npm-package
 ];
 
@@ -130,6 +131,7 @@ export default defineConfig(githubActions(), {
                         "packages/layout-core/**",
                         "packages/layout-web/**",
                         "packages/plugins/**",
+                        "packages/builder-core/**",
                         // @anchor:new-core-trigger
                     ],
                 },
@@ -163,6 +165,10 @@ export default defineConfig(githubActions(), {
                         kind: "manifest",
                     },
                     { path: "packages/plugins/package.json", kind: "manifest" },
+                    {
+                        path: "packages/builder-core/package.json",
+                        kind: "manifest",
+                    },
                     // @anchor:new-core-manifest
                     {
                         path: "bun.lock",
