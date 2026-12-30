@@ -491,10 +491,16 @@ describe("tree operations", () => {
 
     it("resolves scoped dynamic-group collisions on move, clones updater return values, and avoids duplicate keys when duplicating transparent groups", () => {
         // Scoped dynamic-group data key collision when moving a field into the same scope
-        const dynamicMoveSchema = {
+        const dynamicMoveSchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "dyn-move",
             nodes: [
+                {
+                    kind: "field",
+                    id: "disc",
+                    fieldType: "text",
+                    label: "Discriminator",
+                },
                 {
                     kind: "group",
                     id: "transparent",
@@ -503,7 +509,8 @@ describe("tree operations", () => {
                             kind: "dynamic-group",
                             id: "a",
                             dataScope: true,
-                            source: "src",
+                            discriminator: "/disc",
+                            schemaSourceId: "src",
                         },
                     ],
                 },
@@ -521,19 +528,16 @@ describe("tree operations", () => {
                     ],
                 },
             ],
-        } as unknown as FormSchema;
+        };
 
-        const movedDyn = moveNode(dynamicMoveSchema, ["holder"], "a", [], 1);
+        const movedDyn = moveNode(dynamicMoveSchema, ["holder"], "a", [], 2);
         expect(movedDyn).not.toBeNull();
         expect(movedDyn!.movedPath[0]).not.toBe("a");
         const dynValidation = validateBuilderSchema(movedDyn!.schema, {
             registry: { schemaSources: new Set(["src"]) },
         });
-        expect(
-            dynValidation.diagnostics.some(
-                (d) => d.code === "E_DUPLICATE_DATA_KEY",
-            ),
-        ).toBe(false);
+        expect(dynValidation.ok).toBe(true);
+        expect(dynValidation.diagnostics).toEqual([]);
 
         // updateNodeAtPath clones updater return value to prevent external mutation
         const replacement = {
