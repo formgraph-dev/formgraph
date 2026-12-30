@@ -403,6 +403,55 @@ export const ReservedKeySchema = z.enum([
 export const RESERVED_KEYS = ReservedKeySchema.options;
 export type ReservedKey = z.infer<typeof ReservedKeySchema>;
 
+export const BUILTIN_PLUGIN_NAMES: ReadonlySet<string> = new Set([
+    "history",
+    "drafts",
+    "wizard",
+    "assets",
+    "icu",
+    "debug",
+]);
+
+export type BuiltinPluginName =
+    | "history"
+    | "drafts"
+    | "wizard"
+    | "assets"
+    | "icu"
+    | "debug";
+
+export const PLUGIN_OPTION_KEY_RE = /^([a-z][a-z0-9-]*)@([1-9]\d*)$/;
+
+const X_PLUGIN_NAME_RE = /^x-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export interface ParsedPluginOptionKey {
+    readonly name: string;
+    readonly version: number;
+    readonly key: string;
+}
+
+/**
+ * Parses and validates a versioned `pluginOptions` key (`<pluginName>@<major>`).
+ * Official first-party names use `BUILTIN_PLUGIN_NAMES`; third-party plugins must use `x-*`.
+ */
+export function parsePluginOptionKey(
+    key: string,
+): ParsedPluginOptionKey | null {
+    const match = PLUGIN_OPTION_KEY_RE.exec(key);
+    if (!match) {
+        return null;
+    }
+    const name = match[1]!;
+    const version = Number(match[2]!);
+    if (!Number.isSafeInteger(version) || version < 1) {
+        return null;
+    }
+    if (!BUILTIN_PLUGIN_NAMES.has(name) && !X_PLUGIN_NAME_RE.test(name)) {
+        return null;
+    }
+    return { name, version, key };
+}
+
 export const DEFAULT_LIMITS = {
     schemaBytes: 5_000_000,
     nodes: 10_000,

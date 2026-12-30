@@ -98,16 +98,6 @@
                 "default": "./dist/plugins/drafts.cjs"
             }
         },
-        "./plugins/wizard": {
-            "import": {
-                "types": "./dist/plugins/wizard.d.ts",
-                "default": "./dist/plugins/wizard.mjs"
-            },
-            "require": {
-                "types": "./dist/plugins/wizard.d.cts",
-                "default": "./dist/plugins/wizard.cjs"
-            }
-        },
         "./plugins/debug": {
             "import": {
                 "types": "./dist/plugins/debug.d.ts",

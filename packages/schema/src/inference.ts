@@ -1,5 +1,5 @@
 import type { Json } from "./diagnostics.js";
-import type { BuiltinFieldType, CoreEffectAction } from "./enums.js";
+import type { BuiltinFieldType, CoreEffectAction, NodeKind } from "./enums.js";
 import type {
     AssetRef,
     AssetUi,
@@ -97,6 +97,10 @@ export interface PluginEntry {
     readonly opts: unknown;
     readonly members: Record<string, unknown>;
     readonly topLevel?: Record<string, unknown>;
+    readonly version?: number;
+    readonly formOptions?: unknown;
+    readonly nodeOptions?: unknown;
+    readonly nodeKinds?: NodeKind;
 }
 
 export type CoreFieldTypeEntries = {
@@ -314,12 +318,149 @@ type MacroNodeFor<E extends RegistryEntries> = [
                 } & Record<string, unknown>;
       }[keyof E["macros"] & string];
 
+type HasDefinedOptionType<T> = [T] extends [never]
+    ? false
+    : [T] extends [undefined]
+      ? false
+      : true;
+
+type PluginsWithFormOptions<E extends RegistryEntries> = {
+    [P in keyof E["plugins"] & string]: E["plugins"][P] extends {
+        readonly version: infer V extends number;
+        readonly formOptions: infer F;
+    }
+        ? HasDefinedOptionType<F> extends true
+            ? number extends V
+                ? never
+                : P
+            : never
+        : never;
+}[keyof E["plugins"] & string];
+
+type PluginsWithNodeOptions<E extends RegistryEntries> = {
+    [P in keyof E["plugins"] & string]: E["plugins"][P] extends {
+        readonly version: infer V extends number;
+        readonly nodeOptions: infer N;
+    }
+        ? HasDefinedOptionType<N> extends true
+            ? number extends V
+                ? never
+                : P
+            : never
+        : never;
+}[keyof E["plugins"] & string];
+
+type PluginAllowsNodeKind<Entry, K extends NodeKind> = Entry extends {
+    readonly nodeKinds: infer Kinds extends NodeKind;
+}
+    ? [Kinds] extends [never]
+        ? true
+        : K extends Kinds
+          ? true
+          : false
+    : true;
+
+type NonEmptyOrForbidden<T> = [keyof T] extends [never]
+    ? Readonly<Record<string, never>>
+    : T;
+
+type AnyOptionDeclaringPlugins<E extends RegistryEntries> =
+    | PluginsWithFormOptions<E>
+    | PluginsWithNodeOptions<E>;
+
+export type FormPluginOptionsFor<E extends RegistryEntries> = [
+    AnyOptionDeclaringPlugins<E>,
+] extends [never]
+    ? Readonly<Record<string, Json>>
+    : NonEmptyOrForbidden<{
+          readonly [
+              P in PluginsWithFormOptions<E> as E["plugins"][P] extends {
+                  readonly version: infer V extends number;
+              }
+                  ? `${P}@${V}`
+                  : never
+          ]?: E["plugins"][P] extends {
+              readonly formOptions: infer F;
+          }
+              ? F
+              : never;
+      }>;
+
+export type NodePluginOptionsFor<
+    E extends RegistryEntries,
+    K extends NodeKind,
+> = [AnyOptionDeclaringPlugins<E>] extends [never]
+    ? Readonly<Record<string, Json>>
+    : NonEmptyOrForbidden<{
+          readonly [
+              P in PluginsWithNodeOptions<E> as PluginAllowsNodeKind<
+                  E["plugins"][P],
+                  K
+              > extends true
+                  ? E["plugins"][P] extends {
+                        readonly version: infer V extends number;
+                    }
+                      ? `${P}@${V}`
+                      : never
+                  : never
+          ]?: E["plugins"][P] extends {
+              readonly nodeOptions: infer N;
+          }
+              ? N
+              : never;
+      }>;
+
+type IsPlainObjectType<T> = T extends readonly unknown[]
+    ? false
+    : T extends (...args: never[]) => unknown
+      ? false
+      : T extends object
+        ? true
+        : false;
+
+type ExactObjectShape<Actual, Allowed> =
+    Allowed extends Readonly<Record<string, never>>
+        ? Readonly<Record<string, never>>
+        : string extends keyof Allowed
+          ? Allowed
+          : {
+                readonly [K in keyof Actual]: K extends keyof Allowed
+                    ? IsPlainObjectType<Actual[K]> extends true
+                        ? IsPlainObjectType<
+                              NonNullable<Allowed[K]>
+                          > extends true
+                            ? ExactObjectShape<
+                                  Actual[K],
+                                  NonNullable<Allowed[K]>
+                              >
+                            : Allowed[K]
+                        : Allowed[K]
+                    : never;
+            };
+
+type ExactFormPluginOptionsCheck<C, E extends RegistryEntries> = [
+    AnyOptionDeclaringPlugins<E>,
+] extends [never]
+    ? unknown
+    : C extends { readonly pluginOptions: infer PO }
+      ? {
+            readonly pluginOptions: ExactObjectShape<
+                PO,
+                FormPluginOptionsFor<E>
+            >;
+        }
+      : unknown;
+
 /**
  * Type-level constraint checking schema nodes against registry entries `E`.
  */
-export type SchemaFor<E extends RegistryEntries> = FormSchemaInput & {
+export type SchemaFor<E extends RegistryEntries> = Omit<
+    FormSchemaInput,
+    "nodes" | "pluginOptions"
+> & {
     readonly schemaVersion: `${number}.${number}`;
     readonly formId: string;
+    readonly pluginOptions?: FormPluginOptionsFor<E>;
     readonly localeSourceId?: RegistryIdOrString<E["localeSources"]>;
     readonly load?: {
         readonly entitySourceId: RegistryIdOrString<E["entitySources"]>;
@@ -354,6 +495,7 @@ type CustomFieldNodeFor<E extends RegistryEntries> = {
         readonly kind: "field";
         readonly id: string;
         readonly fieldType: K;
+        readonly pluginOptions?: NodePluginOptionsFor<E, "field">;
         readonly ui?: RegisteredCustomFieldEntries<E>[K] extends {
             readonly ui: infer U;
         }
@@ -374,6 +516,7 @@ type ArrayItemNodeFor<E extends RegistryEntries> =
           readonly kind: "group";
           readonly id: string;
           readonly dataScope?: true;
+          readonly pluginOptions?: NodePluginOptionsFor<E, "group">;
           readonly nodes: readonly NodeFor<E>[];
       } & NodeCommonFor<E> &
           Record<string, unknown>);
@@ -383,6 +526,7 @@ type NodeFor<E extends RegistryEntries> =
           readonly kind: "field";
           readonly id: string;
           readonly fieldType: FieldType;
+          readonly pluginOptions?: NodePluginOptionsFor<E, "field">;
           readonly options?: OptionsFor<E>;
           readonly selectedResolverId?: RegistryIdOrString<
               E["selectedResolvers"]
@@ -394,24 +538,28 @@ type NodeFor<E extends RegistryEntries> =
     | ({
           readonly kind: "group";
           readonly id: string;
+          readonly pluginOptions?: NodePluginOptionsFor<E, "group">;
           readonly nodes: readonly NodeFor<E>[];
       } & NodeCommonFor<E> &
           Record<string, unknown>)
     | ({
           readonly kind: "array";
           readonly id: string;
+          readonly pluginOptions?: NodePluginOptionsFor<E, "array">;
           readonly item: ArrayItemNodeFor<E>;
       } & NodeCommonFor<E> &
           Record<string, unknown>)
     | ({
           readonly kind: "dynamic-group";
           readonly id: string;
+          readonly pluginOptions?: NodePluginOptionsFor<E, "dynamic-group">;
           readonly schemaSourceId: RegistryIdOrString<E["schemaSources"]>;
       } & NodeCommonFor<E> &
           Record<string, unknown>)
     | ({
           readonly kind: "content";
           readonly id: string;
+          readonly pluginOptions?: NodePluginOptionsFor<E, "content">;
       } & Record<string, unknown>)
     | MacroNodeFor<E>;
 
@@ -426,7 +574,9 @@ export function defineSchema<
     const L extends InferenceLimits = Record<never, never>,
 >(
     _registry: RegistryLike<E>,
-    schema: C & SchemaFor<NoInfer<E>>,
+    schema: C &
+        SchemaFor<NoInfer<E>> &
+        ExactFormPluginOptionsCheck<C, NoInfer<E>>,
     _opts?: { readonly inference?: L },
 ): TypedSchema<E, C, L> {
     return schema as unknown as TypedSchema<E, C, L>;

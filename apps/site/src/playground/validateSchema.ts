@@ -7,6 +7,7 @@ import {
     type CompileRegistry,
     type Diagnostic,
     type FormSchema,
+    type PluginOptionSpec,
 } from "@formgraph/schema";
 
 import type { PlaygroundRegistry } from "./dataSources";
@@ -20,6 +21,27 @@ export interface SchemaValidationResult {
 }
 
 function toCompileRegistry(registry: PlaygroundRegistry): CompileRegistry {
+    const pluginOptions = new Map<string, PluginOptionSpec>();
+    for (const [name, factory] of registry.plugins.entries()) {
+        if (
+            factory.version !== undefined ||
+            factory.formOptions !== undefined ||
+            factory.nodeOptions !== undefined
+        ) {
+            const major = factory.version ?? 1;
+            pluginOptions.set(`${name}@${String(major)}`, {
+                ...(factory.formOptions !== undefined
+                    ? { form: factory.formOptions }
+                    : {}),
+                ...(factory.nodeOptions !== undefined
+                    ? { node: factory.nodeOptions }
+                    : {}),
+                ...(factory.nodeKinds !== undefined
+                    ? { nodeKinds: factory.nodeKinds }
+                    : {}),
+            });
+        }
+    }
     return {
         evaluators: new Map(registry.evaluators.entries()),
         fieldTypes: new Set(registry.fieldTypes.keys()),
@@ -38,6 +60,7 @@ function toCompileRegistry(registry: PlaygroundRegistry): CompileRegistry {
         assetStores: new Set(registry.assetStores.keys()),
         localeSources: new Set(registry.localeSources.keys()),
         effectHandlers: new Set(registry.effectHandlers.keys()),
+        ...(pluginOptions.size > 0 ? { pluginOptions } : {}),
     };
 }
 

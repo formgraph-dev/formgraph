@@ -1,5 +1,6 @@
 import { REDACTED_MARKER } from "@formgraph/devtools";
 import { createFormEngine } from "@formgraph/engine";
+import type { FormSchema } from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -82,10 +83,42 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
     it("compiles every built-in preset in Edit mode via createDesignSchema without a registry", () => {
         for (const preset of PLAYGROUND_PRESETS) {
             const design = createDesignSchema(preset.schema);
-            const engine = createFormEngine({ schema: design.schema });
+            const engine = createFormEngine({
+                schema: design.schema,
+                onMissingPlugin: "warning",
+            });
             expect(engine.schema.formId).toBe(preset.schema.formId);
             engine.dispose();
         }
+
+        // Edit Mode clears allowLinearJump: false so unvisited steps remain editable.
+        const lockedWizard: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "locked-wizard",
+            pluginOptions: { "wizard@1": { allowLinearJump: false } },
+            nodes: [
+                {
+                    kind: "group",
+                    id: "s1",
+                    pluginOptions: { "wizard@1": { step: true } },
+                    nodes: [{ kind: "field", id: "a", fieldType: "text" }],
+                },
+                {
+                    kind: "group",
+                    id: "s2",
+                    pluginOptions: { "wizard@1": { step: true } },
+                    nodes: [{ kind: "field", id: "b", fieldType: "text" }],
+                },
+            ],
+        };
+        const designLocked = createDesignSchema(lockedWizard);
+        expect(
+            (
+                designLocked.schema.pluginOptions?.["wizard@1"] as
+                    | { allowLinearJump?: boolean }
+                    | undefined
+            )?.allowLinearJump,
+        ).toBe(true);
     });
 
     it("reports JSON syntax errors and invalid schema diagnostics without throwing", () => {

@@ -1,6 +1,8 @@
 import type {
     DataPath,
+    Diagnostic,
     Json,
+    NodeKind,
     PatchOf,
     PathsOf,
     RegistryEntries,
@@ -216,6 +218,9 @@ export interface PluginContext<
         messages(m: Readonly<Record<string, Text>>): void;
     };
     onReveal(fn: (path: DataPath) => void | Promise<void>): void;
+    onReconcile(fn: () => void): () => void;
+    emitDiagnostic(diag: Diagnostic): void;
+    isDisposed(): boolean;
     onDispose(fn: () => void): void;
 }
 
@@ -233,7 +238,15 @@ export interface PluginDefinition<
     Members extends Record<string, unknown> = Record<never, never>,
     R extends PluginRegisters = Record<never, never>,
     Privileged extends boolean = false,
+    Version extends number = number,
+    FormOpts extends StandardSchemaV1<any, any> | undefined = undefined,
+    NodeOpts extends StandardSchemaV1<any, any> | undefined = undefined,
+    Kinds extends readonly NodeKind[] | undefined = undefined,
 > {
+    readonly version?: Version;
+    readonly formOptions?: FormOpts;
+    readonly nodeOptions?: NodeOpts;
+    readonly nodeKinds?: Kinds;
     readonly requires?: readonly string[];
     readonly registers?: R;
     readonly privileged?: Privileged;
@@ -249,8 +262,16 @@ export interface PluginFactory<
     Members extends Record<string, unknown> = Record<never, never>,
     R extends PluginRegisters = Record<never, never>,
     TopLevel extends Record<string, unknown> = Record<never, never>,
+    Version extends number = number,
+    FormOpts extends StandardSchemaV1<any, any> | undefined = undefined,
+    NodeOpts extends StandardSchemaV1<any, any> | undefined = undefined,
+    Kinds extends readonly NodeKind[] | undefined = undefined,
 > {
     readonly name: Name;
+    readonly version?: Version;
+    readonly formOptions?: FormOpts;
+    readonly nodeOptions?: NodeOpts;
+    readonly nodeKinds?: Kinds;
     readonly requires?: readonly string[];
     readonly registers?: R;
     readonly privileged?: boolean;
@@ -258,6 +279,10 @@ export interface PluginFactory<
         readonly opts: Opts;
         readonly members: Members;
         readonly topLevel: TopLevel;
+        readonly version: Version;
+        readonly formOptions: FormOpts;
+        readonly nodeOptions: NodeOpts;
+        readonly nodeKinds: Kinds;
     };
     setup(
         ctx: PluginContext<Name, boolean>,
@@ -382,10 +407,8 @@ export type FormEngineWith<
     O = undefined,
     Payload = Json,
     PatchPayload = PatchOf<Payload>,
-> = Omit<FormEngine<V, PathsOf<V>, Payload, PatchPayload>, "plugins"> &
-    PluginMembers<R, O> & {
-        readonly plugins: PluginMap<R, O>;
-    };
+> = FormEngine<V, PathsOf<V>, Payload, PatchPayload, PluginMap<R, O>> &
+    PluginMembers<R, O>;
 
 // ---------------------------------------------------------------------------
 // Runtime PluginStore builder (enforces third-party vs privileged boundaries)

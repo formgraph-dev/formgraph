@@ -48,6 +48,7 @@ export {
     defineRenderers,
     getNodeVariant,
     hasExt,
+    hasPluginOption,
     hasVariant,
     isField,
     isFieldType,

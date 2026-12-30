@@ -10,6 +10,7 @@ import {
 import { debug } from "@formgraph/engine/plugins/debug";
 import { icu } from "@formgraph/engine/plugins/icu";
 import { createJsonLogicEvaluator } from "@formgraph/expr-jsonlogic";
+import { wizard } from "@formgraph/plugins/wizard";
 import type { Json, SelectOption } from "@formgraph/schema";
 
 export interface MockOptionItem {
@@ -361,7 +362,7 @@ export function buildPlaygroundRegistry(
         evaluators: {
             "json-logic": createJsonLogicEvaluator(),
         },
-        plugins: [debug, icu],
+        plugins: [debug, icu, wizard],
         optionsProviders: providers,
         selectedResolvers,
         validationSources,

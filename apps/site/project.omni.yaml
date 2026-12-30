@@ -10,6 +10,7 @@ dependencies:
     - "@formgraph/expr-jsonlogic"
     - "@formgraph/expr-fn"
     - "@formgraph/engine"
+    - "@formgraph/plugins"
     - "@formgraph/binding-web"
     - "@formgraph/layout-web"
     - "@formgraph/solid"
@@ -80,11 +81,16 @@ tasks:
   test:integration:
     enabled: false
   test:e2e:
-    enabled: false
+    enabled: true
+    exec: bun x vitest run --config vitest.config.e2e.ts
+    dependencies:
+      append:
+        - prepare
   test:
     enabled: true
     dependencies:
       - test:unit
+      - test:e2e
   publish:
     enabled: false
 

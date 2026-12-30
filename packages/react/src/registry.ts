@@ -30,6 +30,7 @@ export {
     and,
     getNodeVariant,
     hasExt,
+    hasPluginOption,
     hasVariant,
     isField,
     isFieldType,

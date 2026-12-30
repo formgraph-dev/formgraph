@@ -59,7 +59,7 @@ const testSchema: FormSchema = {
         {
             kind: "group",
             id: "step1",
-            step: true,
+            pluginOptions: { "wizard@1": { step: true } },
             label: "Step 1",
             nodes: [],
         },
@@ -67,7 +67,7 @@ const testSchema: FormSchema = {
 };
 
 function mustCompile(schema: FormSchema) {
-    const res = compileSchema(schema);
+    const res = compileSchema(schema, { onMissingPlugin: "warning" });
     if (!res.ok) {
         throw new Error(
             `Schema failed to compile: ${res.diagnostics.map((d) => d.message).join("; ")}`,

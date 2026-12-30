@@ -1001,6 +1001,14 @@ function makeUniqueId(prefix: string, existingIds: readonly string[]): string {
     return candidate;
 }
 
+export function isWizardStepNode(node: unknown): boolean {
+    if (!isPlainObject(node)) return false;
+    const pluginOptions = node["pluginOptions"];
+    if (!isPlainObject(pluginOptions)) return false;
+    const wiz = pluginOptions["wizard@1"];
+    return isPlainObject(wiz) && wiz["step"] === true;
+}
+
 export function createNewNode(
     kind: BuilderAddKind,
     existingIds: readonly string[],
@@ -1015,7 +1023,9 @@ export function createNewNode(
             id,
             label: kind === "step" ? "New Step" : "New Section",
             dataScope: true,
-            ...(kind === "step" ? { step: true } : {}),
+            ...(kind === "step"
+                ? { pluginOptions: { "wizard@1": { step: true } } }
+                : {}),
             nodes: [builderDraftToNode(createNewFieldDraft("text", []))],
         } as unknown as Node;
     }
@@ -1110,7 +1120,7 @@ export function nodeToGroupDraft(node: Node): BuilderGroupDraft | null {
     return {
         id: node.id,
         label: typeof raw["label"] === "string" ? raw["label"] : "",
-        step: raw["step"] === true,
+        step: isWizardStepNode(raw),
         dataScope: raw["dataScope"] === true,
         tracks: extractContainerTracks(raw["layout"]),
         columns: extractContainerColumns(raw["layout"]),
@@ -1132,8 +1142,21 @@ export function groupDraftToNode(
     const base: Record<string, unknown> = { ...existingRaw };
     base["id"] = draft.id;
     applyTextProperty(base, "label", draft.label, existingRaw);
-    if (draft.step) base["step"] = true;
-    else delete base["step"];
+    const nextPluginOptions = isPlainObject(base["pluginOptions"])
+        ? { ...base["pluginOptions"] }
+        : {};
+    if (draft.step) {
+        nextPluginOptions["wizard@1"] = { step: true };
+        base["pluginOptions"] = nextPluginOptions;
+    } else {
+        delete nextPluginOptions["wizard@1"];
+        if (Object.keys(nextPluginOptions).length > 0) {
+            base["pluginOptions"] = nextPluginOptions;
+        } else {
+            delete base["pluginOptions"];
+        }
+    }
+    delete base["step"];
     if (draft.dataScope) base["dataScope"] = true;
     else delete base["dataScope"];
     applySimpleVisibility(
@@ -2072,6 +2095,15 @@ export function createDesignSchema(schema: FormSchema): DesignSchemaResult {
     delete cloned["effects"];
     delete cloned["load"];
     delete cloned["localeSourceId"];
+    if (isPlainObject(cloned["pluginOptions"])) {
+        const wizOpt = cloned["pluginOptions"]["wizard@1"];
+        if (isPlainObject(wizOpt) && wizOpt["allowLinearJump"] === false) {
+            cloned["pluginOptions"] = {
+                ...cloned["pluginOptions"],
+                "wizard@1": { ...wizOpt, allowLinearJump: true },
+            };
+        }
+    }
     if (Array.isArray(cloned["nodes"])) {
         for (const node of cloned["nodes"]) {
             if (isPlainObject(node)) {

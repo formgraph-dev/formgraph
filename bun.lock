@@ -31,6 +31,7 @@
         "@formgraph/expr-fn": "workspace:*",
         "@formgraph/expr-jsonlogic": "workspace:*",
         "@formgraph/layout-web": "workspace:*",
+        "@formgraph/plugins": "workspace:*",
         "@formgraph/schema": "workspace:*",
         "@formgraph/solid": "workspace:*",
         "@formgraph/solid-web": "workspace:*",
@@ -68,6 +69,7 @@
         "@solidjs/vite-plugin": "catalog:",
         "@tanstack/router-plugin": "catalog:",
         "@types/node": "catalog:",
+        "playwright": "catalog:",
         "prerender-crawler": "catalog:",
         "typescript": "catalog:",
         "vite": "catalog:",
@@ -267,6 +269,29 @@
         "oxlint": "catalog:",
       },
     },
+    "packages/plugins": {
+      "name": "@formgraph/plugins",
+      "version": "0.0.0",
+      "dependencies": {
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/expr-jsonlogic": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+        "@formgraph/tsconfig": "workspace:^",
+        "@formgraph/vite-config": "workspace:^",
+        "@formgraph/vitest-config": "workspace:^",
+        "@types/node": "catalog:",
+        "typescript": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:",
+      },
+      "peerDependencies": {
+        "@formgraph/engine": "workspace:^",
+        "@formgraph/schema": "workspace:^",
+      },
+    },
     "packages/react": {
       "name": "@formgraph/react",
       "version": "0.0.0",
@@ -304,6 +329,7 @@
       },
       "devDependencies": {
         "@formgraph/engine": "workspace:^",
+        "@formgraph/plugins": "workspace:^",
         "@formgraph/schema": "workspace:^",
         "@formgraph/testing": "workspace:^",
         "@formgraph/tsconfig": "workspace:^",
@@ -371,6 +397,7 @@
       },
       "devDependencies": {
         "@formgraph/engine": "workspace:^",
+        "@formgraph/plugins": "workspace:^",
         "@formgraph/schema": "workspace:^",
         "@formgraph/testing": "workspace:^",
         "@formgraph/tsconfig": "workspace:^",
@@ -542,6 +569,7 @@
       },
       "devDependencies": {
         "@formgraph/engine": "workspace:^",
+        "@formgraph/plugins": "workspace:^",
         "@formgraph/schema": "workspace:^",
         "@formgraph/testing": "workspace:^",
         "@formgraph/tsconfig": "workspace:^",
@@ -736,6 +764,8 @@
     "@formgraph/oxfmt-config": ["@formgraph/oxfmt-config@workspace:packages/oxfmt-config"],
 
     "@formgraph/oxlint-config": ["@formgraph/oxlint-config@workspace:packages/oxlint-config"],
+
+    "@formgraph/plugins": ["@formgraph/plugins@workspace:packages/plugins"],
 
     "@formgraph/react": ["@formgraph/react@workspace:packages/react"],
 

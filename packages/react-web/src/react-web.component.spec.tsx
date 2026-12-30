@@ -1,4 +1,9 @@
-import { createFormEngine, type FieldController } from "@formgraph/engine";
+import {
+    createFormEngine,
+    createRegistry,
+    type FieldController,
+} from "@formgraph/engine";
+import { wizard } from "@formgraph/plugins/wizard";
 import {
     defineRenderers,
     FormProvider,
@@ -340,7 +345,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
                 {
                     kind: "group",
                     id: "step1",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     label: "Step 1",
                     nodes: [
                         {
@@ -354,7 +359,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
                 {
                     kind: "group",
                     id: "step2",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     label: "Step 2",
                     nodes: [
                         {
@@ -367,7 +372,10 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
             ],
         };
 
-        const engine = createFormEngine({ schema });
+        const engine = createFormEngine({
+            schema,
+            registry: createRegistry().plugin(wizard),
+        });
         const container = document.createElement("div");
         document.body.appendChild(container);
         const root = createRoot(container);

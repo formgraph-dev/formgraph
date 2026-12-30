@@ -9,7 +9,7 @@ Reference for built-in plugins in `@formgraph/engine` and the custom plugin API.
 
 ## Built-In Plugins
 
-When importing from `@formgraph/engine`, five built-in plugins (`assets`, `icu`, `history`, `drafts`, `wizard`) are installed automatically. The `debug` plugin is always opt-in. When importing from `@formgraph/engine/core`, no plugins are installed automatically; register them explicitly with `registry.plugin(...)`.
+When importing from `@formgraph/engine`, four core plugins (`assets`, `icu`, `history`, `drafts`) are installed automatically. The `debug` plugin (`@formgraph/engine/plugins/debug`) and official first-party plugins in `@formgraph/plugins` (such as `wizard` at `@formgraph/plugins/wizard`) are opt-in via `registry.plugin(...)`. When importing from `@formgraph/engine/core`, no plugins are installed automatically; register them explicitly with `registry.plugin(...)`.
 
 Disable any auto-installed plugin per engine instance by passing `false` in `createFormEngine({ plugins: { history: false } })`.
 
@@ -19,7 +19,7 @@ Disable any auto-installed plugin per engine instance by passing `false` in `cre
 | `icu` | `@formgraph/engine/plugins/icu` | Yes | Installs ICU MessageFormat subset formatter and `ICU_VALIDATOR_MESSAGES`. |
 | `history` | `@formgraph/engine/plugins/history` | Yes | `engine.history` (`HistoryApi`). |
 | `drafts` | `@formgraph/engine/plugins/drafts` | Yes | `engine.snapshot()` and `engine.restore(snapshot, opts?)`. |
-| `wizard` | `@formgraph/engine/plugins/wizard` | Yes | `engine.wizard(): WizardController`. |
+| `wizard` | `@formgraph/plugins/wizard` | No (opt-in) | `engine.wizard(): WizardController`; validates `"wizard@1"` `pluginOptions`. |
 | `debug` | `@formgraph/engine/plugins/debug` | No (opt-in) | `engine.debug.connect(): DebugSession`. |
 
 ### `history`
@@ -53,7 +53,7 @@ Exported as `drafts` from `@formgraph/engine` and `@formgraph/engine/plugins/dra
 
 ### `wizard`
 
-Exported as `wizard` from `@formgraph/engine` and `@formgraph/engine/plugins/wizard`. Discovers `group` nodes with `step: true`.
+Exported as `wizard` from `@formgraph/plugins` and `@formgraph/plugins/wizard`. Discovers `group` nodes with `pluginOptions: { "wizard@1": { step: true } }` and optionally accepts form-level `pluginOptions: { "wizard@1": { allowLinearJump?: boolean } }`.
 
 `WizardController` (`engine.wizard()`):
 

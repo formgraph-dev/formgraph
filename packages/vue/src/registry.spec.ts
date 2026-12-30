@@ -10,6 +10,7 @@ import {
     and,
     defineRenderers,
     hasExt,
+    hasPluginOption,
     hasVariant,
     isField,
     isFieldType,
@@ -28,7 +29,7 @@ const DummyFallback = defineComponent({
 });
 
 function compile(schema: FormSchema) {
-    const result = compileSchema(schema);
+    const result = compileSchema(schema, { onMissingPlugin: "warning" });
     if (!result.ok) {
         throw new Error(
             `Schema compile failed: ${result.diagnostics.map((d) => d.message).join(", ")}`,
@@ -101,7 +102,7 @@ describe("@formgraph/vue renderer registry", () => {
         ).toBe(true);
     });
 
-    test("step group renderer outranks default group renderer", () => {
+    test("hasPluginOption group renderer outranks default group renderer", () => {
         const compiled = compile({
             schemaVersion: "1.0",
             formId: "wizard-test",
@@ -109,7 +110,7 @@ describe("@formgraph/vue renderer registry", () => {
                 {
                     kind: "group",
                     id: "s1",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     nodes: [{ kind: "field", id: "a", fieldType: "text" }],
                 },
             ],
@@ -117,10 +118,12 @@ describe("@formgraph/vue renderer registry", () => {
 
         const reg = defineRenderers({
             group: {
-                step: DummyA,
                 default: DummyB,
             },
-        });
+        }).register(
+            DummyA,
+            rankWith(11, and(isKind("group"), hasPluginOption("wizard@1"))),
+        );
 
         const stepNode = [...compiled.nodes.values()].find(
             (n) => n.node.id === "s1",

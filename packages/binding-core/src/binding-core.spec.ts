@@ -13,8 +13,10 @@ import {
     emitMissingRendererWarning,
     formatReadOnlyFallbackValue,
     getAtSelectorPath,
+    hasPluginOption,
     hasVariant,
     isFieldType,
+    isKind,
     not,
     or,
     parseNumberInput,
@@ -227,49 +229,69 @@ describe("@formgraph/binding-core", () => {
         });
     });
 
-    it("ranks step group renderers above default and ordinary variant entries", () => {
-        const compiledRes = compileSchema({
-            schemaVersion: "1.0",
-            formId: "step-rank",
-            nodes: [
-                {
-                    kind: "group",
-                    id: "stepPlain",
-                    dataScope: true,
-                    step: true,
-                    nodes: [{ kind: "field", id: "a", fieldType: "text" }],
-                },
-                {
-                    kind: "group",
-                    id: "stepCard",
-                    dataScope: true,
-                    step: true,
-                    ui: { variant: "card" },
-                    nodes: [{ kind: "field", id: "b", fieldType: "text" }],
-                },
-                {
-                    kind: "group",
-                    id: "plainGroup",
-                    dataScope: true,
-                    nodes: [{ kind: "field", id: "c", fieldType: "text" }],
-                },
-            ],
-        });
+    it("matches pluginOptions via hasPluginOption tester and ranks above default group renderers", () => {
+        const compiledRes = compileSchema(
+            {
+                schemaVersion: "1.0",
+                formId: "plugin-opt-rank",
+                nodes: [
+                    {
+                        kind: "group",
+                        id: "stepPlain",
+                        dataScope: true,
+                        pluginOptions: { "wizard@1": { step: true } },
+                        nodes: [{ kind: "field", id: "a", fieldType: "text" }],
+                    },
+                    {
+                        kind: "group",
+                        id: "stepCard",
+                        dataScope: true,
+                        pluginOptions: { "wizard@1": { step: true } },
+                        ui: { variant: "card" },
+                        nodes: [{ kind: "field", id: "b", fieldType: "text" }],
+                    },
+                    {
+                        kind: "group",
+                        id: "plainGroup",
+                        dataScope: true,
+                        nodes: [{ kind: "field", id: "c", fieldType: "text" }],
+                    },
+                ],
+            },
+            { onMissingPlugin: "warning" },
+        );
         expect(compiledRes.ok).toBe(true);
         if (!compiledRes.ok) return;
 
+        const isWizardStep = hasPluginOption(
+            "wizard@1",
+            (v) =>
+                typeof v === "object" &&
+                v !== null &&
+                !Array.isArray(v) &&
+                v["step"] === true,
+        );
         const StepComp = "StepComp";
         const StepCardComp = "StepCardComp";
         const CardComp = "CardComp";
         const DefaultGroup = "DefaultGroup";
         const registry = defineRenderers<string>({
             group: {
-                step: StepComp,
-                "step:card": StepCardComp,
                 card: CardComp,
                 default: DefaultGroup,
             },
-        });
+        })
+            .register(
+                StepComp,
+                rankWith(11, and(isKind("group"), isWizardStep)),
+            )
+            .register(
+                StepCardComp,
+                rankWith(
+                    12,
+                    and(isKind("group"), isWizardStep, hasVariant("card")),
+                ),
+            );
 
         expect(
             registry.resolve(

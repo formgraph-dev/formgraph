@@ -591,4 +591,442 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         });
         expect("x-req" in disabled.plugins).toBe(false);
     });
+
+    it("propagates pluginOptions types into defineSchema and validates unprivileged plugin capabilities", async () => {
+        const analyticsNodeSchema: StandardSchemaV1<{
+            readonly track: boolean;
+        }> = {
+            "~standard": {
+                version: 1,
+                vendor: "test",
+                validate(value: unknown) {
+                    if (
+                        typeof value === "object" &&
+                        value !== null &&
+                        typeof (value as Record<string, unknown>)["track"] ===
+                            "boolean"
+                    ) {
+                        return { value: value as { readonly track: boolean } };
+                    }
+                    return {
+                        issues: [
+                            {
+                                message: "track must be boolean",
+                                path: ["track"],
+                            },
+                        ],
+                    };
+                },
+            },
+        };
+
+        const groupOnlyNodeSchema: StandardSchemaV1<{
+            readonly section: string;
+        }> = {
+            "~standard": {
+                version: 1,
+                vendor: "test",
+                validate(value: unknown) {
+                    if (
+                        typeof value === "object" &&
+                        value !== null &&
+                        typeof (value as Record<string, unknown>)["section"] ===
+                            "string"
+                    ) {
+                        return {
+                            value: value as { readonly section: string },
+                        };
+                    }
+                    return {
+                        issues: [
+                            {
+                                message: "section must be string",
+                                path: ["section"],
+                            },
+                        ],
+                    };
+                },
+            },
+        };
+
+        let reconciled = 0;
+        let disposedDuringCheck = false;
+        const analyticsPlugin = definePlugin("x-analytics", {
+            version: 1,
+            nodeOptions: analyticsNodeSchema,
+            setup(ctx) {
+                ctx.onReconcile(() => {
+                    reconciled += 1;
+                });
+                ctx.emitDiagnostic({
+                    code: "W_X_ANALYTICS",
+                    phase: "runtime",
+                    message: "analytics initialized",
+                });
+                return {
+                    methods: {
+                        isDisposed: () => ctx.isDisposed(),
+                        validateEmail: () =>
+                            ctx.engine.validateSubtree((dp) => dp === "email"),
+                    },
+                };
+            },
+        });
+
+        const sectionPlugin = definePlugin("x-section", {
+            version: 1,
+            nodeOptions: groupOnlyNodeSchema,
+            nodeKinds: ["group"] as const,
+            setup() {
+                return { methods: {} };
+            },
+        });
+
+        const reg = createRegistry()
+            .plugin(analyticsPlugin)
+            .plugin(sectionPlugin);
+
+        const schema = defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "plugin-options-e2e",
+            nodes: [
+                {
+                    kind: "group",
+                    id: "g1",
+                    pluginOptions: {
+                        "x-section@1": { section: "intro" },
+                        "x-analytics@1": { track: true },
+                    },
+                    nodes: [
+                        {
+                            kind: "field",
+                            id: "email",
+                            fieldType: "text",
+                            defaultValue: "",
+                            conditions: { required: true },
+                            pluginOptions: {
+                                "x-analytics@1": { track: false },
+                            },
+                        },
+                    ],
+                },
+            ],
+        });
+
+        if (false as boolean) {
+            defineSchema(reg, {
+                schemaVersion: "1.0",
+                formId: "disallowed-kind",
+                nodes: [
+                    {
+                        kind: "field",
+                        id: "email",
+                        fieldType: "text",
+                        pluginOptions: {
+                            // @ts-expect-error x-section@1 is only allowed on group nodes
+                            "x-section@1": { section: "bad" },
+                        },
+                    },
+                ],
+            });
+        }
+
+        const loaded = await loadSchema(schema, { registry: reg });
+        expect(loaded.ok).toBe(true);
+        if (!loaded.ok) return;
+
+        const engine = createFormEngine({
+            schema: loaded.schema,
+            registry: reg,
+        });
+        await engine.ready;
+
+        expect(engine.plugins["x-analytics"].isDisposed()).toBe(false);
+        const subInvalid = await engine.plugins["x-analytics"].validateEmail();
+        expect(subInvalid.valid).toBe(false);
+        expect(subInvalid.reason).toBe("invalid");
+
+        const reconciledBeforeSet = reconciled;
+        engine.field("email").set("ada@example.com");
+        expect(reconciled).toBeGreaterThan(reconciledBeforeSet);
+
+        const subValid = await engine.plugins["x-analytics"].validateEmail();
+        expect(subValid.valid).toBe(true);
+
+        expect(engine.diagnostics.some((d) => d.code === "W_X_ANALYTICS")).toBe(
+            true,
+        );
+
+        engine.dispose();
+        disposedDuringCheck = engine.plugins["x-analytics"].isDisposed();
+        expect(disposedDuringCheck).toBe(true);
+    });
+
+    it("forwards onMissingPlugin: 'warning' to dynamic-group sub-schema compilation", async () => {
+        const reg = createRegistry().schemaSource("dyn-src", () => [
+            {
+                kind: "field",
+                id: "dynField",
+                fieldType: "text",
+                pluginOptions: { "x-unregistered@1": { enabled: true } },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "dg-warn",
+                nodes: [
+                    {
+                        kind: "field",
+                        id: "kind",
+                        fieldType: "text",
+                        defaultValue: "a",
+                    },
+                    {
+                        kind: "dynamic-group",
+                        id: "dg",
+                        dataScope: true,
+                        discriminator: "/kind",
+                        schemaSourceId: "dyn-src",
+                    },
+                ],
+            },
+            registry: reg,
+            onMissingPlugin: "warning",
+        });
+        await engine.ready;
+        expect(engine.dynamicGroup("dg").state.get().status).toBe("ready");
+        expect(engine.resolveNode("dg.dynField")?.kind).toBe("field");
+        expect(engine.field("dg.dynField").get().visible).toBe(true);
+        expect(
+            engine.diagnostics.some(
+                (d) => d.code === "W_UNKNOWN_PLUGIN_OPTION",
+            ),
+        ).toBe(true);
+        engine.dispose();
+
+        // Negative control: composite node budget exceeded after warning is emitted.
+        const rejectedEngine = createFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "dg-warn-budget",
+                nodes: [
+                    {
+                        kind: "field",
+                        id: "kind",
+                        fieldType: "text",
+                        defaultValue: "a",
+                    },
+                    {
+                        kind: "dynamic-group",
+                        id: "dg",
+                        dataScope: true,
+                        discriminator: "/kind",
+                        schemaSourceId: "dyn-src",
+                    },
+                ],
+            },
+            registry: reg,
+            limits: { nodes: 2 },
+            onMissingPlugin: "warning",
+        });
+        await rejectedEngine.ready;
+        expect(rejectedEngine.dynamicGroup("dg").state.get().status).toBe(
+            "error",
+        );
+        expect(rejectedEngine.resolveNode("dg.dynField")).toBeUndefined();
+        rejectedEngine.dispose();
+    });
+
+    it("brands Registry with global Symbol.for so cross-realm isRegistry checks succeed", () => {
+        const reg = createRegistry();
+        expect(
+            (reg as unknown as Record<symbol, unknown>)[
+                Symbol.for("formgraph.registry")
+            ],
+        ).toBe(true);
+    });
+
+    it("validates registered pluginOptions payloads when accepting a precompiled schema", async () => {
+        const strictPlugin = definePlugin("x-strict", {
+            version: 1,
+            nodeKinds: ["group"] as const,
+            nodeOptions: {
+                "~standard": {
+                    version: 1 as const,
+                    vendor: "test",
+                    validate(v: unknown) {
+                        if (
+                            typeof v === "object" &&
+                            v !== null &&
+                            typeof (v as Record<string, unknown>)["flag"] ===
+                                "boolean"
+                        ) {
+                            return { value: v as { flag: boolean } };
+                        }
+                        return {
+                            issues: [{ message: "flag must be boolean" }],
+                        };
+                    },
+                },
+            },
+            setup() {
+                return { methods: {} };
+            },
+        });
+
+        const rawSchema = {
+            schemaVersion: "1.0" as const,
+            formId: "precompiled-plugin-opts",
+            nodes: [
+                {
+                    kind: "group" as const,
+                    id: "g1",
+                    pluginOptions: { "x-strict@1": { flag: "bad" } },
+                    nodes: [],
+                },
+            ],
+        };
+
+        const loadedWithoutPlugin = await loadSchema(rawSchema, {
+            onMissingPlugin: "warning",
+        });
+        expect(loadedWithoutPlugin.ok).toBe(true);
+        if (!loadedWithoutPlugin.ok) return;
+
+        const regWithPlugin = createRegistry().plugin(strictPlugin);
+        expect(() =>
+            createFormEngine({
+                schema: loadedWithoutPlugin.schema,
+                registry: regWithPlugin,
+            }),
+        ).toThrowError(EngineDiagnosticError);
+
+        // Strict mode escalates W_UNKNOWN_PLUGIN_OPTION on the precompiled path too.
+        expect(() =>
+            createFormEngine({
+                schema: loadedWithoutPlugin.schema,
+                onMissingPlugin: "warning",
+                strict: true,
+            }),
+        ).toThrowError(EngineDiagnosticError);
+    });
+
+    it("re-validates validateSubtree when setContext invalidates async rules or a pending field settles with an invalid value", async () => {
+        let contextCalls = 0;
+        let resolveFirstAsync!: () => void;
+        const firstAsyncGate = new Promise<void>((r) => {
+            resolveFirstAsync = r;
+        });
+
+        const reg = createRegistry()
+            .validationSource("ctx-check", async (_q, ctx) => {
+                contextCalls++;
+                if (contextCalls === 1) {
+                    await firstAsyncGate;
+                }
+                const mode = (
+                    ctx.context as Record<string, unknown> | undefined
+                )?.["mode"];
+                if (mode === "strict") {
+                    return [
+                        {
+                            severity: "error" as const,
+                            message: "Rejected in strict",
+                        },
+                    ];
+                }
+                return true;
+            })
+            .fieldType(
+                "x-upload",
+                defineFieldType({
+                    value: makeStandardSchema<{
+                        status: "uploading" | "done";
+                        val: string;
+                    }>(),
+                    empty: { status: "done", val: "" },
+                    pending: (v) =>
+                        v?.status === "uploading" ? "busy" : "idle",
+                }),
+            );
+
+        const engine = createFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "subtree-settle",
+                nodes: [
+                    {
+                        kind: "field",
+                        id: "name",
+                        fieldType: "text",
+                        defaultValue: "alice",
+                        asyncValidations: [
+                            {
+                                sourceId: "ctx-check",
+                                debounceMs: 0,
+                                trigger: "change",
+                                include: ["$context.mode"],
+                            },
+                        ],
+                    },
+                    {
+                        kind: "field",
+                        id: "file",
+                        fieldType: "x-upload",
+                        defaultValue: { status: "uploading", val: "ok" },
+                    },
+                ],
+            },
+            registry: reg,
+            context: { mode: "relaxed" },
+        });
+        await engine.ready;
+
+        engine.field("file").onValidate("x-upload-check", () => {
+            const v = engine.field("file").get().value as
+                | { val?: string }
+                | undefined;
+            return v?.val === "bad"
+                ? [{ severity: "error", message: "Invalid after upload" }]
+                : [];
+        });
+
+        // 1. Context change during async validation must re-run validation before returning valid.
+        engine.field("name").set("bob");
+        const nameResPromise = engine.validateSubtree((dp) => dp === "name");
+        await new Promise<void>((r) => {
+            (
+                globalThis as unknown as {
+                    setTimeout(fn: () => void, ms: number): unknown;
+                }
+            ).setTimeout(r, 10);
+        });
+        engine.setContext({ mode: "strict" });
+        resolveFirstAsync();
+        const nameRes = await nameResPromise;
+        expect(nameRes.valid).toBe(false);
+        expect(
+            nameRes.notices.some((n) => n.message === "Rejected in strict"),
+        ).toBe(true);
+
+        // 2. Pending field completing with a value rejected by its component validator must fail validateSubtree.
+        const fileResPromise = engine.validateSubtree((dp) => dp === "file");
+        await new Promise<void>((r) => {
+            (
+                globalThis as unknown as {
+                    setTimeout(fn: () => void, ms: number): unknown;
+                }
+            ).setTimeout(r, 10);
+        });
+        engine.field("file").set({ status: "done", val: "bad" });
+        const fileRes = await fileResPromise;
+        expect(fileRes.valid).toBe(false);
+        expect(
+            fileRes.notices.some((n) => n.message === "Invalid after upload"),
+        ).toBe(true);
+
+        engine.dispose();
+    });
 });

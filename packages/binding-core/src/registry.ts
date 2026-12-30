@@ -157,17 +157,25 @@ export function hasExt(key: ExtKeyQuery, value?: unknown): NodePredicate {
     };
 }
 
+export function hasPluginOption(
+    key: string,
+    predicate?: (value: Json) => boolean,
+): NodePredicate {
+    return (node) => {
+        const opts = node.node.pluginOptions;
+        if (!opts || !Object.hasOwn(opts, key)) return false;
+        const val = opts[key];
+        if (val === undefined) return false;
+        return predicate ? predicate(val) : true;
+    };
+}
+
 // ─── Generic Registry Configuration & Resolution ─────────────────────────────
 
 export type FieldRendererKey =
     | BuiltinFieldType
     | `${BuiltinFieldType}:${BuiltinUiVariant}`;
-export type GroupRendererKey =
-    | "default"
-    | "*"
-    | "step"
-    | `step:${BuiltinUiVariant}`
-    | GroupUiVariant;
+export type GroupRendererKey = "default" | "*" | GroupUiVariant;
 export type ArrayRendererKey = "default" | "*" | ArrayUiVariant;
 export type DynamicGroupRendererKey = "default" | "*" | GroupUiVariant;
 export type ContentRendererKey = "default" | "*" | ContentUiVariant;
@@ -256,11 +264,6 @@ function getContractFallbackType(node: CompiledNode): string | undefined {
     return undefined;
 }
 
-function isStepGroup(node: CompiledNode): boolean {
-    if (node.kind !== "group") return false;
-    return (node.node as Group & { readonly step?: boolean }).step === true;
-}
-
 const PER_KIND_FALLBACK_KEYS = new Set<string>([
     "field",
     "group",
@@ -327,21 +330,12 @@ function buildEntriesFromConfig<Comp>(
         }
     }
 
-    // Group entries: `step:variant` = 12, `step` = 11, `variant` = 10, `default` = 5
+    // Group entries: `variant` = 10, `default` = 5
     // Also serves as secondary lookup for `dynamic-group` at slightly lower rank (9 / 4).
     if (config.group) {
         for (const [key, comp] of Object.entries(config.group)) {
             if (comp === undefined) continue;
-            if (key.startsWith("step:")) {
-                const variant = key.slice(5);
-                push(comp, (node) =>
-                    isStepGroup(node) && getNodeVariant(node) === variant
-                        ? 12
-                        : -1,
-                );
-            } else if (key === "step") {
-                push(comp, (node) => (isStepGroup(node) ? 11 : -1));
-            } else if (key === "default" || key === "*") {
+            if (key === "default" || key === "*") {
                 push(
                     comp,
                     (node) => {

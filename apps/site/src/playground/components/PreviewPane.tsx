@@ -1,10 +1,7 @@
 import { css } from "$css";
-import type {
-    FormEngine,
-    HistoryApi,
-    WizardController,
-} from "@formgraph/engine";
+import type { FormEngine, HistoryApi } from "@formgraph/engine";
 import { resolveContainerColumnsStyle } from "@formgraph/layout-web";
+import type { WizardController } from "@formgraph/plugins/wizard";
 import {
     FormProvider,
     useFormState,

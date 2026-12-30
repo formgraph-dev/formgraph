@@ -293,7 +293,6 @@ export interface ArrayUi
 
 export interface Group<N = Node> extends Omit<NodeBase, "layout"> {
     kind: "group";
-    step?: boolean;
     dataScope?: boolean;
     nodes: N[];
     validations?: ValidationRule[];
@@ -362,6 +361,7 @@ export interface FormSchema extends Extensible {
     formId: string;
     title?: Text;
     meta?: Record<string, Json>;
+    pluginOptions?: Readonly<Record<string, Json>>;
     layout?: FormLayoutHints;
     policies?: FieldPolicies;
     validation?: ValidationConfig;

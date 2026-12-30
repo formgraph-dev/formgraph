@@ -2,7 +2,7 @@
     "schemaVersion": 1,
     "source": "hatsu.config.ts",
     "env": {},
-    "configHash": "sha256-3733dabe28f809eeba6b33b7b2a16b387cb9a21c3ac5111fac93887bbd15c750",
+    "configHash": "sha256-1fbcd37605f042f3dd38da9de5fc237f34fd96d74c5025f93c1923849915ed74",
     "config": {
         "schemaVersion": 1,
         "repository": {
@@ -189,6 +189,10 @@
                             "kind": "manifest"
                         },
                         {
+                            "path": "packages/plugins/package.json",
+                            "kind": "manifest"
+                        },
+                        {
                             "path": "bun.lock",
                             "kind": "lockfile",
                             "refresh": [
@@ -225,7 +229,8 @@
                             "packages/binding-core/**",
                             "packages/binding-web/**",
                             "packages/layout-core/**",
-                            "packages/layout-web/**"
+                            "packages/layout-web/**",
+                            "packages/plugins/**"
                         ]
                     },
                     "tag": "v{{version}}"
@@ -500,6 +505,10 @@
                             {
                                 "name": "@formgraph/layout-web",
                                 "dir": "packages/layout-web"
+                            },
+                            {
+                                "name": "@formgraph/plugins",
+                                "dir": "packages/plugins"
                             }
                         ]
                     }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import { compileSchema, type Evaluator } from "./compile.js";
 import type { Json } from "./diagnostics.js";
@@ -1165,5 +1166,360 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
                 res.diagnostics.some((d) => d.code === "W_ARRAY_IN_KEY"),
             ).toBe(false);
         }
+    });
+
+    describe("pluginOptions validation", () => {
+        const wizardFormSchema = z.strictObject({
+            allowLinearJump: z.boolean().optional(),
+        });
+
+        const wizardNodeSchema = z.strictObject({
+            step: z.boolean(),
+        });
+
+        const analyticsNodeSchema = z.strictObject({
+            track: z.boolean(),
+        });
+
+        const pluginRegistry = {
+            ...baseRegistry,
+            pluginOptions: new Map([
+                [
+                    "wizard@1",
+                    {
+                        form: wizardFormSchema,
+                        node: wizardNodeSchema,
+                        nodeKinds: ["group"] as const,
+                    },
+                ],
+                [
+                    "x-analytics@1",
+                    {
+                        node: analyticsNodeSchema,
+                    },
+                ],
+            ]),
+        };
+
+        it("accepts valid form-level and node-level pluginOptions, including omitted nodeKinds on any node", () => {
+            const schema: FormSchema = {
+                schemaVersion: "1.0",
+                formId: "plugin-opts-ok",
+                pluginOptions: {
+                    "wizard@1": { allowLinearJump: false },
+                },
+                nodes: [
+                    {
+                        kind: "group",
+                        id: "step1",
+                        pluginOptions: {
+                            "wizard@1": { step: true },
+                            "x-analytics@1": { track: true },
+                        },
+                        nodes: [
+                            {
+                                kind: "field",
+                                id: "email",
+                                fieldType: "text",
+                                pluginOptions: {
+                                    "x-analytics@1": { track: false },
+                                },
+                            },
+                        ],
+                    },
+                ],
+            };
+            const res = compileSchema(schema, { registry: pluginRegistry });
+            expect(res.ok).toBe(true);
+            expect(res.diagnostics).toEqual([]);
+        });
+
+        it("emits E_UNKNOWN_PLUGIN_OPTION by default and W_UNKNOWN_PLUGIN_OPTION when onMissingPlugin is 'warning'", () => {
+            const schema: FormSchema = {
+                schemaVersion: "1.0",
+                formId: "plugin-opts-missing",
+                nodes: [
+                    {
+                        kind: "group",
+                        id: "step1",
+                        pluginOptions: { "wizard@1": { step: true } },
+                        nodes: [
+                            { kind: "field", id: "name", fieldType: "text" },
+                        ],
+                    },
+                ],
+            };
+            const errRes = compileSchema(schema, { registry: baseRegistry });
+            expect(errRes.ok).toBe(false);
+            expect(errRes.diagnostics[0]?.code).toBe("E_UNKNOWN_PLUGIN_OPTION");
+            expect(errRes.diagnostics[0]?.location?.pointer).toBe(
+                "/nodes/0/pluginOptions/wizard@1",
+            );
+
+            const warnRes = compileSchema(schema, {
+                registry: baseRegistry,
+                onMissingPlugin: "warning",
+            });
+            expect(warnRes.ok).toBe(true);
+            expect(warnRes.diagnostics[0]?.code).toBe(
+                "W_UNKNOWN_PLUGIN_OPTION",
+            );
+        });
+
+        it("emits E_UNKNOWN_PLUGIN_OPTION with registeredVersions detail on version mismatch", () => {
+            const schema: FormSchema = {
+                schemaVersion: "1.0",
+                formId: "plugin-opts-version",
+                nodes: [
+                    {
+                        kind: "group",
+                        id: "step1",
+                        pluginOptions: { "wizard@2": { step: true } },
+                        nodes: [
+                            { kind: "field", id: "name", fieldType: "text" },
+                        ],
+                    },
+                ],
+            };
+            const res = compileSchema(schema, { registry: pluginRegistry });
+            expect(res.ok).toBe(false);
+            expect(res.diagnostics[0]?.code).toBe("E_UNKNOWN_PLUGIN_OPTION");
+            expect(res.diagnostics[0]?.message).toContain("registered version");
+        });
+
+        it("emits E_PLUGIN_OPTION_KEY for malformed or non-x- custom keys", () => {
+            const schema: FormSchema = {
+                schemaVersion: "1.0",
+                formId: "plugin-opts-key",
+                pluginOptions: {
+                    wizard: { allowLinearJump: true },
+                    "custom@1": {},
+                    "wizard@0": {},
+                },
+                nodes: [{ kind: "field", id: "name", fieldType: "text" }],
+            };
+            const res = compileSchema(schema, { registry: pluginRegistry });
+            expect(res.ok).toBe(false);
+            expect(res.diagnostics.map((d) => d.code)).toEqual([
+                "E_PLUGIN_OPTION_KEY",
+                "E_PLUGIN_OPTION_KEY",
+                "E_PLUGIN_OPTION_KEY",
+            ]);
+        });
+
+        it("emits E_PLUGIN_OPTION_NODE_KIND when placed on a disallowed node kind", () => {
+            const schema: FormSchema = {
+                schemaVersion: "1.0",
+                formId: "plugin-opts-kind",
+                nodes: [
+                    {
+                        kind: "field",
+                        id: "name",
+                        fieldType: "text",
+                        pluginOptions: { "wizard@1": { step: true } },
+                    },
+                ],
+            };
+            const res = compileSchema(schema, { registry: pluginRegistry });
+            expect(res.ok).toBe(false);
+            expect(res.diagnostics[0]?.code).toBe("E_PLUGIN_OPTION_NODE_KIND");
+            expect(res.diagnostics[0]?.location?.pointer).toBe(
+                "/nodes/0/pluginOptions/wizard@1",
+            );
+        });
+
+        it("emits E_PLUGIN_OPTIONS with JSON pointer for invalid payload and rejects async validators", () => {
+            const schema: FormSchema = {
+                schemaVersion: "1.0",
+                formId: "plugin-opts-invalid",
+                nodes: [
+                    {
+                        kind: "group",
+                        id: "step1",
+                        pluginOptions: { "wizard@1": { step: "yes" } },
+                        nodes: [
+                            { kind: "field", id: "name", fieldType: "text" },
+                        ],
+                    },
+                ],
+            };
+            const res = compileSchema(schema, { registry: pluginRegistry });
+            expect(res.ok).toBe(false);
+            expect(res.diagnostics[0]?.code).toBe("E_PLUGIN_OPTIONS");
+            expect(res.diagnostics[0]?.location?.pointer).toBe(
+                "/nodes/0/pluginOptions/wizard@1/step",
+            );
+
+            const asyncRegistry = {
+                ...baseRegistry,
+                pluginOptions: new Map([
+                    [
+                        "x-async@1",
+                        {
+                            node: {
+                                "~standard": {
+                                    version: 1 as const,
+                                    vendor: "test",
+                                    validate(value: unknown) {
+                                        return Promise.resolve({ value });
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                ]),
+            };
+            const asyncSchema: FormSchema = {
+                schemaVersion: "1.0",
+                formId: "plugin-opts-async",
+                nodes: [
+                    {
+                        kind: "field",
+                        id: "a",
+                        fieldType: "text",
+                        pluginOptions: { "x-async@1": {} },
+                    },
+                ],
+            };
+            const asyncRes = compileSchema(asyncSchema, {
+                registry: asyncRegistry,
+            });
+            expect(asyncRes.ok).toBe(false);
+            expect(asyncRes.diagnostics[0]?.code).toBe("E_PLUGIN_OPTIONS");
+            expect(asyncRes.diagnostics[0]?.message).toContain("synchronous");
+
+            // Throwing and rejecting validators emit E_PLUGIN_OPTIONS without escaping or crashing
+            const throwingRegistry = {
+                ...baseRegistry,
+                pluginOptions: new Map([
+                    [
+                        "x-throw@1",
+                        {
+                            node: {
+                                "~standard": {
+                                    version: 1 as const,
+                                    vendor: "test",
+                                    validate() {
+                                        throw new Error("boom");
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                    [
+                        "x-reject@1",
+                        {
+                            node: {
+                                "~standard": {
+                                    version: 1 as const,
+                                    vendor: "test",
+                                    validate() {
+                                        return Promise.reject(
+                                            new Error("late rejection"),
+                                        );
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                ]),
+            };
+            const throwRes = compileSchema(
+                {
+                    schemaVersion: "1.0",
+                    formId: "plugin-opts-throw",
+                    nodes: [
+                        {
+                            kind: "field",
+                            id: "a",
+                            fieldType: "text",
+                            pluginOptions: {
+                                "x-throw@1": {},
+                                "x-reject@1": {},
+                            },
+                        },
+                    ],
+                },
+                { registry: throwingRegistry },
+            );
+            expect(throwRes.ok).toBe(false);
+            expect(throwRes.diagnostics.map((d) => d.code)).toEqual([
+                "E_PLUGIN_OPTIONS",
+                "E_PLUGIN_OPTIONS",
+            ]);
+            expect(throwRes.diagnostics[0]?.message).toContain("boom");
+        });
+
+        it("preserves the macro-call pointer for pluginOptions diagnostics on macro-generated nodes", () => {
+            const pluginRegistry = {
+                ...baseRegistry,
+                pluginOptions: new Map([
+                    [
+                        "wizard@1",
+                        {
+                            nodeKinds: ["group" as const],
+                            node: {
+                                "~standard": {
+                                    version: 1 as const,
+                                    vendor: "test",
+                                    validate(value: unknown) {
+                                        if (
+                                            typeof value === "object" &&
+                                            value !== null &&
+                                            typeof (
+                                                value as Record<string, unknown>
+                                            )["step"] === "boolean"
+                                        ) {
+                                            return { value };
+                                        }
+                                        return {
+                                            issues: [
+                                                {
+                                                    message:
+                                                        "step must be boolean",
+                                                    path: ["step"],
+                                                },
+                                            ],
+                                        };
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                ]),
+            };
+            const sources = new Map([
+                [
+                    "/nodes/0",
+                    {
+                        pointer: "/nodes/0",
+                        chain: ["x-step-macro"],
+                    },
+                ],
+            ]);
+            const res = compileSchema(
+                {
+                    schemaVersion: "1.0",
+                    formId: "macro-plugin-opts",
+                    nodes: [
+                        {
+                            kind: "group",
+                            id: "g1",
+                            pluginOptions: {
+                                "wizard@1": { step: "bad" },
+                            },
+                            nodes: [],
+                        },
+                    ],
+                },
+                { registry: pluginRegistry, sources },
+            );
+            expect(res.ok).toBe(false);
+            expect(res.diagnostics[0]?.code).toBe("E_PLUGIN_OPTIONS");
+            expect(res.diagnostics[0]?.location?.pointer).toBe("/nodes/0");
+            expect(res.diagnostics[0]?.location?.source?.pointer).toBe(
+                "/nodes/0",
+            );
+        });
     });
 });

@@ -60,6 +60,11 @@ export const DIAGNOSTIC_CODES = {
     E_INVALID_MESSAGE: { kind: "error", strictEscalates: false },
     W_MISSING_TRANSLATION: { kind: "warning", strictEscalates: true },
     W_UNUSED_TRANSLATION: { kind: "warning", strictEscalates: false },
+    E_PLUGIN_OPTION_KEY: { kind: "error", strictEscalates: false },
+    E_UNKNOWN_PLUGIN_OPTION: { kind: "error", strictEscalates: false },
+    W_UNKNOWN_PLUGIN_OPTION: { kind: "warning", strictEscalates: true },
+    E_PLUGIN_OPTION_NODE_KIND: { kind: "error", strictEscalates: false },
+    E_PLUGIN_OPTIONS: { kind: "error", strictEscalates: false },
 
     // Expand (macros)
     E_UNKNOWN_MACRO: { kind: "error", strictEscalates: false },

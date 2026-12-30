@@ -854,11 +854,11 @@ describe("drafts plugin", () => {
                 schemaVersion: "1.0",
                 nodes: [{ kind: "field", id: "name", fieldType: "text" }],
             },
-            plugins: { wizard: false },
+            plugins: { history: false },
         });
         await typedEngine.ready;
-        expect(() =>
-            (typedEngine as unknown as { wizard: () => void }).wizard(),
+        expect(
+            () => (typedEngine as unknown as { history: unknown }).history,
         ).toThrow(Error);
         typedEngine.dispose();
 

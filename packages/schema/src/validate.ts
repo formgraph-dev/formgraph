@@ -53,6 +53,7 @@ const NODE_BASE_KEYS = new Set([
     "description",
     "layout",
     "conditions",
+    "pluginOptions",
 ]);
 
 const FIELD_BASE_KEYS = new Set([

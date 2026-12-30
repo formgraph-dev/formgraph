@@ -43,7 +43,7 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
-import type { BuilderAddKind } from "../builderModel";
+import { isWizardStepNode, type BuilderAddKind } from "../builderModel";
 import type { NodeNoticeSummary } from "../notices";
 import { ActionTooltip } from "./ActionTooltip";
 import {
@@ -615,7 +615,7 @@ const outlineNoticeIconStyles = cva({
 
 function nodeIcon(node: Node): IconNode {
     if (node.kind === "group") {
-        return (node as { readonly step?: boolean }).step ? Layers : Folder;
+        return isWizardStepNode(node) ? Layers : Folder;
     }
     if (node.kind === "array") return Repeat;
     if (node.kind === "content") return MessageSquare;

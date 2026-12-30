@@ -11,7 +11,13 @@ import {
     type Json,
     type MacroSource,
 } from "./diagnostics.js";
-import type { AllowableRegistry, Facet } from "./enums.js";
+import {
+    parsePluginOptionKey,
+    type AllowableRegistry,
+    type DiagnosticPhase,
+    type Facet,
+    type NodeKind,
+} from "./enums.js";
 import type { schemaTypes } from "./inference.js";
 import {
     checkAllowId,
@@ -29,6 +35,10 @@ import {
     type SchemaPath,
 } from "./paths.js";
 import type { SchemaVersion } from "./schemas.js";
+import {
+    formatStandardPath,
+    type StandardSchemaV1,
+} from "./standard-schema.js";
 import type {
     AllowList,
     ArrayNode,
@@ -93,6 +103,13 @@ export interface RegexEngine {
     ): RegExp | { test(input: string): boolean };
 }
 
+export interface PluginOptionSpec {
+    readonly form?: StandardSchemaV1;
+    readonly node?: StandardSchemaV1;
+    /** Allowed node kinds. When omitted, all node kinds are allowed. */
+    readonly nodeKinds?: readonly NodeKind[];
+}
+
 export interface CompileRegistry {
     readonly evaluators?: ReadonlyMap<string, Evaluator>;
     readonly functions?: ReadonlySet<string>;
@@ -112,6 +129,7 @@ export interface CompileRegistry {
     readonly textFormatters?: ReadonlySet<string>;
     readonly effectHandlers?: ReadonlySet<string>;
     readonly fieldTypes?: ReadonlySet<string>;
+    readonly pluginOptions?: ReadonlyMap<string, PluginOptionSpec>;
     readonly regex?: RegexEngine;
 }
 
@@ -184,6 +202,8 @@ export interface CompileSchemaOptions {
     readonly limits?: Limits;
     readonly allow?: AllowList;
     readonly strict?: boolean;
+    /** How to report pluginOptions referencing an unregistered plugin or version. Default: "error". */
+    readonly onMissingPlugin?: "error" | "warning";
     readonly pointers?: ReadonlyMap<string, string>;
     readonly sources?: ReadonlyMap<string, MacroSource>;
     readonly textFormat?: unknown;
@@ -233,6 +253,286 @@ const BUILTIN_VALIDATORS: ReadonlySet<string> = new Set([
     "expr",
     "equals",
 ]);
+
+function escapeJsonPointerSegment(seg: string): string {
+    return seg.replace(/~/g, "~0").replace(/\//g, "~1");
+}
+
+function validatePluginOptionsEntry(
+    pluginOptions: Readonly<Record<string, Json>> | undefined,
+    basePointer: string,
+    nodeKind: NodeKind | undefined,
+    schemaPath: SchemaPath | undefined,
+    ctx: {
+        readonly diagnostics: Diagnostic[];
+        readonly registered?: ReadonlyMap<string, PluginOptionSpec> | undefined;
+        readonly onMissingPlugin: "error" | "warning";
+        readonly phase: DiagnosticPhase;
+        readonly pointers?: ReadonlyMap<string, string> | undefined;
+        readonly fixedPointer?: string | undefined;
+    },
+): void {
+    if (!pluginOptions) {
+        return;
+    }
+    const {
+        diagnostics,
+        registered,
+        onMissingPlugin,
+        phase,
+        pointers,
+        fixedPointer,
+    } = ctx;
+    for (const [rawKey, rawValue] of Object.entries(pluginOptions)) {
+        const keyPtr =
+            fixedPointer ??
+            mapPointer(
+                `${basePointer}/${escapeJsonPointerSegment(rawKey)}`,
+                pointers,
+            );
+        const parsed = parsePluginOptionKey(rawKey);
+        if (!parsed) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_PLUGIN_OPTION_KEY",
+                    phase,
+                    `Invalid pluginOptions key '${rawKey}'. Expected '<pluginName>@<major>' where <major> is a positive integer and non-built-in plugin names start with 'x-'.`,
+                    {
+                        location: {
+                            pointer: keyPtr,
+                            ...(schemaPath !== undefined ? { schemaPath } : {}),
+                        },
+                        detail: { key: rawKey },
+                    },
+                ),
+            );
+            continue;
+        }
+
+        const spec = registered?.get(rawKey);
+        if (!spec) {
+            const registeredVersions: number[] = [];
+            if (registered) {
+                for (const regKey of registered.keys()) {
+                    const regParsed = parsePluginOptionKey(regKey);
+                    if (regParsed && regParsed.name === parsed.name) {
+                        registeredVersions.push(regParsed.version);
+                    }
+                }
+            }
+            const versionNote =
+                registeredVersions.length > 0
+                    ? ` (registered version${registeredVersions.length > 1 ? "s" : ""}: ${registeredVersions.join(", ")}; requested: ${String(parsed.version)})`
+                    : "";
+            diagnostics.push(
+                createDiagnostic(
+                    onMissingPlugin === "warning"
+                        ? "W_UNKNOWN_PLUGIN_OPTION"
+                        : "E_UNKNOWN_PLUGIN_OPTION",
+                    phase,
+                    `Plugin option '${rawKey}' references an unregistered plugin or version${versionNote}.`,
+                    {
+                        location: {
+                            pointer: keyPtr,
+                            ...(schemaPath !== undefined ? { schemaPath } : {}),
+                        },
+                        detail: {
+                            key: rawKey,
+                            plugin: parsed.name,
+                            requestedVersion: parsed.version,
+                            ...(registeredVersions.length > 0
+                                ? { registeredVersions }
+                                : {}),
+                        },
+                    },
+                ),
+            );
+            continue;
+        }
+
+        if (
+            nodeKind !== undefined &&
+            spec.nodeKinds !== undefined &&
+            !spec.nodeKinds.includes(nodeKind)
+        ) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_PLUGIN_OPTION_NODE_KIND",
+                    phase,
+                    `Plugin '${rawKey}' options are not allowed on '${nodeKind}' nodes (allowed: ${spec.nodeKinds.join(", ")}).`,
+                    {
+                        location: {
+                            pointer: keyPtr,
+                            ...(schemaPath !== undefined ? { schemaPath } : {}),
+                        },
+                        detail: {
+                            key: rawKey,
+                            nodeKind,
+                            allowedKinds: [...spec.nodeKinds],
+                        },
+                    },
+                ),
+            );
+            continue;
+        }
+
+        const optionSchema = nodeKind === undefined ? spec.form : spec.node;
+        if (!optionSchema) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_PLUGIN_OPTIONS",
+                    phase,
+                    nodeKind === undefined
+                        ? `Plugin '${rawKey}' does not accept form-level pluginOptions.`
+                        : `Plugin '${rawKey}' does not accept node-level pluginOptions.`,
+                    {
+                        location: {
+                            pointer: keyPtr,
+                            ...(schemaPath !== undefined ? { schemaPath } : {}),
+                        },
+                        detail: { key: rawKey },
+                    },
+                ),
+            );
+            continue;
+        }
+
+        let result:
+            | StandardSchemaV1.Result<unknown>
+            | Promise<StandardSchemaV1.Result<unknown>>;
+        try {
+            result = optionSchema["~standard"].validate(rawValue);
+        } catch (err) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_PLUGIN_OPTIONS",
+                    phase,
+                    `Plugin '${rawKey}' option validator threw: ${err instanceof Error ? err.message : String(err)}`,
+                    {
+                        location: {
+                            pointer: keyPtr,
+                            ...(schemaPath !== undefined ? { schemaPath } : {}),
+                        },
+                        detail: { key: rawKey },
+                    },
+                ),
+            );
+            continue;
+        }
+        if (typeof result !== "object" || result === null) {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_PLUGIN_OPTIONS",
+                    phase,
+                    `Plugin '${rawKey}' option validator returned an invalid result.`,
+                    {
+                        location: {
+                            pointer: keyPtr,
+                            ...(schemaPath !== undefined ? { schemaPath } : {}),
+                        },
+                        detail: { key: rawKey },
+                    },
+                ),
+            );
+            continue;
+        }
+        if (
+            "then" in result &&
+            typeof (result as PromiseLike<unknown>).then === "function"
+        ) {
+            (result as PromiseLike<unknown>).then(undefined, () => {});
+            diagnostics.push(
+                createDiagnostic(
+                    "E_PLUGIN_OPTIONS",
+                    phase,
+                    `Plugin '${rawKey}' option validator must be synchronous.`,
+                    {
+                        location: {
+                            pointer: keyPtr,
+                            ...(schemaPath !== undefined ? { schemaPath } : {}),
+                        },
+                        detail: { key: rawKey },
+                    },
+                ),
+            );
+            continue;
+        }
+
+        const syncResult = result as StandardSchemaV1.Result<unknown>;
+        if (syncResult.issues && syncResult.issues.length > 0) {
+            for (const issue of syncResult.issues) {
+                const issuePtr =
+                    fixedPointer ??
+                    `${keyPtr}${formatStandardPath(issue.path)}`;
+                diagnostics.push(
+                    createDiagnostic(
+                        "E_PLUGIN_OPTIONS",
+                        phase,
+                        `Invalid options for plugin '${rawKey}': ${issue.message}`,
+                        {
+                            location: {
+                                pointer: issuePtr,
+                                ...(schemaPath !== undefined
+                                    ? { schemaPath }
+                                    : {}),
+                            },
+                            detail: { key: rawKey },
+                        },
+                    ),
+                );
+            }
+        }
+    }
+}
+
+/**
+ * Validates form-level and node-level `pluginOptions` on an already-compiled
+ * schema against a runtime registry. Used by `FormEngine` when accepting a
+ * precompiled schema so option payloads, scopes, and node kinds are checked
+ * even if the schema was originally compiled with `onMissingPlugin: "warning"`.
+ */
+export function checkCompiledPluginOptions(
+    compiled: CompiledSchema,
+    registry?: CompileRegistry,
+    options?: {
+        readonly onMissingPlugin?: "error" | "warning";
+        readonly phase?: DiagnosticPhase;
+    },
+): Diagnostic[] {
+    const diagnostics: Diagnostic[] = [];
+    const onMissingPlugin = options?.onMissingPlugin ?? "error";
+    const phase = options?.phase ?? "call";
+    validatePluginOptionsEntry(
+        compiled.schema.pluginOptions,
+        "/pluginOptions",
+        undefined,
+        undefined,
+        {
+            diagnostics,
+            registered: registry?.pluginOptions,
+            onMissingPlugin,
+            phase,
+        },
+    );
+    for (const compiledNode of compiled.nodes.values()) {
+        validatePluginOptionsEntry(
+            compiledNode.node.pluginOptions,
+            `${compiledNode.pointer}/pluginOptions`,
+            compiledNode.node.kind,
+            compiledNode.schemaPath,
+            {
+                diagnostics,
+                registered: registry?.pluginOptions,
+                onMissingPlugin,
+                phase,
+                ...(compiledNode.source !== undefined
+                    ? { fixedPointer: compiledNode.source.pointer }
+                    : {}),
+            },
+        );
+    }
+    return diagnostics;
+}
 
 function mapPointer(
     pointer: string,
@@ -510,6 +810,7 @@ export function compileSchema(
 ): CompileSchemaResult {
     const limits = resolveLimits(opts.limits);
     const strict = opts.strict ?? false;
+    const onMissingPlugin = opts.onMissingPlugin ?? "error";
     const registry = opts.registry;
     const allow = opts.allow;
     const pointers = opts.pointers;
@@ -573,7 +874,36 @@ export function compileSchema(
         return true;
     }
 
+    function validatePluginOptionsMap(
+        pluginOptions: Readonly<Record<string, Json>> | undefined,
+        basePointer: string,
+        nodeKind: NodeKind | undefined,
+        schemaPath: SchemaPath | undefined,
+        fixedPointer?: string,
+    ): void {
+        validatePluginOptionsEntry(
+            pluginOptions,
+            basePointer,
+            nodeKind,
+            schemaPath,
+            {
+                diagnostics,
+                registered: registry?.pluginOptions,
+                onMissingPlugin,
+                phase: "compile",
+                ...(pointers !== undefined ? { pointers } : {}),
+                ...(fixedPointer !== undefined ? { fixedPointer } : {}),
+            },
+        );
+    }
+
     // Check top-level schema registry references.
+    validatePluginOptionsMap(
+        schema.pluginOptions,
+        "/pluginOptions",
+        undefined,
+        undefined,
+    );
     if (schema.localeSourceId !== undefined) {
         recordRef(
             "localeSources",
@@ -2072,6 +2402,14 @@ export function compileSchema(
     // Iterate over every compiled node for Pass 2.
     for (const compiledNode of nodes.values()) {
         const { node, schemaPath, pointer } = compiledNode;
+
+        validatePluginOptionsMap(
+            node.pluginOptions,
+            `${pointer}/pluginOptions`,
+            node.kind,
+            schemaPath,
+            compiledNode.source?.pointer,
+        );
 
         // Structural visibility/disabled inheritance edges from parent.
         if (compiledNode.parent !== undefined) {

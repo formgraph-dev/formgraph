@@ -8,6 +8,7 @@ import { createDiagnostic, type Diagnostic } from "./diagnostics.js";
 import {
     BUILTIN_FIELD_TYPES,
     CORE_FIELD_TYPES,
+    parsePluginOptionKey,
     RESERVED_KEYS,
 } from "./enums.js";
 import {
@@ -1130,6 +1131,38 @@ function sanitizeNodeCommonSubfields(
             }
         }
     }
+    if (sanitized["pluginOptions"] !== undefined) {
+        validatePluginOptionsKeys(
+            sanitized["pluginOptions"],
+            ptr(pointer, "pluginOptions"),
+            ctx,
+        );
+    }
+}
+
+function validatePluginOptionsKeys(
+    raw: unknown,
+    pointer: string,
+    ctx: InputValidationContext,
+): void {
+    if (!isRecord(raw)) {
+        return;
+    }
+    for (const key of Object.keys(raw)) {
+        if (RESERVED_KEY_SET.has(key)) {
+            continue;
+        }
+        if (parsePluginOptionKey(key) === null) {
+            ctx.diagnostics.push(
+                createDiagnostic(
+                    "E_PLUGIN_OPTION_KEY",
+                    "validate-input",
+                    `Invalid pluginOptions key '${key}'. Expected '<pluginName>@<major>' where <major> is a positive integer and non-built-in plugin names start with 'x-'.`,
+                    { location: { pointer: ptr(pointer, key) } },
+                ),
+            );
+        }
+    }
 }
 
 function checkMessage(
@@ -1806,6 +1839,13 @@ export function validateSchemaInputWithValidators(
             "/title",
             ctx,
             ancestors,
+        );
+    }
+    if (sanitized["pluginOptions"] !== undefined) {
+        validatePluginOptionsKeys(
+            sanitized["pluginOptions"],
+            "/pluginOptions",
+            ctx,
         );
     }
 

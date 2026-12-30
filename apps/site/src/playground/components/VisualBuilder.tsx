@@ -47,6 +47,7 @@ import {
     duplicateNode,
     extractContainerColumns,
     parseSchemaForBuilder,
+    isWizardStepNode,
     validateBuilderId,
     type BuilderAddKind,
 } from "../builderModel";
@@ -412,9 +413,7 @@ function AddNodeMenu(props: {
 
 function iconForNode(node: Node): IconNode {
     if (node.kind === "group") {
-        return (node as { readonly step?: boolean }).step === true
-            ? Layers
-            : Folder;
+        return isWizardStepNode(node) ? Layers : Folder;
     }
     if (node.kind === "array") return Repeat;
     if (node.kind === "content") return MessageSquare;
@@ -445,9 +444,7 @@ function labelForNode(node: Node): string {
 function typeSummaryForNode(node: Node): string {
     if (node.kind === "field") return node.fieldType;
     if (node.kind === "group") {
-        return (node as { readonly step?: boolean }).step === true
-            ? "wizard step"
-            : "group";
+        return isWizardStepNode(node) ? "wizard step" : "group";
     }
     return node.kind;
 }

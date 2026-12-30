@@ -316,7 +316,6 @@ const renderers = defineRenderers({
         "x-signature": SignaturePad,
     },
     group: {
-        step: WizardStep,
         section: Section,
         card: Card,
         tabs: Tabs,
@@ -332,11 +331,22 @@ const renderers = defineRenderers({
     }, // key: ui.variant (01 §3.6)
     fallback: { field: UnknownField, group: Fragment },
 });
+
+// Match plugin-annotated groups (e.g. wizard steps) with a ranked tester:
+renderers.register(
+    WizardStep,
+    rankWith(
+        15,
+        hasPluginOption("wizard@1", (opt) =>
+            Boolean(opt && (opt as { step?: boolean }).step),
+        ),
+    ),
+);
 ```
 
 - Each map entry is shorthand for a **tester** (below). The default lookup key is:
     - **field:** `fieldType:ui.variant` (for example `choice:radio`), then `fieldType`.
-    - **group:** with `step: true`, `step:ui.variant` then `step`; otherwise `ui.variant`.
+    - **group:** `ui.variant` (match plugin-annotated groups such as wizard steps via `hasPluginOption("wizard@1")`).
     - **array:** `ui.variant`.
     - **dynamic-group:** `ui.variant`, then the group lookup.
     - then the node's contract `fallback` field type, if any ([01 §3.5](./01-schema-contract.md#35-contract-fallbacks-for-custom-types));
@@ -412,9 +422,9 @@ A field type can be registered in the engine with no renderer on this client (fo
 
 ## 5. Wizards
 
-Provided by the `wizard` plugin ([03 §8](./03-state-model.md#8-plugins)), which the default entry installs: `engine.wizard()` returns the `WizardController`. Fields in inactive steps compile lazily ([03 §6.3](./03-state-model.md#63-lazy-compile)).
+Provided by the official unprivileged `wizard` plugin (`@formgraph/plugins/wizard`): `engine.wizard()` returns the `WizardController`. Fields in inactive steps compile lazily ([03 §6.3](./03-state-model.md#63-lazy-compile)).
 
-Steps are `group` nodes with `step: true`. Their presentation (tabs, cards, etc.) is still free via `ui.variant`. The `WizardController` (from the `wizard` plugin, built on top of the engine) provides `steps`, `current`, `canNext` (validates only the current step's subtree; errors always block, warnings follow their gate's policy, see [06 §7.3](./06-validation.md#73-gates-submit-policy-for-warnings)), `next({ confirm? })`, `prev`, and `goTo`. Steps can be conditionally visible, and hidden steps are skipped.
+Steps are `group` nodes with `pluginOptions: { "wizard@1": { step: true } }`. Their presentation (tabs, cards, etc.) is still free via `ui.variant` or `hasPluginOption("wizard@1")`. The `WizardController` (from `@formgraph/plugins/wizard`, built on top of public engine APIs including `engine.validateSubtree(...)`) provides `steps`, `current`, `canNext` (validates only the current step's subtree; errors always block, warnings follow their gate's policy, see [06 §7.3](./06-validation.md#73-gates-submit-policy-for-warnings)), `next({ confirm? })`, `prev`, and `goTo`. Steps can be conditionally visible, and hidden steps are skipped.
 
 ```ts
 next(opts?: { confirm?: string[] }): Promise<{

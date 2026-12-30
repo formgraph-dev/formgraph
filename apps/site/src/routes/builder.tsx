@@ -1,10 +1,11 @@
 import { css } from "$css";
 import type { DebugApi } from "@formgraph/devtools";
-import type {
-    FormEngine,
-    HistoryApi,
-    WizardController,
+import {
+    createRegistry,
+    type FormEngine,
+    type HistoryApi,
 } from "@formgraph/engine";
+import { wizard, type WizardController } from "@formgraph/plugins/wizard";
 import type { Node } from "@formgraph/schema";
 import { createSolidWebFormEngine } from "@formgraph/solid-web";
 import { SearchDialog } from "@pureform-docs/solid-web";
@@ -34,6 +35,7 @@ import {
     parseSchemaForBuilder,
     reorderSchemaNode,
     resizeSchemaNodeSpan,
+    isWizardStepNode,
     updateSchemaNodeAtPath,
     type BuilderAddKind,
 } from "../playground/builderModel";
@@ -132,6 +134,8 @@ const debugPausedBannerStyles = css({
     color: "onSecondaryContainer",
 });
 
+const editModeRegistry = createRegistry({ plugins: [wizard] });
+
 type BuilderEngine = FormEngine & {
     readonly history: HistoryApi;
     readonly debug: DebugApi;
@@ -161,7 +165,7 @@ function collectStepEntries(
                     ? `${dataScope}.${node.id}`
                     : node.id
                 : `__group__:${pointer}`;
-            if (node.step === true) {
+            if (isWizardStepNode(node)) {
                 out.push({ nodePathKey: path.join("/"), stepId: groupPath });
             }
             const nextScope = createsScope ? groupPath : dataScope;
@@ -524,6 +528,8 @@ function FormBuilderPage(): SolidElement {
             const next = (currentMode === "edit"
                 ? createSolidWebFormEngine({
                       schema: nextSchema,
+                      registry: editModeRegistry,
+                      onMissingPlugin: "warning",
                   })
                 : createSolidWebFormEngine({
                       schema: nextSchema,

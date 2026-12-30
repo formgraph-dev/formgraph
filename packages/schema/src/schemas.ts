@@ -856,6 +856,7 @@ const built = (() => {
         description: TextSchema.optional(),
         layout: LayoutHintsSchema.optional(),
         conditions: ConditionsSchema.optional(),
+        pluginOptions: z.record(z.string(), JsonValueSchema).optional(),
     });
 
     const FieldCommonShape = {
@@ -982,6 +983,7 @@ const built = (() => {
             conditions: extensible(
                 z.object({ visible: ConditionSchema.optional() }),
             ).optional(),
+            pluginOptions: z.record(z.string(), JsonValueSchema).optional(),
             ui: ContentUiSchema.optional(),
         }),
         "Content",
@@ -1035,7 +1037,6 @@ const built = (() => {
     const GroupNodeSchema = extensible(
         NodeBaseSchema.extend({
             kind: z.literal("group"),
-            step: z.boolean().optional(),
             dataScope: z.boolean().optional(),
             nodes: z.array(NodeSchema),
             validations: z.array(ValidationRuleSchema).optional(),
@@ -1107,7 +1108,6 @@ const built = (() => {
     const InputGroupNodeSchema = extensible(
         NodeBaseSchema.extend({
             kind: z.literal("group"),
-            step: z.boolean().optional(),
             dataScope: z.boolean().optional(),
             nodes: z.array(InputNodeSchema),
             validations: z.array(ValidationRuleSchema).optional(),
@@ -1139,6 +1139,7 @@ const built = (() => {
         formId: z.string().min(1),
         title: TextSchema.optional(),
         meta: z.record(z.string(), JsonValueSchema).optional(),
+        pluginOptions: z.record(z.string(), JsonValueSchema).optional(),
         layout: FormLayoutHintsSchema.optional(),
         policies: FieldPoliciesSchema.optional(),
         validation: ValidationConfigSchema.optional(),
