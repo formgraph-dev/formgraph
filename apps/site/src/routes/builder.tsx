@@ -596,6 +596,7 @@ function FormBuilderPage(): SolidElement {
         session().store.replaceSchema(preset.schema, {
             recordHistory: true,
             resetSelection: true,
+            coalesce: false,
         });
         session().textBridge.sync();
     };
@@ -803,7 +804,7 @@ function FormBuilderPage(): SolidElement {
                     zoom={zoom()}
                     leftPanelOpen={leftPanelOpen()}
                     rightPanelOpen={rightPanelOpen()}
-                    canUndoSchema={canUndoSchema()}
+                    canUndoSchema={canUndoSchema() || textParseError() !== null}
                     canRedoSchema={canRedoSchema()}
                     noticeCount={schemaNotices().length}
                     highestNoticeSeverity={highestNoticeSeverity()}

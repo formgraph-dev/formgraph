@@ -65,6 +65,9 @@ export function toCompileRegistry(
         assetStores: new Set(registry.assetStores.keys()),
         localeSources: new Set(registry.localeSources.keys()),
         effectHandlers: new Set(registry.effectHandlers.keys()),
+        ...(registry.regexEngine !== undefined
+            ? { regex: registry.regexEngine }
+            : {}),
         ...(pluginOptions.size > 0 ? { pluginOptions } : {}),
     };
 }

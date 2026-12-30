@@ -1,4 +1,5 @@
-import type { FormSchema } from "@formgraph/schema";
+import { createRegistry } from "@formgraph/engine";
+import type { CompileRegistry, FormSchema } from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -68,5 +69,54 @@ describe("validation and notices", () => {
         expect(res.parseError).toBeDefined();
         const notices = buildSchemaNotices(res, []);
         expect(notices[0]!.code).toBe("JSON");
+    });
+
+    it("preserves custom regexEngine when validating with an engine Registry", () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "regex-form",
+            nodes: [
+                {
+                    kind: "field",
+                    id: "code",
+                    fieldType: "text",
+                    validations: [{ type: "pattern", value: "^blocked$" }],
+                },
+            ],
+        };
+
+        let calls = 0;
+        const customEngine = {
+            compile(pattern: string) {
+                calls += 1;
+                if (pattern === "^blocked$") {
+                    throw new Error("Blocked regex pattern");
+                }
+                const re = new RegExp(pattern);
+                return { test: (value: string) => re.test(value) };
+            },
+        };
+
+        const engineRegistry = createRegistry().regex(customEngine);
+        const compileRegistry: CompileRegistry = {
+            regex: customEngine,
+        };
+
+        const viaEngine = validateBuilderSchema(schema, {
+            registry: engineRegistry,
+        });
+        const viaCompile = validateBuilderSchema(schema, {
+            registry: compileRegistry,
+        });
+
+        expect(calls).toBe(2);
+        expect(viaEngine.ok).toBe(false);
+        expect(viaCompile.ok).toBe(false);
+        expect(viaEngine.diagnostics.map((d) => d.code)).toEqual(
+            viaCompile.diagnostics.map((d) => d.code),
+        );
+        expect(
+            viaEngine.diagnostics.some((d) => d.code === "E_INVALID_PATTERN"),
+        ).toBe(true);
     });
 });

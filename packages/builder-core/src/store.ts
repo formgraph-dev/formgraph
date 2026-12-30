@@ -125,6 +125,7 @@ export interface ReplaceSchemaOptions {
     readonly recordHistory?: boolean;
     readonly resetSelection?: boolean;
     readonly markClean?: boolean;
+    readonly coalesce?: boolean;
 }
 
 export interface BuilderStore<
@@ -359,8 +360,10 @@ export function createBuilderStore<
     const applySchemaSnapshot = (
         nextSchema: FormSchema,
         nextSelectedPath: NodePath | null,
+        precomputed?: ReturnType<typeof computeDerived>,
     ) => {
-        const derived = computeDerived(nextSchema, nextSelectedPath);
+        const derived =
+            precomputed ?? computeDerived(nextSchema, nextSelectedPath);
         const changed: MutableSlice<any>[] = [];
         if (schemaSlice.set(nextSchema)) changed.push(schemaSlice);
         if (stateSlice.set(derived.state)) changed.push(stateSlice);
@@ -475,24 +478,33 @@ export function createBuilderStore<
         commitOptions?: {
             readonly recordHistory?: boolean;
             readonly markClean?: boolean;
+            readonly coalesce?: boolean;
         },
     ): NodePath | null => {
         const prevSchema = schemaSlice.get();
         const prevSelectedPath = selectedPathSlice.get();
         if (deepEqual(prevSchema, nextSchema)) {
+            const derived = computeDerived(prevSchema, nextActivePath);
             lastCoalesceKey = null;
+            lastCoalesceAt = 0;
             if (commitOptions?.markClean) {
                 cleanSchemaRef = prevSchema;
             }
             const resolvedPath = applySchemaSnapshot(
                 prevSchema,
                 nextActivePath,
+                derived,
             );
             runAfterHooks(event, prevSchema, prevSchema, resolvedPath);
             return resolvedPath;
         }
+        const derived = computeDerived(nextSchema, nextActivePath);
+        const allowCoalesce = commitOptions?.coalesce !== false;
         if (commitOptions?.recordHistory !== false) {
-            const key = historyCoalesceMs > 0 ? getCoalesceKey(event) : null;
+            const key =
+                allowCoalesce && historyCoalesceMs > 0
+                    ? getCoalesceKey(event)
+                    : null;
             const now = Date.now();
             const shouldCoalesce =
                 key !== null &&
@@ -508,18 +520,27 @@ export function createBuilderStore<
                     undoStack.shift();
                 }
             }
-            lastCoalesceKey = key;
-            lastCoalesceAt = now;
+            lastCoalesceKey = allowCoalesce ? key : null;
+            lastCoalesceAt = allowCoalesce ? now : 0;
         } else {
             lastCoalesceKey = null;
+            lastCoalesceAt = 0;
         }
         redoStack.length = 0;
         if (commitOptions?.markClean) {
             cleanSchemaRef = nextSchema;
+            lastCoalesceKey = null;
+            lastCoalesceAt = 0;
         }
-        const resolvedPath = applySchemaSnapshot(nextSchema, nextActivePath);
+        const resolvedPath = applySchemaSnapshot(
+            nextSchema,
+            nextActivePath,
+            derived,
+        );
         if (
             commitOptions?.recordHistory !== false &&
+            allowCoalesce &&
+            !commitOptions?.markClean &&
             historyCoalesceMs > 0 &&
             event.type === "updateNode" &&
             resolvedPath
@@ -691,6 +712,9 @@ export function createBuilderStore<
                     : {}),
                 ...(replaceOptions?.markClean !== undefined
                     ? { markClean: replaceOptions.markClean }
+                    : {}),
+                ...(replaceOptions?.coalesce !== undefined
+                    ? { coalesce: replaceOptions.coalesce }
                     : {}),
             });
             return { ok: true, activePath: resolvedPath };
@@ -986,32 +1010,38 @@ export function createBuilderStore<
         runAction,
 
         undo() {
-            const entry = undoStack.pop();
+            const entry = undoStack[undoStack.length - 1];
             if (!entry) return false;
+            const derived = computeDerived(entry.schema, entry.selectedPath);
+            undoStack.pop();
             lastCoalesceKey = null;
             lastCoalesceAt = 0;
             redoStack.push({
                 schema: schemaSlice.get(),
                 selectedPath: selectedPathSlice.get(),
             });
-            applySchemaSnapshot(entry.schema, entry.selectedPath);
+            applySchemaSnapshot(entry.schema, entry.selectedPath, derived);
             return true;
         },
 
         redo() {
-            const entry = redoStack.pop();
+            const entry = redoStack[redoStack.length - 1];
             if (!entry) return false;
+            const derived = computeDerived(entry.schema, entry.selectedPath);
+            redoStack.pop();
             lastCoalesceKey = null;
             lastCoalesceAt = 0;
             undoStack.push({
                 schema: schemaSlice.get(),
                 selectedPath: selectedPathSlice.get(),
             });
-            applySchemaSnapshot(entry.schema, entry.selectedPath);
+            applySchemaSnapshot(entry.schema, entry.selectedPath, derived);
             return true;
         },
 
         markClean() {
+            lastCoalesceKey = null;
+            lastCoalesceAt = 0;
             cleanSchemaRef = schemaSlice.get();
             if (dirtySlice.set(false)) {
                 dirtySlice.notify();

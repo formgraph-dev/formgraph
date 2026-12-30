@@ -7,6 +7,7 @@ extends:
 dependencies:
   append:
     - "@formgraph/engine"
+    - "@formgraph/layout-core"
     - "@formgraph/schema"
     - "@formgraph/tsconfig"
     - "@formgraph/vite-config"

@@ -97,8 +97,14 @@ describe("createSchemaTextBridge", () => {
         expect(bridge.parseError.get()).toBeNull();
         expect(bridge.text.get()).toContain('"formId": "bridge-demo"');
 
-        // Reordering JSON keys is preserved in the editor text
-        const reordered = JSON.stringify(
+        // Reordering JSON keys is preserved in the editor text and by format()
+        const reorderedCompact = JSON.stringify({
+            nodes: store.schema.get().nodes,
+            formId: store.schema.get().formId,
+            schemaVersion: store.schema.get().schemaVersion,
+            "x-preserve": 99,
+        });
+        const reorderedFormatted = JSON.stringify(
             {
                 nodes: store.schema.get().nodes,
                 formId: store.schema.get().formId,
@@ -108,8 +114,10 @@ describe("createSchemaTextBridge", () => {
             null,
             2,
         );
-        expect(bridge.setText(reordered)).toBe(true);
-        expect(bridge.text.get()).toBe(reordered);
+        expect(bridge.setText(reorderedCompact)).toBe(true);
+        expect(bridge.text.get()).toBe(reorderedCompact);
+        bridge.format();
+        expect(bridge.text.get()).toBe(reorderedFormatted);
 
         // Store remains intact and editable
         expect(store.insertNode([], "text").ok).toBe(true);

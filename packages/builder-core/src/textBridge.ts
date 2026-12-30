@@ -151,7 +151,13 @@ export function createSchemaTextBridge(
 
         format(): void {
             if (parseErrorSlice.get() !== null) return;
-            textSlice.set(serialize(store.schema.get()));
+            let parsed: unknown;
+            try {
+                parsed = JSON.parse(textSlice.get());
+            } catch {
+                return;
+            }
+            textSlice.set(`${JSON.stringify(parsed, null, indent)}${suffix}`);
             parseErrorSlice.set(null);
             parseNoticeSlice.set(null);
         },

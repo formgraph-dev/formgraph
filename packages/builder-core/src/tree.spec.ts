@@ -420,4 +420,193 @@ describe("tree operations", () => {
         const clearedId = updateFormMetadata(base, { formId: "" });
         expect(clearedId.formId).toBe("");
     });
+
+    it("preserves extension-only layout maps, localized choice options on type switch, and rejects unsupported field types in nodeToDraft", () => {
+        // Extension-only span and start maps survive unrelated edits (with and without order)
+        for (const extraLayout of [{}, { order: 2 }]) {
+            const field = {
+                kind: "field",
+                id: "ext",
+                fieldType: "text",
+                label: "Before",
+                layout: {
+                    span: { "x-plugin": { width: 4 } },
+                    start: { "x-plugin": { offset: 1 } },
+                    ...extraLayout,
+                },
+            } as unknown as Parameters<typeof nodeToFieldDraft>[0];
+            const edited = fieldDraftToNode(
+                { ...nodeToFieldDraft(field), label: "After" },
+                field,
+            );
+            const layout = (edited as unknown as Record<string, unknown>)[
+                "layout"
+            ] as Record<string, unknown>;
+            expect(layout["span"]).toEqual({ "x-plugin": { width: 4 } });
+            expect(layout["start"]).toEqual({ "x-plugin": { offset: 1 } });
+        }
+
+        // Switching choice -> multi-choice preserves unchanged localized options
+        const choiceField = {
+            kind: "field",
+            id: "pick",
+            fieldType: "choice",
+            label: "Pick",
+            options: {
+                source: "static",
+                items: [
+                    {
+                        value: "a",
+                        label: { key: "choice.a", default: "Alpha" },
+                    },
+                ],
+            },
+        } as unknown as Parameters<typeof nodeToFieldDraft>[0];
+        const switched = fieldDraftToNode(
+            { ...nodeToFieldDraft(choiceField), fieldType: "multi-choice" },
+            choiceField,
+        );
+        expect(
+            (switched as unknown as Record<string, unknown>)["options"],
+        ).toEqual({
+            source: "static",
+            items: [
+                {
+                    value: "a",
+                    label: { key: "choice.a", default: "Alpha" },
+                },
+            ],
+        });
+
+        // nodeToDraft rejects custom field types outside BuilderFieldType
+        const customSlider = {
+            kind: "field",
+            id: "rating",
+            fieldType: "x-slider",
+            min: 1,
+            max: 5,
+        } as unknown as FormSchema["nodes"][number];
+        expect(nodeToDraft(customSlider)).toBeNull();
+    });
+
+    it("resolves scoped dynamic-group collisions on move, clones updater return values, and avoids duplicate keys when duplicating transparent groups", () => {
+        // Scoped dynamic-group data key collision when moving a field into the same scope
+        const dynamicMoveSchema = {
+            schemaVersion: "1.0",
+            formId: "dyn-move",
+            nodes: [
+                {
+                    kind: "group",
+                    id: "transparent",
+                    nodes: [
+                        {
+                            kind: "dynamic-group",
+                            id: "a",
+                            dataScope: true,
+                            source: "src",
+                        },
+                    ],
+                },
+                {
+                    kind: "group",
+                    id: "holder",
+                    dataScope: true,
+                    nodes: [
+                        {
+                            kind: "field",
+                            id: "a",
+                            fieldType: "text",
+                            label: "Field A",
+                        },
+                    ],
+                },
+            ],
+        } as unknown as FormSchema;
+
+        const movedDyn = moveNode(dynamicMoveSchema, ["holder"], "a", [], 1);
+        expect(movedDyn).not.toBeNull();
+        expect(movedDyn!.movedPath[0]).not.toBe("a");
+        const dynValidation = validateBuilderSchema(movedDyn!.schema, {
+            registry: { schemaSources: new Set(["src"]) },
+        });
+        expect(
+            dynValidation.diagnostics.some(
+                (d) => d.code === "E_DUPLICATE_DATA_KEY",
+            ),
+        ).toBe(false);
+
+        // updateNodeAtPath clones updater return value to prevent external mutation
+        const replacement = {
+            kind: "field",
+            id: "firstName",
+            fieldType: "text",
+            label: "Initial",
+        } as unknown as FormSchema["nodes"][number];
+        const updated = updateNodeAtPath(
+            baseSchema(),
+            ["firstName"],
+            () => replacement,
+        );
+        expect(updated).not.toBeNull();
+        (replacement as unknown as Record<string, unknown>)["label"] =
+            "Mutated";
+        const storedNode = findNodeAtPath(updated!.schema.nodes, [
+            "firstName",
+        ])!.node;
+        expect(
+            (storedNode as unknown as Record<string, unknown>)["label"],
+        ).toBe("Initial");
+
+        // Duplicating a transparent group renames colliding child data keys
+        const dupSchema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "dup-transparent",
+            nodes: [
+                {
+                    kind: "group",
+                    id: "section",
+                    nodes: [
+                        {
+                            kind: "field",
+                            id: "name",
+                            fieldType: "text",
+                            label: "Name",
+                        },
+                    ],
+                },
+                {
+                    kind: "group",
+                    id: "scoped",
+                    dataScope: true,
+                    nodes: [
+                        {
+                            kind: "field",
+                            id: "inner",
+                            fieldType: "text",
+                            label: "Inner",
+                        },
+                    ],
+                },
+            ],
+        };
+        const dupTransparent = duplicateNodeAtPath(dupSchema, ["section"]);
+        expect(dupTransparent).not.toBeNull();
+        const dupGroup = findNodeAtPath(
+            dupTransparent!.schema.nodes,
+            dupTransparent!.duplicatedPath,
+        )!.node as Extract<FormSchema["nodes"][number], { kind: "group" }>;
+        expect(dupGroup.nodes[0]!.id).not.toBe("name");
+        const dupValidation = validateBuilderSchema(dupTransparent!.schema);
+        expect(dupValidation.ok).toBe(true);
+
+        // Duplicating a dataScope: true group preserves its child IDs
+        const dupScoped = duplicateNodeAtPath(dupSchema, ["scoped"]);
+        expect(dupScoped).not.toBeNull();
+        const dupScopedGroup = findNodeAtPath(
+            dupScoped!.schema.nodes,
+            dupScoped!.duplicatedPath,
+        )!.node as Extract<FormSchema["nodes"][number], { kind: "group" }>;
+        expect(dupScopedGroup.nodes[0]!.id).toBe("inner");
+        expect(validateBuilderSchema(dupScoped!.schema).ok).toBe(true);
+    });
 });

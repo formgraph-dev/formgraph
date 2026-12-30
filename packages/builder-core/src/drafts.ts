@@ -189,6 +189,16 @@ export function extractLayoutDraft(
     return hasAny ? (draft as BuilderLayoutDraft) : undefined;
 }
 
+function extractExtensionEntries(value: unknown): Record<string, unknown> {
+    const ext: Record<string, unknown> = {};
+    if (isPlainObject(value)) {
+        for (const [k, v] of Object.entries(value)) {
+            if (k.startsWith("x-")) ext[k] = v;
+        }
+    }
+    return ext;
+}
+
 export function applyLayoutDraft(
     raw: Record<string, unknown>,
     draft: BuilderLayoutDraft | undefined,
@@ -196,10 +206,20 @@ export function applyLayoutDraft(
     const existing = isPlainObject(raw["layout"])
         ? deepClone(raw["layout"])
         : {};
+    const existingSpanExt = extractExtensionEntries(existing["span"]);
+    const existingStartExt = extractExtensionEntries(existing["start"]);
 
     if (!draft) {
-        delete existing["span"];
-        delete existing["start"];
+        if (Object.keys(existingSpanExt).length > 0) {
+            existing["span"] = existingSpanExt;
+        } else {
+            delete existing["span"];
+        }
+        if (Object.keys(existingStartExt).length > 0) {
+            existing["start"] = existingStartExt;
+        } else {
+            delete existing["start"];
+        }
         delete existing["newRow"];
         delete existing["justify"];
         delete existing["align"];
@@ -220,15 +240,11 @@ export function applyLayoutDraft(
     if (draft.spanXl !== undefined) bpSpan["xl"] = draft.spanXl;
 
     if (Object.keys(bpSpan).length > 0) {
-        const existingSpanExt: Record<string, unknown> = {};
-        if (isPlainObject(existing["span"])) {
-            for (const [k, v] of Object.entries(existing["span"])) {
-                if (k.startsWith("x-")) existingSpanExt[k] = v;
-            }
-        }
         existing["span"] = { ...existingSpanExt, ...bpSpan };
     } else if (draft.spanAll !== undefined) {
         existing["span"] = draft.spanAll;
+    } else if (Object.keys(existingSpanExt).length > 0) {
+        existing["span"] = existingSpanExt;
     } else {
         delete existing["span"];
     }
@@ -241,15 +257,11 @@ export function applyLayoutDraft(
     if (draft.startXl !== undefined) bpStart["xl"] = draft.startXl;
 
     if (Object.keys(bpStart).length > 0) {
-        const existingStartExt: Record<string, unknown> = {};
-        if (isPlainObject(existing["start"])) {
-            for (const [k, v] of Object.entries(existing["start"])) {
-                if (k.startsWith("x-")) existingStartExt[k] = v;
-            }
-        }
         existing["start"] = { ...existingStartExt, ...bpStart };
     } else if (draft.startAll !== undefined) {
         existing["start"] = draft.startAll;
+    } else if (Object.keys(existingStartExt).length > 0) {
+        existing["start"] = existingStartExt;
     } else {
         delete existing["start"];
     }
@@ -547,7 +559,6 @@ export function fieldDraftToNode(
                 ? nodeToFieldDraft(existing).options
                 : null;
             const optionsUnchanged =
-                !typeChanged &&
                 prevDraftOptions !== null &&
                 prevDraftOptions.length === draft.options.length &&
                 prevDraftOptions.every(
@@ -873,9 +884,21 @@ export function arrayDraftToNode(
     return raw as unknown as ArrayNode;
 }
 
+const BUILTIN_BUILDER_FIELD_TYPES = new Set<string>([
+    "text",
+    "number",
+    "boolean",
+    "date-time",
+    "choice",
+    "multi-choice",
+]);
+
 export function nodeToDraft(node: Node): BuilderNodeDraft | null {
     switch (node.kind) {
         case "field":
+            if (!BUILTIN_BUILDER_FIELD_TYPES.has(node.fieldType)) {
+                return null;
+            }
             return { kind: "field", draft: nodeToFieldDraft(node) };
         case "group":
             return { kind: "group", draft: nodeToGroupDraft(node) };

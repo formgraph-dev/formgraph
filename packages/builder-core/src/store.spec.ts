@@ -324,4 +324,105 @@ describe("createBuilderStore & strongly-typed plugins", () => {
 
         store.dispose();
     });
+
+    it("ends coalescing on coalesce: false, markClean(), and replaceSchema({ markClean: true })", () => {
+        const store = createBuilderStore({
+            initialSchema: sampleSchema(),
+            historyLimit: 50,
+            historyCoalesceMs: 500,
+        });
+
+        // Rapid replaceSchema edits coalesce
+        store.replaceSchema({ ...sampleSchema(), title: "JSON 1" });
+        store.replaceSchema({ ...sampleSchema(), title: "JSON 2" });
+        // Explicit history boundary (e.g. Reset) does not coalesce with preceding or following edits
+        store.replaceSchema(
+            { ...sampleSchema(), title: "Reset" },
+            { recordHistory: true, resetSelection: true, coalesce: false },
+        );
+        store.replaceSchema({ ...sampleSchema(), title: "After Reset" });
+
+        expect(store.undo()).toBe(true);
+        expect(store.schema.get().title).toBe("Reset");
+        expect(store.undo()).toBe(true);
+        expect(store.schema.get().title).toBe("JSON 2");
+        expect(store.undo()).toBe(true);
+        expect(store.schema.get().title).toBe("Sign Up");
+
+        // markClean() ends the coalescing run so Undo restores the clean snapshot
+        store.updateFormMetadata({ title: "B" });
+        store.markClean();
+        expect(store.dirty.get()).toBe(false);
+        store.updateFormMetadata({ title: "C" });
+        expect(store.dirty.get()).toBe(true);
+        expect(store.undo()).toBe(true);
+        expect(store.schema.get().title).toBe("B");
+        expect(store.dirty.get()).toBe(false);
+
+        // replaceSchema with markClean: true also ends the coalescing run
+        store.replaceSchema(
+            { ...sampleSchema(), title: "Saved" },
+            { markClean: true },
+        );
+        expect(store.dirty.get()).toBe(false);
+        store.replaceSchema({ ...sampleSchema(), title: "After Saved" });
+        expect(store.undo()).toBe(true);
+        expect(store.schema.get().title).toBe("Saved");
+        expect(store.dirty.get()).toBe(false);
+
+        store.dispose();
+    });
+
+    it("keeps undo/redo history and dirty state intact if a plugin onValidate hook throws", () => {
+        let shouldThrow = false;
+        const flakyPlugin = defineBuilderPlugin({
+            id: "flaky-validate",
+            setup() {
+                return {
+                    onValidate() {
+                        if (shouldThrow) {
+                            throw new Error("validate boom");
+                        }
+                        return [];
+                    },
+                };
+            },
+        });
+
+        const store = createBuilderStore({
+            initialSchema: sampleSchema(),
+            plugins: [flakyPlugin],
+        });
+
+        store.updateFormMetadata({ title: "Step 1" });
+        store.updateFormMetadata({ title: "Step 2" });
+        expect(store.undo()).toBe(true);
+        expect(store.schema.get().title).toBe("Step 1");
+        expect(store.canUndo.get()).toBe(true);
+        expect(store.canRedo.get()).toBe(true);
+
+        // Throwing during commitMutation must not clear redo or push extra undo
+        shouldThrow = true;
+        expect(() => store.updateFormMetadata({ title: "Step 3" })).toThrow(
+            "validate boom",
+        );
+        expect(store.schema.get().title).toBe("Step 1");
+        expect(store.canUndo.get()).toBe(true);
+        expect(store.canRedo.get()).toBe(true);
+
+        // Throwing during undo/redo must not desync stacks
+        expect(() => store.undo()).toThrow("validate boom");
+        expect(() => store.redo()).toThrow("validate boom");
+        shouldThrow = false;
+
+        expect(store.redo()).toBe(true);
+        expect(store.schema.get().title).toBe("Step 2");
+        expect(store.undo()).toBe(true);
+        expect(store.schema.get().title).toBe("Step 1");
+        expect(store.undo()).toBe(true);
+        expect(store.schema.get().title).toBe("Sign Up");
+        expect(store.canUndo.get()).toBe(false);
+
+        store.dispose();
+    });
 });

@@ -144,10 +144,10 @@ function collectDirectScopeDataKeys(
         const raw = node as unknown as Record<string, unknown>;
         if (raw["kind"] === "field" || raw["kind"] === "array") {
             out.add(node.id);
-        } else if (raw["kind"] === "group") {
+        } else if (raw["kind"] === "group" || raw["kind"] === "dynamic-group") {
             if (raw["dataScope"] === true) {
                 out.add(node.id);
-            } else if (Array.isArray(raw["nodes"])) {
+            } else if (raw["kind"] === "group" && Array.isArray(raw["nodes"])) {
                 collectDirectScopeDataKeys(
                     raw["nodes"] as Node[],
                     out,
@@ -170,7 +170,8 @@ function resolveMovedNodeCollisions(
     if (
         kind === "field" ||
         kind === "array" ||
-        (kind === "group" && raw["dataScope"] === true)
+        ((kind === "group" || kind === "dynamic-group") &&
+            raw["dataScope"] === true)
     ) {
         const combined = new Set<string>([...siblingSet, ...targetScopeKeys]);
         if (combined.has(node.id)) {
@@ -432,7 +433,7 @@ export function updateNodeAtPath(
     const current = list[idx]!;
     const nextNode =
         typeof nextNodeOrUpdater === "function"
-            ? nextNodeOrUpdater(deepClone(current))
+            ? deepClone(nextNodeOrUpdater(deepClone(current)))
             : deepClone(nextNodeOrUpdater);
 
     if (
@@ -498,11 +499,10 @@ export function duplicateNodeAtPath(
     const scopeNodes = findDataScopeNodes(nodes, parentPath);
     const scopeKeys = new Set<string>();
     collectDirectScopeDataKeys(scopeNodes, scopeKeys);
-    const existingIds = new Set<string>([
-        ...list.map((n) => n.id),
-        ...scopeKeys,
-    ]);
-    const copy = duplicateNode(list[idx]!, existingIds);
+    const siblingIds = list.map((n) => n.id);
+    const existingIds = new Set<string>([...siblingIds, ...scopeKeys]);
+    const rawCopy = duplicateNode(list[idx]!, existingIds);
+    const copy = resolveMovedNodeCollisions(rawCopy, siblingIds, scopeKeys);
     list.splice(idx + 1, 0, copy);
 
     return {
