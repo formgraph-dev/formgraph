@@ -10,6 +10,7 @@ import {
     applyDropOnNode,
     arrayDraftToNode,
     builderDraftToNode,
+    computeRowTrailingSpaces,
     contentDraftToNode,
     createDesignSchema,
     createNewFieldDraft,
@@ -1321,8 +1322,410 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
         expect(design.conditionalPaths.has("rows/title")).toBe(true);
 
         const engine = createFormEngine({ schema: design.schema });
+        expect(engine.array("rows").get().rows).toHaveLength(1);
         expect(engine.field("rows.0.title").get().visible).toBe(true);
         engine.dispose();
+    });
+
+    it("seeds one placeholder item for empty arrays in createDesignSchema without altering non-empty defaults", () => {
+        const createdArray = createNewNode("array", []);
+        const schema = {
+            schemaVersion: "1.0",
+            formId: "array-placeholders",
+            nodes: [
+                createdArray,
+                {
+                    kind: "array",
+                    id: "tags",
+                    defaultValue: [],
+                    item: { kind: "field", id: "tag", fieldType: "text" },
+                },
+                {
+                    kind: "array",
+                    id: "nested",
+                    item: {
+                        kind: "group",
+                        id: "outerItem",
+                        nodes: [
+                            {
+                                kind: "array",
+                                id: "inner",
+                                item: {
+                                    kind: "field",
+                                    id: "flag",
+                                    fieldType: "boolean",
+                                },
+                            },
+                        ],
+                    },
+                },
+                {
+                    kind: "array",
+                    id: "presetItems",
+                    defaultValue: [{ name: "Existing" }, { name: "Second" }],
+                    item: {
+                        kind: "group",
+                        id: "presetItem",
+                        nodes: [
+                            { kind: "field", id: "name", fieldType: "text" },
+                        ],
+                    },
+                },
+            ],
+        } as unknown as Parameters<typeof createDesignSchema>[0];
+
+        const design = createDesignSchema(schema);
+        const engine = createFormEngine({ schema: design.schema });
+        expect(engine.array(createdArray.id).get().rows).toHaveLength(1);
+        expect(engine.array("tags").get().rows).toHaveLength(1);
+        expect(engine.field("tags[0]").get().value).toBe("");
+        expect(engine.array("nested").get().rows).toHaveLength(1);
+        expect(engine.array("nested[0].inner").get().rows).toHaveLength(1);
+        expect(engine.field("nested[0].inner[0]").get().value).toBe(false);
+        expect(engine.array("presetItems").get().rows).toHaveLength(2);
+        expect(engine.field("presetItems[0].name").get().value).toBe(
+            "Existing",
+        );
+        engine.dispose();
+    });
+
+    it("computes trailing space for every row in multi-column containers across breakpoints", () => {
+        const threeFields = [{ id: "a" }, { id: "b" }, { id: "c" }];
+        expect(
+            computeRowTrailingSpaces(threeFields, {
+                tracks: 12,
+                columns: 2,
+                breakpoint: "sm",
+            }),
+        ).toEqual([
+            {
+                row: 2,
+                cssRow: 2,
+                startCol: 7,
+                remainingTracks: 6,
+                defaultSpan: 6,
+                gridColumns: 12,
+                afterNodeId: "c",
+                isLastRow: true,
+                maxOrder: 0,
+            },
+        ]);
+
+        // Earlier row with empty space before a full row started by newRow: true
+        const earlierRowGap = [
+            { id: "r1a" },
+            { id: "r1b" },
+            { id: "r2a", layout: { newRow: true } },
+            { id: "r2b" },
+            { id: "r2c" },
+            { id: "r2d" },
+        ];
+        expect(
+            computeRowTrailingSpaces(earlierRowGap, {
+                tracks: 12,
+                columns: 4,
+                breakpoint: "lg",
+            }),
+        ).toEqual([
+            {
+                row: 1,
+                cssRow: 1,
+                startCol: 7,
+                remainingTracks: 6,
+                defaultSpan: 3,
+                gridColumns: 12,
+                afterNodeId: "r1b",
+                isLastRow: false,
+                maxOrder: 0,
+            },
+        ]);
+
+        // At xs breakpoint, responsive { sm: 2 } stacks full-width so no trailing space remains
+        expect(
+            computeRowTrailingSpaces(threeFields, {
+                tracks: 12,
+                columns: { sm: 2 },
+                breakpoint: "xs",
+            }),
+        ).toEqual([]);
+
+        // Full last row has no trailing space
+        expect(
+            computeRowTrailingSpaces([{ id: "a" }, { id: "b" }], {
+                tracks: 12,
+                columns: 2,
+                breakpoint: "sm",
+            }),
+        ).toEqual([]);
+
+        // Single-track container never has trailing space
+        expect(
+            computeRowTrailingSpaces([{ id: "a" }], {
+                tracks: 1,
+                breakpoint: "lg",
+            }),
+        ).toEqual([]);
+
+        // Remaining tracks smaller than defaultSpan still expose trailing space (auto-fit span on drop)
+        expect(
+            computeRowTrailingSpaces([{ id: "a", layout: { span: 8 } }], {
+                tracks: 12,
+                columns: 2,
+                breakpoint: "md",
+            }),
+        ).toEqual([
+            {
+                row: 1,
+                cssRow: 1,
+                startCol: 9,
+                remainingTracks: 4,
+                defaultSpan: 6,
+                gridColumns: 12,
+                afterNodeId: "a",
+                isLastRow: true,
+                maxOrder: 0,
+            },
+        ]);
+
+        // Explicit span leaving enough space for defaultSpan while honoring order
+        expect(
+            computeRowTrailingSpaces(
+                [
+                    { id: "a", layout: { span: 4, order: 2 } },
+                    { id: "b", layout: { span: 4, order: 1 } },
+                ],
+                { tracks: 12, columns: 4, breakpoint: "md" },
+            ),
+        ).toEqual([
+            {
+                row: 1,
+                cssRow: 1,
+                startCol: 9,
+                remainingTracks: 4,
+                defaultSpan: 3,
+                gridColumns: 12,
+                afterNodeId: "a",
+                isLastRow: true,
+                maxOrder: 2,
+            },
+        ]);
+    });
+
+    it("applies layout.newRow and afterNodeId when dropping onto row vs next-row container dropzones", () => {
+        const baseText = JSON.stringify({
+            schemaVersion: "1.0",
+            formId: "drop-row-flow",
+            layout: { tracks: 12, columns: 4 },
+            nodes: [
+                { kind: "field", id: "r1a", fieldType: "text" },
+                { kind: "field", id: "r1b", fieldType: "text" },
+                {
+                    kind: "field",
+                    id: "r2a",
+                    fieldType: "text",
+                    layout: { newRow: true },
+                },
+                { kind: "field", id: "r2b", fieldType: "text" },
+                { kind: "field", id: "r2c", fieldType: "text" },
+                { kind: "field", id: "r2d", fieldType: "text" },
+            ],
+        });
+
+        // Dropping a palette item onto Row 1's trailing space inserts right after r1b
+        const row1Drop = applyDropOnContainer(
+            baseText,
+            [],
+            { kind: "palette", addKind: "text" },
+            { afterNodeId: "r1b", newRow: false },
+        );
+        expect(row1Drop).not.toBeNull();
+        const row1Nodes = parseSchemaForBuilder(row1Drop!.schemaText)!.nodes;
+        expect(row1Nodes.map((n) => n.id).slice(0, 4)).toEqual([
+            "r1a",
+            "r1b",
+            row1Drop!.activePath[0],
+            "r2a",
+        ]);
+
+        // Dropping a palette item onto Row 1's trailing space with fill-row span sets layout.span
+        const row1FillDrop = applyDropOnContainer(
+            baseText,
+            [],
+            { kind: "palette", addKind: "text" },
+            { afterNodeId: "r1b", newRow: false, span: 6, breakpoint: "lg" },
+        );
+        expect(row1FillDrop).not.toBeNull();
+        const row1FillNode = findNodeAtPath(
+            parseSchemaForBuilder(row1FillDrop!.schemaText)!.nodes,
+            row1FillDrop!.activePath,
+        )?.node as { layout?: { span?: Record<string, number> } } | undefined;
+        expect(row1FillNode?.layout?.span).toEqual({ lg: 6 });
+
+        // Dragging r2a (first item on Row 2 with newRow: true) onto Row 1's trailing space clears newRow
+        const pullUp = applyDropOnContainer(
+            baseText,
+            [],
+            { kind: "node", parentPath: [], nodeId: "r2a" },
+            { afterNodeId: "r1b", newRow: false },
+        );
+        expect(pullUp).not.toBeNull();
+        const pulledNode = findNodeAtPath(
+            parseSchemaForBuilder(pullUp!.schemaText)!.nodes,
+            ["r2a"],
+        )?.node as { layout?: { newRow?: boolean } } | undefined;
+        expect(pulledNode?.layout?.newRow).toBeUndefined();
+
+        // Dropping palette item onto next-row dropzone automatically sets layout.newRow = true
+        const nextRowDrop = applyDropOnContainer(
+            baseText,
+            [],
+            { kind: "palette", addKind: "text" },
+            { newRow: true },
+        );
+        expect(nextRowDrop).not.toBeNull();
+        const nextRowNode = findNodeAtPath(
+            parseSchemaForBuilder(nextRowDrop!.schemaText)!.nodes,
+            nextRowDrop!.activePath,
+        )?.node as { layout?: { newRow?: boolean } } | undefined;
+        expect(nextRowNode?.layout?.newRow).toBe(true);
+
+        // Dropping palette item onto next-row dropzone with fill-row span sets both newRow and span
+        const nextRowFillDrop = applyDropOnContainer(
+            baseText,
+            [],
+            { kind: "palette", addKind: "text" },
+            { newRow: true, span: 12, breakpoint: "lg" },
+        );
+        expect(nextRowFillDrop).not.toBeNull();
+        const nextRowFillNode = findNodeAtPath(
+            parseSchemaForBuilder(nextRowFillDrop!.schemaText)!.nodes,
+            nextRowFillDrop!.activePath,
+        )?.node as
+            | {
+                  layout?: {
+                      newRow?: boolean;
+                      span?: Record<string, number>;
+                  };
+              }
+            | undefined;
+        expect(nextRowFillNode?.layout).toEqual({
+            newRow: true,
+            span: { lg: 12 },
+        });
+
+        // Dragging the last node onto the next-row dropzone sets layout.newRow = true even without index change
+        const lastToNextRow = applyDropOnContainer(
+            baseText,
+            [],
+            { kind: "node", parentPath: [], nodeId: "r2d" },
+            { newRow: true },
+        );
+        expect(lastToNextRow).not.toBeNull();
+        const updatedLast = findNodeAtPath(
+            parseSchemaForBuilder(lastToNextRow!.schemaText)!.nodes,
+            ["r2d"],
+        )?.node as { layout?: { newRow?: boolean } } | undefined;
+        expect(updatedLast?.layout?.newRow).toBe(true);
+    });
+
+    it("swaps node positions and item layout when dropping a node on top of another node", () => {
+        const baseText = JSON.stringify({
+            schemaVersion: "1.0",
+            formId: "swap-test",
+            nodes: [
+                {
+                    kind: "field",
+                    id: "first",
+                    fieldType: "text",
+                    layout: { span: 4 },
+                },
+                {
+                    kind: "field",
+                    id: "second",
+                    fieldType: "text",
+                    layout: { span: 8, newRow: true },
+                },
+                {
+                    kind: "group",
+                    id: "grp",
+                    dataScope: true,
+                    layout: { span: 6, columns: 2, tracks: 12 },
+                    nodes: [
+                        {
+                            kind: "field",
+                            id: "inner",
+                            fieldType: "text",
+                            layout: { span: 12 },
+                        },
+                    ],
+                },
+            ],
+        });
+
+        // Same-container swap exchanges positions and item layouts
+        const swapped = applyDropOnNode(baseText, [], "second", "swap", {
+            kind: "node",
+            parentPath: [],
+            nodeId: "first",
+        });
+        expect(swapped).not.toBeNull();
+        expect(swapped!.activePath).toEqual(["first"]);
+        const nodes = parseSchemaForBuilder(swapped!.schemaText)!.nodes;
+        expect(nodes.map((n) => n.id)).toEqual(["second", "first", "grp"]);
+        expect((nodes[0] as unknown as { layout?: unknown }).layout).toEqual({
+            span: 4,
+        });
+        expect((nodes[1] as unknown as { layout?: unknown }).layout).toEqual({
+            span: 8,
+            newRow: true,
+        });
+
+        // Swapping with a group swaps item placement layout while preserving the group's columns/tracks
+        const swappedWithGroup = applyDropOnNode(
+            swapped!.schemaText,
+            [],
+            "grp",
+            "swap",
+            { kind: "node", parentPath: [], nodeId: "second" },
+        );
+        expect(swappedWithGroup).not.toBeNull();
+        const afterGroupSwap = parseSchemaForBuilder(
+            swappedWithGroup!.schemaText,
+        )!.nodes;
+        expect(afterGroupSwap.map((n) => n.id)).toEqual([
+            "grp",
+            "first",
+            "second",
+        ]);
+        expect(
+            (afterGroupSwap[0] as unknown as { layout?: unknown }).layout,
+        ).toEqual({ columns: 2, tracks: 12, span: 4 });
+        expect(
+            (afterGroupSwap[2] as unknown as { layout?: unknown }).layout,
+        ).toEqual({ span: 6 });
+
+        // Cross-container swap exchanges positions and item layouts between root and group
+        const crossSwapped = applyDropOnNode(
+            baseText,
+            ["grp"],
+            "inner",
+            "swap",
+            { kind: "node", parentPath: [], nodeId: "first" },
+        );
+        expect(crossSwapped).not.toBeNull();
+        expect(crossSwapped!.activePath).toEqual(["grp", "first"]);
+        const crossNodes = parseSchemaForBuilder(
+            crossSwapped!.schemaText,
+        )!.nodes;
+        expect(crossNodes[0]!.id).toBe("inner");
+        expect(
+            (crossNodes[0] as unknown as { layout?: unknown }).layout,
+        ).toEqual({ span: 4 });
+        const grpNode = crossNodes[2] as unknown as {
+            nodes: Array<{ id: string; layout?: unknown }>;
+        };
+        expect(grpNode.nodes[0]!.id).toBe("first");
+        expect(grpNode.nodes[0]!.layout).toEqual({ span: 12 });
     });
 
     it("maps schema diagnostics to node paths and aggregates per-node severity", () => {

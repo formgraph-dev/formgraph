@@ -1,8 +1,10 @@
+import { needsRowBreak, solveGridLayout } from "@formgraph/layout-web";
 import type {
     ContainerColumns,
     FormSchema,
     LayoutAlignment,
     LayoutBreakpoint,
+    LayoutHints,
     Node,
     SpanValue,
 } from "@formgraph/schema";
@@ -1898,6 +1900,32 @@ function stripLocalizableExpressions(raw: Record<string, unknown>): void {
     }
 }
 
+function createDesignPlaceholderItem(item: unknown): unknown {
+    if (!isPlainObject(item)) return {};
+    if (item["kind"] === "group") return {};
+    if (item["kind"] === "array") {
+        return [createDesignPlaceholderItem(item["item"])];
+    }
+    if (item["kind"] === "field") {
+        const dv = item["defaultValue"];
+        if (dv !== undefined && !isExpressionObject(dv)) {
+            return structuredClone(dv);
+        }
+        switch (item["fieldType"]) {
+            case "text":
+                return "";
+            case "boolean":
+                return false;
+            case "multi-choice":
+            case "multi-asset":
+                return [];
+            default:
+                return null;
+        }
+    }
+    return null;
+}
+
 function stripLogicFromNode(
     raw: Record<string, unknown>,
     parentPath: readonly string[],
@@ -1975,6 +2003,12 @@ function stripLogicFromNode(
                 preserveParentPath: true,
             });
         }
+        if (
+            !Array.isArray(raw["defaultValue"]) ||
+            raw["defaultValue"].length === 0
+        ) {
+            raw["defaultValue"] = [createDesignPlaceholderItem(raw["item"])];
+        }
     }
 }
 
@@ -1989,16 +2023,212 @@ export type CanvasDropPayload =
           readonly addKind: BuilderAddKind;
       };
 
+export type NodeDropEdge = "before" | "after" | "swap";
+
+const ITEM_LAYOUT_KEYS = [
+    "span",
+    "start",
+    "newRow",
+    "justify",
+    "align",
+    "order",
+] as const;
+
+function extractItemLayout(node: Node): Record<string, unknown> {
+    const raw = node as unknown as Record<string, unknown>;
+    const layout = isPlainObject(raw["layout"]) ? raw["layout"] : null;
+    const out: Record<string, unknown> = {};
+    if (!layout) return out;
+    for (const key of ITEM_LAYOUT_KEYS) {
+        if (layout[key] !== undefined) {
+            out[key] = structuredClone(layout[key]);
+        }
+    }
+    return out;
+}
+
+function applyItemLayout(
+    node: Node,
+    itemLayout: Record<string, unknown>,
+): Node {
+    const raw = { ...(node as unknown as Record<string, unknown>) };
+    const nextLayout: Record<string, unknown> = {};
+    if (isPlainObject(raw["layout"])) {
+        for (const [k, v] of Object.entries(raw["layout"])) {
+            if (!(ITEM_LAYOUT_KEYS as readonly string[]).includes(k)) {
+                nextLayout[k] = structuredClone(v);
+            }
+        }
+    }
+    for (const key of ITEM_LAYOUT_KEYS) {
+        if (itemLayout[key] !== undefined) {
+            nextLayout[key] = structuredClone(itemLayout[key]);
+        }
+    }
+    if (Object.keys(nextLayout).length > 0) {
+        raw["layout"] = nextLayout;
+    } else {
+        delete raw["layout"];
+    }
+    return raw as unknown as Node;
+}
+
+function resolveContainerTracksFromSchema(
+    schema: Record<string, unknown>,
+    structure: readonly Node[],
+    parentPath: readonly string[],
+): number {
+    if (parentPath.length === 0) {
+        return extractContainerTracks(schema["layout"]) ?? 12;
+    }
+    const parentInfo = findNodeAtPath(structure, parentPath);
+    if (!parentInfo) return 12;
+    const pRaw = parentInfo.node as unknown as Record<string, unknown>;
+    if (pRaw["kind"] === "group") {
+        return extractContainerTracks(pRaw["layout"]) ?? 12;
+    }
+    if (pRaw["kind"] === "array" && isPlainObject(pRaw["item"])) {
+        return extractContainerTracks(pRaw["item"]["layout"]) ?? 12;
+    }
+    return 12;
+}
+
+export function swapSchemaNodes(
+    schemaText: string,
+    sourceParentPath: readonly string[],
+    sourceNodeId: string,
+    targetParentPath: readonly string[],
+    targetNodeId: string,
+): {
+    readonly schemaText: string;
+    readonly activePath: readonly string[];
+} | null {
+    const sourcePath = [...sourceParentPath, sourceNodeId];
+    const targetPath = [...targetParentPath, targetNodeId];
+    if (samePath(sourcePath, targetPath)) return null;
+    if (
+        isDescendantOrSelfPath(targetParentPath, sourcePath) ||
+        isDescendantOrSelfPath(sourceParentPath, targetPath)
+    ) {
+        return null;
+    }
+
+    let swappedSourceId: string | null = null;
+    let changed = false;
+    const nextText = updateSchemaJsonWithNodes(
+        schemaText,
+        (schema, structure) => {
+            const sourceList = findChildArrayAtPath(
+                structure,
+                sourceParentPath,
+            );
+            const targetList = findChildArrayAtPath(
+                structure,
+                targetParentPath,
+            );
+            if (!sourceList || !targetList) return;
+            const sourceIdx = sourceList.findIndex(
+                (n) => n.id === sourceNodeId,
+            );
+            const targetIdx = targetList.findIndex(
+                (n) => n.id === targetNodeId,
+            );
+            if (sourceIdx === -1 || targetIdx === -1) return;
+
+            const sourceNode = sourceList[sourceIdx]!;
+            const targetNode = targetList[targetIdx]!;
+            const sourceItemLayout = extractItemLayout(sourceNode);
+            const targetItemLayout = extractItemLayout(targetNode);
+
+            let nextSource = applyItemLayout(sourceNode, targetItemLayout);
+            let nextTarget = applyItemLayout(targetNode, sourceItemLayout);
+
+            if (samePath(sourceParentPath, targetParentPath)) {
+                sourceList[sourceIdx] = nextTarget;
+                sourceList[targetIdx] = nextSource;
+            } else {
+                const targetSiblings = targetList
+                    .filter((_, i) => i !== targetIdx)
+                    .map((n) => n.id);
+                const sourceSiblings = sourceList
+                    .filter((_, i) => i !== sourceIdx)
+                    .map((n) => n.id);
+
+                const targetScopeNodes = findDataScopeNodes(
+                    structure,
+                    targetParentPath,
+                ).filter((n) => n !== targetNode);
+                const targetScopeKeys = new Set<string>();
+                collectDirectScopeDataKeys(targetScopeNodes, targetScopeKeys);
+                nextSource = resolveMovedNodeCollisions(
+                    nextSource,
+                    targetSiblings,
+                    targetScopeKeys,
+                );
+                nextSource = clampNodeLayoutToTracks(
+                    nextSource,
+                    resolveContainerTracksFromSchema(
+                        schema,
+                        structure,
+                        targetParentPath,
+                    ),
+                );
+
+                const sourceScopeNodes = findDataScopeNodes(
+                    structure,
+                    sourceParentPath,
+                ).filter((n) => n !== sourceNode);
+                const sourceScopeKeys = new Set<string>();
+                collectDirectScopeDataKeys(sourceScopeNodes, sourceScopeKeys);
+                nextTarget = resolveMovedNodeCollisions(
+                    nextTarget,
+                    sourceSiblings,
+                    sourceScopeKeys,
+                );
+                nextTarget = clampNodeLayoutToTracks(
+                    nextTarget,
+                    resolveContainerTracksFromSchema(
+                        schema,
+                        structure,
+                        sourceParentPath,
+                    ),
+                );
+
+                targetList[targetIdx] = nextSource;
+                sourceList[sourceIdx] = nextTarget;
+            }
+
+            swappedSourceId = nextSource.id;
+            changed = true;
+        },
+    );
+    if (!nextText || !changed || !swappedSourceId) return null;
+    return {
+        schemaText: nextText,
+        activePath: [...targetParentPath, swappedSourceId],
+    };
+}
+
 export function applyDropOnNode(
     schemaText: string,
     targetParentPath: readonly string[],
     targetNodeId: string,
-    edge: "before" | "after",
+    edge: NodeDropEdge,
     payload: CanvasDropPayload,
 ): {
     readonly schemaText: string;
     readonly activePath: readonly string[];
 } | null {
+    if (edge === "swap" && payload.kind === "node") {
+        return swapSchemaNodes(
+            schemaText,
+            payload.parentPath,
+            payload.nodeId,
+            targetParentPath,
+            targetNodeId,
+        );
+    }
+
     const parsed = parseSchemaForBuilder(schemaText);
     if (!parsed) return null;
     const found = findNodeAtPath(parsed.nodes, [
@@ -2032,14 +2262,241 @@ export function applyDropOnNode(
         : null;
 }
 
+export interface ContainerDropOptions {
+    readonly newRow?: boolean;
+    readonly afterNodeId?: string;
+    readonly span?: number;
+    readonly breakpoint?: LayoutBreakpoint;
+}
+
+export interface RowTrailingSpace {
+    readonly row: number;
+    readonly cssRow: number;
+    readonly startCol: number;
+    readonly remainingTracks: number;
+    readonly defaultSpan: number;
+    readonly gridColumns: number;
+    readonly afterNodeId: string;
+    readonly isLastRow: boolean;
+    readonly maxOrder: number;
+}
+
+export interface ContainerDropGeometry {
+    readonly gridColumns: number;
+    readonly defaultSpan: number;
+    readonly maxOrder: number;
+    readonly lastNodeId: string | null;
+    readonly lastRowItemCount: number;
+    readonly trailingSpaces: readonly RowTrailingSpace[];
+}
+
+export function computeContainerDropGeometry(
+    nodes: readonly { readonly id: string; readonly layout?: LayoutHints }[],
+    options: {
+        readonly tracks?: number;
+        readonly columns?: ContainerColumns;
+        readonly defaultSpan?: number;
+        readonly breakpoint: LayoutBreakpoint;
+    },
+): ContainerDropGeometry {
+    const solved = solveGridLayout(nodes, {
+        tracks: options.tracks,
+        columns: options.columns,
+        defaultSpan: options.defaultSpan,
+        breakpoint: options.breakpoint,
+    });
+    if (solved.gridColumns <= 1 || solved.items.length === 0) {
+        const lastItem = solved.items[solved.items.length - 1] ?? null;
+        return {
+            gridColumns: solved.gridColumns,
+            defaultSpan: solved.defaultSpan,
+            maxOrder: lastItem?.order ?? 0,
+            lastNodeId: lastItem?.id ?? null,
+            lastRowItemCount: lastItem ? 1 : 0,
+            trailingSpaces: [],
+        };
+    }
+
+    const lastPlaced = solved.items[solved.items.length - 1]!;
+    const maxOrder = lastPlaced.order;
+    let lastRowItemCount = 0;
+    const rowLastItem = new Map<
+        number,
+        {
+            readonly cssRow: number;
+            readonly colEnd: number;
+            readonly id: string;
+        }
+    >();
+
+    let extraBreakRows = 0;
+    for (const placed of solved.items) {
+        if (placed.row === solved.rowCount) {
+            lastRowItemCount += 1;
+        }
+        if (needsRowBreak(placed.item.layout)) {
+            extraBreakRows += 1;
+        }
+        const cssRow = placed.row + extraBreakRows;
+        const existing = rowLastItem.get(placed.row);
+        if (!existing || placed.colEnd >= existing.colEnd) {
+            rowLastItem.set(placed.row, {
+                cssRow,
+                colEnd: placed.colEnd,
+                id: placed.id,
+            });
+        }
+    }
+
+    const trailingSpaces: RowTrailingSpace[] = [];
+    for (const [row, info] of rowLastItem) {
+        const remainingTracks = solved.gridColumns - info.colEnd;
+        if (remainingTracks > 0) {
+            trailingSpaces.push({
+                row,
+                cssRow: info.cssRow,
+                startCol: info.colEnd + 1,
+                remainingTracks,
+                defaultSpan: solved.defaultSpan,
+                gridColumns: solved.gridColumns,
+                afterNodeId: info.id,
+                isLastRow: row === solved.rowCount,
+                maxOrder,
+            });
+        }
+    }
+    return {
+        gridColumns: solved.gridColumns,
+        defaultSpan: solved.defaultSpan,
+        maxOrder,
+        lastNodeId: lastPlaced.id,
+        lastRowItemCount,
+        trailingSpaces,
+    };
+}
+
+export function computeRowTrailingSpaces(
+    nodes: readonly { readonly id: string; readonly layout?: LayoutHints }[],
+    options: {
+        readonly tracks?: number;
+        readonly columns?: ContainerColumns;
+        readonly defaultSpan?: number;
+        readonly breakpoint: LayoutBreakpoint;
+    },
+): readonly RowTrailingSpace[] {
+    return computeContainerDropGeometry(nodes, options).trailingSpaces;
+}
+
+function applyNodeNewRowFlag(
+    schemaText: string,
+    nodePath: readonly string[],
+    newRow: boolean,
+): string | null {
+    if (nodePath.length === 0) return null;
+    const parentPath = nodePath.slice(0, -1);
+    const targetId = nodePath[nodePath.length - 1]!;
+    let changed = false;
+    const nextText = updateSchemaJsonWithNodes(
+        schemaText,
+        (_schema, structure) => {
+            const list = findChildArrayAtPath(structure, parentPath);
+            if (!list) return;
+            const idx = list.findIndex((n) => n.id === targetId);
+            if (idx === -1) return;
+            const raw = {
+                ...(list[idx] as unknown as Record<string, unknown>),
+            };
+            const prevLayout = isPlainObject(raw["layout"])
+                ? { ...raw["layout"] }
+                : {};
+            const hadNewRow = prevLayout["newRow"] === true;
+            if (newRow === hadNewRow) return;
+            if (newRow) {
+                prevLayout["newRow"] = true;
+                raw["layout"] = prevLayout;
+            } else {
+                delete prevLayout["newRow"];
+                if (Object.keys(prevLayout).length > 0) {
+                    raw["layout"] = prevLayout;
+                } else {
+                    delete raw["layout"];
+                }
+            }
+            list[idx] = raw as unknown as Node;
+            changed = true;
+        },
+    );
+    return changed ? nextText : null;
+}
+
+function finalizeContainerDrop(
+    schemaText: string,
+    activePath: readonly string[],
+    options?: ContainerDropOptions,
+): {
+    readonly schemaText: string;
+    readonly activePath: readonly string[];
+} {
+    let nextText = schemaText;
+    if (options?.newRow !== undefined) {
+        nextText =
+            applyNodeNewRowFlag(nextText, activePath, options.newRow) ??
+            nextText;
+    }
+    if (options?.span !== undefined) {
+        nextText =
+            resizeSchemaNodeSpan(
+                nextText,
+                activePath,
+                options.span,
+                options.breakpoint,
+            ) ?? nextText;
+    }
+    return { schemaText: nextText, activePath };
+}
+
 export function applyDropOnContainer(
     schemaText: string,
     targetParentPath: readonly string[],
     payload: CanvasDropPayload,
+    options?: ContainerDropOptions,
 ): {
     readonly schemaText: string;
     readonly activePath: readonly string[];
 } | null {
+    if (options?.afterNodeId) {
+        const res = applyDropOnNode(
+            schemaText,
+            targetParentPath,
+            options.afterNodeId,
+            "after",
+            payload,
+        );
+        if (res) {
+            return finalizeContainerDrop(
+                res.schemaText,
+                res.activePath,
+                options,
+            );
+        }
+        if (
+            payload.kind === "node" &&
+            (options.newRow !== undefined || options.span !== undefined) &&
+            samePath(payload.parentPath, targetParentPath)
+        ) {
+            const nodePath = [...targetParentPath, payload.nodeId];
+            const finalized = finalizeContainerDrop(
+                schemaText,
+                nodePath,
+                options,
+            );
+            if (finalized.schemaText !== schemaText) {
+                return finalized;
+            }
+        }
+        return null;
+    }
+
     if (payload.kind === "palette") {
         const res = insertSchemaNode(
             schemaText,
@@ -2047,9 +2504,8 @@ export function applyDropOnContainer(
             null,
             payload.addKind,
         );
-        return res
-            ? { schemaText: res.schemaText, activePath: res.insertedPath }
-            : null;
+        if (!res) return null;
+        return finalizeContainerDrop(res.schemaText, res.insertedPath, options);
     }
 
     const parsed = parseSchemaForBuilder(schemaText);
@@ -2079,9 +2535,22 @@ export function applyDropOnContainer(
         targetParentPath,
         targetLength,
     );
-    return res
-        ? { schemaText: res.schemaText, activePath: res.movedPath }
-        : null;
+    if (res) {
+        return finalizeContainerDrop(res.schemaText, res.movedPath, options);
+    }
+
+    if (
+        (options?.newRow !== undefined || options?.span !== undefined) &&
+        samePath(payload.parentPath, targetParentPath)
+    ) {
+        const nodePath = [...targetParentPath, payload.nodeId];
+        const finalized = finalizeContainerDrop(schemaText, nodePath, options);
+        if (finalized.schemaText !== schemaText) {
+            return finalized;
+        }
+    }
+
+    return null;
 }
 
 export function createDesignSchema(schema: FormSchema): DesignSchemaResult {

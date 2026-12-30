@@ -1064,6 +1064,9 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
                                 <CanvasDropZone
                                     empty={props.node.nodes.length === 0}
                                     label={`Drop into ${label() ?? props.node.id}`}
+                                    nodes={props.node.nodes}
+                                    tracks={props.node.layout?.tracks}
+                                    columns={props.node.layout?.columns}
                                 />
                             </div>
                         </ContainerTracksProvider>
@@ -1119,19 +1122,20 @@ function PureformGroupRenderer(props: GroupRendererProps): SolidElement {
 function PureformArrayItemGroupRenderer(
     props: GroupRendererProps,
 ): SolidElement {
-    const gridStyle = createMemo(() => {
+    const autoSpan = createMemo(() => {
         const tracks = props.node.layout?.tracks ?? 12;
         const childCount = props.node.nodes.length;
-        const autoSpan =
-            childCount > 1
-                ? Math.max(1, Math.floor(tracks / Math.min(4, childCount)))
-                : tracks;
-        return columnsGridStyle(
+        return childCount > 1
+            ? Math.max(1, Math.floor(tracks / Math.min(4, childCount)))
+            : tracks;
+    });
+    const gridStyle = createMemo(() =>
+        columnsGridStyle(
             props.node.layout?.columns,
             props.node.layout?.tracks,
-            autoSpan,
-        );
-    });
+            autoSpan(),
+        ),
+    );
 
     return (
         <ContainerTracksProvider tracks={() => props.node.layout?.tracks ?? 12}>
@@ -1144,6 +1148,10 @@ function PureformArrayItemGroupRenderer(
                 <CanvasDropZone
                     empty={props.node.nodes.length === 0}
                     label="Drop field into item template"
+                    nodes={props.node.nodes}
+                    tracks={props.node.layout?.tracks}
+                    columns={props.node.layout?.columns}
+                    defaultSpan={autoSpan()}
                 />
             </div>
         </ContainerTracksProvider>

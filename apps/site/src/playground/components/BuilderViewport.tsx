@@ -12,6 +12,7 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
+import type { ContainerDropOptions, NodeDropEdge } from "../builderModel";
 import type { NodeNoticeSummary } from "../notices";
 import {
     clampViewportWidth,
@@ -291,12 +292,13 @@ export interface BuilderViewportProps {
     readonly onDropOnNode: (
         targetParentPath: readonly string[],
         targetNodeId: string,
-        edge: "before" | "after",
+        edge: NodeDropEdge,
         payload: PreviewDragState,
     ) => void;
     readonly onDropOnContainer: (
         targetParentPath: readonly string[],
         payload: PreviewDragState,
+        options?: ContainerDropOptions,
     ) => void;
     readonly onReorderNode: (
         parentPath: readonly string[],
@@ -916,6 +918,9 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                             targetId={props.targetId}
                             presetId={props.presetId}
                             mode={props.mode}
+                            activeBreakpoint={() =>
+                                resolveActiveLayoutBreakpoint(logicalWidth())
+                            }
                             conditionalPaths={props.conditionalPaths}
                             dragging={props.dragging}
                             setDragging={props.setDragging}
