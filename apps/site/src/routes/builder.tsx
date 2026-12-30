@@ -10,7 +10,7 @@ import type { Node } from "@formgraph/schema";
 import { createSolidWebFormEngine } from "@formgraph/solid-web";
 import { SearchDialog } from "@pureform-docs/solid-web";
 import { Button } from "@pureform/solid-web/button";
-import { Dialog } from "@pureform/solid-web/dialog";
+import { SideSheet } from "@pureform/solid-web/side-sheet";
 import { Text } from "@pureform/solid-web/text";
 import { createFileRoute } from "@tanstack/solid-router";
 import {
@@ -38,6 +38,8 @@ import {
     isWizardStepNode,
     updateSchemaNodeAtPath,
     type BuilderAddKind,
+    type ContainerDropOptions,
+    type NodeDropEdge,
 } from "../playground/builderModel";
 import {
     BuilderInspector,
@@ -110,15 +112,9 @@ const workspaceStyles = css({
     overflow: { base: "visible", lg: "hidden" },
 });
 
-const wideDialogContentStyles = css({
-    width: "min(56rem, calc(100vw - 2rem))",
-    maxWidth: "none",
-});
-
-const wideDialogBodyStyles = css({
-    maxHeight: "72dvh",
-    overflowY: "auto",
-    paddingBlockStart: "0.25rem",
+const sideSheetContentStyles = css({
+    width: "min(750px, 100vw)",
+    maxWidth: "min(750px, 100vw)",
 });
 
 const debugPausedBannerStyles = css({
@@ -661,7 +657,7 @@ function FormBuilderPage(): SolidElement {
     const handleDropOnNode = (
         targetParentPath: readonly string[],
         targetNodeId: string,
-        edge: "before" | "after",
+        edge: NodeDropEdge,
         payload: PreviewDragState,
     ) => {
         const res = applyDropOnNode(
@@ -683,11 +679,34 @@ function FormBuilderPage(): SolidElement {
     const handleDropOnContainer = (
         targetParentPath: readonly string[],
         payload: PreviewDragState,
+        options?: ContainerDropOptions,
     ) => {
+        const cw = customWidth();
+        const currentBp = breakpoint();
+        const bp =
+            cw !== null
+                ? resolveActiveLayoutBreakpoint(cw)
+                : currentBp === "auto"
+                  ? resolveActiveLayoutBreakpoint(
+                        resolveLogicalWidth(
+                            "auto",
+                            viewportMetrics.viewportWidth,
+                        ),
+                    )
+                  : currentBp;
+        const resolvedOptions: ContainerDropOptions | undefined =
+            (options?.span !== undefined || options?.maxSpan !== undefined) &&
+            options.breakpoint === undefined
+                ? {
+                      ...options,
+                      breakpoint: bp,
+                  }
+                : options;
         const res = applyDropOnContainer(
             schemaText(),
             targetParentPath,
             payload,
+            resolvedOptions,
         );
         if (res) {
             commitSchemaEdit(res.schemaText);
@@ -913,194 +932,150 @@ function FormBuilderPage(): SolidElement {
                 </div>
             </main>
 
-            <Show when={dataSourcesDialogOpen()}>
-                {(_open) => (
-                    <Dialog.Root
-                        defaultOpen
-                        onOpenChange={(d) => {
-                            if (!d.open) setDataSourcesDialogOpen(false);
-                        }}
-                    >
-                        <Dialog.Backdrop />
-                        <Dialog.Positioner>
-                            <Dialog.Content class={wideDialogContentStyles}>
-                                <Dialog.Headline>Data Sources</Dialog.Headline>
-                                <Dialog.Body class={wideDialogBodyStyles}>
-                                    <DataSourcesPanel
-                                        providers={providers()}
-                                        validationSources={validationSources()}
-                                        onChangeProviders={setProviders}
-                                        onChangeValidationSources={
-                                            setValidationSources
-                                        }
-                                        onResetDefaults={() => {
-                                            setProviders(DEFAULT_PROVIDERS);
-                                            setValidationSources(
-                                                DEFAULT_VALIDATION_SOURCES,
-                                            );
-                                        }}
-                                    />
-                                </Dialog.Body>
-                                <Dialog.Actions>
-                                    <Button
-                                        type="button"
-                                        variant="filled"
-                                        label="Close"
-                                        onClick={() =>
-                                            setDataSourcesDialogOpen(false)
-                                        }
-                                    />
-                                </Dialog.Actions>
-                            </Dialog.Content>
-                        </Dialog.Positioner>
-                    </Dialog.Root>
-                )}
-            </Show>
+            <SideSheet
+                open={dataSourcesDialogOpen()}
+                onOpenChange={(d) => {
+                    if (!d.open) setDataSourcesDialogOpen(false);
+                }}
+                modal
+                headline="Data Sources"
+                class={{ content: sideSheetContentStyles }}
+                body={
+                    <Show when={dataSourcesDialogOpen()}>
+                        <DataSourcesPanel
+                            providers={providers()}
+                            validationSources={validationSources()}
+                            onChangeProviders={setProviders}
+                            onChangeValidationSources={setValidationSources}
+                            onResetDefaults={() => {
+                                setProviders(DEFAULT_PROVIDERS);
+                                setValidationSources(
+                                    DEFAULT_VALIDATION_SOURCES,
+                                );
+                            }}
+                        />
+                    </Show>
+                }
+                actions={
+                    <Button
+                        type="button"
+                        variant="filled"
+                        label="Close"
+                        onClick={() => setDataSourcesDialogOpen(false)}
+                    />
+                }
+            />
 
-            <Show when={debuggerDialogOpen()}>
-                {(_open) => (
-                    <Dialog.Root
-                        defaultOpen
-                        onOpenChange={(d) => {
-                            if (!d.open) setDebuggerDialogOpen(false);
-                        }}
-                    >
-                        <Dialog.Backdrop />
-                        <Dialog.Positioner>
-                            <Dialog.Content class={wideDialogContentStyles}>
-                                <Dialog.Headline>
-                                    Visual Debugger
-                                </Dialog.Headline>
-                                <Dialog.Body class={wideDialogBodyStyles}>
-                                    <Show when={mode() === "edit"}>
-                                        <div class={debugPausedBannerStyles}>
-                                            <Text as="p" textStyle="bodySmall">
-                                                FormGraph logic is paused in
-                                                Edit mode. Switch to Live mode
-                                                to inspect live DAG state and
-                                                events.
-                                            </Text>
-                                            <Button
-                                                type="button"
-                                                variant="filled"
-                                                size="small"
-                                                label="Switch to Live mode"
-                                                onClick={() => setMode("live")}
-                                            />
-                                        </div>
-                                    </Show>
-                                    <DebuggerPanel
-                                        debugApi={
-                                            mode() === "live"
-                                                ? (activeEngine()?.debug ??
-                                                  null)
-                                                : null
-                                        }
-                                        redactPaths={redactPaths()}
-                                        onChangeRedactPaths={setRedactPaths}
-                                    />
-                                </Dialog.Body>
-                                <Dialog.Actions>
-                                    <Button
-                                        type="button"
-                                        variant="filled"
-                                        label="Close"
-                                        onClick={() =>
-                                            setDebuggerDialogOpen(false)
-                                        }
-                                    />
-                                </Dialog.Actions>
-                            </Dialog.Content>
-                        </Dialog.Positioner>
-                    </Dialog.Root>
-                )}
-            </Show>
+            <SideSheet
+                open={debuggerDialogOpen()}
+                onOpenChange={(d) => {
+                    if (!d.open) setDebuggerDialogOpen(false);
+                }}
+                modal
+                headline="Visual Debugger"
+                class={{ content: sideSheetContentStyles }}
+                body={
+                    <Show when={debuggerDialogOpen()}>
+                        <Show when={mode() === "edit"}>
+                            <div class={debugPausedBannerStyles}>
+                                <Text as="p" textStyle="bodySmall">
+                                    FormGraph logic is paused in Edit mode.
+                                    Switch to Live mode to inspect live DAG
+                                    state and events.
+                                </Text>
+                                <Button
+                                    type="button"
+                                    variant="filled"
+                                    size="small"
+                                    label="Switch to Live mode"
+                                    onClick={() => setMode("live")}
+                                />
+                            </div>
+                        </Show>
+                        <DebuggerPanel
+                            debugApi={
+                                mode() === "live"
+                                    ? (activeEngine()?.debug ?? null)
+                                    : null
+                            }
+                            redactPaths={redactPaths()}
+                            onChangeRedactPaths={setRedactPaths}
+                        />
+                    </Show>
+                }
+                actions={
+                    <Button
+                        type="button"
+                        variant="filled"
+                        label="Close"
+                        onClick={() => setDebuggerDialogOpen(false)}
+                    />
+                }
+            />
 
-            <Show when={noticesDialogOpen()}>
-                {(_open) => (
-                    <Dialog.Root
-                        defaultOpen
-                        onOpenChange={(d) => {
-                            if (!d.open) setNoticesDialogOpen(false);
-                        }}
-                    >
-                        <Dialog.Backdrop />
-                        <Dialog.Positioner>
-                            <Dialog.Content class={wideDialogContentStyles}>
-                                <Dialog.Headline>
-                                    Schema Notices ({schemaNotices().length})
-                                </Dialog.Headline>
-                                <Dialog.Body class={wideDialogBodyStyles}>
-                                    <NoticesPanel
-                                        notices={schemaNotices()}
-                                        initialNodePathKey={noticesFilterNodeKey()}
-                                        onSelectNode={(path) => {
-                                            setNoticesDialogOpen(false);
-                                            setLeftPanelOpen(true);
-                                            setPaletteTab("outline");
-                                            handleSelectNode(path);
-                                            requestFocusNode(path);
-                                        }}
-                                    />
-                                </Dialog.Body>
-                                <Dialog.Actions>
-                                    <Button
-                                        type="button"
-                                        variant="filled"
-                                        label="Close"
-                                        onClick={() =>
-                                            setNoticesDialogOpen(false)
-                                        }
-                                    />
-                                </Dialog.Actions>
-                            </Dialog.Content>
-                        </Dialog.Positioner>
-                    </Dialog.Root>
-                )}
-            </Show>
+            <SideSheet
+                open={noticesDialogOpen()}
+                onOpenChange={(d) => {
+                    if (!d.open) setNoticesDialogOpen(false);
+                }}
+                modal
+                headline={`Schema Notices (${schemaNotices().length})`}
+                class={{ content: sideSheetContentStyles }}
+                body={
+                    <Show when={noticesDialogOpen()}>
+                        <NoticesPanel
+                            notices={schemaNotices()}
+                            initialNodePathKey={noticesFilterNodeKey()}
+                            onSelectNode={(path) => {
+                                setNoticesDialogOpen(false);
+                                setLeftPanelOpen(true);
+                                setPaletteTab("outline");
+                                handleSelectNode(path);
+                                requestFocusNode(path);
+                            }}
+                        />
+                    </Show>
+                }
+                actions={
+                    <Button
+                        type="button"
+                        variant="filled"
+                        label="Close"
+                        onClick={() => setNoticesDialogOpen(false)}
+                    />
+                }
+            />
 
-            <Show when={submissionsDialogOpen()}>
-                {(_open) => (
-                    <Dialog.Root
-                        defaultOpen
-                        onOpenChange={(d) => {
-                            if (!d.open) setSubmissionsDialogOpen(false);
-                        }}
-                    >
-                        <Dialog.Backdrop />
-                        <Dialog.Positioner>
-                            <Dialog.Content class={wideDialogContentStyles}>
-                                <Dialog.Headline>
-                                    Submissions ({submissions().length})
-                                </Dialog.Headline>
-                                <Dialog.Body class={wideDialogBodyStyles}>
-                                    <SubmissionsInspector
-                                        config={submitConfig()}
-                                        submissions={submissions()}
-                                        onChangeConfig={(next) => {
-                                            setSubmitConfig(next);
-                                            activeEngine()?.setExternalErrors(
-                                                [],
-                                            );
-                                        }}
-                                        onClear={() => setSubmissions([])}
-                                    />
-                                </Dialog.Body>
-                                <Dialog.Actions>
-                                    <Button
-                                        type="button"
-                                        variant="filled"
-                                        label="Close"
-                                        onClick={() =>
-                                            setSubmissionsDialogOpen(false)
-                                        }
-                                    />
-                                </Dialog.Actions>
-                            </Dialog.Content>
-                        </Dialog.Positioner>
-                    </Dialog.Root>
-                )}
-            </Show>
+            <SideSheet
+                open={submissionsDialogOpen()}
+                onOpenChange={(d) => {
+                    if (!d.open) setSubmissionsDialogOpen(false);
+                }}
+                modal
+                headline={`Submissions (${submissions().length})`}
+                class={{ content: sideSheetContentStyles }}
+                body={
+                    <Show when={submissionsDialogOpen()}>
+                        <SubmissionsInspector
+                            config={submitConfig()}
+                            submissions={submissions()}
+                            onChangeConfig={(next) => {
+                                setSubmitConfig(next);
+                                activeEngine()?.setExternalErrors([]);
+                            }}
+                            onClear={() => setSubmissions([])}
+                        />
+                    </Show>
+                }
+                actions={
+                    <Button
+                        type="button"
+                        variant="filled"
+                        label="Close"
+                        onClick={() => setSubmissionsDialogOpen(false)}
+                    />
+                }
+            />
         </>
     );
 }

@@ -2,6 +2,7 @@ import { css } from "$css";
 import type { FormEngine, HistoryApi } from "@formgraph/engine";
 import { resolveContainerColumnsStyle } from "@formgraph/layout-web";
 import type { WizardController } from "@formgraph/plugins/wizard";
+import type { LayoutBreakpoint } from "@formgraph/schema";
 import {
     FormProvider,
     useFormState,
@@ -24,6 +25,11 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
+import {
+    isWizardStepNode,
+    type ContainerDropOptions,
+    type NodeDropEdge,
+} from "../builderModel";
 import type { NodeNoticeSummary } from "../notices";
 import { ActionTooltip } from "./ActionTooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -160,6 +166,22 @@ function PreviewInner(props: {
     const isEmptyStructure = createMemo(
         () => props.engine.schema.schema.nodes.length === 0,
     );
+    const visibleRootNodes = createMemo(() => {
+        const allNodes = props.engine.schema.schema.nodes;
+        const steps = wiz.steps();
+        if (steps.length === 0) return allNodes;
+        const activeStepIds = new Set(
+            steps.filter((s) => s.active).map((s) => s.id),
+        );
+        return allNodes.filter((node, i) => {
+            if (!isWizardStepNode(node)) return true;
+            const stepId =
+                node.kind === "group" && node.dataScope === true
+                    ? node.id
+                    : `__group__:/nodes/${i}`;
+            return activeStepIds.has(stepId);
+        });
+    });
     const [submitStatus, setSubmitStatus] = createSignal<string | null>(null);
     const [stepMsg, setStepMsg] = createSignal<string | null>(null);
     const [errorStep, setErrorStep] = createSignal<number | null>(null);
@@ -342,6 +364,9 @@ function PreviewInner(props: {
                             parentPath={[]}
                             empty={isEmptyStructure()}
                             label="Drag components from the palette here"
+                            nodes={visibleRootNodes()}
+                            tracks={props.engine.schema.schema.layout?.tracks}
+                            columns={props.engine.schema.schema.layout?.columns}
                         />
                     </div>
 
@@ -505,6 +530,7 @@ export interface PreviewPaneProps {
     readonly engine: PlaygroundEngine | null;
     readonly targetId: string;
     readonly mode?: BuilderMode;
+    readonly activeBreakpoint?: () => LayoutBreakpoint;
     readonly conditionalPaths?: ReadonlySet<string>;
     readonly dragging?: () => PreviewDragState | null;
     readonly setDragging?: (next: PreviewDragState | null) => void;
@@ -517,12 +543,13 @@ export interface PreviewPaneProps {
     readonly onDropOnNode?: (
         targetParentPath: readonly string[],
         targetNodeId: string,
-        edge: "before" | "after",
+        edge: NodeDropEdge,
         payload: PreviewDragState,
     ) => void;
     readonly onDropOnContainer?: (
         targetParentPath: readonly string[],
         payload: PreviewDragState,
+        options?: ContainerDropOptions,
     ) => void;
     readonly onReorderNode?: (
         parentPath: readonly string[],
@@ -540,6 +567,7 @@ export function PreviewPane(props: PreviewPaneProps): SolidElement {
             resetKey={props.presetId}
             engineKey={props.engine}
             mode={() => props.mode ?? "live"}
+            activeBreakpoint={props.activeBreakpoint}
             conditionalPaths={() => props.conditionalPaths ?? new Set<string>()}
             nodeNotices={() => props.nodeNotices ?? new Map()}
             dragging={props.dragging}
