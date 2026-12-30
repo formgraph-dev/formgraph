@@ -155,8 +155,12 @@ function resolveArrayController(
 function useMemoizedSelector<S, T>(
     pick: StateSelector<S, T> | undefined,
 ): (s: S) => T {
-    const dep = Array.isArray(pick) ? `\0path:${pick.join("\0")}` : pick;
-    return useMemo<(s: S) => T>(() => resolveStateSelector<S, T>(pick), [dep]);
+    const isPath = Array.isArray(pick);
+    const dep = isPath ? JSON.stringify(pick) : pick;
+    return useMemo<(s: S) => T>(
+        () => resolveStateSelector<S, T>(pick),
+        [isPath, dep],
+    );
 }
 
 // ─── useFormField ────────────────────────────────────────────────────────────────

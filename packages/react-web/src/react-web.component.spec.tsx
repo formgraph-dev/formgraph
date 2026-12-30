@@ -1,4 +1,4 @@
-import { createFormEngine } from "@formgraph/engine";
+import { createFormEngine, type FieldController } from "@formgraph/engine";
 import {
     defineRenderers,
     FormProvider,
@@ -1125,6 +1125,80 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
             e2.dispose();
             e3.dispose();
             e4.dispose();
+        }
+    });
+
+    test("useFormField updates when switching between tuple paths that share null-byte-joined segments", () => {
+        type NestedValue = {
+            "a\0b": number;
+            a: { b: number };
+        };
+
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "react-tuple-selector-collision",
+            nodes: [
+                {
+                    kind: "field",
+                    id: "payload",
+                    fieldType: "text",
+                    label: "Payload",
+                },
+            ],
+        };
+
+        const engine = createReactFormEngine({
+            schema,
+            values: { payload: { "a\0b": 1, a: { b: 2 } } },
+        });
+        const controller = engine.field(
+            "payload",
+        ) as unknown as FieldController<NestedValue>;
+
+        function Probe({
+            path,
+        }: {
+            path: readonly ["value", "a\0b"] | readonly ["value", "a", "b"];
+        }) {
+            const { state } = useFormField(
+                controller,
+                path as readonly ["value", "a\0b"],
+            );
+            return <span data-testid="probe">{String(state)}</span>;
+        }
+
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+
+        try {
+            flushAct(() => {
+                root.render(
+                    <FormProvider engine={engine}>
+                        <Probe path={["value", "a\0b"]} />
+                    </FormProvider>,
+                );
+            });
+            expect(
+                container.querySelector('[data-testid="probe"]')?.textContent,
+            ).toBe("1");
+
+            flushAct(() => {
+                root.render(
+                    <FormProvider engine={engine}>
+                        <Probe path={["value", "a", "b"]} />
+                    </FormProvider>,
+                );
+            });
+            expect(
+                container.querySelector('[data-testid="probe"]')?.textContent,
+            ).toBe("2");
+        } finally {
+            flushAct(() => {
+                root.unmount();
+            });
+            container.remove();
+            engine.dispose();
         }
     });
 });
