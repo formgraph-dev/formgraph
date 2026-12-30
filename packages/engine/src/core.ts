@@ -73,6 +73,7 @@ export {
     type SubmitOptions,
     type SubmitReconciliation,
     type SubmitResult,
+    type SubtreeValidationResult,
     type ValidateResult,
 } from "./engine.js";
 export {

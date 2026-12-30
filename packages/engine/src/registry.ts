@@ -6,6 +6,7 @@ import {
     type Json,
     type Macro,
     type MacroEntry,
+    type NodeKind,
     type OutboundTransformerEntry,
     type PluginEntry,
     type RegexEngine,
@@ -344,16 +345,56 @@ type PluginGates<R extends PluginRegisters> =
           }[keyof R["severities"]]
         : never;
 
+type ResolvedPluginVersion<
+    V extends number,
+    FormOpts,
+    NodeOpts,
+> = number extends V
+    ? FormOpts extends StandardSchemaV1<any, any>
+        ? 1
+        : NodeOpts extends StandardSchemaV1<any, any>
+          ? 1
+          : undefined
+    : V;
+
+type PluginEntryFromFactory<
+    Opts,
+    Members,
+    TopLevel,
+    Version extends number,
+    FormOpts,
+    NodeOpts,
+    Kinds,
+> = {
+    readonly opts: Opts;
+    readonly members: Members;
+    readonly topLevel: TopLevel;
+    readonly version: ResolvedPluginVersion<Version, FormOpts, NodeOpts>;
+    readonly formOptions: FormOpts extends StandardSchemaV1<infer FIn, any>
+        ? FIn
+        : undefined;
+    readonly nodeOptions: NodeOpts extends StandardSchemaV1<infer NIn, any>
+        ? NIn
+        : undefined;
+    readonly nodeKinds: Kinds extends readonly (infer K extends NodeKind)[]
+        ? K
+        : NodeKind;
+};
+
 type AddPluginToEntries<
     E extends RegistryEntries,
-    F extends PluginFactory<string, any, any, any, any>,
+    F extends PluginFactory<string, any, any, any, any, any, any, any, any>,
 > =
     F extends PluginFactory<
         infer Name,
         infer Opts,
         infer Members,
         infer R,
-        infer TopLevel
+        infer TopLevel,
+        infer Version,
+        infer FormOpts,
+        infer NodeOpts,
+        infer Kinds
     >
         ? Omit<
               E,
@@ -369,11 +410,15 @@ type AddPluginToEntries<
               readonly plugins: E["plugins"] &
                   Record<
                       Name,
-                      {
-                          readonly opts: Opts;
-                          readonly members: Members;
-                          readonly topLevel: TopLevel;
-                      }
+                      PluginEntryFromFactory<
+                          Opts,
+                          Members,
+                          TopLevel,
+                          Version,
+                          FormOpts,
+                          NodeOpts,
+                          Kinds
+                      >
                   >;
           }
         : E;
@@ -399,15 +444,23 @@ type MergePluginsFromInit<P> = [ExtractFactoryUnion<P>] extends [never]
                     infer Opts,
                     infer Members,
                     infer _R,
-                    infer TopLevel
+                    infer TopLevel,
+                    infer Version,
+                    infer FormOpts,
+                    infer NodeOpts,
+                    infer Kinds
                 >
                   ? Record<
                         Name,
-                        {
-                            readonly opts: Opts;
-                            readonly members: Members;
-                            readonly topLevel: TopLevel;
-                        }
+                        PluginEntryFromFactory<
+                            Opts,
+                            Members,
+                            TopLevel,
+                            Version,
+                            FormOpts,
+                            NodeOpts,
+                            Kinds
+                        >
                     >
                   : Record<never, PluginEntry>
               : Record<never, PluginEntry>
@@ -417,7 +470,17 @@ type MergePluginFieldTypesFromInit<P> = [ExtractFactoryUnion<P>] extends [never]
     ? Record<never, FieldTypeEntry>
     : UnionToIntersection<
           ExtractFactoryUnion<P> extends infer F
-              ? F extends PluginFactory<string, any, any, infer R, any>
+              ? F extends PluginFactory<
+                    string,
+                    any,
+                    any,
+                    infer R,
+                    any,
+                    any,
+                    any,
+                    any,
+                    any
+                >
                   ? PluginFieldTypes<R>
                   : Record<never, FieldTypeEntry>
               : Record<never, FieldTypeEntry>
@@ -427,7 +490,17 @@ type MergePluginValidatorsFromInit<P> = [ExtractFactoryUnion<P>] extends [never]
     ? Record<never, ValidatorEntry>
     : UnionToIntersection<
           ExtractFactoryUnion<P> extends infer F
-              ? F extends PluginFactory<string, any, any, infer R, any>
+              ? F extends PluginFactory<
+                    string,
+                    any,
+                    any,
+                    infer R,
+                    any,
+                    any,
+                    any,
+                    any,
+                    any
+                >
                   ? PluginValidators<R>
                   : Record<never, ValidatorEntry>
               : Record<never, ValidatorEntry>
@@ -436,7 +509,17 @@ type MergePluginValidatorsFromInit<P> = [ExtractFactoryUnion<P>] extends [never]
 type MergePluginSeveritiesFromInit<P> = [ExtractFactoryUnion<P>] extends [never]
     ? never
     : ExtractFactoryUnion<P> extends infer F
-      ? F extends PluginFactory<string, any, any, infer R, any>
+      ? F extends PluginFactory<
+            string,
+            any,
+            any,
+            infer R,
+            any,
+            any,
+            any,
+            any,
+            any
+        >
           ? PluginSeverities<R>
           : never
       : never;
@@ -444,12 +527,32 @@ type MergePluginSeveritiesFromInit<P> = [ExtractFactoryUnion<P>] extends [never]
 type MergePluginGatesFromInit<P> = [ExtractFactoryUnion<P>] extends [never]
     ? never
     : ExtractFactoryUnion<P> extends infer F
-      ? F extends PluginFactory<string, any, any, infer R, any>
+      ? F extends PluginFactory<
+            string,
+            any,
+            any,
+            infer R,
+            any,
+            any,
+            any,
+            any,
+            any
+        >
           ? PluginGates<R>
           : never
       : never;
 
-type AnyPluginFactory = PluginFactory<string, any, any, any, any>;
+type AnyPluginFactory = PluginFactory<
+    string,
+    any,
+    any,
+    any,
+    any,
+    any,
+    any,
+    any,
+    any
+>;
 
 export interface RegistryInit {
     readonly fieldTypes?: Readonly<Record<string, FieldTypePluginRegistration>>;
@@ -604,7 +707,7 @@ type CompatiblePluginOverride<
     Base extends RegistryEntries,
     F extends AnyPluginFactory,
 > =
-    F extends PluginFactory<string, any, any, infer R, any>
+    F extends PluginFactory<string, any, any, infer R, any, any, any, any, any>
         ? R extends {
               readonly fieldTypes: infer FT extends Readonly<
                   Record<string, FieldTypePluginRegistration>
@@ -805,7 +908,7 @@ export type EntriesFromInit<
 // Registry<E> implementation (docs/design/08 §1, 18 §5, 21 §1)
 // ---------------------------------------------------------------------------
 
-const REGISTRY_BRAND = Symbol("formgraph.registry");
+const REGISTRY_BRAND = Symbol.for("formgraph.registry");
 
 export type AnyRegistry = Registry<any>;
 

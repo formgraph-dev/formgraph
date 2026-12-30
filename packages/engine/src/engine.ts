@@ -362,6 +362,7 @@ export interface CreateFormEngineOptions<
     readonly limits?: Limits;
     readonly allow?: AllowList;
     readonly strict?: boolean;
+    readonly onMissingPlugin?: "error" | "warning";
     readonly server?: boolean;
     readonly resume?: EngineState;
     readonly gates?: Readonly<Record<string, GatePolicy>>;
@@ -532,6 +533,12 @@ export interface ValidateResult {
     readonly notices: ReadonlyArray<Notice & { readonly path: DataPath }>;
 }
 
+export interface SubtreeValidationResult {
+    readonly valid: boolean;
+    readonly reason?: "invalid" | "pending" | "confirm-required";
+    readonly notices: readonly (Notice & { readonly path: DataPath })[];
+}
+
 interface NodeFlags {
     visible: boolean;
     disabled: boolean;
@@ -654,6 +661,7 @@ export class FormEngine<
     Paths extends string = string,
     Payload = Json,
     PatchPayload = PatchOf<Payload>,
+    Plugins extends object = Record<string, Record<string, unknown>>,
 > {
     schema: CompiledSchema;
     graph: RuntimeGraph;
@@ -661,7 +669,7 @@ export class FormEngine<
     readonly limits: Required<Limits>;
     readonly diagnostics: readonly Diagnostic[];
     readonly ready: Promise<void>;
-    readonly plugins: Record<string, Record<string, unknown>> = {};
+    readonly plugins: Plugins = {} as Plugins;
 
     /** Phantom type markers for `Payload` / `PatchPayload` inference. */
     declare readonly __payloadType?: Payload;
@@ -673,6 +681,7 @@ export class FormEngine<
     private readonly _compileRegistry: ReturnType<typeof buildCompileRegistry>;
     private readonly _allow: AllowList | undefined;
     private readonly _serverMode: boolean;
+    private readonly _onMissingPlugin: "error" | "warning";
     private readonly _params: Record<string, Json>;
     private readonly _onSubmitFailed:
         | ((result: SubmitResult) => void)
@@ -1133,6 +1142,7 @@ export class FormEngine<
 
         this._serverMode = options.server === true;
         this._allow = options.allow;
+        this._onMissingPlugin = options.onMissingPlugin ?? "error";
         this._params = { ...options.params };
         this._onSubmitFailed = options.onSubmitFailed;
         const compileRegistry = buildCompileRegistry(
@@ -1177,6 +1187,53 @@ export class FormEngine<
                     firstAllowErr.detail,
                 );
             }
+            const registeredPluginOptions = compileRegistry.pluginOptions;
+            const checkCompiledPluginOptions = (
+                pluginOptions: Readonly<Record<string, Json>> | undefined,
+                basePointer: string,
+                schemaPath?: SchemaPath,
+            ): void => {
+                if (!pluginOptions) return;
+                for (const rawKey of Object.keys(pluginOptions)) {
+                    if (registeredPluginOptions?.has(rawKey)) continue;
+                    const pointer = `${basePointer}/${rawKey.replace(/~/g, "~0").replace(/\//g, "~1")}`;
+                    if (this._onMissingPlugin === "warning") {
+                        diags.push(
+                            createDiagnostic(
+                                "W_UNKNOWN_PLUGIN_OPTION",
+                                "call",
+                                `Plugin option '${rawKey}' references an unregistered plugin or version.`,
+                                {
+                                    location: {
+                                        pointer,
+                                        ...(schemaPath !== undefined
+                                            ? { schemaPath }
+                                            : {}),
+                                    },
+                                    detail: { key: rawKey },
+                                },
+                            ),
+                        );
+                    } else {
+                        throw new EngineDiagnosticError(
+                            "E_UNKNOWN_PLUGIN_OPTION",
+                            `Plugin option '${rawKey}' references an unregistered plugin or version.`,
+                            { key: rawKey, pointer },
+                        );
+                    }
+                }
+            };
+            checkCompiledPluginOptions(
+                options.schema.schema.pluginOptions,
+                "/pluginOptions",
+            );
+            for (const compiledNode of options.schema.nodes.values()) {
+                checkCompiledPluginOptions(
+                    compiledNode.node.pluginOptions,
+                    `${compiledNode.pointer}/pluginOptions`,
+                    compiledNode.schemaPath,
+                );
+            }
             this.schema = options.schema;
         } else {
             let loadTextFormat: TextFormat = coreTextFormat;
@@ -1203,6 +1260,9 @@ export class FormEngine<
                     : {}),
                 ...(options.strict !== undefined
                     ? { strict: options.strict }
+                    : {}),
+                ...(options.onMissingPlugin !== undefined
+                    ? { onMissingPlugin: options.onMissingPlugin }
                     : {}),
             });
             diags.push(...compiled.diagnostics);
@@ -1352,6 +1412,7 @@ export class FormEngine<
             getBaseSchema: () => this._baseSchema,
             getCompiledSchema: () => this.schema,
             getCompileRegistry: () => this._compileRegistry,
+            getOnMissingPlugin: () => this._onMissingPlugin,
             getLimits: () => this.limits,
             getAllow: () => this._allow,
             getContext: () => this._context,
@@ -1930,6 +1991,24 @@ export class FormEngine<
                                     this._revealHooks.splice(idx, 1);
                             });
                         },
+                        onReconcile: (fn: () => void) => {
+                            if (this._disposed) return () => {};
+                            this._reconcileListeners.add(fn);
+                            const off = (): void => {
+                                this._reconcileListeners.delete(fn);
+                            };
+                            this._disposeHooks.push(off);
+                            return off;
+                        },
+                        emitDiagnostic: (diag: Diagnostic) => {
+                            if (this._disposed) return;
+                            this._diagnosticsMut.push(diag);
+                            this._emitProbe({
+                                type: "diagnostic",
+                                diagnostic: diag,
+                            });
+                        },
+                        isDisposed: () => this._disposed,
                         onDispose: (fn: () => void) => {
                             if (this._disposed) return;
                             this._disposeHooks.push(fn);
@@ -1944,7 +2023,9 @@ export class FormEngine<
                         this._pluginInstances.set(name, instance);
                     }
                     const methods = instance?.methods ?? {};
-                    this.plugins[name] = methods;
+                    (this.plugins as Record<string, Record<string, unknown>>)[
+                        name
+                    ] = methods;
 
                     if (isBuiltInPluginName(name)) {
                         for (const [memberKey, memberVal] of Object.entries(
@@ -1997,7 +2078,7 @@ export class FormEngine<
                 "method",
             ],
             ["restore", "drafts", "@formgraph/engine/plugins/drafts", "method"],
-            ["wizard", "wizard", "@formgraph/engine/plugins/wizard", "method"],
+            ["wizard", "wizard", "@formgraph/plugins/wizard", "method"],
             ["debug", "debug", "@formgraph/engine/plugins/debug", "getter"],
         ];
         for (const [member, pluginName, importPath, kind] of missingStubs) {
@@ -2646,6 +2727,222 @@ export class FormEngine<
             counts: metrics.counts,
             notices: allNotices,
         };
+    }
+
+    async validateSubtree(
+        predicate: (path: DataPath) => boolean,
+        opts?: { readonly confirm?: boolean },
+    ): Promise<SubtreeValidationResult> {
+        if (this._disposed) {
+            return { valid: false, reason: "invalid", notices: [] };
+        }
+        const signal: { aborted: boolean } = { aborted: false };
+        let resolveDisposed!: () => void;
+        const disposedPromise = new Promise<"disposed">((resolve) => {
+            resolveDisposed = () => resolve("disposed");
+        });
+        const onDisposeHook = (): void => {
+            signal.aborted = true;
+            resolveDisposed();
+        };
+        this._disposeHooks.push(onDisposeHook);
+        const removeDisposeHook = (): void => {
+            const idx = this._disposeHooks.indexOf(onDisposeHook);
+            if (idx !== -1) this._disposeHooks.splice(idx, 1);
+        };
+        const awaitUnlessDisposed = async <T>(
+            promise: Promise<T>,
+        ): Promise<boolean> => {
+            const outcome = await Promise.race([
+                promise.then(() => "done" as const),
+                disposedPromise,
+            ]);
+            return outcome === "disposed" || this._disposed;
+        };
+
+        try {
+            const isRowKeyUnderStep = (rk: RowKeyPath): boolean => {
+                const dp = this._fromRowKeyPath(rk);
+                return dp !== null && predicate(dp);
+            };
+
+            if (
+                this._dynamicGroups.hasPending() &&
+                (await awaitUnlessDisposed(this._dynamicGroups.awaitPending()))
+            ) {
+                return { valid: false, reason: "invalid", notices: [] };
+            }
+            const dgErrors = this._dynamicGroups
+                .getBlockingErrors()
+                .filter((e) => predicate(e.path));
+            if (dgErrors.length > 0) {
+                const notices = dgErrors.map((e) => ({
+                    path: e.path,
+                    severity: "error" as const,
+                    source: "group" as const,
+                    rule: "schema",
+                    message: e.diagnostic.message,
+                    code: e.diagnostic.code,
+                }));
+                return { valid: false, reason: "invalid", notices };
+            }
+
+            const snapshotStepValues = (
+                targets: readonly DataPath[],
+            ): ReadonlyArray<readonly [DataPath, unknown]> =>
+                targets.map((dp) => [dp, this.store.getValue(dp)] as const);
+
+            let settled = false;
+            for (let pass = 0; pass < 3; pass++) {
+                const stepTargets =
+                    this._allConcreteDataPaths().filter(predicate);
+                const before = snapshotStepValues(stepTargets);
+                for (const dp of stepTargets) {
+                    this._runSyncForPath(dp, "validate");
+                }
+                if (
+                    await awaitUnlessDisposed(
+                        this._runAsyncComponentValidators(
+                            signal,
+                            predicate,
+                            "next",
+                        ),
+                    )
+                ) {
+                    return { valid: false, reason: "invalid", notices: [] };
+                }
+                for (const dp of stepTargets) {
+                    this._invalidateNode(dp);
+                }
+                this._formSnapshot = null;
+                for (const dp of stepTargets) {
+                    this._notifyNode(dp);
+                }
+                this._notifyForm();
+
+                if (
+                    await awaitUnlessDisposed(
+                        this._options.awaitPendingValidity(isRowKeyUnderStep),
+                    )
+                ) {
+                    return { valid: false, reason: "invalid", notices: [] };
+                }
+                if (
+                    await awaitUnlessDisposed(
+                        this._asyncValidation.awaitPending(
+                            undefined,
+                            isRowKeyUnderStep,
+                        ),
+                    )
+                ) {
+                    return { valid: false, reason: "invalid", notices: [] };
+                }
+
+                const afterTargets =
+                    this._allConcreteDataPaths().filter(predicate);
+                const changed =
+                    afterTargets.length !== before.length ||
+                    before.some(
+                        ([dp, val], i) =>
+                            afterTargets[i] !== dp ||
+                            !deepEqual(this.store.getValue(dp), val),
+                    );
+                if (!changed) {
+                    settled = true;
+                    break;
+                }
+            }
+            if (!settled) {
+                return { valid: false, reason: "pending", notices: [] };
+            }
+
+            if (this._fieldTypes.size > 0) {
+                let scan = this._scanPendingFields();
+                const stepBusy = scan.busy.filter(predicate);
+                if (stepBusy.length > 0) {
+                    if (
+                        await awaitUnlessDisposed(
+                            this._awaitPendingFields(signal, predicate),
+                        )
+                    ) {
+                        return { valid: false, reason: "invalid", notices: [] };
+                    }
+                    scan = this._scanPendingFields();
+                }
+                const stepFailed = scan.failed.filter(predicate);
+                if (stepFailed.length > 0) {
+                    const failedNotices: Array<
+                        Notice & { readonly path: DataPath }
+                    > = stepFailed.map((dp) => ({
+                        path: dp,
+                        severity: "error",
+                        source: "sync",
+                        rule: "asset",
+                        message: "Upload failed.",
+                        code: "E_ASSET_FAILED",
+                    }));
+                    return {
+                        valid: false,
+                        reason: "invalid",
+                        notices: failedNotices,
+                    };
+                }
+            }
+
+            const stepNotices = this.summary().filter((n) => predicate(n.path));
+            const metrics = this._notices.computeFormMetrics((rk) => {
+                const dp = this._fromRowKeyPath(rk);
+                return (
+                    dp !== null && predicate(dp) && this._isRowKeyEligible(rk)
+                );
+            });
+            let hasBlocking = metrics.counts.error > 0;
+            let needsConfirm = false;
+            for (const state of Object.values(metrics.gates)) {
+                if (state.count === 0) continue;
+                if (state.policy === "block") {
+                    hasBlocking = true;
+                } else if (state.policy === "confirm" && !state.confirmed) {
+                    needsConfirm = true;
+                }
+            }
+
+            if (hasBlocking) {
+                const touchedPaths: DataPath[] = [];
+                for (const dp of this._allConcreteDataPaths()) {
+                    if (predicate(dp)) {
+                        const node = this._getEffectiveNodeForDataPath(dp);
+                        if (node?.kind === "field") {
+                            this.store.setTouched(dp, true, "host");
+                            touchedPaths.push(dp);
+                        }
+                    }
+                }
+                for (const dp of touchedPaths) {
+                    this._invalidateNode(dp);
+                }
+                this._formSnapshot = null;
+                for (const dp of touchedPaths) {
+                    this._notifyNode(dp);
+                }
+                this._notifyForm();
+                return {
+                    valid: false,
+                    reason: "invalid",
+                    notices: stepNotices,
+                };
+            }
+            if (needsConfirm && !opts?.confirm) {
+                return {
+                    valid: false,
+                    reason: "confirm-required",
+                    notices: stepNotices,
+                };
+            }
+            return { valid: true, notices: stepNotices };
+        } finally {
+            removeDisposeHook();
+        }
     }
 
     private _runSyncComponentValidators(dp: DataPath): void {
@@ -9328,169 +9625,7 @@ export class FormEngine<
                               dp === stepPrefix ||
                               dp.startsWith(`${stepPrefix}.`) ||
                               dp.startsWith(`${stepPrefix}[`);
-                const isRowKeyUnderStep = (rk: RowKeyPath): boolean => {
-                    const dp = this._fromRowKeyPath(rk);
-                    return dp !== null && isUnderStep(dp);
-                };
-
-                await this._dynamicGroups.awaitPending();
-                const dgErrors = this._dynamicGroups
-                    .getBlockingErrors()
-                    .filter((e) => isUnderStep(e.path));
-                if (dgErrors.length > 0) {
-                    const notices = dgErrors.map((e) => ({
-                        path: e.path,
-                        severity: "error" as const,
-                        source: "group" as const,
-                        rule: "schema",
-                        message: e.diagnostic.message,
-                        code: e.diagnostic.code,
-                    }));
-                    return { valid: false, reason: "invalid", notices };
-                }
-
-                const snapshotStepValues = (
-                    targets: readonly DataPath[],
-                ): ReadonlyArray<readonly [DataPath, unknown]> =>
-                    targets.map((dp) => [dp, this.store.getValue(dp)] as const);
-
-                let settled = false;
-                for (let pass = 0; pass < 3; pass++) {
-                    const stepTargets =
-                        this._allConcreteDataPaths().filter(isUnderStep);
-                    const before = snapshotStepValues(stepTargets);
-                    for (const dp of stepTargets) {
-                        this._runSyncForPath(dp, "validate");
-                    }
-                    await this._runAsyncComponentValidators(
-                        { aborted: false },
-                        isUnderStep,
-                        "next",
-                    );
-                    if (this._disposed) {
-                        return { valid: false, reason: "invalid", notices: [] };
-                    }
-                    for (const dp of stepTargets) {
-                        this._invalidateNode(dp);
-                    }
-                    this._formSnapshot = null;
-                    for (const dp of stepTargets) {
-                        this._notifyNode(dp);
-                    }
-                    this._notifyForm();
-
-                    await this._options.awaitPendingValidity(isRowKeyUnderStep);
-                    await this._asyncValidation.awaitPending(
-                        undefined,
-                        isRowKeyUnderStep,
-                    );
-                    if (this._disposed) {
-                        return { valid: false, reason: "invalid", notices: [] };
-                    }
-
-                    const afterTargets =
-                        this._allConcreteDataPaths().filter(isUnderStep);
-                    const changed =
-                        afterTargets.length !== before.length ||
-                        before.some(
-                            ([dp, val], i) =>
-                                afterTargets[i] !== dp ||
-                                !deepEqual(this.store.getValue(dp), val),
-                        );
-                    if (!changed) {
-                        settled = true;
-                        break;
-                    }
-                }
-                if (!settled) {
-                    return { valid: false, reason: "pending", notices: [] };
-                }
-
-                if (this._fieldTypes.size > 0) {
-                    let scan = this._scanPendingFields();
-                    const stepBusy = scan.busy.filter(isUnderStep);
-                    if (stepBusy.length > 0) {
-                        await this._awaitPendingFields(
-                            { aborted: false },
-                            isUnderStep,
-                        );
-                        scan = this._scanPendingFields();
-                    }
-                    const stepFailed = scan.failed.filter(isUnderStep);
-                    if (stepFailed.length > 0) {
-                        const failedNotices: Array<
-                            Notice & { readonly path: DataPath }
-                        > = stepFailed.map((dp) => ({
-                            path: dp,
-                            severity: "error",
-                            source: "sync",
-                            rule: "asset",
-                            message: "Upload failed.",
-                            code: "E_ASSET_FAILED",
-                        }));
-                        return {
-                            valid: false,
-                            reason: "invalid",
-                            notices: failedNotices,
-                        };
-                    }
-                }
-
-                const stepNotices = this.summary().filter((n) =>
-                    isUnderStep(n.path),
-                );
-                const metrics = this._notices.computeFormMetrics((rk) => {
-                    const dp = this._fromRowKeyPath(rk);
-                    return (
-                        dp !== null &&
-                        isUnderStep(dp) &&
-                        this._isRowKeyEligible(rk)
-                    );
-                });
-                let hasBlocking = metrics.counts.error > 0;
-                let needsConfirm = false;
-                for (const state of Object.values(metrics.gates)) {
-                    if (state.count === 0) continue;
-                    if (state.policy === "block") {
-                        hasBlocking = true;
-                    } else if (state.policy === "confirm" && !state.confirmed) {
-                        needsConfirm = true;
-                    }
-                }
-
-                if (hasBlocking) {
-                    const touchedPaths: DataPath[] = [];
-                    for (const dp of this._allConcreteDataPaths()) {
-                        if (isUnderStep(dp)) {
-                            const node = this._getEffectiveNodeForDataPath(dp);
-                            if (node?.kind === "field") {
-                                this.store.setTouched(dp, true, "host");
-                                touchedPaths.push(dp);
-                            }
-                        }
-                    }
-                    for (const dp of touchedPaths) {
-                        this._invalidateNode(dp);
-                    }
-                    this._formSnapshot = null;
-                    for (const dp of touchedPaths) {
-                        this._notifyNode(dp);
-                    }
-                    this._notifyForm();
-                    return {
-                        valid: false,
-                        reason: "invalid",
-                        notices: stepNotices,
-                    };
-                }
-                if (needsConfirm && !opts?.confirm) {
-                    return {
-                        valid: false,
-                        reason: "confirm-required",
-                        notices: stepNotices,
-                    };
-                }
-                return { valid: true, notices: stepNotices };
+                return this.validateSubtree(isUnderStep, opts);
             },
             getFieldDebugSnapshot: (dp) => {
                 const node = this._getEffectiveNodeForDataPath(dp);

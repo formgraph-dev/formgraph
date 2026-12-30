@@ -3,6 +3,7 @@ import {
     createRegistry,
     type FormEngine,
 } from "@formgraph/engine";
+import { wizard } from "@formgraph/plugins/wizard";
 import type { DataPath, FormSchema } from "@formgraph/schema";
 import {
     createComponent,
@@ -513,19 +514,22 @@ describe("@formgraph/solid integration", () => {
                 {
                     id: "step1",
                     kind: "group",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     nodes: [{ id: "a", kind: "field", fieldType: "text" }],
                 },
                 {
                     id: "step2",
                     kind: "group",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     nodes: [{ id: "b", kind: "field", fieldType: "text" }],
                 },
             ],
         };
 
-        const engine = createFormEngine({ schema });
+        const engine = createFormEngine({
+            schema,
+            registry: createRegistry().plugin(wizard),
+        });
 
         let ran = false;
         let dispose!: () => void;

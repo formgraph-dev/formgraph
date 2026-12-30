@@ -216,7 +216,7 @@ describe("validate & normalize", () => {
                     kind: "group",
                     id: "g",
                     dataScope: "yes",
-                    step: 3,
+                    pluginOptions: 3,
                     nodes: [],
                 },
                 {

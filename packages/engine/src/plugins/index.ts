@@ -27,10 +27,3 @@ export {
     type HistoryOptions,
 } from "./history.js";
 export { icu, icuPlugin } from "./icu.js";
-export {
-    wizard,
-    type StepInfo,
-    type WizardController,
-    type WizardMembers,
-    type WizardNextResult,
-} from "./wizard.js";

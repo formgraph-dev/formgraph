@@ -37,6 +37,7 @@
     },
     "devDependencies": {
         "@formgraph/engine": "workspace:^",
+        "@formgraph/plugins": "workspace:^",
         "@formgraph/schema": "workspace:^",
         "@formgraph/testing": "workspace:^",
         "@formgraph/tsconfig": "workspace:^",

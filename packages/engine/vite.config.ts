@@ -18,7 +18,6 @@ export default createConfig({
                     "plugins/history": "src/plugins/history.ts",
                     "plugins/icu": "src/plugins/icu.ts",
                     "plugins/drafts": "src/plugins/drafts.ts",
-                    "plugins/wizard": "src/plugins/wizard.ts",
                     "plugins/debug": "src/plugins/debug.ts",
                 },
                 formats: ["es", "cjs"],

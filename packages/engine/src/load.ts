@@ -13,6 +13,7 @@ import {
     type Limits,
     type Macro,
     type MacroExpansionProbeEvent,
+    type PluginOptionSpec,
     type RegexEngine,
     type RegistryEntries,
     type StandardSchemaV1,
@@ -60,6 +61,7 @@ export interface LoadOptions<
 > {
     readonly registry?: R;
     readonly strict?: boolean;
+    readonly onMissingPlugin?: "error" | "warning";
     readonly limits?: Limits;
     readonly allow?: AllowList;
     readonly inputValidator?: StandardSchemaV1<unknown, FormSchemaInput>;
@@ -103,6 +105,27 @@ export function buildCompileRegistry(
 
     if (isRegistry(reg)) {
         const evaluators = new Map<string, Evaluator>(reg.evaluators.entries());
+        const pluginOptions = new Map<string, PluginOptionSpec>();
+        for (const [name, factory] of reg.plugins.entries()) {
+            if (
+                factory.version !== undefined ||
+                factory.formOptions !== undefined ||
+                factory.nodeOptions !== undefined
+            ) {
+                const major = factory.version ?? 1;
+                pluginOptions.set(`${name}@${String(major)}`, {
+                    ...(factory.formOptions !== undefined
+                        ? { form: factory.formOptions }
+                        : {}),
+                    ...(factory.nodeOptions !== undefined
+                        ? { node: factory.nodeOptions }
+                        : {}),
+                    ...(factory.nodeKinds !== undefined
+                        ? { nodeKinds: factory.nodeKinds }
+                        : {}),
+                });
+            }
+        }
         return {
             evaluators,
             regex: safeRegex,
@@ -123,6 +146,7 @@ export function buildCompileRegistry(
             localeSources: new Set(reg.localeSources.keys()),
             effectHandlers: new Set(reg.effectHandlers.keys()),
             fieldTypes: new Set(reg.fieldTypes.keys()),
+            ...(pluginOptions.size > 0 ? { pluginOptions } : {}),
         };
     }
 
@@ -319,6 +343,9 @@ export async function loadSchema(
         ...(opts.limits ? { limits: opts.limits } : {}),
         ...(opts.allow ? { allow: opts.allow } : {}),
         ...(opts.strict !== undefined ? { strict: opts.strict } : {}),
+        ...(opts.onMissingPlugin !== undefined
+            ? { onMissingPlugin: opts.onMissingPlugin }
+            : {}),
         pointers: pipeRes.pointers,
         sources: pipeRes.sources,
         textFormat: chosenTextFormat,
@@ -381,6 +408,9 @@ export async function createFormEngineFrom(
     const res = await loadSchema(input, {
         ...(opts.registry ? { registry: opts.registry } : {}),
         ...(opts.strict !== undefined ? { strict: opts.strict } : {}),
+        ...(opts.onMissingPlugin !== undefined
+            ? { onMissingPlugin: opts.onMissingPlugin }
+            : {}),
         ...(opts.limits ? { limits: opts.limits } : {}),
         ...(opts.allow ? { allow: opts.allow } : {}),
         ...(opts.inputValidator ? { inputValidator: opts.inputValidator } : {}),

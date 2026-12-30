@@ -355,4 +355,169 @@ describe("static type inference (defineSchema, ValuesOf, PathsOf, PayloadOf)", (
         >().toEqualTypeOf<string>();
         expect(schema.formId).toBe("payload-edge-cases");
     });
+
+    test("infers and constrains pluginOptions keys, payloads, and nodeKinds in defineSchema", () => {
+        interface PluginTestEntries extends CoreRegistryEntries {
+            readonly plugins: {
+                readonly wizard: {
+                    readonly opts: void;
+                    readonly members: Record<never, never>;
+                    readonly version: 1;
+                    readonly formOptions: {
+                        readonly allowLinearJump?: boolean;
+                    };
+                    readonly nodeOptions: { readonly step?: boolean };
+                    readonly nodeKinds: "group";
+                };
+                readonly "x-analytics": {
+                    readonly opts: void;
+                    readonly members: Record<never, never>;
+                    readonly version: 1;
+                    readonly nodeOptions: { readonly track: boolean };
+                };
+            };
+        }
+
+        const reg = {} as RegistryLike<PluginTestEntries>;
+        const valid = defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "typed-plugin-options",
+            pluginOptions: {
+                "wizard@1": { allowLinearJump: false },
+            },
+            nodes: [
+                {
+                    kind: "group",
+                    id: "step1",
+                    pluginOptions: {
+                        "wizard@1": { step: true },
+                        "x-analytics@1": { track: true },
+                    },
+                    nodes: [
+                        {
+                            kind: "field",
+                            id: "email",
+                            fieldType: "text",
+                            pluginOptions: {
+                                "x-analytics@1": { track: false },
+                            },
+                        },
+                    ],
+                },
+                {
+                    kind: "content",
+                    id: "note",
+                    pluginOptions: {
+                        "x-analytics@1": { track: true },
+                    },
+                },
+            ],
+        });
+        expect(valid.formId).toBe("typed-plugin-options");
+
+        // Disallowed nodeKind: wizard@1 only allows "group"
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-kind",
+            nodes: [
+                {
+                    kind: "field",
+                    id: "email",
+                    fieldType: "text",
+                    pluginOptions: {
+                        // @ts-expect-error wizard@1 is only allowed on group nodes
+                        "wizard@1": { step: true },
+                    },
+                },
+            ],
+        });
+
+        // Invalid payload type
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-payload",
+            // @ts-expect-error step must be boolean
+            nodes: [
+                {
+                    kind: "group",
+                    id: "step1",
+                    pluginOptions: {
+                        "wizard@1": { step: "yes" },
+                    },
+                    nodes: [],
+                },
+            ],
+        });
+
+        // Unknown form-level plugin key and typo in form-level option payload
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-form-key",
+            pluginOptions: {
+                // @ts-expect-error wizard@2 is not registered
+                "wizard@2": { allowLinearJump: true },
+            },
+            nodes: [],
+        });
+
+        defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "bad-form-prop",
+            pluginOptions: {
+                "wizard@1": {
+                    // @ts-expect-error typo in allowLinearJump
+                    allowLinearJmp: true,
+                },
+            },
+            nodes: [],
+        });
+
+        // Form-only plugin disallows node-level pluginOptions
+        interface FormOnlyEntries extends CoreRegistryEntries {
+            readonly plugins: {
+                readonly "x-form": {
+                    readonly opts: void;
+                    readonly members: Record<never, never>;
+                    readonly version: 1;
+                    readonly formOptions: { readonly flag: boolean };
+                };
+            };
+        }
+        const formOnlyReg = {} as RegistryLike<FormOnlyEntries>;
+        defineSchema(formOnlyReg, {
+            schemaVersion: "1.0",
+            formId: "form-only-on-node",
+            // @ts-expect-error x-form does not accept node-level pluginOptions
+            nodes: [
+                {
+                    kind: "field",
+                    id: "a",
+                    fieldType: "text",
+                    pluginOptions: { "x-form@1": { flag: true } },
+                },
+            ],
+        });
+
+        // Node-only plugin disallows form-level pluginOptions
+        interface NodeOnlyEntries extends CoreRegistryEntries {
+            readonly plugins: {
+                readonly "x-node": {
+                    readonly opts: void;
+                    readonly members: Record<never, never>;
+                    readonly version: 1;
+                    readonly nodeOptions: { readonly tag: string };
+                };
+            };
+        }
+        const nodeOnlyReg = {} as RegistryLike<NodeOnlyEntries>;
+        defineSchema(nodeOnlyReg, {
+            schemaVersion: "1.0",
+            formId: "node-only-on-form",
+            // @ts-expect-error x-node does not accept form-level pluginOptions
+            pluginOptions: {
+                "x-node@1": { tag: "x" },
+            },
+            nodes: [],
+        });
+    });
 });

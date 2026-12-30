@@ -8,11 +8,11 @@ Add multi-step wizard navigation, persist and restore form drafts with stale-bas
 ## Prerequisites
 
 - A FormGraph engine created with `@formgraph/engine` (or any web adapter such as `@formgraph/react-web`).
-- `wizard`, `drafts`, and `history` are installed automatically by `createFormEngine` from `@formgraph/engine`. If you import from `@formgraph/engine/core` directly, register them explicitly with `createRegistry().plugin(wizard).plugin(drafts).plugin(history)`.
+- `drafts` and `history` are installed automatically by `createFormEngine` from `@formgraph/engine`. Register `wizard` from `@formgraph/plugins/wizard` on your registry with `createRegistry().plugin(wizard)`. If you import from `@formgraph/engine/core` directly, register all three explicitly with `createRegistry().plugin(wizard).plugin(drafts).plugin(history)`.
 
 ## 1. Mark wizard steps in your schema
 
-Set `step: true` on each `group` node that represents a wizard step. Conditional `visible` rules on a step group automatically hide or skip that step when false.
+Set `pluginOptions: { "wizard@1": { step: true } }` on each `group` node that represents a wizard step. Conditional `visible` rules on a step group automatically hide or skip that step when false.
 
 ```ts
 import {
@@ -20,8 +20,9 @@ import {
     createRegistry,
     defineSchema,
 } from "@formgraph/engine";
+import { wizard } from "@formgraph/plugins/wizard";
 
-const registry = createRegistry();
+const registry = createRegistry().plugin(wizard);
 
 const onboardingSchema = defineSchema(registry, {
     schemaVersion: "1.0",
@@ -31,7 +32,7 @@ const onboardingSchema = defineSchema(registry, {
             kind: "group",
             id: "account",
             label: "Account",
-            step: true,
+            pluginOptions: { "wizard@1": { step: true } },
             nodes: [
                 {
                     kind: "field",
@@ -46,7 +47,7 @@ const onboardingSchema = defineSchema(registry, {
             kind: "group",
             id: "billing",
             label: "Billing",
-            step: true,
+            pluginOptions: { "wizard@1": { step: true } },
             nodes: [
                 {
                     kind: "field",
@@ -69,7 +70,7 @@ export const engine = createFormEngine({
 });
 ```
 
-> **Likely failure:** If `wizard.steps` is empty, verify that your step containers have `kind: "group"` and `step: true`.
+> **Likely failure:** If `wizard.steps` is empty, verify that your step containers have `kind: "group"` and `pluginOptions: { "wizard@1": { step: true } }`, and that `wizard` from `@formgraph/plugins/wizard` is registered on your registry.
 
 ## 2. Navigate steps with `engine.wizard()` or `useFormWizard()`
 

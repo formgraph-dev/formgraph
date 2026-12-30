@@ -28,6 +28,7 @@ const CORE_PACKAGES = [
     "packages/expr-jsonlogic",
     "packages/expr-fn",
     "packages/engine",
+    "packages/plugins",
     "packages/layout-core",
 ] as const;
 

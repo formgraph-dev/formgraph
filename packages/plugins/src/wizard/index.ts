@@ -1,21 +1,46 @@
+import { definePlugin, type Notice } from "@formgraph/engine/core";
+import { trackRead, untracked, type Readable } from "@formgraph/engine/interop";
 import {
     asDataPath,
     type DataPath,
     type Json,
     type SchemaPath,
 } from "@formgraph/schema";
+import { z } from "zod";
 
-import { INTERNAL_ENGINE, type EngineInternals } from "../internal-bridge.js";
-import type { Notice } from "../notices.js";
-import { definePlugin } from "../plugin-def.js";
-import { trackRead, type Readable } from "../readable.js";
+const WIZARD_OPTION_KEY = "wizard@1";
 
 function dataPathToSchemaPath(dp: DataPath): SchemaPath {
     return dp.replace(/\[\d+\]/g, "[]") as SchemaPath;
 }
 
 // ---------------------------------------------------------------------------
-// Types (docs/design/11-ui-and-components.md §5, 18-api-reference.md §5)
+// Option schemas (Zod v4 — implements Standard Schema v1 synchronously)
+// ---------------------------------------------------------------------------
+
+export const wizardFormOptionsSchema = z.strictObject({
+    /**
+     * When `false`, `goTo()` only allows navigating to steps that have already
+     * been visited (enforcing linear forward progression via `next()`).
+     * Defaults to `true`.
+     */
+    allowLinearJump: z.boolean().optional(),
+});
+
+export const wizardNodeOptionsSchema = z.strictObject({
+    /** Marks a `group` node as a wizard step. */
+    step: z.boolean().optional(),
+});
+
+export type WizardFormOptions = Readonly<
+    z.infer<typeof wizardFormOptionsSchema>
+>;
+export type WizardNodeOptions = Readonly<
+    z.infer<typeof wizardNodeOptionsSchema>
+>;
+
+// ---------------------------------------------------------------------------
+// Types
 // ---------------------------------------------------------------------------
 
 export interface StepInfo {
@@ -122,7 +147,7 @@ function stepsEqual(a: readonly StepInfo[], b: readonly StepInfo[]): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Plugin factory
+// Plugin factory (unprivileged)
 // ---------------------------------------------------------------------------
 
 export const wizard = definePlugin<
@@ -130,32 +155,40 @@ export const wizard = definePlugin<
     void,
     WizardMembers,
     Record<never, never>,
-    true
+    false,
+    1,
+    typeof wizardFormOptionsSchema,
+    typeof wizardNodeOptionsSchema,
+    readonly ["group"]
 >("wizard", {
-    privileged: true,
+    version: 1,
+    formOptions: wizardFormOptionsSchema,
+    nodeOptions: wizardNodeOptionsSchema,
+    nodeKinds: ["group"] as const,
     setup(ctx) {
-        const internals = (
-            ctx.engine as unknown as {
-                readonly [INTERNAL_ENGINE]: EngineInternals;
-            }
-        )[INTERNAL_ENGINE];
+        const formOpt = ctx.engine.schema.schema.pluginOptions?.[
+            WIZARD_OPTION_KEY
+        ] as WizardFormOptions | undefined;
+        const allowLinearJump = formOpt?.allowLinearJump !== false;
 
-        // Discover all `group` nodes with `step: true` in document order
-        // and precompute their structural descendant schemaPaths (so steps
-        // with `dataScope: false` still own their child fields).
+        // Discover all `group` nodes with `pluginOptions["wizard@1"].step === true`
+        // in document order and precompute their structural descendant schemaPaths
+        // (so steps with `dataScope: false` still own their child fields).
         const allSteps: StepDescriptor[] = [];
         const stepDescendants = new Map<DataPath, Set<SchemaPath>>();
-        for (const node of internals.schema.nodes.values()) {
+        for (const node of ctx.engine.schema.nodes.values()) {
             if (node.kind !== "group") continue;
+            const nodeOpt = node.node.pluginOptions?.[WIZARD_OPTION_KEY] as
+                | WizardNodeOptions
+                | undefined;
+            if (nodeOpt?.step !== true) continue;
             const raw = node.node as {
-                readonly step?: boolean;
                 readonly label?: unknown;
                 readonly ui?: {
                     readonly title?: unknown;
                     readonly label?: unknown;
                 };
             };
-            if (raw.step !== true) continue;
             const dp = asDataPath(node.schemaPath);
             const rawLabel = raw.label ?? raw.ui?.title ?? raw.ui?.label;
             const label = typeof rawLabel === "string" ? rawLabel : undefined;
@@ -170,7 +203,7 @@ export const wizard = definePlugin<
                 const sp = stack.pop()!;
                 if (desc.has(sp)) continue;
                 desc.add(sp);
-                const child = internals.schema.nodes.get(sp);
+                const child = ctx.engine.schema.nodes.get(sp);
                 if (child) {
                     for (const c of child.children) {
                         stack.push(c);
@@ -204,13 +237,8 @@ export const wizard = definePlugin<
         let currentPath: DataPath | null = null;
         let navGen = 0;
 
-        const isStepVisible = (step: StepDescriptor): boolean => {
-            const node =
-                internals.getEffectiveNodeForDataPath(step.path) ??
-                internals.schema.nodes.get(step.id as SchemaPath);
-            if (!node) return false;
-            return internals.getFlags(step.path, node).visible;
-        };
+        const isStepVisible = (step: StepDescriptor): boolean =>
+            untracked(() => ctx.engine.scope(step.path).get().visible);
 
         const getVisibleSteps = (): StepDescriptor[] =>
             allSteps.filter(isStepVisible);
@@ -295,13 +323,13 @@ export const wizard = definePlugin<
             canPrevSignal.notify();
         };
 
-        // Recompute step visibility after engine condition reconciliation
-        // (covers data writes, setContext, reset, restore, etc.).
-        ctx.onDispose(
-            internals.onReconcile(() => {
-                notifyAll();
-            }),
-        );
+        ctx.onReconcile(() => {
+            notifyAll();
+        });
+
+        ctx.onDispose(() => {
+            navGen += 1;
+        });
 
         // Wire `onReveal` so `controller.focus()` switches to the step containing `path`.
         ctx.onReveal((targetPath) => {
@@ -333,12 +361,12 @@ export const wizard = definePlugin<
                 }
                 const activeStep = visible[idx]!;
                 const myGen = ++navGen;
-                const validation = await internals.validateStepSubtree(
+                const validation = await ctx.engine.validateSubtree(
                     (dp) => isPathInStep(activeStep, dp),
                     opts,
                 );
                 if (
-                    internals.isDisposed() ||
+                    ctx.isDisposed() ||
                     navGen !== myGen ||
                     currentPath !== activeStep.path
                 ) {
@@ -413,6 +441,9 @@ export const wizard = definePlugin<
                     );
                 }
                 if (!target) return false;
+                if (!allowLinearJump && !visited.has(target.path)) {
+                    return false;
+                }
                 currentPath = target.path;
                 navGen += 1;
                 visited.add(target.path);
@@ -424,9 +455,6 @@ export const wizard = definePlugin<
         return {
             methods: {
                 wizard: () => controller,
-            },
-            dispose(): void {
-                navGen += 1;
             },
             exportState(): Json {
                 return {
@@ -440,7 +468,7 @@ export const wizard = definePlugin<
                     typeof state !== "object" ||
                     Array.isArray(state)
                 ) {
-                    internals.emitDiagnostic({
+                    ctx.emitDiagnostic({
                         code: "W_RESUME_PLUGIN_UNKNOWN",
                         phase: "runtime",
                         message:
@@ -471,7 +499,7 @@ export const wizard = definePlugin<
                         typeof rec.current === "string"
                             ? rec.current
                             : JSON.stringify(rec.current);
-                    internals.emitDiagnostic({
+                    ctx.emitDiagnostic({
                         code: "W_RESUME_PLUGIN_UNKNOWN",
                         phase: "runtime",
                         message: `Wizard resume state referenced unknown step '${currentLabel}'; falling back to default step.`,

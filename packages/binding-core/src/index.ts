@@ -19,6 +19,7 @@ export {
     defineRenderers,
     getNodeVariant,
     hasExt,
+    hasPluginOption,
     hasVariant,
     isField,
     isFieldType,
@@ -62,3 +63,4 @@ export {
     type StateSelector,
 } from "./selectors.js";
 export { shallowEqual, subscribeShared } from "./subscribe.js";
+export type { StepInfo, WizardController, WizardNextResult } from "./wizard.js";

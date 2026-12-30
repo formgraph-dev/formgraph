@@ -78,6 +78,7 @@ export interface DynamicGroupHost {
     getBaseSchema(): CompiledSchema;
     getCompiledSchema(): CompiledSchema;
     getCompileRegistry(): CompileRegistry;
+    getOnMissingPlugin?(): "error" | "warning";
     getLimits?(): Limits | undefined;
     getAllow?(): AllowList | undefined;
     getContext(): Record<string, Json>;
@@ -600,8 +601,10 @@ export class DynamicGroupManager {
         }
 
         const normalized = normalizeSchema(validated.sanitized as FormSchema);
+        const onMissingPlugin = this.#host.getOnMissingPlugin?.();
         const compiledRes = compileSchema(normalized.schema, {
             registry: this.#host.getCompileRegistry(),
+            ...(onMissingPlugin !== undefined ? { onMissingPlugin } : {}),
             ...(hostLimits !== undefined ? { limits: hostLimits } : {}),
             ...(hostAllow !== undefined ? { allow: hostAllow } : {}),
         });
@@ -615,6 +618,9 @@ export class DynamicGroupManager {
                     { location: { pointer: "", schemaPath: entry.schemaPath } },
                 );
             return { ok: false, diagnostic: firstErr };
+        }
+        for (const diag of compiledRes.diagnostics) {
+            this.#host.onDiagnostic(diag);
         }
 
         // Select descendants via structural ancestry so non-data-scoped groups

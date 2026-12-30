@@ -1,9 +1,6 @@
 import { css, cva, cx } from "$css";
-import type {
-    FormEngine,
-    HistoryApi,
-    WizardController,
-} from "@formgraph/engine";
+import type { FormEngine, HistoryApi } from "@formgraph/engine";
+import type { WizardController } from "@formgraph/plugins/wizard";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { AlertTriangle, Hand, PencilRuler, Play } from "lucide";
 import {

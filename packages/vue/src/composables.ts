@@ -7,12 +7,10 @@ import {
     type SelectorPath,
     type SelectorPathValue,
     type StateSelector,
+    type StepInfo,
+    type WizardController,
+    type WizardNextResult,
 } from "@formgraph/binding-core";
-import type {
-    StepInfo,
-    WizardController,
-    WizardNextResult,
-} from "@formgraph/engine";
 import {
     observeReads,
     type ArrayController,

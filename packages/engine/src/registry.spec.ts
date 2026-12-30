@@ -591,4 +591,225 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         });
         expect("x-req" in disabled.plugins).toBe(false);
     });
+
+    it("propagates pluginOptions types into defineSchema and validates unprivileged plugin capabilities", async () => {
+        const analyticsNodeSchema: StandardSchemaV1<{
+            readonly track: boolean;
+        }> = {
+            "~standard": {
+                version: 1,
+                vendor: "test",
+                validate(value: unknown) {
+                    if (
+                        typeof value === "object" &&
+                        value !== null &&
+                        typeof (value as Record<string, unknown>)["track"] ===
+                            "boolean"
+                    ) {
+                        return { value: value as { readonly track: boolean } };
+                    }
+                    return {
+                        issues: [
+                            {
+                                message: "track must be boolean",
+                                path: ["track"],
+                            },
+                        ],
+                    };
+                },
+            },
+        };
+
+        const groupOnlyNodeSchema: StandardSchemaV1<{
+            readonly section: string;
+        }> = {
+            "~standard": {
+                version: 1,
+                vendor: "test",
+                validate(value: unknown) {
+                    if (
+                        typeof value === "object" &&
+                        value !== null &&
+                        typeof (value as Record<string, unknown>)["section"] ===
+                            "string"
+                    ) {
+                        return {
+                            value: value as { readonly section: string },
+                        };
+                    }
+                    return {
+                        issues: [
+                            {
+                                message: "section must be string",
+                                path: ["section"],
+                            },
+                        ],
+                    };
+                },
+            },
+        };
+
+        let reconciled = 0;
+        let disposedDuringCheck = false;
+        const analyticsPlugin = definePlugin("x-analytics", {
+            version: 1,
+            nodeOptions: analyticsNodeSchema,
+            setup(ctx) {
+                ctx.onReconcile(() => {
+                    reconciled += 1;
+                });
+                ctx.emitDiagnostic({
+                    code: "W_X_ANALYTICS",
+                    phase: "runtime",
+                    message: "analytics initialized",
+                });
+                return {
+                    methods: {
+                        isDisposed: () => ctx.isDisposed(),
+                        validateEmail: () =>
+                            ctx.engine.validateSubtree((dp) => dp === "email"),
+                    },
+                };
+            },
+        });
+
+        const sectionPlugin = definePlugin("x-section", {
+            version: 1,
+            nodeOptions: groupOnlyNodeSchema,
+            nodeKinds: ["group"] as const,
+            setup() {
+                return { methods: {} };
+            },
+        });
+
+        const reg = createRegistry()
+            .plugin(analyticsPlugin)
+            .plugin(sectionPlugin);
+
+        const schema = defineSchema(reg, {
+            schemaVersion: "1.0",
+            formId: "plugin-options-e2e",
+            nodes: [
+                {
+                    kind: "group",
+                    id: "g1",
+                    pluginOptions: {
+                        "x-section@1": { section: "intro" },
+                        "x-analytics@1": { track: true },
+                    },
+                    nodes: [
+                        {
+                            kind: "field",
+                            id: "email",
+                            fieldType: "text",
+                            defaultValue: "",
+                            conditions: { required: true },
+                            pluginOptions: {
+                                "x-analytics@1": { track: false },
+                            },
+                        },
+                    ],
+                },
+            ],
+        });
+
+        if (false as boolean) {
+            defineSchema(reg, {
+                schemaVersion: "1.0",
+                formId: "disallowed-kind",
+                nodes: [
+                    {
+                        kind: "field",
+                        id: "email",
+                        fieldType: "text",
+                        pluginOptions: {
+                            // @ts-expect-error x-section@1 is only allowed on group nodes
+                            "x-section@1": { section: "bad" },
+                        },
+                    },
+                ],
+            });
+        }
+
+        const loaded = await loadSchema(schema, { registry: reg });
+        expect(loaded.ok).toBe(true);
+        if (!loaded.ok) return;
+
+        const engine = createFormEngine({
+            schema: loaded.schema,
+            registry: reg,
+        });
+        await engine.ready;
+
+        expect(engine.plugins["x-analytics"].isDisposed()).toBe(false);
+        const subInvalid = await engine.plugins["x-analytics"].validateEmail();
+        expect(subInvalid.valid).toBe(false);
+        expect(subInvalid.reason).toBe("invalid");
+
+        engine.field("email").set("ada@example.com");
+        expect(reconciled).toBeGreaterThan(0);
+
+        const subValid = await engine.plugins["x-analytics"].validateEmail();
+        expect(subValid.valid).toBe(true);
+
+        expect(engine.diagnostics.some((d) => d.code === "W_X_ANALYTICS")).toBe(
+            true,
+        );
+
+        engine.dispose();
+        disposedDuringCheck = engine.plugins["x-analytics"].isDisposed();
+        expect(disposedDuringCheck).toBe(true);
+    });
+
+    it("forwards onMissingPlugin: 'warning' to dynamic-group sub-schema compilation", async () => {
+        const reg = createRegistry().schemaSource("dyn-src", () => [
+            {
+                kind: "field",
+                id: "dynField",
+                fieldType: "text",
+                pluginOptions: { "x-unregistered@1": { enabled: true } },
+            },
+        ]);
+
+        const engine = createFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "dg-warn",
+                nodes: [
+                    {
+                        kind: "field",
+                        id: "kind",
+                        fieldType: "text",
+                        defaultValue: "a",
+                    },
+                    {
+                        kind: "dynamic-group",
+                        id: "dg",
+                        dataScope: true,
+                        discriminator: "/kind",
+                        schemaSourceId: "dyn-src",
+                    },
+                ],
+            },
+            registry: reg,
+            onMissingPlugin: "warning",
+        });
+        await engine.ready;
+        expect(engine.field("dg.dynField").get().visible).toBe(true);
+        expect(
+            engine.diagnostics.some(
+                (d) => d.code === "W_UNKNOWN_PLUGIN_OPTION",
+            ),
+        ).toBe(true);
+        engine.dispose();
+    });
+
+    it("brands Registry with global Symbol.for so cross-realm isRegistry checks succeed", () => {
+        const reg = createRegistry();
+        expect(
+            (reg as unknown as Record<symbol, unknown>)[
+                Symbol.for("formgraph.registry")
+            ],
+        ).toBe(true);
+    });
 });

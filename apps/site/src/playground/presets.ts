@@ -326,7 +326,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     kind: "group",
                     id: "account",
                     label: "1. Workspace Details",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     nodes: [
                         {
                             kind: "field",
@@ -360,7 +360,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     kind: "group",
                     id: "security",
                     label: "2. Security Policy",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     dataScope: true,
                     nodes: [
                         {
@@ -396,7 +396,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     kind: "group",
                     id: "confirm",
                     label: "3. Review & Launch",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     nodes: [
                         {
                             kind: "field",
@@ -532,7 +532,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     kind: "group",
                     id: "applicantStep",
                     label: "1. Applicant & Location",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     layout: { columns: 2 },
                     nodes: [
                         {
@@ -688,7 +688,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     kind: "group",
                     id: "programStep",
                     label: "2. Program & Schedule",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     layout: { columns: 2 },
                     nodes: [
                         {
@@ -979,7 +979,7 @@ export const PLAYGROUND_PRESETS: readonly PlaygroundPreset[] = [
                     kind: "group",
                     id: "budgetStep",
                     label: "3. Budget & Payment",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     layout: { columns: 2 },
                     nodes: [
                         {

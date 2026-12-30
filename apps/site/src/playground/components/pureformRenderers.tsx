@@ -55,6 +55,7 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
+import { isWizardStepNode } from "../builderModel";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { createFlipAnimator } from "./flip";
 import {
@@ -1107,7 +1108,7 @@ function PureformStepGroupView(props: GroupRendererProps): SolidElement {
 function PureformGroupRenderer(props: GroupRendererProps): SolidElement {
     return (
         <Show
-            when={props.node.step === true}
+            when={isWizardStepNode(props.node)}
             fallback={<PureformGroupCard {...props} />}
         >
             {(_shown) => <PureformStepGroupView {...props} />}

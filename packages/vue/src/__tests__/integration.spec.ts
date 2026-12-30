@@ -1,4 +1,5 @@
-import { createFormEngine } from "@formgraph/engine";
+import { createFormEngine, createRegistry } from "@formgraph/engine";
+import { wizard } from "@formgraph/plugins/wizard";
 import type { EvalScope, FormSchema } from "@formgraph/schema";
 import { describe, expect, test } from "vitest";
 import { createSSRApp, defineComponent, h, ref } from "vue";
@@ -245,7 +246,7 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
                 {
                     kind: "group",
                     id: "step1",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     nodes: [
                         {
                             kind: "field",
@@ -258,13 +259,16 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
                 {
                     kind: "group",
                     id: "step2",
-                    step: true,
+                    pluginOptions: { "wizard@1": { step: true } },
                     nodes: [{ kind: "field", id: "b", fieldType: "text" }],
                 },
             ],
         };
 
-        const engine = createFormEngine({ schema: wizardSchema });
+        const engine = createFormEngine({
+            schema: wizardSchema,
+            registry: createRegistry().plugin(wizard),
+        });
         let stepCount = 0;
         let currentIndex = -1;
         let canNextVal = false;

@@ -30,13 +30,6 @@ export {
     icuFormat,
     icuPlugin,
 } from "./plugins/icu.js";
-export {
-    wizard,
-    type StepInfo,
-    type WizardController,
-    type WizardMembers,
-    type WizardNextResult,
-} from "./plugins/wizard.js";
 
 import type {
     AllowList,
@@ -75,7 +68,6 @@ import { assetsPlugin } from "./plugins/assets.js";
 import { drafts, type DraftsMembers } from "./plugins/drafts.js";
 import { history, type HistoryMembers } from "./plugins/history.js";
 import { icuPlugin } from "./plugins/icu.js";
-import { wizard, type WizardMembers } from "./plugins/wizard.js";
 import type { AnyRegistry, EntriesFromInit } from "./registry.js";
 
 type BuiltInMemberFor<Name extends string, Members, O> =
@@ -94,15 +86,13 @@ type DefaultBuiltInMembers<O = undefined> = BuiltInMemberFor<
     HistoryMembers,
     O
 > &
-    BuiltInMemberFor<"drafts", DraftsMembers, O> &
-    BuiltInMemberFor<"wizard", WizardMembers, O>;
+    BuiltInMemberFor<"drafts", DraftsMembers, O>;
 
 const DEFAULT_PLUGINS = [
     ["assets", assetsPlugin],
     ["icu", icuPlugin],
     ["history", history],
     ["drafts", drafts],
-    ["wizard", wizard],
 ] as const;
 
 function isCompiledSchemaInput(input: unknown): input is CompiledSchema {

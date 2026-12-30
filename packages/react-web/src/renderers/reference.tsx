@@ -619,7 +619,6 @@ export const referenceRenderers: RendererRegistry = defineRenderers({
     },
     group: {
         default: GroupRenderer,
-        step: GroupRenderer,
     },
     array: {
         default: ArrayRenderer,
