@@ -945,6 +945,14 @@ export class DynamicGroupManager {
             }
 
             const compiledRes = this.#compileSubNodes(entry, rawNodes);
+            if (
+                this.#host.isDisposed() ||
+                controller.signal.aborted ||
+                entry.generation !== gen ||
+                this.#groups.get(entry.rk) !== entry
+            ) {
+                return;
+            }
             if (!compiledRes.ok) {
                 entry.status = "error";
                 entry.error = compiledRes.diagnostic;

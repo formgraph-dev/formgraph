@@ -316,7 +316,6 @@ const renderers = defineRenderers({
         "x-signature": SignaturePad,
     },
     group: {
-        step: WizardStep,
         section: Section,
         card: Card,
         tabs: Tabs,
@@ -332,6 +331,17 @@ const renderers = defineRenderers({
     }, // key: ui.variant (01 §3.6)
     fallback: { field: UnknownField, group: Fragment },
 });
+
+// Match plugin-annotated groups (e.g. wizard steps) with a ranked tester:
+renderers.register(
+    WizardStep,
+    rankWith(
+        15,
+        hasPluginOption("wizard@1", (opt) =>
+            Boolean(opt && (opt as { step?: boolean }).step),
+        ),
+    ),
+);
 ```
 
 - Each map entry is shorthand for a **tester** (below). The default lookup key is:

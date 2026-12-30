@@ -73,6 +73,7 @@ describe("site SSR hydration e2e (dev diagnostics)", () => {
                                 _$HY?: { done?: boolean };
                             }
                         )._$HY?.done === true,
+                    undefined,
                     { timeout: 15_000 },
                 );
                 if (route === "/builder") {

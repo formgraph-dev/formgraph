@@ -746,8 +746,9 @@ describe("Registry & typed schema loading (Phase 6)", () => {
         expect(subInvalid.valid).toBe(false);
         expect(subInvalid.reason).toBe("invalid");
 
+        const reconciledBeforeSet = reconciled;
         engine.field("email").set("ada@example.com");
-        expect(reconciled).toBeGreaterThan(0);
+        expect(reconciled).toBeGreaterThan(reconciledBeforeSet);
 
         const subValid = await engine.plugins["x-analytics"].validateEmail();
         expect(subValid.valid).toBe(true);
@@ -811,5 +812,178 @@ describe("Registry & typed schema loading (Phase 6)", () => {
                 Symbol.for("formgraph.registry")
             ],
         ).toBe(true);
+    });
+
+    it("validates registered pluginOptions payloads when accepting a precompiled schema", async () => {
+        const strictPlugin = definePlugin("x-strict", {
+            version: 1,
+            nodeKinds: ["group"] as const,
+            nodeOptions: {
+                "~standard": {
+                    version: 1 as const,
+                    vendor: "test",
+                    validate(v: unknown) {
+                        if (
+                            typeof v === "object" &&
+                            v !== null &&
+                            typeof (v as Record<string, unknown>)["flag"] ===
+                                "boolean"
+                        ) {
+                            return { value: v as { flag: boolean } };
+                        }
+                        return {
+                            issues: [{ message: "flag must be boolean" }],
+                        };
+                    },
+                },
+            },
+            setup() {
+                return { methods: {} };
+            },
+        });
+
+        const rawSchema = {
+            schemaVersion: "1.0" as const,
+            formId: "precompiled-plugin-opts",
+            nodes: [
+                {
+                    kind: "group" as const,
+                    id: "g1",
+                    pluginOptions: { "x-strict@1": { flag: "bad" } },
+                    nodes: [],
+                },
+            ],
+        };
+
+        const loadedWithoutPlugin = await loadSchema(rawSchema, {
+            onMissingPlugin: "warning",
+        });
+        expect(loadedWithoutPlugin.ok).toBe(true);
+        if (!loadedWithoutPlugin.ok) return;
+
+        const regWithPlugin = createRegistry().plugin(strictPlugin);
+        expect(() =>
+            createFormEngine({
+                schema: loadedWithoutPlugin.schema,
+                registry: regWithPlugin,
+            }),
+        ).toThrowError(EngineDiagnosticError);
+    });
+
+    it("re-validates validateSubtree when setContext invalidates async rules or a pending field settles with an invalid value", async () => {
+        let contextCalls = 0;
+        let resolveFirstAsync!: () => void;
+        const firstAsyncGate = new Promise<void>((r) => {
+            resolveFirstAsync = r;
+        });
+
+        const reg = createRegistry()
+            .validationSource("ctx-check", async (_q, ctx) => {
+                contextCalls++;
+                if (contextCalls === 1) {
+                    await firstAsyncGate;
+                }
+                const mode = (
+                    ctx.context as Record<string, unknown> | undefined
+                )?.["mode"];
+                if (mode === "strict") {
+                    return [
+                        {
+                            severity: "error" as const,
+                            message: "Rejected in strict",
+                        },
+                    ];
+                }
+                return true;
+            })
+            .fieldType(
+                "x-upload",
+                defineFieldType({
+                    value: makeStandardSchema<{
+                        status: "uploading" | "done";
+                        val: string;
+                    }>(),
+                    empty: { status: "done", val: "" },
+                    pending: (v) =>
+                        v?.status === "uploading" ? "busy" : "idle",
+                }),
+            );
+
+        const engine = createFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "subtree-settle",
+                nodes: [
+                    {
+                        kind: "field",
+                        id: "name",
+                        fieldType: "text",
+                        defaultValue: "alice",
+                        asyncValidations: [
+                            {
+                                sourceId: "ctx-check",
+                                debounceMs: 0,
+                                trigger: "change",
+                                include: ["$context.mode"],
+                            },
+                        ],
+                    },
+                    {
+                        kind: "field",
+                        id: "file",
+                        fieldType: "x-upload",
+                        defaultValue: { status: "uploading", val: "ok" },
+                    },
+                ],
+            },
+            registry: reg,
+            context: { mode: "relaxed" },
+        });
+        await engine.ready;
+
+        engine.field("file").onValidate("x-upload-check", () => {
+            const v = engine.field("file").get().value as
+                | { val?: string }
+                | undefined;
+            return v?.val === "bad"
+                ? [{ severity: "error", message: "Invalid after upload" }]
+                : [];
+        });
+
+        // 1. Context change during async validation must re-run validation before returning valid.
+        engine.field("name").set("bob");
+        const nameResPromise = engine.validateSubtree((dp) => dp === "name");
+        await new Promise<void>((r) => {
+            (
+                globalThis as unknown as {
+                    setTimeout(fn: () => void, ms: number): unknown;
+                }
+            ).setTimeout(r, 10);
+        });
+        engine.setContext({ mode: "strict" });
+        resolveFirstAsync();
+        const nameRes = await nameResPromise;
+        expect(nameRes.valid).toBe(false);
+        expect(
+            nameRes.notices.some((n) => n.message === "Rejected in strict"),
+        ).toBe(true);
+
+        // 2. Pending field completing with a value rejected by its component validator must fail validateSubtree.
+        const fileResPromise = engine.validateSubtree((dp) => dp === "file");
+        await new Promise<void>((r) => {
+            (
+                globalThis as unknown as {
+                    setTimeout(fn: () => void, ms: number): unknown;
+                }
+            ).setTimeout(r, 10);
+        });
+        engine.field("file").set({ status: "done", val: "bad" });
+        const fileRes = await fileResPromise;
+        expect(fileRes.valid).toBe(false);
+        expect(
+            fileRes.notices.some((n) => n.message === "Invalid after upload"),
+        ).toBe(true);
+
+        engine.dispose();
     });
 });

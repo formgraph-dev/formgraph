@@ -6,6 +6,7 @@ import {
     asRowKeyPath,
     checkCompiledAllow,
     checkCompiledLimits,
+    checkCompiledPluginOptions,
     collectSchemaMessages,
     compileSchema,
     createDiagnostic,
@@ -1187,52 +1188,26 @@ export class FormEngine<
                     firstAllowErr.detail,
                 );
             }
-            const registeredPluginOptions = compileRegistry.pluginOptions;
-            const checkCompiledPluginOptions = (
-                pluginOptions: Readonly<Record<string, Json>> | undefined,
-                basePointer: string,
-                schemaPath?: SchemaPath,
-            ): void => {
-                if (!pluginOptions) return;
-                for (const rawKey of Object.keys(pluginOptions)) {
-                    if (registeredPluginOptions?.has(rawKey)) continue;
-                    const pointer = `${basePointer}/${rawKey.replace(/~/g, "~0").replace(/\//g, "~1")}`;
-                    if (this._onMissingPlugin === "warning") {
-                        diags.push(
-                            createDiagnostic(
-                                "W_UNKNOWN_PLUGIN_OPTION",
-                                "call",
-                                `Plugin option '${rawKey}' references an unregistered plugin or version.`,
-                                {
-                                    location: {
-                                        pointer,
-                                        ...(schemaPath !== undefined
-                                            ? { schemaPath }
-                                            : {}),
-                                    },
-                                    detail: { key: rawKey },
-                                },
-                            ),
-                        );
-                    } else {
-                        throw new EngineDiagnosticError(
-                            "E_UNKNOWN_PLUGIN_OPTION",
-                            `Plugin option '${rawKey}' references an unregistered plugin or version.`,
-                            { key: rawKey, pointer },
-                        );
-                    }
-                }
-            };
-            checkCompiledPluginOptions(
-                options.schema.schema.pluginOptions,
-                "/pluginOptions",
+            const pluginOptDiags = checkCompiledPluginOptions(
+                options.schema,
+                compileRegistry,
+                {
+                    onMissingPlugin: this._onMissingPlugin,
+                    phase: "call",
+                },
             );
-            for (const compiledNode of options.schema.nodes.values()) {
-                checkCompiledPluginOptions(
-                    compiledNode.node.pluginOptions,
-                    `${compiledNode.pointer}/pluginOptions`,
-                    compiledNode.schemaPath,
+            const firstPluginOptErr = pluginOptDiags.find((d) =>
+                d.code.startsWith("E_"),
+            );
+            if (firstPluginOptErr) {
+                throw new EngineDiagnosticError(
+                    firstPluginOptErr.code,
+                    firstPluginOptErr.message,
+                    firstPluginOptErr.detail,
                 );
+            }
+            for (const d of pluginOptDiags) {
+                diags.push(d);
             }
             this.schema = options.schema;
         } else {
@@ -1996,6 +1971,9 @@ export class FormEngine<
                             this._reconcileListeners.add(fn);
                             const off = (): void => {
                                 this._reconcileListeners.delete(fn);
+                                const idx = this._disposeHooks.indexOf(off);
+                                if (idx !== -1)
+                                    this._disposeHooks.splice(idx, 1);
                             };
                             this._disposeHooks.push(off);
                             return off;
@@ -2794,6 +2772,7 @@ export class FormEngine<
 
             let settled = false;
             for (let pass = 0; pass < 3; pass++) {
+                const passEpoch = this._asyncValidation.getCacheEpoch();
                 const stepTargets =
                     this._allConcreteDataPaths().filter(predicate);
                 const before = snapshotStepValues(stepTargets);
@@ -2837,6 +2816,14 @@ export class FormEngine<
                 ) {
                     return { valid: false, reason: "invalid", notices: [] };
                 }
+                if (
+                    this._fieldTypes.size > 0 &&
+                    (await awaitUnlessDisposed(
+                        this._awaitPendingFields(signal, predicate),
+                    ))
+                ) {
+                    return { valid: false, reason: "invalid", notices: [] };
+                }
 
                 const afterTargets =
                     this._allConcreteDataPaths().filter(predicate);
@@ -2847,7 +2834,9 @@ export class FormEngine<
                             afterTargets[i] !== dp ||
                             !deepEqual(this.store.getValue(dp), val),
                     );
-                if (!changed) {
+                const invalidated =
+                    this._asyncValidation.getCacheEpoch() !== passEpoch;
+                if (!changed && !invalidated) {
                     settled = true;
                     break;
                 }
@@ -2857,18 +2846,7 @@ export class FormEngine<
             }
 
             if (this._fieldTypes.size > 0) {
-                let scan = this._scanPendingFields();
-                const stepBusy = scan.busy.filter(predicate);
-                if (stepBusy.length > 0) {
-                    if (
-                        await awaitUnlessDisposed(
-                            this._awaitPendingFields(signal, predicate),
-                        )
-                    ) {
-                        return { valid: false, reason: "invalid", notices: [] };
-                    }
-                    scan = this._scanPendingFields();
-                }
+                const scan = this._scanPendingFields();
                 const stepFailed = scan.failed.filter(predicate);
                 if (stepFailed.length > 0) {
                     const failedNotices: Array<

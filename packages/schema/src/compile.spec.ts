@@ -1449,5 +1449,77 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
             ]);
             expect(throwRes.diagnostics[0]?.message).toContain("boom");
         });
+
+        it("preserves the macro-call pointer for pluginOptions diagnostics on macro-generated nodes", () => {
+            const pluginRegistry = {
+                ...baseRegistry,
+                pluginOptions: new Map([
+                    [
+                        "wizard@1",
+                        {
+                            nodeKinds: ["group" as const],
+                            node: {
+                                "~standard": {
+                                    version: 1 as const,
+                                    vendor: "test",
+                                    validate(value: unknown) {
+                                        if (
+                                            typeof value === "object" &&
+                                            value !== null &&
+                                            typeof (
+                                                value as Record<string, unknown>
+                                            )["step"] === "boolean"
+                                        ) {
+                                            return { value };
+                                        }
+                                        return {
+                                            issues: [
+                                                {
+                                                    message:
+                                                        "step must be boolean",
+                                                    path: ["step"],
+                                                },
+                                            ],
+                                        };
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                ]),
+            };
+            const sources = new Map([
+                [
+                    "/nodes/0",
+                    {
+                        pointer: "/nodes/0",
+                        chain: ["x-step-macro"],
+                    },
+                ],
+            ]);
+            const res = compileSchema(
+                {
+                    schemaVersion: "1.0",
+                    formId: "macro-plugin-opts",
+                    nodes: [
+                        {
+                            kind: "group",
+                            id: "g1",
+                            pluginOptions: {
+                                "wizard@1": { step: "bad" },
+                            },
+                            nodes: [],
+                        },
+                    ],
+                },
+                { registry: pluginRegistry, sources },
+            );
+            expect(res.ok).toBe(false);
+            expect(res.diagnostics[0]?.code).toBe("E_PLUGIN_OPTIONS");
+            expect(res.diagnostics[0]?.location?.pointer).toBe("/nodes/0");
+            expect(res.diagnostics[0]?.location?.source?.pointer).toBe(
+                "/nodes/0",
+            );
+        });
     });
 });
