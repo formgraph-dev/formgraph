@@ -18,20 +18,26 @@ import {
     type HistoryApi,
 } from "@formgraph/engine";
 import { wizard, type WizardController } from "@formgraph/plugins/wizard";
-import type { FormSchema, Node } from "@formgraph/schema";
+import type { FormSchema, LayoutBreakpoint, Node } from "@formgraph/schema";
 import { useReadable } from "@formgraph/solid";
 import { createSolidWebFormEngine } from "@formgraph/solid-web";
 import { SearchDialog } from "@pureform-docs/solid-web";
+import { LucideIcon } from "@pureform/icons-lucide/solid";
+import { BottomSheet } from "@pureform/solid-web/bottom-sheet";
 import { Button } from "@pureform/solid-web/button";
+import { IconButton } from "@pureform/solid-web/icon-button";
 import { SideSheet } from "@pureform/solid-web/side-sheet";
 import { Text } from "@pureform/solid-web/text";
 import { createFileRoute } from "@tanstack/solid-router";
+import { X } from "lucide";
 import {
     createEffect,
     createMemo,
     createSignal,
+    Match,
     onCleanup,
     Show,
+    Switch,
     untrack,
     type Element as SolidElement,
 } from "solid-js";
@@ -54,6 +60,17 @@ import {
 } from "../playground/components/BuilderViewport";
 import { DataSourcesPanel } from "../playground/components/DataSourcesPanel";
 import { DebuggerPanel } from "../playground/components/DebuggerPanel";
+import {
+    MobileBuilderDock,
+    mobileFloatingStackStyles,
+    MobileToolsSheetContent,
+    MobileTouchDragOverlay,
+    useIsMobileBuilder,
+    type MobileSelectionContext,
+    type MobileSheetId,
+    type MobileTouchDragState,
+    type MobileTouchDragTarget,
+} from "../playground/components/MobileBuilderChrome";
 import { NoticesPanel } from "../playground/components/NoticesPanel";
 import type {
     BuilderMode,
@@ -89,12 +106,20 @@ import {
     type ViewportBreakpointId,
 } from "../playground/viewport";
 
-const studioShellStyles = css({
+const pageShellStyles = css({
     display: "flex",
     flexDirection: "column",
-    height: { base: "auto", lg: "calc(100dvh - 3.5rem)" },
-    minHeight: "calc(100dvh - 3.5rem)",
-    overflow: { base: "visible", lg: "hidden" },
+    height: "100dvh",
+    overflow: "hidden",
+});
+
+const studioShellStyles = css({
+    position: "relative",
+    display: "flex",
+    flexDirection: "column",
+    flex: "1 1 0",
+    minHeight: "0",
+    overflow: "hidden",
 });
 
 const workspaceStyles = css({
@@ -102,13 +127,65 @@ const workspaceStyles = css({
     minHeight: "0",
     display: "flex",
     flexDirection: { base: "column", lg: "row" },
-    overflow: { base: "visible", lg: "hidden" },
+    overflow: "hidden",
 });
 
 const sideSheetContentStyles = css({
     width: "min(750px, 100vw)",
     maxWidth: "min(750px, 100vw)",
 });
+
+const mobileBottomSheetContentStyles = css({
+    width: "100%",
+    height: "82dvh",
+    maxHeight: "82dvh",
+    display: "flex",
+    flexDirection: "column",
+    overflow: "hidden",
+});
+
+const mobileBottomSheetBodyStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    flex: "1 1 0",
+    minHeight: "0",
+    padding: "0",
+    overflow: "hidden",
+});
+
+const mobileSheetHeaderStyles = css({
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "0.5rem",
+    paddingBlock: "0.25rem 0.55rem",
+    paddingInline: "0.85rem",
+    borderBlockEndWidth: "1px",
+    borderBlockEndStyle: "solid",
+    borderBlockEndColor: "outlineVariant",
+    flexShrink: 0,
+});
+
+function countAllNodes(nodes: readonly Node[]): number {
+    let total = 0;
+    for (const node of nodes) {
+        total += 1;
+        if (node.kind === "group") {
+            total += countAllNodes(node.nodes);
+        } else if (node.kind === "array" && node.item.kind === "group") {
+            total += countAllNodes(node.item.nodes);
+        }
+    }
+    return total;
+}
+
+function getNodeDisplayLabel(node: Node): string {
+    const raw = node as unknown as Record<string, unknown>;
+    if (typeof raw["label"] === "string" && raw["label"].trim()) {
+        return raw["label"];
+    }
+    return node.id;
+}
 
 const debugPausedBannerStyles = css({
     display: "flex",
@@ -265,6 +342,8 @@ function FormBuilderPage(): SolidElement {
         contentHeight: 480,
     };
 
+    const isMobile = useIsMobileBuilder();
+    const [mobileSheet, setMobileSheet] = createSignal<MobileSheetId>(null);
     const [leftPanelOpen, setLeftPanelOpen] = createSignal(true);
     const [rightPanelOpen, setRightPanelOpen] = createSignal(true);
     const [paletteTab, setPaletteTab] =
@@ -417,6 +496,17 @@ function FormBuilderPage(): SolidElement {
     const parsedBuilderState = createMemo(() =>
         textParseError() ? null : storeState(),
     );
+
+    const totalNodeCount = createMemo(() =>
+        countAllNodes(parsedBuilderState()?.nodes ?? []),
+    );
+
+    const selectedNodeInfo = createMemo(() => {
+        const state = parsedBuilderState();
+        const path = activeNodePath();
+        if (!state || !path || path.length === 0) return null;
+        return findNodeAtPath(state.nodes, path);
+    });
 
     const detectedTargetId = createMemo(
         () => extractSubmitTargetId(storeSchema()) ?? "playground-submit",
@@ -603,8 +693,10 @@ function FormBuilderPage(): SolidElement {
 
     const handleSelectNode = (path: readonly string[]) => {
         session().store.select(path);
-        setRightPanelOpen(true);
-        setInspectorTab("inspector");
+        if (!isMobile()) {
+            setRightPanelOpen(true);
+            setInspectorTab("inspector");
+        }
     };
 
     const handleClearSelection = () => {
@@ -628,8 +720,12 @@ function FormBuilderPage(): SolidElement {
         immediateCanvasUpdate = true;
         const res = session().store.insertNode(parentPath, kind);
         if (res.ok && res.activePath) {
-            setRightPanelOpen(true);
-            setInspectorTab("inspector");
+            if (isMobile()) {
+                setMobileSheet(null);
+            } else {
+                setRightPanelOpen(true);
+                setInspectorTab("inspector");
+            }
             requestFocusNode(res.activePath);
             if (mode() !== "edit") setMode("edit");
         }
@@ -674,6 +770,7 @@ function FormBuilderPage(): SolidElement {
                         resolveLogicalWidth(
                             "auto",
                             viewportMetrics.viewportWidth,
+                            isMobile() ? 24 : 48,
                         ),
                     )
                   : currentBp;
@@ -700,6 +797,142 @@ function FormBuilderPage(): SolidElement {
         }
     };
 
+    const [touchDrag, setTouchDrag] = createSignal<MobileTouchDragState | null>(
+        null,
+    );
+
+    const resolveTouchDropTarget = (
+        clientX: number,
+        clientY: number,
+    ): MobileTouchDragTarget | null => {
+        if (typeof document === "undefined") return null;
+        const elements = document.elementsFromPoint(clientX, clientY);
+        for (const el of elements) {
+            if (!(el instanceof HTMLElement)) continue;
+            const dropParentAttr = el.getAttribute("data-canvas-drop-parent");
+            if (dropParentAttr !== null) {
+                const rect = el.getBoundingClientRect();
+                return {
+                    kind: "container",
+                    parentPath: dropParentAttr
+                        ? dropParentAttr.split("/").filter(Boolean)
+                        : [],
+                    rect: {
+                        left: rect.left,
+                        top: rect.top,
+                        width: rect.width,
+                        height: rect.height,
+                    },
+                };
+            }
+            const nodePathAttr = el.getAttribute("data-preview-path");
+            if (nodePathAttr) {
+                const segments = nodePathAttr.split("/").filter(Boolean);
+                const nodeId = segments[segments.length - 1];
+                if (nodeId) {
+                    const rect = el.getBoundingClientRect();
+                    const edge: NodeDropEdge =
+                        clientY < rect.top + rect.height / 2
+                            ? "before"
+                            : "after";
+                    return {
+                        kind: "node",
+                        parentPath: segments.slice(0, -1),
+                        nodeId,
+                        edge,
+                        rect: {
+                            left: rect.left,
+                            top: rect.top,
+                            width: rect.width,
+                            height: rect.height,
+                        },
+                    };
+                }
+            }
+            if (el.hasAttribute("data-builder-canvas")) {
+                const rect = el.getBoundingClientRect();
+                return {
+                    kind: "container",
+                    parentPath: [],
+                    rect: {
+                        left: rect.left,
+                        top: rect.top,
+                        width: rect.width,
+                        height: rect.height,
+                    },
+                };
+            }
+        }
+        return null;
+    };
+
+    const handleTouchDragStart = (
+        item: { readonly kind: BuilderAddKind; readonly label: string },
+        clientX: number,
+        clientY: number,
+    ) => {
+        if (mode() !== "edit") setMode("edit");
+        setDragging({ kind: "palette", addKind: item.kind });
+        setTouchDrag({
+            addKind: item.kind,
+            label: item.label,
+            clientX,
+            clientY,
+            target: null,
+        });
+        requestAnimationFrame(() => {
+            const current = touchDrag();
+            if (!current) return;
+            setTouchDrag({
+                ...current,
+                target: resolveTouchDropTarget(
+                    current.clientX,
+                    current.clientY,
+                ),
+            });
+        });
+    };
+
+    const handleTouchDragMove = (clientX: number, clientY: number) => {
+        const current = touchDrag();
+        if (!current) return;
+        setTouchDrag({
+            ...current,
+            clientX,
+            clientY,
+            target: resolveTouchDropTarget(clientX, clientY),
+        });
+    };
+
+    const handleTouchDragEnd = (
+        commit: boolean,
+        clientX: number,
+        clientY: number,
+    ) => {
+        const current = touchDrag();
+        const target =
+            commit && current ? resolveTouchDropTarget(clientX, clientY) : null;
+        setTouchDrag(null);
+        setDragging(null);
+        if (current && target) {
+            const payload: PreviewDragState = {
+                kind: "palette",
+                addKind: current.addKind as BuilderAddKind,
+            };
+            setMobileSheet(null);
+            if (target.kind === "node") {
+                handleDropOnNode(
+                    target.parentPath,
+                    target.nodeId,
+                    target.edge,
+                    payload,
+                );
+            } else {
+                handleDropOnContainer(target.parentPath, payload);
+            }
+        }
+    };
+
     const handleReorderNode = (
         parentPath: readonly string[],
         fromId: string,
@@ -719,14 +952,24 @@ function FormBuilderPage(): SolidElement {
     const handleResizeNode = (nodePath: readonly string[], span: number) => {
         if (textParseError()) return;
         const cw = customWidth();
-        const bp =
-            cw !== null ? resolveActiveLayoutBreakpoint(cw) : breakpoint();
+        const currentBp = breakpoint();
+        let targetBp: LayoutBreakpoint | undefined;
+        if (cw !== null) {
+            targetBp = resolveActiveLayoutBreakpoint(cw);
+        } else if (currentBp !== "auto") {
+            targetBp = currentBp;
+        } else {
+            const activeBp = resolveActiveLayoutBreakpoint(
+                resolveLogicalWidth(
+                    "auto",
+                    viewportMetrics.viewportWidth,
+                    isMobile() ? 24 : 48,
+                ),
+            );
+            targetBp = activeBp === "xs" ? "xs" : undefined;
+        }
         immediateCanvasUpdate = true;
-        session().store.resizeNodeSpan(
-            nodePath,
-            span,
-            bp === "auto" ? undefined : bp,
-        );
+        session().store.resizeNodeSpan(nodePath, span, targetBp);
     };
 
     const handleUpdateFormMetadata = (patch: FormMetadataPatch) => {
@@ -791,138 +1034,477 @@ function FormBuilderPage(): SolidElement {
         setResetViewSeq((s) => s + 1);
     };
 
+    const handleAddKindInto = (
+        parentPath: readonly string[],
+        kind: BuilderAddKind,
+    ) => {
+        if (textParseError()) return;
+        immediateCanvasUpdate = true;
+        const res = session().store.insertNode(parentPath, kind);
+        if (res.ok && res.activePath) {
+            if (isMobile()) {
+                setMobileSheet(null);
+            } else {
+                setRightPanelOpen(true);
+                setInspectorTab("inspector");
+            }
+            requestFocusNode(res.activePath);
+            if (mode() !== "edit") setMode("edit");
+        }
+    };
+
+    const mobileSheetTitle = createMemo(() => {
+        switch (mobileSheet()) {
+            case "add":
+                return "Add Block";
+            case "outline":
+                return `Outline (${totalNodeCount()})`;
+            case "inspect":
+                return selectedNodeInfo()
+                    ? getNodeDisplayLabel(selectedNodeInfo()!.node)
+                    : "Form Settings";
+            case "tools":
+                return "Viewport & Tools";
+            default:
+                return "";
+        }
+    });
+
     return (
         <>
-            <SiteAppBar showNav />
-            <SearchDialog />
-            <main class={studioShellStyles}>
-                <BuilderToolbar
-                    presetId={presetId()}
-                    mode={mode()}
-                    breakpoint={breakpoint()}
-                    isCustomWidth={customWidth() !== null}
-                    zoom={zoom()}
-                    leftPanelOpen={leftPanelOpen()}
-                    rightPanelOpen={rightPanelOpen()}
-                    canUndoSchema={canUndoSchema() || textParseError() !== null}
-                    canRedoSchema={canRedoSchema()}
-                    noticeCount={schemaNotices().length}
-                    highestNoticeSeverity={highestNoticeSeverity()}
-                    submissionCount={submissions().length}
-                    onSelectPreset={handleSelectPreset}
-                    onChangeMode={setMode}
-                    onChangeBreakpoint={handleChangeBreakpoint}
-                    onZoomChange={(z) => setZoom(clampZoom(z))}
-                    onZoomIn={() => setZoom((z) => clampZoom(z + 0.1))}
-                    onZoomOut={() => setZoom((z) => clampZoom(z - 0.1))}
-                    onResetZoom={handleResetZoom}
-                    onFitZoom={handleFitZoom}
-                    onUndoSchema={handleUndoSchema}
-                    onRedoSchema={handleRedoSchema}
-                    onOpenNotices={() => openNoticesDialog(null)}
-                    onOpenSubmissions={() => setSubmissionsDialogOpen(true)}
-                    onOpenDataSources={() => setDataSourcesDialogOpen(true)}
-                    onOpenDebugger={() => setDebuggerDialogOpen(true)}
-                    onToggleLeftPanel={() => setLeftPanelOpen((o) => !o)}
-                    onToggleRightPanel={() => setRightPanelOpen((o) => !o)}
-                />
-
-                <div class={workspaceStyles}>
-                    <Show when={leftPanelOpen()}>
-                        <BuilderPalette
-                            tab={paletteTab()}
-                            onChangeTab={setPaletteTab}
-                            nodes={parsedBuilderState()?.nodes ?? []}
-                            activePath={activeNodePath()}
-                            dragging={dragging}
-                            onAddKind={handleAddKind}
-                            onAddKindInto={(parentPath, kind) => {
-                                if (textParseError()) return;
-                                immediateCanvasUpdate = true;
-                                const res = session().store.insertNode(
-                                    parentPath,
-                                    kind,
-                                );
-                                if (res.ok && res.activePath) {
-                                    setRightPanelOpen(true);
-                                    setInspectorTab("inspector");
-                                    requestFocusNode(res.activePath);
-                                    if (mode() !== "edit") setMode("edit");
-                                }
-                            }}
-                            onDragStateChange={setDragging}
-                            onDropOnNode={handleDropOnNode}
-                            onDropOnContainer={handleDropOnContainer}
-                            onReorderNode={handleReorderNode}
-                            onSelectNode={handleSelectNode}
-                            onDuplicateNode={handleDuplicateNode}
-                            onDeleteNode={handleDeleteNode}
-                            nodeNotices={nodeNoticeMap()}
-                            onOpenNodeNotices={(nodePathKey) =>
-                                openNoticesDialog(nodePathKey)
-                            }
-                        />
-                    </Show>
-
-                    <BuilderViewport
-                        engine={activeEngine()}
-                        targetId={detectedTargetId()}
+            <div class={pageShellStyles}>
+                <SiteAppBar showNav />
+                <SearchDialog />
+                <main class={studioShellStyles}>
+                    <BuilderToolbar
+                        compact={isMobile()}
                         presetId={presetId()}
                         mode={mode()}
                         breakpoint={breakpoint()}
-                        customWidth={customWidth()}
-                        onCustomWidthChange={setCustomWidth}
+                        isCustomWidth={customWidth() !== null}
                         zoom={zoom()}
-                        resetViewSeq={resetViewSeq()}
-                        focusNodeRequest={focusNodeRequest()}
-                        hasSchemaErrors={!validation().ok}
-                        conditionalPaths={designSchemaResult().conditionalPaths}
-                        dragging={dragging}
-                        setDragging={setDragging}
-                        activeNodePath={activeNodePath()}
-                        onViewportMetricsChange={(next) => {
-                            viewportMetrics = next;
-                        }}
-                        onZoomChange={setZoom}
-                        onSelectNode={handleSelectNode}
-                        onClearSelection={handleClearSelection}
-                        onDuplicateNode={handleDuplicateNode}
-                        onDeleteNode={handleDeleteNode}
-                        onDropOnNode={handleDropOnNode}
-                        onDropOnContainer={handleDropOnContainer}
-                        onReorderNode={handleReorderNode}
-                        onResizeNode={handleResizeNode}
-                        trackGuidePath={activeTrackGuidePath}
-                        nodeNotices={nodeNoticeMap()}
+                        leftPanelOpen={leftPanelOpen()}
+                        rightPanelOpen={rightPanelOpen()}
+                        canUndoSchema={
+                            canUndoSchema() || textParseError() !== null
+                        }
+                        canRedoSchema={canRedoSchema()}
+                        noticeCount={schemaNotices().length}
+                        highestNoticeSeverity={highestNoticeSeverity()}
+                        submissionCount={submissions().length}
+                        onSelectPreset={handleSelectPreset}
+                        onChangeMode={setMode}
+                        onChangeBreakpoint={handleChangeBreakpoint}
+                        onZoomChange={(z) => setZoom(clampZoom(z))}
+                        onZoomIn={() => setZoom((z) => clampZoom(z + 0.1))}
+                        onZoomOut={() => setZoom((z) => clampZoom(z - 0.1))}
+                        onResetZoom={handleResetZoom}
+                        onFitZoom={handleFitZoom}
+                        onUndoSchema={handleUndoSchema}
+                        onRedoSchema={handleRedoSchema}
                         onOpenNotices={() => openNoticesDialog(null)}
+                        onOpenSubmissions={() => setSubmissionsDialogOpen(true)}
+                        onOpenDataSources={() => setDataSourcesDialogOpen(true)}
+                        onOpenDebugger={() => setDebuggerDialogOpen(true)}
+                        onToggleLeftPanel={() => setLeftPanelOpen((o) => !o)}
+                        onToggleRightPanel={() => setRightPanelOpen((o) => !o)}
                     />
 
-                    <Show when={rightPanelOpen()}>
-                        <BuilderInspector
-                            tab={inspectorTab()}
-                            onChangeTab={setInspectorTab}
+                    <div class={workspaceStyles}>
+                        <Show when={!isMobile() && leftPanelOpen()}>
+                            <BuilderPalette
+                                tab={paletteTab()}
+                                onChangeTab={setPaletteTab}
+                                nodes={parsedBuilderState()?.nodes ?? []}
+                                activePath={activeNodePath()}
+                                dragging={dragging}
+                                onAddKind={handleAddKind}
+                                onAddKindInto={handleAddKindInto}
+                                onDragStateChange={setDragging}
+                                onDropOnNode={handleDropOnNode}
+                                onDropOnContainer={handleDropOnContainer}
+                                onReorderNode={handleReorderNode}
+                                onSelectNode={handleSelectNode}
+                                onDuplicateNode={handleDuplicateNode}
+                                onDeleteNode={handleDeleteNode}
+                                nodeNotices={nodeNoticeMap()}
+                                onOpenNodeNotices={(nodePathKey) =>
+                                    openNoticesDialog(nodePathKey)
+                                }
+                            />
+                        </Show>
+
+                        <BuilderViewport
+                            compact={isMobile()}
+                            engine={activeEngine()}
+                            targetId={detectedTargetId()}
                             presetId={presetId()}
-                            schemaText={schemaText()}
-                            parsedState={parsedBuilderState()}
-                            validation={validation()}
-                            activePath={activeNodePath()}
-                            onChangeSchemaText={(text) => {
-                                immediateCanvasUpdate = false;
-                                session().textBridge.setText(text);
+                            mode={mode()}
+                            breakpoint={breakpoint()}
+                            customWidth={customWidth()}
+                            onCustomWidthChange={setCustomWidth}
+                            zoom={zoom()}
+                            resetViewSeq={resetViewSeq()}
+                            focusNodeRequest={focusNodeRequest()}
+                            hasSchemaErrors={!validation().ok}
+                            conditionalPaths={
+                                designSchemaResult().conditionalPaths
+                            }
+                            dragging={dragging}
+                            setDragging={setDragging}
+                            activeNodePath={activeNodePath()}
+                            onViewportMetricsChange={(next) => {
+                                viewportMetrics = next;
                             }}
-                            onFormatSchema={handleFormat}
-                            onResetSchema={handleReset}
-                            onUpdateFormMetadata={handleUpdateFormMetadata}
-                            onUpdateNode={handleUpdateNode}
+                            onZoomChange={setZoom}
+                            onSelectNode={handleSelectNode}
+                            onClearSelection={handleClearSelection}
                             onDuplicateNode={handleDuplicateNode}
                             onDeleteNode={handleDeleteNode}
-                            onClearSelection={handleClearSelection}
-                            onTracksChange={triggerTrackGuide}
-                            onTracksHoldChange={handleTracksHoldChange}
+                            onDropOnNode={handleDropOnNode}
+                            onDropOnContainer={handleDropOnContainer}
+                            onReorderNode={handleReorderNode}
+                            onResizeNode={handleResizeNode}
+                            trackGuidePath={activeTrackGuidePath}
+                            nodeNotices={nodeNoticeMap()}
+                            onOpenNotices={() => openNoticesDialog(null)}
                         />
+
+                        <Show when={!isMobile() && rightPanelOpen()}>
+                            <BuilderInspector
+                                tab={inspectorTab()}
+                                onChangeTab={setInspectorTab}
+                                presetId={presetId()}
+                                schemaText={schemaText()}
+                                parsedState={parsedBuilderState()}
+                                validation={validation()}
+                                activePath={activeNodePath()}
+                                onChangeSchemaText={(text) => {
+                                    immediateCanvasUpdate = false;
+                                    session().textBridge.setText(text);
+                                }}
+                                onFormatSchema={handleFormat}
+                                onResetSchema={handleReset}
+                                onUpdateFormMetadata={handleUpdateFormMetadata}
+                                onUpdateNode={handleUpdateNode}
+                                onDuplicateNode={handleDuplicateNode}
+                                onDeleteNode={handleDeleteNode}
+                                onClearSelection={handleClearSelection}
+                                onTracksChange={triggerTrackGuide}
+                                onTracksHoldChange={handleTracksHoldChange}
+                            />
+                        </Show>
+                    </div>
+
+                    <Show when={isMobile()}>
+                        <div class={mobileFloatingStackStyles}>
+                            <MobileBuilderDock
+                                activeSheet={mobileSheet()}
+                                selection={(() => {
+                                    if (mode() !== "edit") return null;
+                                    const info = selectedNodeInfo();
+                                    const path = activeNodePath();
+                                    if (!info || !path) return null;
+                                    const ctx: MobileSelectionContext = {
+                                        label: getNodeDisplayLabel(info.node),
+                                        canMoveUp: info.index > 0,
+                                        canMoveDown:
+                                            info.index <
+                                            info.siblings.length - 1,
+                                        onMoveUp: () => {
+                                            const prev =
+                                                info.siblings[info.index - 1];
+                                            if (prev) {
+                                                handleReorderNode(
+                                                    info.parentPath,
+                                                    info.node.id,
+                                                    prev.id,
+                                                );
+                                            }
+                                        },
+                                        onMoveDown: () => {
+                                            const next =
+                                                info.siblings[info.index + 1];
+                                            if (next) {
+                                                handleReorderNode(
+                                                    info.parentPath,
+                                                    info.node.id,
+                                                    next.id,
+                                                );
+                                            }
+                                        },
+                                        onDuplicate: () =>
+                                            handleDuplicateNode(path),
+                                        onInspect: () => {
+                                            setInspectorTab("inspector");
+                                            setMobileSheet("inspect");
+                                        },
+                                        onDelete: () => handleDeleteNode(path),
+                                        onClearSelection: handleClearSelection,
+                                    };
+                                    return ctx;
+                                })()}
+                                nodeCount={totalNodeCount()}
+                                noticeCount={schemaNotices().length}
+                                highestNoticeSeverity={highestNoticeSeverity()}
+                                onOpenSheet={(sheet) =>
+                                    setMobileSheet((prev) =>
+                                        prev === sheet ? null : sheet,
+                                    )
+                                }
+                            />
+                        </div>
                     </Show>
-                </div>
-            </main>
+                </main>
+            </div>
+
+            <Show when={isMobile()}>
+                <BottomSheet
+                    open={mobileSheet() !== null}
+                    onOpenChange={(d) => {
+                        if (!d.open && !touchDrag()) setMobileSheet(null);
+                    }}
+                    modal
+                    partiallyExpandable={false}
+                    class={{
+                        content: mobileBottomSheetContentStyles,
+                        body: mobileBottomSheetBodyStyles,
+                    }}
+                    style={
+                        touchDrag()
+                            ? {
+                                  backdrop: {
+                                      opacity: 0,
+                                      "pointer-events": "none",
+                                  },
+                                  positioner: {
+                                      opacity: 0,
+                                      "pointer-events": "none",
+                                  },
+                                  content: {
+                                      opacity: 0,
+                                      "pointer-events": "none",
+                                  },
+                              }
+                            : undefined
+                    }
+                    body={
+                        <Show when={mobileSheet()}>
+                            {(sheet) => (
+                                <>
+                                    <div class={mobileSheetHeaderStyles}>
+                                        <Text as="h2" textStyle="titleSmall">
+                                            {mobileSheetTitle()}
+                                        </Text>
+                                        <IconButton
+                                            type="button"
+                                            size="small"
+                                            aria-label="Close sheet"
+                                            icon={
+                                                <LucideIcon
+                                                    icon={X}
+                                                    size={16}
+                                                />
+                                            }
+                                            onClick={() => setMobileSheet(null)}
+                                        />
+                                    </div>
+                                    <Switch>
+                                        <Match when={sheet() === "add"}>
+                                            <BuilderPalette
+                                                surface="sheet"
+                                                hideTabs
+                                                tab="components"
+                                                nodes={
+                                                    parsedBuilderState()
+                                                        ?.nodes ?? []
+                                                }
+                                                activePath={activeNodePath()}
+                                                dragging={dragging}
+                                                onAddKind={handleAddKind}
+                                                onAddKindInto={
+                                                    handleAddKindInto
+                                                }
+                                                onDragStateChange={setDragging}
+                                                onDropOnNode={handleDropOnNode}
+                                                onDropOnContainer={
+                                                    handleDropOnContainer
+                                                }
+                                                onReorderNode={
+                                                    handleReorderNode
+                                                }
+                                                onSelectNode={handleSelectNode}
+                                                onDuplicateNode={
+                                                    handleDuplicateNode
+                                                }
+                                                onDeleteNode={handleDeleteNode}
+                                                onTouchDragStart={
+                                                    handleTouchDragStart
+                                                }
+                                                onTouchDragMove={
+                                                    handleTouchDragMove
+                                                }
+                                                onTouchDragEnd={
+                                                    handleTouchDragEnd
+                                                }
+                                                nodeNotices={nodeNoticeMap()}
+                                                onOpenNodeNotices={(
+                                                    nodePathKey,
+                                                ) => {
+                                                    setMobileSheet(null);
+                                                    openNoticesDialog(
+                                                        nodePathKey,
+                                                    );
+                                                }}
+                                            />
+                                        </Match>
+                                        <Match when={sheet() === "outline"}>
+                                            <BuilderPalette
+                                                surface="sheet"
+                                                hideTabs
+                                                tab="outline"
+                                                nodes={
+                                                    parsedBuilderState()
+                                                        ?.nodes ?? []
+                                                }
+                                                activePath={activeNodePath()}
+                                                dragging={dragging}
+                                                onAddKind={handleAddKind}
+                                                onAddKindInto={
+                                                    handleAddKindInto
+                                                }
+                                                onDragStateChange={setDragging}
+                                                onDropOnNode={handleDropOnNode}
+                                                onDropOnContainer={
+                                                    handleDropOnContainer
+                                                }
+                                                onReorderNode={
+                                                    handleReorderNode
+                                                }
+                                                onSelectNode={(path) => {
+                                                    handleSelectNode(path);
+                                                    setMobileSheet(null);
+                                                    requestFocusNode(path);
+                                                }}
+                                                onDuplicateNode={
+                                                    handleDuplicateNode
+                                                }
+                                                onDeleteNode={handleDeleteNode}
+                                                nodeNotices={nodeNoticeMap()}
+                                                onOpenNodeNotices={(
+                                                    nodePathKey,
+                                                ) => {
+                                                    setMobileSheet(null);
+                                                    openNoticesDialog(
+                                                        nodePathKey,
+                                                    );
+                                                }}
+                                            />
+                                        </Match>
+                                        <Match when={sheet() === "inspect"}>
+                                            <BuilderInspector
+                                                surface="sheet"
+                                                tab={inspectorTab()}
+                                                onChangeTab={setInspectorTab}
+                                                presetId={presetId()}
+                                                schemaText={schemaText()}
+                                                parsedState={parsedBuilderState()}
+                                                validation={validation()}
+                                                activePath={activeNodePath()}
+                                                onChangeSchemaText={(text) => {
+                                                    immediateCanvasUpdate = false;
+                                                    session().textBridge.setText(
+                                                        text,
+                                                    );
+                                                }}
+                                                onFormatSchema={handleFormat}
+                                                onResetSchema={handleReset}
+                                                onUpdateFormMetadata={
+                                                    handleUpdateFormMetadata
+                                                }
+                                                onUpdateNode={handleUpdateNode}
+                                                onDuplicateNode={
+                                                    handleDuplicateNode
+                                                }
+                                                onDeleteNode={handleDeleteNode}
+                                                onClearSelection={
+                                                    handleClearSelection
+                                                }
+                                                onTracksChange={
+                                                    triggerTrackGuide
+                                                }
+                                                onTracksHoldChange={
+                                                    handleTracksHoldChange
+                                                }
+                                            />
+                                        </Match>
+                                        <Match when={sheet() === "tools"}>
+                                            <MobileToolsSheetContent
+                                                mode={mode()}
+                                                breakpoint={breakpoint()}
+                                                isCustomWidth={
+                                                    customWidth() !== null
+                                                }
+                                                zoom={zoom()}
+                                                noticeCount={
+                                                    schemaNotices().length
+                                                }
+                                                highestNoticeSeverity={highestNoticeSeverity()}
+                                                dataSourceCount={
+                                                    providers().length +
+                                                    validationSources().length
+                                                }
+                                                submissionCount={
+                                                    submissions().length
+                                                }
+                                                onChangeBreakpoint={
+                                                    handleChangeBreakpoint
+                                                }
+                                                onZoomChange={(z) =>
+                                                    setZoom(clampZoom(z))
+                                                }
+                                                onZoomIn={() =>
+                                                    setZoom((z) =>
+                                                        clampZoom(z + 0.1),
+                                                    )
+                                                }
+                                                onZoomOut={() =>
+                                                    setZoom((z) =>
+                                                        clampZoom(z - 0.1),
+                                                    )
+                                                }
+                                                onResetZoom={handleResetZoom}
+                                                onFitZoom={handleFitZoom}
+                                                onOpenNotices={() => {
+                                                    setMobileSheet(null);
+                                                    openNoticesDialog(null);
+                                                }}
+                                                onOpenDataSources={() => {
+                                                    setMobileSheet(null);
+                                                    setDataSourcesDialogOpen(
+                                                        true,
+                                                    );
+                                                }}
+                                                onOpenSubmissions={() => {
+                                                    setMobileSheet(null);
+                                                    setSubmissionsDialogOpen(
+                                                        true,
+                                                    );
+                                                }}
+                                                onOpenDebugger={() => {
+                                                    setMobileSheet(null);
+                                                    setDebuggerDialogOpen(true);
+                                                }}
+                                            />
+                                        </Match>
+                                    </Switch>
+                                </>
+                            )}
+                        </Show>
+                    }
+                />
+                <MobileTouchDragOverlay drag={touchDrag()} />
+            </Show>
 
             <SideSheet
                 open={dataSourcesDialogOpen()}
@@ -1020,9 +1602,15 @@ function FormBuilderPage(): SolidElement {
                             initialNodePathKey={noticesFilterNodeKey()}
                             onSelectNode={(path) => {
                                 setNoticesDialogOpen(false);
-                                setLeftPanelOpen(true);
-                                setPaletteTab("outline");
-                                handleSelectNode(path);
+                                if (isMobile()) {
+                                    handleSelectNode(path);
+                                    setInspectorTab("inspector");
+                                    setMobileSheet("inspect");
+                                } else {
+                                    setLeftPanelOpen(true);
+                                    setPaletteTab("outline");
+                                    handleSelectNode(path);
+                                }
                                 requestFocusNode(path);
                             }}
                         />

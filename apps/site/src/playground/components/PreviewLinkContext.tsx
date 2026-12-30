@@ -1285,6 +1285,7 @@ function DropZoneSlot(props: {
     return (
         <div
             data-canvas-dropzone={props.zoneId}
+            data-canvas-drop-parent={props.targetParentPath().join("/")}
             aria-disabled={isDisabled() ? "true" : undefined}
             class={canvasDropZoneStyles({
                 placement: props.placement,

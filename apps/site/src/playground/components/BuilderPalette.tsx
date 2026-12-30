@@ -110,20 +110,36 @@ const STRUCTURE_PALETTE: readonly PaletteItemDef[] = [
     },
 ];
 
-const railStyles = css({
-    width: { base: "100%", lg: "16.5rem" },
-    flexShrink: 0,
-    borderInlineEndWidth: { base: "0", lg: "1px" },
-    borderInlineEndStyle: "solid",
-    borderInlineEndColor: "outlineVariant",
-    borderBlockEndWidth: { base: "1px", lg: "0" },
-    borderBlockEndStyle: "solid",
-    borderBlockEndColor: "outlineVariant",
-    backgroundColor: "surfaceContainerLowest",
-    display: "flex",
-    flexDirection: "column",
-    minHeight: "0",
-    overflow: "hidden",
+const railStyles = cva({
+    base: {
+        display: "flex",
+        flexDirection: "column",
+        minHeight: "0",
+        overflow: "hidden",
+    },
+    variants: {
+        surface: {
+            rail: {
+                width: { base: "100%", lg: "16.5rem" },
+                flexShrink: 0,
+                borderInlineEndWidth: { base: "0", lg: "1px" },
+                borderInlineEndStyle: "solid",
+                borderInlineEndColor: "outlineVariant",
+                borderBlockEndWidth: { base: "1px", lg: "0" },
+                borderBlockEndStyle: "solid",
+                borderBlockEndColor: "outlineVariant",
+                backgroundColor: "surfaceContainerLowest",
+            },
+            sheet: {
+                width: "100%",
+                flex: "1 1 0",
+                backgroundColor: "transparent",
+                "& [data-outline-actions]": {
+                    opacity: 1,
+                },
+            },
+        },
+    },
 });
 
 const scrollBodyStyles = css({
@@ -149,10 +165,23 @@ const groupTitleStyles = css({
     paddingInline: "0.15rem",
 });
 
-const paletteGridStyles = css({
-    display: "flex",
-    flexDirection: "column",
-    gap: "0.35rem",
+const paletteGridStyles = cva({
+    base: {
+        gap: "0.35rem",
+    },
+    variants: {
+        surface: {
+            rail: {
+                display: "flex",
+                flexDirection: "column",
+            },
+            sheet: {
+                display: "grid",
+                gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+                gap: "0.5rem",
+            },
+        },
+    },
 });
 
 const paletteTileStyles = css({
@@ -1443,6 +1472,8 @@ function OutlineBranch(props: {
 export type PaletteTabId = "components" | "outline";
 
 export interface BuilderPaletteProps {
+    readonly surface?: "rail" | "sheet";
+    readonly hideTabs?: boolean;
     readonly tab?: PaletteTabId;
     readonly onChangeTab?: (tab: PaletteTabId) => void;
     readonly nodes: readonly Node[];
@@ -1472,6 +1503,17 @@ export interface BuilderPaletteProps {
     readonly onSelectNode: (path: readonly string[]) => void;
     readonly onDuplicateNode: (path: readonly string[]) => void;
     readonly onDeleteNode: (path: readonly string[]) => void;
+    readonly onTouchDragStart?: (
+        item: { readonly kind: BuilderAddKind; readonly label: string },
+        clientX: number,
+        clientY: number,
+    ) => void;
+    readonly onTouchDragMove?: (clientX: number, clientY: number) => void;
+    readonly onTouchDragEnd?: (
+        commit: boolean,
+        clientX: number,
+        clientY: number,
+    ) => void;
     readonly nodeNotices?: ReadonlyMap<string, NodeNoticeSummary>;
     readonly onOpenNodeNotices?: (nodePathKey: string) => void;
 }
@@ -1524,12 +1566,239 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
         }
     };
 
+    let suppressNextClick = false;
+    let suppressTimer: number | undefined;
+    const [scrollBodyEl, setScrollBodyEl] = createSignal<HTMLDivElement | null>(
+        null,
+    );
+
+    createEffect(
+        () => scrollBodyEl(),
+        (el) => {
+            if (!el || !props.onTouchDragStart) return;
+            let holdTimer: number | undefined;
+            let active = false;
+            let touchId: number | null = null;
+            let lastX = 0;
+            let lastY = 0;
+            let pending: {
+                kind: BuilderAddKind;
+                label: string;
+                startX: number;
+                startY: number;
+            } | null = null;
+
+            const clearHold = () => {
+                if (holdTimer !== undefined) {
+                    window.clearTimeout(holdTimer);
+                    holdTimer = undefined;
+                }
+            };
+
+            const armSuppressClick = () => {
+                suppressNextClick = true;
+                if (suppressTimer !== undefined) {
+                    window.clearTimeout(suppressTimer);
+                    suppressTimer = undefined;
+                }
+            };
+
+            const releaseSuppressClickSoon = () => {
+                if (suppressTimer !== undefined) {
+                    window.clearTimeout(suppressTimer);
+                }
+                suppressTimer = window.setTimeout(() => {
+                    suppressNextClick = false;
+                    suppressTimer = undefined;
+                }, 400);
+            };
+
+            let prevDocUserSelect = "";
+            let prevDocWebkitUserSelect = "";
+            let prevDocTouchCallout = "";
+            let docSelectionLocked = false;
+
+            const lockDocSelection = () => {
+                if (docSelectionLocked) return;
+                docSelectionLocked = true;
+                const s = document.documentElement.style;
+                prevDocUserSelect = s.userSelect;
+                prevDocWebkitUserSelect = s.webkitUserSelect;
+                prevDocTouchCallout = s.getPropertyValue(
+                    "-webkit-touch-callout",
+                );
+                s.userSelect = "none";
+                s.webkitUserSelect = "none";
+                s.setProperty("-webkit-touch-callout", "none");
+                window.getSelection()?.removeAllRanges();
+            };
+
+            const unlockDocSelection = () => {
+                if (!docSelectionLocked) return;
+                docSelectionLocked = false;
+                const s = document.documentElement.style;
+                s.userSelect = prevDocUserSelect;
+                s.webkitUserSelect = prevDocWebkitUserSelect;
+                if (prevDocTouchCallout) {
+                    s.setProperty("-webkit-touch-callout", prevDocTouchCallout);
+                } else {
+                    s.removeProperty("-webkit-touch-callout");
+                }
+            };
+
+            const beginDrag = (
+                kind: BuilderAddKind,
+                label: string,
+                clientX: number,
+                clientY: number,
+            ) => {
+                if (active) return;
+                clearHold();
+                pending = null;
+                active = true;
+                lastX = clientX;
+                lastY = clientY;
+                lockDocSelection();
+                armSuppressClick();
+                props.onTouchDragStart?.({ kind, label }, clientX, clientY);
+            };
+
+            const findTouch = (list: TouchList): Touch | null => {
+                if (touchId === null) return list[0] ?? null;
+                for (let i = 0; i < list.length; i++) {
+                    if (list[i]!.identifier === touchId) return list[i]!;
+                }
+                return null;
+            };
+
+            const onTouchStart = (e: TouchEvent) => {
+                if (e.touches.length !== 1) return;
+                const target = e.target as HTMLElement | null;
+                const tile = target?.closest(
+                    "[data-palette-tile]",
+                ) as HTMLElement | null;
+                if (!tile) return;
+                const kind = tile.getAttribute(
+                    "data-palette-kind",
+                ) as BuilderAddKind | null;
+                const label = tile.getAttribute("data-palette-label");
+                if (!kind || !label) return;
+                const touch = e.touches[0]!;
+                touchId = touch.identifier;
+                lastX = touch.clientX;
+                lastY = touch.clientY;
+                if (target?.closest("[data-palette-grip]")) {
+                    e.preventDefault();
+                    beginDrag(kind, label, touch.clientX, touch.clientY);
+                    return;
+                }
+                clearHold();
+                lockDocSelection();
+                pending = {
+                    kind,
+                    label,
+                    startX: touch.clientX,
+                    startY: touch.clientY,
+                };
+                holdTimer = window.setTimeout(() => {
+                    if (!pending) return;
+                    beginDrag(pending.kind, pending.label, lastX, lastY);
+                }, 150);
+            };
+
+            const onTouchMove = (e: TouchEvent) => {
+                const touch = findTouch(e.touches);
+                if (!touch) return;
+                lastX = touch.clientX;
+                lastY = touch.clientY;
+                if (active) {
+                    e.preventDefault();
+                    props.onTouchDragMove?.(touch.clientX, touch.clientY);
+                    return;
+                }
+                if (
+                    pending &&
+                    Math.hypot(
+                        touch.clientX - pending.startX,
+                        touch.clientY - pending.startY,
+                    ) > 8
+                ) {
+                    clearHold();
+                    pending = null;
+                    touchId = null;
+                    unlockDocSelection();
+                }
+            };
+
+            const endTouch = (commit: boolean, e: TouchEvent) => {
+                const touch =
+                    findTouch(e.changedTouches) ?? findTouch(e.touches);
+                const x = touch?.clientX ?? lastX;
+                const y = touch?.clientY ?? lastY;
+                clearHold();
+                pending = null;
+                touchId = null;
+                unlockDocSelection();
+                if (active) {
+                    active = false;
+                    releaseSuppressClickSoon();
+                    props.onTouchDragEnd?.(commit, x, y);
+                }
+            };
+
+            const onTouchEnd = (e: TouchEvent) => endTouch(true, e);
+            const onTouchCancel = (e: TouchEvent) => endTouch(false, e);
+            const onContextMenu = (e: MouseEvent) => {
+                if (active || pending) {
+                    e.preventDefault();
+                }
+            };
+            const onSelectStart = (e: Event) => {
+                if (active || pending) {
+                    e.preventDefault();
+                }
+            };
+
+            el.addEventListener("touchstart", onTouchStart, { passive: false });
+            el.addEventListener("touchmove", onTouchMove, { passive: false });
+            el.addEventListener("touchend", onTouchEnd);
+            el.addEventListener("touchcancel", onTouchCancel);
+            document.addEventListener("selectstart", onSelectStart);
+            window.addEventListener("contextmenu", onContextMenu);
+
+            return () => {
+                clearHold();
+                unlockDocSelection();
+                el.removeEventListener("touchstart", onTouchStart);
+                el.removeEventListener("touchmove", onTouchMove);
+                el.removeEventListener("touchend", onTouchEnd);
+                el.removeEventListener("touchcancel", onTouchCancel);
+                document.removeEventListener("selectstart", onSelectStart);
+                window.removeEventListener("contextmenu", onContextMenu);
+            };
+        },
+    );
+
     const renderTile = (item: PaletteItemDef) => (
         <button
             type="button"
             class={paletteTileStyles}
-            draggable="true"
-            onClick={() => props.onAddKind(item.kind)}
+            data-palette-tile=""
+            data-palette-kind={item.kind}
+            data-palette-label={item.label}
+            draggable={props.onTouchDragStart ? undefined : "true"}
+            style={
+                props.onTouchDragStart
+                    ? { "-webkit-touch-callout": "none" }
+                    : undefined
+            }
+            onClick={() => {
+                if (suppressNextClick) {
+                    suppressNextClick = false;
+                    return;
+                }
+                props.onAddKind(item.kind);
+            }}
             onDragStart={(e) => {
                 props.onDragStateChange({
                     kind: "palette",
@@ -1552,36 +1821,62 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
                 </Text>
                 <span class={tileHintStyles}>{item.hint}</span>
             </span>
-            <span class={tileGripStyles} aria-hidden="true">
-                <LucideIcon icon={GripVertical} size={14} />
+            <span
+                class={tileGripStyles}
+                data-palette-grip=""
+                style={
+                    props.onTouchDragStart
+                        ? {
+                              "touch-action": "none",
+                              display: "inline-flex",
+                              "align-items": "center",
+                              "justify-content": "center",
+                              width: "2.25rem",
+                              height: "2.25rem",
+                              "margin-inline-end": "-0.35rem",
+                          }
+                        : undefined
+                }
+                aria-hidden="true"
+            >
+                <LucideIcon icon={GripVertical} size={16} />
             </span>
         </button>
     );
 
+    const surface = () => props.surface ?? "rail";
+
     return (
-        <aside class={railStyles} aria-label="Components and structure">
-            <Tabs.Root
-                value={tab()}
-                onValueChange={(d) => {
-                    if (d.value) setTab(d.value as PaletteTabId);
-                }}
-            >
-                <Tabs.List aria-label="Left panel view">
-                    <Tabs.Tab value="components" controls>
-                        <Tabs.Label>Components</Tabs.Label>
-                        <Tabs.Indicator />
-                    </Tabs.Tab>
-                    <Tabs.Tab value="outline" controls>
-                        <Tabs.Label>Outline ({nodeCount()})</Tabs.Label>
-                        <Tabs.Indicator />
-                    </Tabs.Tab>
-                </Tabs.List>
-            </Tabs.Root>
+        <aside
+            class={railStyles({ surface: surface() })}
+            aria-label="Components and structure"
+        >
+            <Show when={!props.hideTabs}>
+                <Tabs.Root
+                    value={tab()}
+                    onValueChange={(d) => {
+                        if (d.value) setTab(d.value as PaletteTabId);
+                    }}
+                >
+                    <Tabs.List aria-label="Left panel view">
+                        <Tabs.Tab value="components" controls>
+                            <Tabs.Label>Components</Tabs.Label>
+                            <Tabs.Indicator />
+                        </Tabs.Tab>
+                        <Tabs.Tab value="outline" controls>
+                            <Tabs.Label>Outline ({nodeCount()})</Tabs.Label>
+                            <Tabs.Indicator />
+                        </Tabs.Tab>
+                    </Tabs.List>
+                </Tabs.Root>
+            </Show>
 
             <Show when={tab() === "components"}>
-                <div class={scrollBodyStyles}>
+                <div ref={setScrollBodyEl} class={scrollBodyStyles}>
                     <Text as="p" textStyle="bodySmall" class={helperTextStyles}>
-                        Drag onto the canvas into any position, or click to add.
+                        {surface() === "sheet"
+                            ? "Tap to add, or drag the grip (or press & hold) to drop onto the form."
+                            : "Drag onto the canvas into any position, or click to add."}
                     </Text>
 
                     <div class={groupBlockStyles}>
@@ -1592,7 +1887,7 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
                         >
                             Fields
                         </Text>
-                        <div class={paletteGridStyles}>
+                        <div class={paletteGridStyles({ surface: surface() })}>
                             <For each={FIELD_PALETTE}>{renderTile}</For>
                         </div>
                     </div>
@@ -1605,7 +1900,7 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
                         >
                             Layout &amp; Structure
                         </Text>
-                        <div class={paletteGridStyles}>
+                        <div class={paletteGridStyles({ surface: surface() })}>
                             <For each={STRUCTURE_PALETTE}>{renderTile}</For>
                         </div>
                     </div>

@@ -143,6 +143,13 @@ const scrollStageStyles = cva({
         padding: "1.5rem",
     },
     variants: {
+        compact: {
+            true: {
+                padding: "0.75rem",
+                paddingBlockEnd: "5.5rem",
+            },
+            false: {},
+        },
         panState: {
             idle: {
                 cursor: "grab",
@@ -268,6 +275,7 @@ const viewportResizeHandleStyles = cva({
 });
 
 export interface BuilderViewportProps {
+    readonly compact?: boolean;
     readonly engine: BuilderEngine | null;
     readonly targetId: string;
     readonly presetId: string;
@@ -339,12 +347,32 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
     >(null);
     const [spaceHeld, setSpaceHeld] = createSignal(false);
     let didPanDrag = false;
+    let cancelPointerPan: (() => void) | undefined;
     let scrollEl: HTMLDivElement | undefined;
     let frameEl: HTMLDivElement | undefined;
 
     createEffect(
-        () => props.zoom,
-        (targetZoom) => {
+        () => [props.zoom, props.mode, isPanning()] as const,
+        ([targetZoom, mode, panning]) => {
+            // In edit mode, form controls are inert (no fixed popovers open),
+            // so keep zooming purely on the GPU transform layer with zero layout
+            // reflow or repaint. In live mode, settle to CSS zoom once idle so
+            // position: fixed popovers remain anchored to their triggers.
+            if (mode === "edit") {
+                if (Math.abs(untrack(settledZoom) - 1) > 0.0005) {
+                    setIsSettlingZoom(true);
+                    setSettledZoom(1);
+                    if (typeof requestAnimationFrame === "function") {
+                        const rafId = requestAnimationFrame(() => {
+                            setIsSettlingZoom(false);
+                        });
+                        return () => cancelAnimationFrame(rafId);
+                    }
+                    setIsSettlingZoom(false);
+                }
+                return;
+            }
+            if (panning) return;
             if (Math.abs(targetZoom - untrack(settledZoom)) < 0.0005) return;
             let rafId = 0;
             const timer = setTimeout(() => {
@@ -530,8 +558,18 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
             const flushMetrics = () => {
                 rafId = 0;
                 if (scrollEl) {
-                    const w = Math.max(320, Math.floor(scrollEl.clientWidth));
-                    const h = Math.max(240, Math.floor(scrollEl.clientHeight));
+                    const w = Math.max(
+                        320,
+                        Math.floor(
+                            scrollEl.offsetWidth || scrollEl.clientWidth,
+                        ),
+                    );
+                    const h = Math.max(
+                        240,
+                        Math.floor(
+                            scrollEl.offsetHeight || scrollEl.clientHeight,
+                        ),
+                    );
                     if (Math.abs(w - lastW) > 1) {
                         lastW = w;
                         setViewportWidth(w);
@@ -577,8 +615,169 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
         },
     );
 
+    createEffect(
+        () => undefined,
+        () => {
+            const el = scrollEl;
+            if (!el || typeof window === "undefined") return;
+
+            type TouchGestureMode = "none" | "pending-pan" | "pan" | "pinch";
+            let mode: TouchGestureMode = "none";
+            let startX = 0;
+            let startY = 0;
+            let startDist = 0;
+            let startMidX = 0;
+            let startMidY = 0;
+            let startZoom = 1;
+            let originPan = { x: 0, y: 0 };
+
+            const isExcludedTouchTarget = (target: EventTarget | null) => {
+                if (!(target instanceof Element)) return false;
+                if (target.closest("[data-preview-resize]")) return true;
+                if (target.closest("[data-preview-controls]")) return true;
+                if (
+                    untrack(() => props.mode) === "live" &&
+                    target.closest(
+                        "input, textarea, select, [contenteditable='true'], [role='slider']",
+                    )
+                ) {
+                    return true;
+                }
+                return false;
+            };
+
+            const beginSinglePan = (touch: Touch, immediate: boolean) => {
+                cancelPointerPan?.();
+                startX = touch.clientX;
+                startY = touch.clientY;
+                originPan = untrack(panOffset);
+                mode = immediate ? "pan" : "pending-pan";
+                if (immediate) {
+                    didPanDrag = true;
+                    setIsPanning(true);
+                }
+            };
+
+            const beginPinch = (touches: TouchList) => {
+                const t0 = touches[0];
+                const t1 = touches[1];
+                if (!t0 || !t1) return;
+                cancelPointerPan?.();
+                mode = "pinch";
+                startDist = Math.max(
+                    1,
+                    Math.hypot(
+                        t1.clientX - t0.clientX,
+                        t1.clientY - t0.clientY,
+                    ),
+                );
+                startMidX = (t0.clientX + t1.clientX) / 2;
+                startMidY = (t0.clientY + t1.clientY) / 2;
+                startZoom = untrack(() => props.zoom);
+                originPan = untrack(panOffset);
+                didPanDrag = true;
+                setIsPanning(true);
+            };
+
+            const onTouchStart = (e: TouchEvent) => {
+                if (e.touches.length === 2) {
+                    e.preventDefault();
+                    beginPinch(e.touches);
+                    return;
+                }
+                if (e.touches.length === 1) {
+                    const touch = e.touches[0];
+                    if (!touch) return;
+                    const isBackdrop = e.target === el;
+                    if (
+                        !isBackdrop &&
+                        (!untrack(() => props.compact) ||
+                            isExcludedTouchTarget(e.target))
+                    ) {
+                        mode = "none";
+                        return;
+                    }
+                    beginSinglePan(touch, false);
+                }
+            };
+
+            const onTouchMove = (e: TouchEvent) => {
+                if (mode === "pinch" && e.touches.length === 2) {
+                    const t0 = e.touches[0];
+                    const t1 = e.touches[1];
+                    if (!t0 || !t1) return;
+                    e.preventDefault();
+
+                    const dist = Math.hypot(
+                        t1.clientX - t0.clientX,
+                        t1.clientY - t0.clientY,
+                    );
+                    const midX = (t0.clientX + t1.clientX) / 2;
+                    const midY = (t0.clientY + t1.clientY) / 2;
+
+                    const nextZoom = clampZoom(startZoom * (dist / startDist));
+                    props.onZoomChange?.(nextZoom);
+
+                    setPanOffset({
+                        x: Math.round(originPan.x + (midX - startMidX)),
+                        y: Math.round(originPan.y + (midY - startMidY)),
+                    });
+                    return;
+                }
+
+                if (
+                    (mode === "pending-pan" || mode === "pan") &&
+                    e.touches.length === 1
+                ) {
+                    const touch = e.touches[0];
+                    if (!touch) return;
+                    const dx = touch.clientX - startX;
+                    const dy = touch.clientY - startY;
+                    if (mode === "pending-pan") {
+                        if (Math.hypot(dx, dy) < 6) return;
+                        mode = "pan";
+                        didPanDrag = true;
+                        setIsPanning(true);
+                    }
+                    e.preventDefault();
+                    setPanOffset({
+                        x: Math.round(originPan.x + dx),
+                        y: Math.round(originPan.y + dy),
+                    });
+                }
+            };
+
+            const onTouchEnd = (e: TouchEvent) => {
+                if (mode === "none") return;
+                if (mode === "pinch" && e.touches.length === 1) {
+                    const remaining = e.touches[0];
+                    if (remaining) {
+                        beginSinglePan(remaining, true);
+                        return;
+                    }
+                }
+                if (e.touches.length === 0) {
+                    mode = "none";
+                    setIsPanning(false);
+                }
+            };
+
+            el.addEventListener("touchstart", onTouchStart, { passive: false });
+            el.addEventListener("touchmove", onTouchMove, { passive: false });
+            el.addEventListener("touchend", onTouchEnd);
+            el.addEventListener("touchcancel", onTouchEnd);
+
+            return () => {
+                el.removeEventListener("touchstart", onTouchStart);
+                el.removeEventListener("touchmove", onTouchMove);
+                el.removeEventListener("touchend", onTouchEnd);
+                el.removeEventListener("touchcancel", onTouchEnd);
+            };
+        },
+    );
+
     const startPan = (e: PointerEvent) => {
-        if (!scrollEl) return;
+        if (!scrollEl || e.pointerType === "touch") return;
         const isMiddle = e.button === 1;
         const isBackdropLeft =
             e.button === 0 &&
@@ -588,6 +787,7 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
         if (!isMiddle && !isBackdropLeft) return;
 
         e.preventDefault();
+        cancelPointerPan?.();
         const startX = e.clientX;
         const startY = e.clientY;
         const originPan = panOffset();
@@ -614,12 +814,23 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
         };
 
         const finish = () => {
+            if (cancelPointerPan === finish) {
+                cancelPointerPan = undefined;
+            }
             targetEl.removeEventListener("pointermove", onMove);
             targetEl.removeEventListener("pointerup", finish);
             targetEl.removeEventListener("pointercancel", finish);
+            try {
+                if (targetEl.hasPointerCapture?.(e.pointerId)) {
+                    targetEl.releasePointerCapture(e.pointerId);
+                }
+            } catch {
+                // Ignore capture release errors
+            }
             setIsPanning(false);
         };
 
+        cancelPointerPan = finish;
         targetEl.addEventListener("pointermove", onMove);
         targetEl.addEventListener("pointerup", finish);
         targetEl.addEventListener("pointercancel", finish);
@@ -635,7 +846,11 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
     const logicalWidth = createMemo(
         () =>
             props.customWidth ??
-            resolveLogicalWidth(props.breakpoint, viewportWidth()),
+            resolveLogicalWidth(
+                props.breakpoint,
+                viewportWidth(),
+                props.compact ? 24 : 48,
+            ),
     );
 
     const getUsableScrollWidth = (): number => {
@@ -759,9 +974,13 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                             size={12}
                         />
                         <span>
-                            {props.mode === "edit"
-                                ? "Edit Mode · Logic Paused"
-                                : "Live Mode · FormGraph Running"}
+                            {props.compact
+                                ? props.mode === "edit"
+                                    ? "Edit"
+                                    : "Live"
+                                : props.mode === "edit"
+                                  ? "Edit Mode · Logic Paused"
+                                  : "Live Mode · FormGraph Running"}
                         </span>
                     </span>
                     <Show when={props.hasSchemaErrors}>
@@ -771,7 +990,11 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                             onClick={() => props.onOpenNotices()}
                         >
                             <LucideIcon icon={AlertTriangle} size={12} />
-                            <span>Schema error — view notices</span>
+                            <span>
+                                {props.compact
+                                    ? "Schema error"
+                                    : "Schema error — view notices"}
+                            </span>
                         </button>
                     </Show>
                 </div>
@@ -813,7 +1036,12 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                 ref={(el) => {
                     scrollEl = el;
                 }}
-                class={scrollStageStyles({ panState: panState() })}
+                data-builder-canvas=""
+                class={scrollStageStyles({
+                    compact: Boolean(props.compact),
+                    panState: panState(),
+                })}
+                style={{ "touch-action": "pan-x pan-y" }}
                 onPointerDown={startPan}
                 onWheel={handleWheel}
                 onClick={() => {
@@ -838,7 +1066,7 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                         top: `${panOffset().y}px`,
                     }}
                 >
-                    <Show when={props.onCustomWidthChange}>
+                    <Show when={props.onCustomWidthChange && !props.compact}>
                         <div
                             class={viewportResizeHandleStyles({
                                 side: "start",

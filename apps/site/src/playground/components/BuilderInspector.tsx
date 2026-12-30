@@ -1,4 +1,4 @@
-import { css } from "$css";
+import { css, cva } from "$css";
 import type { FormMetadataPatch } from "@formgraph/builder-core";
 import type { ContainerColumns, Node } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
@@ -43,20 +43,33 @@ import { SchemaEditor } from "./SchemaEditor";
 
 export type InspectorTabId = "inspector" | "json";
 
-const railStyles = css({
-    width: { base: "100%", lg: "25rem" },
-    flexShrink: 0,
-    borderInlineStartWidth: { base: "0", lg: "1px" },
-    borderInlineStartStyle: "solid",
-    borderInlineStartColor: "outlineVariant",
-    borderBlockStartWidth: { base: "1px", lg: "0" },
-    borderBlockStartStyle: "solid",
-    borderBlockStartColor: "outlineVariant",
-    backgroundColor: "surfaceContainerLowest",
-    display: "flex",
-    flexDirection: "column",
-    minHeight: "0",
-    overflow: "hidden",
+const railStyles = cva({
+    base: {
+        display: "flex",
+        flexDirection: "column",
+        minHeight: "0",
+        overflow: "hidden",
+    },
+    variants: {
+        surface: {
+            rail: {
+                width: { base: "100%", lg: "25rem" },
+                flexShrink: 0,
+                borderInlineStartWidth: { base: "0", lg: "1px" },
+                borderInlineStartStyle: "solid",
+                borderInlineStartColor: "outlineVariant",
+                borderBlockStartWidth: { base: "1px", lg: "0" },
+                borderBlockStartStyle: "solid",
+                borderBlockStartColor: "outlineVariant",
+                backgroundColor: "surfaceContainerLowest",
+            },
+            sheet: {
+                width: "100%",
+                flex: "1 1 0",
+                backgroundColor: "transparent",
+            },
+        },
+    },
 });
 
 const tabScrollStyles = css({
@@ -119,6 +132,7 @@ const hintCardStyles = css({
 });
 
 export interface BuilderInspectorProps {
+    readonly surface?: "rail" | "sheet";
     readonly tab: InspectorTabId;
     readonly onChangeTab: (tab: InspectorTabId) => void;
     readonly presetId: string;
@@ -220,7 +234,10 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
     });
 
     return (
-        <aside class={railStyles} aria-label="Form Builder inspectors">
+        <aside
+            class={railStyles({ surface: props.surface ?? "rail" })}
+            aria-label="Form Builder inspectors"
+        >
             <Tabs.Root
                 value={props.tab}
                 onValueChange={(d) => {

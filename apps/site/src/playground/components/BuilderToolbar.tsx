@@ -40,20 +40,33 @@ import {
 import { ActionTooltip } from "./ActionTooltip";
 import type { BuilderMode } from "./PreviewLinkContext";
 
-const toolbarStyles = css({
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: "0.5rem 0.75rem",
-    paddingBlock: "0.45rem",
-    paddingInline: "0.75rem",
-    borderBlockEndWidth: "1px",
-    borderBlockEndStyle: "solid",
-    borderBlockEndColor: "outlineVariant",
-    backgroundColor: "surfaceContainerLow",
-    flexShrink: 0,
-    zIndex: 3,
+const toolbarStyles = cva({
+    base: {
+        display: "flex",
+        flexWrap: "wrap",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: "0.5rem 0.75rem",
+        paddingBlock: "0.45rem",
+        paddingInline: "0.75rem",
+        borderBlockEndWidth: "1px",
+        borderBlockEndStyle: "solid",
+        borderBlockEndColor: "outlineVariant",
+        backgroundColor: "surfaceContainerLow",
+        flexShrink: 0,
+        zIndex: 3,
+    },
+    variants: {
+        compact: {
+            true: {
+                flexWrap: "nowrap",
+                gap: "0.4rem",
+                paddingBlock: "0.4rem",
+                paddingInline: "0.55rem",
+            },
+            false: {},
+        },
+    },
 });
 
 const sectionStyles = css({
@@ -63,8 +76,28 @@ const sectionStyles = css({
     gap: "0.4rem",
 });
 
-const presetWrapStyles = css({
-    width: "12.5rem",
+const compactSectionStyles = css({
+    display: "flex",
+    alignItems: "center",
+    gap: "0.3rem",
+    flexShrink: 0,
+});
+
+const presetWrapStyles = cva({
+    base: {
+        width: "12.5rem",
+    },
+    variants: {
+        compact: {
+            true: {
+                width: "auto",
+                flex: "1 1 0",
+                minWidth: "6.75rem",
+                maxWidth: "12rem",
+            },
+            false: {},
+        },
+    },
 });
 
 const segmentedGroupStyles = css({
@@ -191,7 +224,212 @@ function breakpointIcon(id: ViewportBreakpointId) {
     return Monitor;
 }
 
+export interface ViewportBreakpointControlProps {
+    readonly breakpoint: ViewportBreakpointId;
+    readonly isCustomWidth?: boolean;
+    readonly onChangeBreakpoint: (bp: ViewportBreakpointId) => void;
+    readonly fullWidth?: boolean;
+}
+
+const breakpointWrapStyles = cva({
+    base: {
+        display: "inline-flex",
+        alignItems: "center",
+        padding: "0.15rem",
+        borderRadius: "medium",
+        borderWidth: "1px",
+        borderStyle: "solid",
+        borderColor: "outlineVariant",
+        backgroundColor: "surfaceContainerLowest",
+        gap: "0.15rem",
+    },
+    variants: {
+        fullWidth: {
+            true: {
+                display: "grid",
+                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                width: "100%",
+            },
+            false: {},
+        },
+    },
+});
+
+export function ViewportBreakpointControl(
+    props: ViewportBreakpointControlProps,
+): SolidElement {
+    return (
+        <div
+            class={breakpointWrapStyles({
+                fullWidth: Boolean(props.fullWidth),
+            })}
+            role="group"
+            aria-label="Viewport breakpoint"
+        >
+            <For each={VIEWPORT_BREAKPOINTS}>
+                {(bp) => (
+                    <ActionTooltip text={bp.label}>
+                        <button
+                            type="button"
+                            class={segmentBtnStyles({
+                                active:
+                                    !props.isCustomWidth &&
+                                    props.breakpoint === bp.id,
+                            })}
+                            aria-pressed={
+                                !props.isCustomWidth &&
+                                props.breakpoint === bp.id
+                                    ? "true"
+                                    : "false"
+                            }
+                            onClick={() => props.onChangeBreakpoint(bp.id)}
+                        >
+                            <LucideIcon
+                                icon={breakpointIcon(bp.id)}
+                                size={13}
+                            />
+                            <span>{bp.shortLabel}</span>
+                        </button>
+                    </ActionTooltip>
+                )}
+            </For>
+        </div>
+    );
+}
+
+export interface ViewportZoomControlProps {
+    readonly zoom: number;
+    readonly onZoomChange: (zoom: number) => void;
+    readonly onZoomIn: () => void;
+    readonly onZoomOut: () => void;
+    readonly onResetZoom: () => void;
+    readonly onFitZoom: () => void;
+    readonly fullWidth?: boolean;
+}
+
+const zoomWrapStyles = cva({
+    base: {
+        display: "inline-flex",
+        alignItems: "center",
+        padding: "0.15rem",
+        borderRadius: "medium",
+        borderWidth: "1px",
+        borderStyle: "solid",
+        borderColor: "outlineVariant",
+        backgroundColor: "surfaceContainerLowest",
+        gap: "0.15rem",
+    },
+    variants: {
+        fullWidth: {
+            true: {
+                display: "flex",
+                width: "100%",
+            },
+            false: {},
+        },
+    },
+});
+
+const zoomSliderFlexStyles = css({
+    flex: "1 1 0",
+    minWidth: "4rem",
+    display: "inline-flex",
+    alignItems: "center",
+    paddingInline: "0.25rem",
+});
+
+export function ViewportZoomControl(
+    props: ViewportZoomControlProps,
+): SolidElement {
+    const zoomPercent = createMemo(() => `${Math.round(props.zoom * 100)}%`);
+
+    return (
+        <div
+            class={zoomWrapStyles({ fullWidth: Boolean(props.fullWidth) })}
+            role="group"
+            aria-label="Viewport zoom"
+        >
+            <ActionTooltip text="Zoom out">
+                <IconButton
+                    type="button"
+                    size="xsmall"
+                    aria-label="Zoom out"
+                    disabled={props.zoom <= MIN_ZOOM}
+                    icon={<LucideIcon icon={ZoomOut} size={15} />}
+                    onClick={() => props.onZoomOut()}
+                />
+            </ActionTooltip>
+            <div
+                class={
+                    props.fullWidth
+                        ? zoomSliderFlexStyles
+                        : zoomSliderWrapStyles
+                }
+            >
+                <Slider
+                    size="xsmall"
+                    tokens={{
+                        height: "1.5rem",
+                        barTrackHeight: "0.4rem",
+                        barHandleHeight: "1.1rem",
+                        barHandleWidth: "0.2rem",
+                        barHandlePressedWidth: "0.15rem",
+                        handleClearance: "0.2rem",
+                        trackHeight: "0.25rem",
+                        handleSize: "0.75rem",
+                        stateLayerSize: "1.5rem",
+                    }}
+                    aria-label="Viewport zoom percentage"
+                    min={Math.round(MIN_ZOOM * 100)}
+                    max={Math.round(MAX_ZOOM * 100)}
+                    step={5}
+                    value={Math.round(props.zoom * 100)}
+                    onValueChange={(ev) => {
+                        const raw = Array.isArray(ev.value)
+                            ? ev.value[0]
+                            : ev.value;
+                        if (typeof raw === "number" && Number.isFinite(raw)) {
+                            props.onZoomChange(clampZoom(raw / 100));
+                        }
+                    }}
+                />
+            </div>
+            <ActionTooltip text="Zoom in">
+                <IconButton
+                    type="button"
+                    size="xsmall"
+                    aria-label="Zoom in"
+                    disabled={props.zoom >= MAX_ZOOM}
+                    icon={<LucideIcon icon={ZoomIn} size={15} />}
+                    onClick={() => props.onZoomIn()}
+                />
+            </ActionTooltip>
+            <ActionTooltip text="Reset zoom to 100%">
+                <button
+                    type="button"
+                    class={zoomReadoutBtnStyles}
+                    aria-label={`Zoom ${zoomPercent()}, click to reset to 100%`}
+                    onClick={() => props.onResetZoom()}
+                >
+                    {zoomPercent()}
+                </button>
+            </ActionTooltip>
+            <ActionTooltip text="Fit entire form to screen">
+                <Button
+                    type="button"
+                    variant="text"
+                    size="small"
+                    label="Fit"
+                    icon={<LucideIcon icon={Scan} size={13} />}
+                    onClick={() => props.onFitZoom()}
+                />
+            </ActionTooltip>
+        </div>
+    );
+}
+
 export interface BuilderToolbarProps {
+    readonly compact?: boolean;
     readonly presetId: string;
     readonly mode: BuilderMode;
     readonly breakpoint: ViewportBreakpointId;
@@ -227,369 +465,300 @@ export function BuilderToolbar(props: BuilderToolbarProps): SolidElement {
         PLAYGROUND_PRESETS.map((p) => ({ value: p.id, label: p.title })),
     );
 
-    const zoomPercent = createMemo(() => `${Math.round(props.zoom * 100)}%`);
+    const renderModeToggle = () => (
+        <div
+            class={segmentedGroupStyles}
+            role="group"
+            aria-label="Builder mode"
+        >
+            <ActionTooltip text="Edit mode — design layout with FormGraph logic paused">
+                <button
+                    type="button"
+                    class={segmentBtnStyles({
+                        active: props.mode === "edit",
+                    })}
+                    aria-pressed={props.mode === "edit" ? "true" : "false"}
+                    onClick={() => props.onChangeMode("edit")}
+                >
+                    <LucideIcon icon={PencilRuler} size={14} />
+                    <span>Edit</span>
+                </button>
+            </ActionTooltip>
+            <ActionTooltip text="Live mode — run FormGraph validation, rules, and submission">
+                <button
+                    type="button"
+                    class={segmentBtnStyles({
+                        active: props.mode === "live",
+                    })}
+                    aria-pressed={props.mode === "live" ? "true" : "false"}
+                    onClick={() => props.onChangeMode("live")}
+                >
+                    <LucideIcon icon={Play} size={14} />
+                    <span>Live</span>
+                </button>
+            </ActionTooltip>
+        </div>
+    );
+
+    const renderHistoryButtons = () => (
+        <>
+            <ActionTooltip
+                text={
+                    props.canUndoSchema ? "Undo schema edit" : "Nothing to undo"
+                }
+            >
+                <IconButton
+                    type="button"
+                    size="small"
+                    aria-label="Undo schema edit"
+                    disabled={!props.canUndoSchema}
+                    icon={<LucideIcon icon={Undo2} size={17} />}
+                    onClick={() => props.onUndoSchema()}
+                />
+            </ActionTooltip>
+            <ActionTooltip
+                text={
+                    props.canRedoSchema ? "Redo schema edit" : "Nothing to redo"
+                }
+            >
+                <IconButton
+                    type="button"
+                    size="small"
+                    aria-label="Redo schema edit"
+                    disabled={!props.canRedoSchema}
+                    icon={<LucideIcon icon={Redo2} size={17} />}
+                    onClick={() => props.onRedoSchema()}
+                />
+            </ActionTooltip>
+        </>
+    );
 
     return (
         <div
-            class={toolbarStyles}
+            class={toolbarStyles({ compact: Boolean(props.compact) })}
             role="toolbar"
             aria-label="Form Builder toolbar"
         >
-            <div class={sectionStyles}>
-                <ActionTooltip
-                    text={
-                        props.leftPanelOpen
-                            ? "Hide palette & outline"
-                            : "Show palette & outline"
-                    }
-                >
-                    <IconButton
-                        type="button"
-                        size="small"
-                        variant={props.leftPanelOpen ? "tonal" : "standard"}
-                        aria-label="Toggle palette panel"
-                        aria-pressed={props.leftPanelOpen ? "true" : "false"}
-                        icon={<LucideIcon icon={PanelLeft} size={18} />}
-                        onClick={() => props.onToggleLeftPanel()}
-                    />
-                </ActionTooltip>
-
-                <div class={presetWrapStyles}>
-                    <Select
-                        variant="outlined"
-                        aria-label="Form preset"
-                        value={props.presetId}
-                        items={presetItems()}
-                        onValueChange={(d) => {
-                            if (d.value) props.onSelectPreset(d.value);
-                        }}
-                    />
-                </div>
-
-                <div class={dividerStyles} aria-hidden="true" />
-
-                <div
-                    class={segmentedGroupStyles}
-                    role="group"
-                    aria-label="Builder mode"
-                >
-                    <ActionTooltip text="Edit mode — design layout with FormGraph logic paused">
-                        <button
-                            type="button"
-                            class={segmentBtnStyles({
-                                active: props.mode === "edit",
-                            })}
-                            aria-pressed={
-                                props.mode === "edit" ? "true" : "false"
-                            }
-                            onClick={() => props.onChangeMode("edit")}
-                        >
-                            <LucideIcon icon={PencilRuler} size={14} />
-                            <span>Edit</span>
-                        </button>
-                    </ActionTooltip>
-                    <ActionTooltip text="Live mode — run FormGraph validation, rules, and submission">
-                        <button
-                            type="button"
-                            class={segmentBtnStyles({
-                                active: props.mode === "live",
-                            })}
-                            aria-pressed={
-                                props.mode === "live" ? "true" : "false"
-                            }
-                            onClick={() => props.onChangeMode("live")}
-                        >
-                            <LucideIcon icon={Play} size={14} />
-                            <span>Live</span>
-                        </button>
-                    </ActionTooltip>
-                </div>
-            </div>
-
-            <div class={sectionStyles}>
-                <div
-                    class={segmentedGroupStyles}
-                    role="group"
-                    aria-label="Viewport breakpoint"
-                >
-                    <For each={VIEWPORT_BREAKPOINTS}>
-                        {(bp) => (
-                            <ActionTooltip text={bp.label}>
-                                <button
-                                    type="button"
-                                    class={segmentBtnStyles({
-                                        active:
-                                            !props.isCustomWidth &&
-                                            props.breakpoint === bp.id,
-                                    })}
-                                    aria-pressed={
-                                        !props.isCustomWidth &&
-                                        props.breakpoint === bp.id
-                                            ? "true"
-                                            : "false"
-                                    }
-                                    onClick={() =>
-                                        props.onChangeBreakpoint(bp.id)
-                                    }
-                                >
-                                    <LucideIcon
-                                        icon={breakpointIcon(bp.id)}
-                                        size={13}
-                                    />
-                                    <span>{bp.shortLabel}</span>
-                                </button>
-                            </ActionTooltip>
-                        )}
-                    </For>
-                </div>
-
-                <div
-                    class={segmentedGroupStyles}
-                    role="group"
-                    aria-label="Viewport zoom"
-                >
-                    <ActionTooltip text="Zoom out">
+            <Show
+                when={!props.compact}
+                fallback={
+                    <>
+                        <div class={presetWrapStyles({ compact: true })}>
+                            <Select
+                                variant="outlined"
+                                aria-label="Form preset"
+                                value={props.presetId}
+                                items={presetItems()}
+                                onValueChange={(d) => {
+                                    if (d.value) props.onSelectPreset(d.value);
+                                }}
+                            />
+                        </div>
+                        <div class={compactSectionStyles}>
+                            {renderModeToggle()}
+                            {renderHistoryButtons()}
+                        </div>
+                    </>
+                }
+            >
+                <div class={sectionStyles}>
+                    <ActionTooltip
+                        text={
+                            props.leftPanelOpen
+                                ? "Hide palette & outline"
+                                : "Show palette & outline"
+                        }
+                    >
                         <IconButton
                             type="button"
-                            size="xsmall"
-                            aria-label="Zoom out"
-                            disabled={props.zoom <= MIN_ZOOM}
-                            icon={<LucideIcon icon={ZoomOut} size={15} />}
-                            onClick={() => props.onZoomOut()}
+                            size="small"
+                            variant={props.leftPanelOpen ? "tonal" : "standard"}
+                            aria-label="Toggle palette panel"
+                            aria-pressed={
+                                props.leftPanelOpen ? "true" : "false"
+                            }
+                            icon={<LucideIcon icon={PanelLeft} size={18} />}
+                            onClick={() => props.onToggleLeftPanel()}
                         />
                     </ActionTooltip>
-                    <div class={zoomSliderWrapStyles}>
-                        <Slider
-                            size="xsmall"
-                            tokens={{
-                                height: "1.5rem",
-                                barTrackHeight: "0.4rem",
-                                barHandleHeight: "1.1rem",
-                                barHandleWidth: "0.2rem",
-                                barHandlePressedWidth: "0.15rem",
-                                handleClearance: "0.2rem",
-                                trackHeight: "0.25rem",
-                                handleSize: "0.75rem",
-                                stateLayerSize: "1.5rem",
-                            }}
-                            aria-label="Viewport zoom percentage"
-                            min={Math.round(MIN_ZOOM * 100)}
-                            max={Math.round(MAX_ZOOM * 100)}
-                            step={5}
-                            value={Math.round(props.zoom * 100)}
-                            onValueChange={(ev) => {
-                                const raw = Array.isArray(ev.value)
-                                    ? ev.value[0]
-                                    : ev.value;
-                                if (
-                                    typeof raw === "number" &&
-                                    Number.isFinite(raw)
-                                ) {
-                                    props.onZoomChange(clampZoom(raw / 100));
-                                }
+
+                    <div class={presetWrapStyles({ compact: false })}>
+                        <Select
+                            variant="outlined"
+                            aria-label="Form preset"
+                            value={props.presetId}
+                            items={presetItems()}
+                            onValueChange={(d) => {
+                                if (d.value) props.onSelectPreset(d.value);
                             }}
                         />
                     </div>
-                    <ActionTooltip text="Zoom in">
+
+                    <div class={dividerStyles} aria-hidden="true" />
+
+                    {renderModeToggle()}
+                </div>
+
+                <div class={sectionStyles}>
+                    <ViewportBreakpointControl
+                        breakpoint={props.breakpoint}
+                        isCustomWidth={props.isCustomWidth}
+                        onChangeBreakpoint={props.onChangeBreakpoint}
+                    />
+                    <ViewportZoomControl
+                        zoom={props.zoom}
+                        onZoomChange={props.onZoomChange}
+                        onZoomIn={props.onZoomIn}
+                        onZoomOut={props.onZoomOut}
+                        onResetZoom={props.onResetZoom}
+                        onFitZoom={props.onFitZoom}
+                    />
+                </div>
+
+                <div class={sectionStyles}>
+                    {renderHistoryButtons()}
+
+                    <div class={dividerStyles} aria-hidden="true" />
+
+                    <ActionTooltip
+                        text={
+                            props.noticeCount > 0
+                                ? `Notices (${props.noticeCount}) — view schema diagnostics`
+                                : "No schema notices"
+                        }
+                    >
+                        <span class={badgedBtnWrapStyles}>
+                            <IconButton
+                                type="button"
+                                size="small"
+                                color={
+                                    props.highestNoticeSeverity === "error"
+                                        ? "error"
+                                        : undefined
+                                }
+                                class={
+                                    props.highestNoticeSeverity === "warning"
+                                        ? { icon: noticeBtnWarningStyles }
+                                        : props.highestNoticeSeverity === "info"
+                                          ? { icon: noticeBtnInfoStyles }
+                                          : undefined
+                                }
+                                disabled={props.noticeCount === 0}
+                                aria-label={
+                                    props.noticeCount > 0
+                                        ? `Schema notices (${props.noticeCount})`
+                                        : "Schema notices"
+                                }
+                                icon={
+                                    <LucideIcon
+                                        icon={
+                                            props.highestNoticeSeverity ===
+                                            "warning"
+                                                ? AlertTriangle
+                                                : props.highestNoticeSeverity ===
+                                                    "info"
+                                                  ? Info
+                                                  : CircleAlert
+                                        }
+                                        size={17}
+                                    />
+                                }
+                                onClick={() => props.onOpenNotices()}
+                            />
+                            <Show when={props.noticeCount > 0}>
+                                <Badge
+                                    class={badgeOverlayStyles({
+                                        tone:
+                                            props.highestNoticeSeverity ??
+                                            "error",
+                                    })}
+                                >
+                                    {props.noticeCount > 99
+                                        ? "99+"
+                                        : props.noticeCount}
+                                </Badge>
+                            </Show>
+                        </span>
+                    </ActionTooltip>
+
+                    <ActionTooltip
+                        text={
+                            props.submissionCount > 0
+                                ? `Submits (${props.submissionCount}) — configure target & view payloads`
+                                : "Submits — configure submission target & view payloads"
+                        }
+                    >
+                        <span class={badgedBtnWrapStyles}>
+                            <IconButton
+                                type="button"
+                                size="small"
+                                aria-label={
+                                    props.submissionCount > 0
+                                        ? `Submissions (${props.submissionCount})`
+                                        : "Submissions"
+                                }
+                                icon={<LucideIcon icon={Send} size={17} />}
+                                onClick={() => props.onOpenSubmissions()}
+                            />
+                            <Show when={props.submissionCount > 0}>
+                                <Badge
+                                    class={badgeOverlayStyles({
+                                        tone: "primary",
+                                    })}
+                                >
+                                    {props.submissionCount > 99
+                                        ? "99+"
+                                        : props.submissionCount}
+                                </Badge>
+                            </Show>
+                        </span>
+                    </ActionTooltip>
+
+                    <ActionTooltip text="Data Sources — configure mocked providers & validators">
                         <IconButton
                             type="button"
-                            size="xsmall"
-                            aria-label="Zoom in"
-                            disabled={props.zoom >= MAX_ZOOM}
-                            icon={<LucideIcon icon={ZoomIn} size={15} />}
-                            onClick={() => props.onZoomIn()}
+                            size="small"
+                            aria-label="Data Sources"
+                            icon={<LucideIcon icon={Database} size={17} />}
+                            onClick={() => props.onOpenDataSources()}
                         />
                     </ActionTooltip>
-                    <ActionTooltip text="Reset zoom to 100%">
-                        <button
+
+                    <ActionTooltip text="Visual Debugger (@formgraph/devtools)">
+                        <IconButton
                             type="button"
-                            class={zoomReadoutBtnStyles}
-                            aria-label={`Zoom ${zoomPercent()}, click to reset to 100%`}
-                            onClick={() => props.onResetZoom()}
-                        >
-                            {zoomPercent()}
-                        </button>
-                    </ActionTooltip>
-                    <ActionTooltip text="Fit entire form to screen">
-                        <Button
-                            type="button"
-                            variant="text"
                             size="small"
-                            label="Fit"
-                            icon={<LucideIcon icon={Scan} size={13} />}
-                            onClick={() => props.onFitZoom()}
+                            aria-label="Visual Debugger"
+                            icon={<LucideIcon icon={Bug} size={17} />}
+                            onClick={() => props.onOpenDebugger()}
+                        />
+                    </ActionTooltip>
+
+                    <div class={dividerStyles} aria-hidden="true" />
+
+                    <ActionTooltip
+                        text={
+                            props.rightPanelOpen
+                                ? "Hide inspector panel"
+                                : "Show inspector panel"
+                        }
+                    >
+                        <IconButton
+                            type="button"
+                            size="small"
+                            variant={
+                                props.rightPanelOpen ? "tonal" : "standard"
+                            }
+                            aria-label="Toggle inspector panel"
+                            aria-pressed={
+                                props.rightPanelOpen ? "true" : "false"
+                            }
+                            icon={<LucideIcon icon={PanelRight} size={18} />}
+                            onClick={() => props.onToggleRightPanel()}
                         />
                     </ActionTooltip>
                 </div>
-            </div>
-
-            <div class={sectionStyles}>
-                <ActionTooltip
-                    text={
-                        props.canUndoSchema
-                            ? "Undo schema edit"
-                            : "Nothing to undo"
-                    }
-                >
-                    <IconButton
-                        type="button"
-                        size="small"
-                        aria-label="Undo schema edit"
-                        disabled={!props.canUndoSchema}
-                        icon={<LucideIcon icon={Undo2} size={17} />}
-                        onClick={() => props.onUndoSchema()}
-                    />
-                </ActionTooltip>
-                <ActionTooltip
-                    text={
-                        props.canRedoSchema
-                            ? "Redo schema edit"
-                            : "Nothing to redo"
-                    }
-                >
-                    <IconButton
-                        type="button"
-                        size="small"
-                        aria-label="Redo schema edit"
-                        disabled={!props.canRedoSchema}
-                        icon={<LucideIcon icon={Redo2} size={17} />}
-                        onClick={() => props.onRedoSchema()}
-                    />
-                </ActionTooltip>
-
-                <div class={dividerStyles} aria-hidden="true" />
-
-                <ActionTooltip
-                    text={
-                        props.noticeCount > 0
-                            ? `Notices (${props.noticeCount}) — view schema diagnostics`
-                            : "No schema notices"
-                    }
-                >
-                    <span class={badgedBtnWrapStyles}>
-                        <IconButton
-                            type="button"
-                            size="small"
-                            color={
-                                props.highestNoticeSeverity === "error"
-                                    ? "error"
-                                    : undefined
-                            }
-                            class={
-                                props.highestNoticeSeverity === "warning"
-                                    ? { icon: noticeBtnWarningStyles }
-                                    : props.highestNoticeSeverity === "info"
-                                      ? { icon: noticeBtnInfoStyles }
-                                      : undefined
-                            }
-                            disabled={props.noticeCount === 0}
-                            aria-label={
-                                props.noticeCount > 0
-                                    ? `Schema notices (${props.noticeCount})`
-                                    : "Schema notices"
-                            }
-                            icon={
-                                <LucideIcon
-                                    icon={
-                                        props.highestNoticeSeverity ===
-                                        "warning"
-                                            ? AlertTriangle
-                                            : props.highestNoticeSeverity ===
-                                                "info"
-                                              ? Info
-                                              : CircleAlert
-                                    }
-                                    size={17}
-                                />
-                            }
-                            onClick={() => props.onOpenNotices()}
-                        />
-                        <Show when={props.noticeCount > 0}>
-                            <Badge
-                                class={badgeOverlayStyles({
-                                    tone:
-                                        props.highestNoticeSeverity ?? "error",
-                                })}
-                            >
-                                {props.noticeCount > 99
-                                    ? "99+"
-                                    : props.noticeCount}
-                            </Badge>
-                        </Show>
-                    </span>
-                </ActionTooltip>
-
-                <ActionTooltip
-                    text={
-                        props.submissionCount > 0
-                            ? `Submits (${props.submissionCount}) — configure target & view payloads`
-                            : "Submits — configure submission target & view payloads"
-                    }
-                >
-                    <span class={badgedBtnWrapStyles}>
-                        <IconButton
-                            type="button"
-                            size="small"
-                            aria-label={
-                                props.submissionCount > 0
-                                    ? `Submissions (${props.submissionCount})`
-                                    : "Submissions"
-                            }
-                            icon={<LucideIcon icon={Send} size={17} />}
-                            onClick={() => props.onOpenSubmissions()}
-                        />
-                        <Show when={props.submissionCount > 0}>
-                            <Badge
-                                class={badgeOverlayStyles({ tone: "primary" })}
-                            >
-                                {props.submissionCount > 99
-                                    ? "99+"
-                                    : props.submissionCount}
-                            </Badge>
-                        </Show>
-                    </span>
-                </ActionTooltip>
-
-                <ActionTooltip text="Data Sources — configure mocked providers & validators">
-                    <IconButton
-                        type="button"
-                        size="small"
-                        aria-label="Data Sources"
-                        icon={<LucideIcon icon={Database} size={17} />}
-                        onClick={() => props.onOpenDataSources()}
-                    />
-                </ActionTooltip>
-
-                <ActionTooltip text="Visual Debugger (@formgraph/devtools)">
-                    <IconButton
-                        type="button"
-                        size="small"
-                        aria-label="Visual Debugger"
-                        icon={<LucideIcon icon={Bug} size={17} />}
-                        onClick={() => props.onOpenDebugger()}
-                    />
-                </ActionTooltip>
-
-                <div class={dividerStyles} aria-hidden="true" />
-
-                <ActionTooltip
-                    text={
-                        props.rightPanelOpen
-                            ? "Hide inspector panel"
-                            : "Show inspector panel"
-                    }
-                >
-                    <IconButton
-                        type="button"
-                        size="small"
-                        variant={props.rightPanelOpen ? "tonal" : "standard"}
-                        aria-label="Toggle inspector panel"
-                        aria-pressed={props.rightPanelOpen ? "true" : "false"}
-                        icon={<LucideIcon icon={PanelRight} size={18} />}
-                        onClick={() => props.onToggleRightPanel()}
-                    />
-                </ActionTooltip>
-            </div>
+            </Show>
         </div>
     );
 }
