@@ -1672,7 +1672,15 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
             };
 
             const onTouchStart = (e: TouchEvent) => {
-                if (e.touches.length !== 1) return;
+                if (e.touches.length !== 1) {
+                    if (pending) {
+                        clearHold();
+                        pending = null;
+                        touchId = null;
+                        unlockDocSelection();
+                    }
+                    return;
+                }
                 const target = e.target as HTMLElement | null;
                 const tile = target?.closest(
                     "[data-palette-tile]",
@@ -1731,10 +1739,11 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
             };
 
             const endTouch = (commit: boolean, e: TouchEvent) => {
-                const touch =
-                    findTouch(e.changedTouches) ?? findTouch(e.touches);
-                const x = touch?.clientX ?? lastX;
-                const y = touch?.clientY ?? lastY;
+                if (touchId === null) return;
+                const touch = findTouch(e.changedTouches);
+                if (!touch) return;
+                const x = touch.clientX;
+                const y = touch.clientY;
                 clearHold();
                 pending = null;
                 touchId = null;
@@ -1767,7 +1776,14 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
             window.addEventListener("contextmenu", onContextMenu);
 
             return () => {
+                if (active) {
+                    active = false;
+                    releaseSuppressClickSoon();
+                    props.onTouchDragEnd?.(false, lastX, lastY);
+                }
                 clearHold();
+                pending = null;
+                touchId = null;
                 unlockDocSelection();
                 el.removeEventListener("touchstart", onTouchStart);
                 el.removeEventListener("touchmove", onTouchMove);

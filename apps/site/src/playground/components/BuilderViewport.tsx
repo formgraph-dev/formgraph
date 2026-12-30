@@ -680,6 +680,7 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
             };
 
             const onTouchStart = (e: TouchEvent) => {
+                didPanDrag = false;
                 if (e.touches.length === 2) {
                     e.preventDefault();
                     beginPinch(e.touches);

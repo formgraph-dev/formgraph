@@ -1,4 +1,5 @@
 import { css, cva } from "$css";
+import type { ContainerDropOptions } from "@formgraph/builder-core";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Badge } from "@pureform/solid-web/badge";
 import { IconButton } from "@pureform/solid-web/icon-button";
@@ -734,6 +735,7 @@ export type MobileTouchDragTarget =
     | {
           readonly kind: "container";
           readonly parentPath: readonly string[];
+          readonly dropOptions?: ContainerDropOptions;
           readonly rect: {
               readonly left: number;
               readonly top: number;

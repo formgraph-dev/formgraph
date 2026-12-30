@@ -811,12 +811,27 @@ function FormBuilderPage(): SolidElement {
             if (!(el instanceof HTMLElement)) continue;
             const dropParentAttr = el.getAttribute("data-canvas-drop-parent");
             if (dropParentAttr !== null) {
+                if (el.getAttribute("aria-disabled") === "true") continue;
                 const rect = el.getBoundingClientRect();
+                const dropOptionsAttr = el.getAttribute(
+                    "data-canvas-drop-options",
+                );
+                let dropOptions: ContainerDropOptions | undefined;
+                if (dropOptionsAttr) {
+                    try {
+                        dropOptions = JSON.parse(
+                            dropOptionsAttr,
+                        ) as ContainerDropOptions;
+                    } catch {
+                        dropOptions = undefined;
+                    }
+                }
                 return {
                     kind: "container",
                     parentPath: dropParentAttr
                         ? dropParentAttr.split("/").filter(Boolean)
                         : [],
+                    ...(dropOptions ? { dropOptions } : {}),
                     rect: {
                         left: rect.left,
                         top: rect.top,
@@ -928,7 +943,11 @@ function FormBuilderPage(): SolidElement {
                     payload,
                 );
             } else {
-                handleDropOnContainer(target.parentPath, payload);
+                handleDropOnContainer(
+                    target.parentPath,
+                    payload,
+                    target.dropOptions,
+                );
             }
         }
     };
