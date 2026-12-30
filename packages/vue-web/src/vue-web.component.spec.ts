@@ -28,10 +28,10 @@ import {
     isKind,
     rankWith,
     referenceRenderers,
-    useField,
-    useForm,
+    useFormField,
+    useFormState,
     useRegisterElement,
-    useScopeController,
+    useFormScopeController,
     useTracked,
     type FieldRendererProps,
 } from "./index.js";
@@ -57,7 +57,7 @@ const vueConformanceHarness = createAdapterConformanceHarness({
             name: `Conformance_${spec.fieldType ?? "fallback"}`,
             props: ["controller", "node", "compiled"],
             setup(props: FieldRendererProps) {
-                const { state, ids } = useField(() => props.controller);
+                const { state, ids } = useFormField(() => props.controller);
                 const instanceState: Record<string, unknown> = {};
                 const registerRef = useRegisterElement(() => props.controller);
                 let untrack: (() => void) | null = null;
@@ -131,7 +131,7 @@ const vueConformanceHarness = createAdapterConformanceHarness({
     mountSelector(host, { engine, select, onRender }) {
         const Probe = defineComponent({
             setup() {
-                const value = useForm(() => select());
+                const value = useFormState(() => select());
                 return () => {
                     onRender(value.value);
                     return null;
@@ -590,12 +590,12 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
 
         const Probe = defineComponent({
             setup() {
-                const { state } = useField(
+                const { state } = useFormField(
                     "title",
                     (s) =>
                         `${typeof s.value === "string" ? s.value : ""}${suffix.value}`,
                 );
-                const { controller: scopeCtrl } = useScopeController();
+                const { controller: scopeCtrl } = useFormScopeController();
                 return () => {
                     latestScopePath = scopeCtrl.value.path;
                     return h("span", { "data-probe": "1" }, state.value);
@@ -628,7 +628,7 @@ describe("@formgraph/vue-web browser conformance & reference renderers", () => {
         await nextTick();
         expect(container.textContent).toBe("From B?");
 
-        // Setting scope on FormProvider after initial undefined updates useScopeController
+        // Setting scope on FormProvider after initial undefined updates useFormScopeController
         activeScope.value = engineB.scope("addr");
         await nextTick();
         expect(latestScopePath).toBe("addr");

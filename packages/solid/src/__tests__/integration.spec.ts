@@ -18,18 +18,18 @@ import {
     FormProvider,
     ScopeProvider,
     shallowEqual,
-    useArray,
-    useContent,
-    useDynamicGroup,
-    useField,
-    useForm,
+    useFormArray,
+    useFormContent,
+    useFormDynamicGroup,
+    useFormField,
+    useFormState,
     useFormEngineAccessor,
     useReadable,
     useRegisterElement,
-    useScope,
-    useScopeController,
+    useFormScope,
+    useFormScopeController,
     useTracked,
-    useWizard,
+    useFormWizard,
 } from "../index.js";
 
 const BASIC_SCHEMA: FormSchema = {
@@ -84,13 +84,13 @@ function evaluateTree(node: unknown): void {
 }
 
 describe("@formgraph/solid integration", () => {
-    test("useField subscribes to engine mutations and updates synchronously on flush", () => {
+    test("useFormField subscribes to engine mutations and updates synchronously on flush", () => {
         const engine = createSolidFormEngine({
             schema: BASIC_SCHEMA,
             values: { first: "Ada" },
         });
 
-        let fieldHandle!: ReturnType<typeof useField<string | null>>;
+        let fieldHandle!: ReturnType<typeof useFormField<string | null>>;
         let dispose!: () => void;
         createRoot((d) => {
             dispose = d;
@@ -98,7 +98,7 @@ describe("@formgraph/solid integration", () => {
                 createComponent(FormProvider, {
                     engine,
                     get children() {
-                        fieldHandle = useField<string | null>("first");
+                        fieldHandle = useFormField<string | null>("first");
                         return null;
                     },
                 }),
@@ -114,7 +114,7 @@ describe("@formgraph/solid integration", () => {
         dispose();
     });
 
-    test("useField selector tracks reactive Solid signals captured inside selector", () => {
+    test("useFormField selector tracks reactive Solid signals captured inside selector", () => {
         const engine = createSolidFormEngine({
             schema: BASIC_SCHEMA,
             values: { first: "Ada" },
@@ -129,7 +129,7 @@ describe("@formgraph/solid integration", () => {
             const tree = createComponent(FormProvider, {
                 engine,
                 get children() {
-                    const { state } = useField<string | null, string>(
+                    const { state } = useFormField<string | null, string>(
                         "first",
                         (s) => `${prefix()}: ${s.value ?? ""}`,
                     );
@@ -191,8 +191,8 @@ describe("@formgraph/solid integration", () => {
                 },
                 get children() {
                     const engineAccessor = useFormEngineAccessor();
-                    const scope = useScope();
-                    const { state } = useField("first");
+                    const scope = useFormScope();
+                    const { state } = useFormField("first");
                     expect(engineAccessor()).toBe(activeEngine());
 
                     createEffect(
@@ -252,11 +252,11 @@ describe("@formgraph/solid integration", () => {
                             path: "address" as DataPath,
                             get children() {
                                 ran = true;
-                                const { state } = useField<string | null>(
+                                const { state } = useFormField<string | null>(
                                     "./city",
                                 );
                                 const { state: scopeState } =
-                                    useScopeController();
+                                    useFormScopeController();
                                 expect(scopeState().path).toBe("address");
                                 expect(state().value).toBe("London");
                                 return null;
@@ -271,7 +271,7 @@ describe("@formgraph/solid integration", () => {
         dispose();
     });
 
-    test("useForm and useArray reflect mutations", () => {
+    test("useFormState and useFormArray reflect mutations", () => {
         const engine = createSolidFormEngine({
             schema: BASIC_SCHEMA,
             values: { items: [{ title: "One" }] },
@@ -290,8 +290,8 @@ describe("@formgraph/solid integration", () => {
                 createComponent(FormProvider, {
                     engine,
                     get children() {
-                        dirty = useForm("dirty");
-                        arr = useArray("items");
+                        dirty = useFormState("dirty");
+                        arr = useFormArray("items");
                         return null;
                     },
                 }),
@@ -312,7 +312,7 @@ describe("@formgraph/solid integration", () => {
         dispose();
     });
 
-    test("useContent distinguishes zero-arity selector from explicit scope options", () => {
+    test("useFormContent distinguishes zero-arity selector from explicit scope options", () => {
         const engine = createSolidFormEngine({ schema: BASIC_SCHEMA });
 
         let ran = false;
@@ -324,10 +324,10 @@ describe("@formgraph/solid integration", () => {
                     engine,
                     get children() {
                         ran = true;
-                        const fixed = useContent("note", () => "fixed");
+                        const fixed = useFormContent("note", () => "fixed");
                         expect(fixed.state()).toBe("fixed");
 
-                        const scoped = useContent("note", {
+                        const scoped = useFormContent("note", {
                             scopePath: undefined,
                         });
                         expect(scoped.state().label).toBe("Important note");
@@ -386,7 +386,70 @@ describe("@formgraph/solid integration", () => {
         dispose();
     });
 
-    test("useDynamicGroup subscribes to loader state", async () => {
+    test("useFormState supports nested key-path tuple selectors with fine-grained updates", () => {
+        const schema: FormSchema = {
+            formId: "solid-path-selector-test",
+            schemaVersion: "1.0",
+            validation: { mode: "change", revalidate: "change" },
+            nodes: [
+                {
+                    id: "name",
+                    kind: "field",
+                    fieldType: "text",
+                    conditions: { required: true },
+                },
+                { id: "note", kind: "field", fieldType: "text" },
+            ],
+        };
+
+        const engine = createFormEngine({
+            schema,
+            values: { name: "Ada", note: "" },
+        });
+
+        let effectRuns = 0;
+        let observedErrors = -1;
+        let dispose!: () => void;
+
+        createRoot((d) => {
+            dispose = d;
+            const tree = createComponent(FormProvider, {
+                engine: engine as unknown as FormEngine,
+                get children() {
+                    const errorCount = useFormState(["counts", "error"]);
+                    createEffect(
+                        () => errorCount(),
+                        (n) => {
+                            effectRuns++;
+                            observedErrors = n;
+                        },
+                    );
+                    return null;
+                },
+            });
+            evaluateTree(tree);
+        });
+
+        flush();
+        expect(observedErrors).toBe(0);
+        const initialRuns = effectRuns;
+
+        // Unrelated field change does not alter counts.error
+        engine.field("note").set("hello");
+        flush();
+        expect(observedErrors).toBe(0);
+        expect(effectRuns).toBe(initialRuns);
+
+        // Clearing required field increments counts.error
+        engine.field("name").set("");
+        flush();
+        expect(observedErrors).toBe(1);
+        expect(effectRuns).toBe(initialRuns + 1);
+
+        dispose();
+    });
+
+    test("useFormDynamicGroup subscribes to loader state", async () => {
         const schema: FormSchema = {
             formId: "solid-dyn-test",
             schemaVersion: "1.0",
@@ -420,7 +483,7 @@ describe("@formgraph/solid integration", () => {
             const tree = createComponent(FormProvider, {
                 engine: engine as unknown as FormEngine,
                 get children() {
-                    const { state } = useDynamicGroup("extra");
+                    const { state } = useFormDynamicGroup("extra");
                     createEffect(
                         () => state().status,
                         (s) => {
@@ -442,7 +505,7 @@ describe("@formgraph/solid integration", () => {
         dispose();
     });
 
-    test("useWizard exposes reactive step state", async () => {
+    test("useFormWizard exposes reactive step state", async () => {
         const schema: FormSchema = {
             formId: "solid-wizard-test",
             schemaVersion: "1.0",
@@ -473,7 +536,7 @@ describe("@formgraph/solid integration", () => {
                     engine: engine as unknown as FormEngine,
                     get children() {
                         ran = true;
-                        const w = useWizard();
+                        const w = useFormWizard();
                         expect(w.steps()).toHaveLength(2);
                         expect(w.current()).toBe(0);
                         expect(w.canPrev()).toBe(false);

@@ -4,7 +4,7 @@ Platform-agnostic React 19 adapter, hooks, ranked renderer registry, and headles
 
 ## Exports
 
-- `@formgraph/react`: `FormProvider`, `ScopeProvider`, `FormRenderer`, `useFormEngine`, `useScope`, `useReadable`, `useField`, `useForm`, `useArray`, `useScopeController`, `useContent`, `useDynamicGroup`, `useWizard`, `useTracked`, `useRegisterElement`, `defineRenderers`, tester helpers (`rankWith`, `and`, `or`, `not`, `isField`, `isFieldType`, `hasVariant`, `hasExt`, `isKind`), `createReactFormEngine`, and `createDefaultOnSubmitFailed`.
+- `@formgraph/react`: `FormProvider`, `ScopeProvider`, `FormRenderer`, `useFormEngine`, `useFormScope`, `useReadable`, `useFormField`, `useFormState`, `useFormArray`, `useFormScopeController`, `useFormContent`, `useFormDynamicGroup`, `useFormWizard`, `useTracked`, `useRegisterElement`, `defineRenderers`, tester helpers (`rankWith`, `and`, `or`, `not`, `isField`, `isFieldType`, `hasVariant`, `hasExt`, `isKind`), `createReactFormEngine`, and `createDefaultOnSubmitFailed`.
 
 For HTML/DOM reference renderers, fallbacks, and `createWebFocusDriver`, use `@formgraph/react-web`.
 

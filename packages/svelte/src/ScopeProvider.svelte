@@ -3,7 +3,7 @@
     import type { ScopeController } from "@formgraph/engine/core";
     import { setContext, type Snippet } from "svelte";
 
-    import { SCOPE_KEY, useFormEngineGetter, useScope } from "./context.js";
+    import { SCOPE_KEY, useFormEngineGetter, useFormScope } from "./context.js";
 
     let {
         path = undefined,
@@ -16,7 +16,7 @@
     } = $props();
 
     const getEngine = useFormEngineGetter();
-    const getParentScope = useScope();
+    const getParentScope = useFormScope();
 
     const resolved = $derived.by<ScopeController>(() => {
         if (controller) return controller;

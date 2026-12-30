@@ -34,7 +34,7 @@ export function useFormEngine(): FormEngine {
 
 const NULL_SCOPE = (): ScopeController | null => null;
 
-export function useScope(): () => ScopeController | null {
+export function useFormScope(): () => ScopeController | null {
     if (!hasContext(SCOPE_KEY)) {
         return NULL_SCOPE;
     }

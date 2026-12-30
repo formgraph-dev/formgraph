@@ -3,7 +3,7 @@ import { resolveDataPath } from "@formgraph/binding-core";
 import type { CompiledNode, DynamicGroup } from "@formgraph/schema";
 import { computed } from "vue";
 
-import { useDynamicGroup, useScopeController } from "../composables.js";
+import { useFormDynamicGroup, useFormScopeController } from "../composables.js";
 import { ScopeProvider } from "../context.js";
 import NodeView from "./NodeView.vue";
 import { resolveCompiledChild, type WalkContext } from "./walkContext.js";
@@ -17,17 +17,17 @@ const props = defineProps<{
     readonly ctx: WalkContext;
 }>();
 
-const { state: dynamicState, controller } = useDynamicGroup(() =>
+const { state: dynamicState, controller } = useFormDynamicGroup(() =>
     props.ctx.engine.dynamicGroup(
         resolveDataPath(props.compiled.schemaPath, props.rowIndices),
     ),
 );
-const { state: scopeState, controller: scopeController } = useScopeController(
-    () =>
+const { state: scopeState, controller: scopeController } =
+    useFormScopeController(() =>
         props.ctx.engine.scope(
             resolveDataPath(props.compiled.schemaPath, props.rowIndices),
         ),
-);
+    );
 
 const resolved = computed(() =>
     props.ctx.renderers.resolve(props.compiled, {

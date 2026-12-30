@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { ContentController } from "@formgraph/engine/core";
-import { useContent } from "@formgraph/vue";
+import { useFormContent } from "@formgraph/vue";
 
 defineOptions({ name: "BuiltInContentFallback" });
 
@@ -8,7 +8,7 @@ const props = defineProps<{
     readonly controller: ContentController;
 }>();
 
-const { state } = useContent(() => props.controller);
+const { state } = useFormContent(() => props.controller);
 </script>
 
 <template>

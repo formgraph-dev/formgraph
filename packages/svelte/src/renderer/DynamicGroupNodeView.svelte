@@ -3,7 +3,7 @@
     import type { CompiledNode, DynamicGroup } from "@formgraph/schema";
 
     import ScopeProvider from "../ScopeProvider.svelte";
-    import { useDynamicGroup, useScopeController } from "../primitives.svelte.js";
+    import { useFormDynamicGroup, useFormScopeController } from "../primitives.svelte.js";
     import NodeView from "./NodeView.svelte";
     import { resolveCompiledChild, type WalkContext } from "./walkContext.js";
 
@@ -19,12 +19,12 @@
         readonly ctx: WalkContext;
     } = $props();
 
-    const dyn = useDynamicGroup(() =>
+    const dyn = useFormDynamicGroup(() =>
         ctx.engine.dynamicGroup(
             resolveDataPath(compiled.schemaPath, rowIndices),
         ),
     );
-    const scope = useScopeController(() =>
+    const scope = useFormScopeController(() =>
         ctx.engine.scope(resolveDataPath(compiled.schemaPath, rowIndices)),
     );
 

@@ -114,15 +114,15 @@ i18n: {
 
 ## 3. Switch locales at runtime and track `localeStatus`
 
-Call `await engine.setLocale(nextLocale)` to load the target bundle (if needed) and re-resolve all visible labels and notices. Subscribe to `locale` and `localeStatus` (`"loading" | "ready" | "error"`) with `useForm`.
+Call `await engine.setLocale(nextLocale)` to load the target bundle (if needed) and re-resolve all visible labels and notices. Subscribe to `locale` and `localeStatus` (`"loading" | "ready" | "error"`) with `useFormState`.
 
 ```tsx
-import { useForm, useFormEngine } from "@formgraph/react-web";
+import { useFormState, useFormEngine } from "@formgraph/react-web";
 
 export function LocaleSwitcher() {
     const engine = useFormEngine();
-    const locale = useForm("locale");
-    const localeStatus = useForm("localeStatus");
+    const locale = useFormState("locale");
+    const localeStatus = useFormState("localeStatus");
 
     return (
         <div>

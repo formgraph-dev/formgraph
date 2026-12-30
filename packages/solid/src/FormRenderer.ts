@@ -33,11 +33,11 @@ import {
 
 import { ScopeProvider, useFormEngineAccessor } from "./context.js";
 import {
-    useArray,
-    useContent,
-    useDynamicGroup,
-    useField,
-    useScopeController,
+    useFormArray,
+    useFormContent,
+    useFormDynamicGroup,
+    useFormField,
+    useFormScopeController,
 } from "./primitives.js";
 import {
     defineRenderers,
@@ -105,7 +105,7 @@ function FieldNodeView(props: {
     const dataPath = createMemo(() =>
         resolveDataPath(props.compiled.schemaPath, props.rowIndices()),
     );
-    const { state: visible, controller } = useField(
+    const { state: visible, controller } = useFormField(
         () => props.ctx().engine.field(dataPath()),
         "visible",
     );
@@ -155,7 +155,7 @@ function GroupNodeView(props: {
     readonly rowIndices: Accessor<readonly number[]>;
     readonly ctx: Accessor<WalkContext>;
 }): SolidElement {
-    const { state, controller } = useScopeController(() =>
+    const { state, controller } = useFormScopeController(() =>
         props
             .ctx()
             .engine.scope(
@@ -237,7 +237,7 @@ function ArrayNodeView(props: {
     readonly rowIndices: Accessor<readonly number[]>;
     readonly ctx: Accessor<WalkContext>;
 }): SolidElement {
-    const { state, controller } = useArray(() =>
+    const { state, controller } = useFormArray(() =>
         props
             .ctx()
             .engine.array(
@@ -326,11 +326,11 @@ function DynamicGroupNodeView(props: {
     const dataPath = createMemo(() =>
         resolveDataPath(props.compiled.schemaPath, props.rowIndices()),
     );
-    const { state: dynamicState, controller } = useDynamicGroup(() =>
+    const { state: dynamicState, controller } = useFormDynamicGroup(() =>
         props.ctx().engine.dynamicGroup(dataPath()),
     );
     const { state: scopeState, controller: scopeController } =
-        useScopeController(() => props.ctx().engine.scope(dataPath()));
+        useFormScopeController(() => props.ctx().engine.scope(dataPath()));
 
     const resolved = createMemo(() => {
         const ctx = props.ctx();
@@ -424,7 +424,7 @@ function ContentNodeView(props: {
         return undefined;
     });
 
-    const { state: visible, controller } = useContent(
+    const { state: visible, controller } = useFormContent(
         () =>
             props.ctx().engine.content(props.compiled.schemaPath, scopePath()),
         (s) => s.visible,

@@ -4,7 +4,7 @@
     import type { ArrayNode, CompiledNode } from "@formgraph/schema";
     import {
         registerElement,
-        useArray,
+        useFormArray,
         useFormEngineGetter,
     } from "@formgraph/svelte";
     import type { Snippet } from "svelte";
@@ -24,7 +24,7 @@
     } = $props();
 
     const engine = useFormEngineGetter();
-    const arr = useArray(() => controller);
+    const arr = useFormArray(() => controller);
     const state = $derived(arr.state.current);
 
     const ids = $derived(engine().field(state.path || compiled.id).ids);

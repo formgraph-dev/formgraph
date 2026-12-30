@@ -2,10 +2,10 @@
 import type { DynamicGroupController } from "@formgraph/engine/core";
 import type { CompiledNode, DynamicGroup } from "@formgraph/schema";
 import {
-    useDynamicGroup,
+    useFormDynamicGroup,
     useFormEngineRef,
     useRegisterElement,
-    useScopeController,
+    useFormScopeController,
 } from "@formgraph/vue";
 import { computed } from "vue";
 
@@ -20,8 +20,9 @@ const props = defineProps<{
 }>();
 
 const engineRef = useFormEngineRef();
-const { state: dynState } = useDynamicGroup(() => props.controller);
-const { state: scopeState, controller: scopeController } = useScopeController();
+const { state: dynState } = useFormDynamicGroup(() => props.controller);
+const { state: scopeState, controller: scopeController } =
+    useFormScopeController();
 const refEl = useRegisterElement(() => scopeController.value);
 
 const label = computed(() =>

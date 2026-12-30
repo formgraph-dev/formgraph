@@ -3,7 +3,7 @@
 Platform-agnostic Svelte 5 adapter for FormGraph:
 
 - `Readable<T>` → Svelte 5 reactivity bridge (`createSubscriber` + Svelte `$store` contract)
-- `FormProvider`, `ScopeProvider`, `useFormEngine`, `useScope`, `useReadable`, `useTracked`, `useField`, `useForm`, `useArray`, `useScopeController`, `useDynamicGroup`, `useContent`, `useWizard`, `useRegisterElement`, `registerElement`, `toStore`
+- `FormProvider`, `ScopeProvider`, `useFormEngine`, `useFormScope`, `useReadable`, `useTracked`, `useFormField`, `useFormState`, `useFormArray`, `useFormScopeController`, `useFormDynamicGroup`, `useFormContent`, `useFormWizard`, `useRegisterElement`, `registerElement`, `toStore`
 - Ranked renderer registry (`defineRenderers` + tester DSL)
 - Headless `<FormRenderer />`
 

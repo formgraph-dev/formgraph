@@ -67,7 +67,7 @@ export const ScopeProvider = defineComponent({
     },
     setup(props, { slots }) {
         const engineRef = useFormEngineRef();
-        const parentScope = useScope();
+        const parentScope = useFormScope();
 
         const resolved = computed<ScopeController>(() => {
             if (props.controller) return props.controller;
@@ -107,6 +107,6 @@ export function useFormEngine(): FormEngine {
 
 const NULL_SCOPE: ComputedRef<ScopeController | null> = computed(() => null);
 
-export function useScope(): ComputedRef<ScopeController | null> {
+export function useFormScope(): ComputedRef<ScopeController | null> {
     return inject(SCOPE_KEY, NULL_SCOPE);
 }

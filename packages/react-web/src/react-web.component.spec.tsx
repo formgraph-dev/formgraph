@@ -7,11 +7,11 @@ import {
     isKind,
     rankWith,
     ScopeProvider,
-    useField,
-    useForm,
+    useFormField,
+    useFormState,
     useRegisterElement,
     useTracked,
-    useWizard,
+    useFormWizard,
     type FieldRendererProps,
 } from "@formgraph/react";
 import type { FormSchema } from "@formgraph/schema";
@@ -63,7 +63,7 @@ const reactConformanceHarness = createAdapterConformanceHarness({
     }),
     createRenderer(spec, helpers) {
         return ({ controller }: FieldRendererProps) => {
-            const { state, ids } = useField(controller);
+            const { state, ids } = useFormField(controller);
             const instanceStateRef = useRef<Record<string, unknown>>({});
             const registerRef = useRegisterElement(controller);
 
@@ -117,7 +117,7 @@ const reactConformanceHarness = createAdapterConformanceHarness({
     mountSelector(host, { engine, select, onRender }) {
         const subRoot = createRoot(host);
         const Probe = () => {
-            const value = useForm(() => select());
+            const value = useFormState(() => select());
             onRender(value);
             return null;
         };
@@ -332,7 +332,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         }
     });
 
-    test("useWizard drives multi-step navigation", async () => {
+    test("useFormWizard drives multi-step navigation", async () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "wizard-test",
@@ -372,9 +372,9 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         document.body.appendChild(container);
         const root = createRoot(container);
 
-        let wizApi: ReturnType<typeof useWizard> | null = null;
+        let wizApi: ReturnType<typeof useFormWizard> | null = null;
         const WizardProbe = () => {
-            wizApi = useWizard();
+            wizApi = useFormWizard();
             return (
                 <div data-step={wizApi.current}>
                     {wizApi.steps[wizApi.current]?.label}
@@ -421,7 +421,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
         }
     });
 
-    test("scoped relative useField('./name') resolves correctly and W_NO_RENDERER deduplicates across re-renders", () => {
+    test("scoped relative useFormField('./name') resolves correctly and W_NO_RENDERER deduplicates across re-renders", () => {
         const schema: FormSchema = {
             schemaVersion: "1.0",
             formId: "scope-and-warn",
@@ -457,7 +457,7 @@ describe("@formgraph/react browser conformance & reference renderers", () => {
 
         const warnings: string[] = [];
         const ScopedProbe = () => {
-            const { state } = useField<string>("./name");
+            const { state } = useFormField<string>("./name");
             return <span data-scoped>{state.value ?? ""}</span>;
         };
 

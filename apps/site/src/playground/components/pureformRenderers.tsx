@@ -18,11 +18,11 @@ import {
     isFieldType,
     isKind,
     rankWith,
-    useArray,
-    useContent,
-    useField,
-    useForm,
-    useWizard,
+    useFormArray,
+    useFormContent,
+    useFormField,
+    useFormState,
+    useFormWizard,
     type ArrayRendererProps,
     type ContentRendererProps,
     type FieldRendererProps,
@@ -44,11 +44,14 @@ import { TextArea } from "@pureform/solid-web/text-area";
 import { TextField } from "@pureform/solid-web/text-field";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide";
 import {
+    createContext,
     createEffect,
     createMemo,
     createSignal,
     For,
     Show,
+    untrack,
+    useContext,
     type Element as SolidElement,
 } from "solid-js";
 
@@ -382,10 +385,9 @@ function firstSupportingMessage(
 function PureformTextRenderer(
     props: FieldRendererProps<string | null>,
 ): SolidElement {
-    const { state, setValue, onFocus, onBlur, registerElement, ids } = useField<
-        string | null
-    >(() => props.controller);
-    const form = useForm();
+    const { state, setValue, onFocus, onBlur, registerElement, ids } =
+        useFormField<string | null>(() => props.controller);
+    const submitting = useFormState("submitting");
 
     const variant = createMemo(
         () =>
@@ -412,7 +414,7 @@ function PureformTextRenderer(
     const supporting = createMemo(() =>
         firstSupportingMessage(state().description, state().feedback),
     );
-    const isDisabled = createMemo(() => state().disabled || form().submitting);
+    const isDisabled = createMemo(() => state().disabled || submitting());
 
     return (
         <PreviewNodeShell
@@ -482,10 +484,9 @@ function PureformTextRenderer(
 function PureformNumberRenderer(
     props: FieldRendererProps<number | null>,
 ): SolidElement {
-    const { state, setValue, onFocus, onBlur, registerElement, ids } = useField<
-        number | null
-    >(() => props.controller);
-    const form = useForm();
+    const { state, setValue, onFocus, onBlur, registerElement, ids } =
+        useFormField<number | null>(() => props.controller);
+    const submitting = useFormState("submitting");
 
     const err = createMemo(() => firstErrorMessage(state().feedback));
     const supporting = createMemo(() =>
@@ -530,7 +531,7 @@ function PureformNumberRenderer(
                         ? ""
                         : String(state().value)
                 }
-                disabled={state().disabled || form().submitting}
+                disabled={state().disabled || submitting()}
                 readOnly={state().readOnly}
                 required={state().required}
                 invalid={Boolean(err())}
@@ -559,10 +560,9 @@ function PureformNumberRenderer(
 function PureformBooleanRenderer(
     props: FieldRendererProps<boolean | null>,
 ): SolidElement {
-    const { state, setValue, onFocus, onBlur, registerElement, ids } = useField<
-        boolean | null
-    >(() => props.controller);
-    const form = useForm();
+    const { state, setValue, onFocus, onBlur, registerElement, ids } =
+        useFormField<boolean | null>(() => props.controller);
+    const submitting = useFormState("submitting");
 
     const variant = createMemo(
         () =>
@@ -570,7 +570,7 @@ function PureformBooleanRenderer(
                 ?.variant,
     );
     const err = createMemo(() => firstErrorMessage(state().feedback));
-    const isDisabled = createMemo(() => state().disabled || form().submitting);
+    const isDisabled = createMemo(() => state().disabled || submitting());
 
     return (
         <PreviewNodeShell
@@ -666,6 +666,8 @@ function PureformBooleanRenderer(
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+const StepActiveContext = createContext<() => boolean>(() => true);
+
 function toIsoDateOrUndefined(raw: unknown): string | undefined {
     if (typeof raw !== "string") return undefined;
     const candidate = raw.slice(0, 10);
@@ -675,13 +677,33 @@ function toIsoDateOrUndefined(raw: unknown): string | undefined {
 function PureformDateRenderer(
     props: FieldRendererProps<string | null>,
 ): SolidElement {
-    const { state, setValue, onFocus, onBlur, registerElement, ids } = useField<
-        string | null
-    >(() => props.controller);
-    const form = useForm();
+    const { state, setValue, onFocus, onBlur, registerElement, ids } =
+        useFormField<string | null>(() => props.controller);
+    const submitting = useFormState("submitting");
     const isEditMode = useBuilderEditMode();
+    const isStepActive = useContext(StepActiveContext);
 
     const inputType = createMemo(() => resolveDateInputType(props.node));
+    const [mountDatePicker, setMountDatePicker] = createSignal(
+        untrack(
+            () => inputType() === "date" && !isEditMode() && isStepActive(),
+        ),
+    );
+
+    createEffect(
+        () => ({
+            isDate: inputType() === "date",
+            edit: isEditMode(),
+            active: isStepActive(),
+        }),
+        ({ isDate, edit, active }) => {
+            if (!isDate || edit) {
+                setMountDatePicker(false);
+            } else if (active) {
+                setMountDatePicker(true);
+            }
+        },
+    );
     const err = createMemo(() => firstErrorMessage(state().feedback));
     const supporting = createMemo(() =>
         firstSupportingMessage(state().description, state().feedback),
@@ -711,7 +733,7 @@ function PureformDateRenderer(
             newRow={nodeNeedsRowBreak(props.node)}
         >
             <Show
-                when={inputType() === "date" && !isEditMode()}
+                when={mountDatePicker()}
                 fallback={
                     <TextField
                         variant="outlined"
@@ -719,7 +741,7 @@ function PureformDateRenderer(
                         type={inputType()}
                         label={state().label}
                         value={formattedValue()}
-                        disabled={state().disabled || form().submitting}
+                        disabled={state().disabled || submitting()}
                         readOnly={state().readOnly}
                         required={state().required}
                         error={err()}
@@ -765,7 +787,7 @@ function PureformDateRenderer(
                         value={pickerValue()}
                         min={minDate()}
                         max={maxDate()}
-                        disabled={state().disabled || form().submitting}
+                        disabled={state().disabled || submitting()}
                         readOnly={state().readOnly}
                         required={state().required}
                         invalid={Boolean(err())}
@@ -812,8 +834,8 @@ function PureformChoiceRenderer(
     props: FieldRendererProps<Json | null>,
 ): SolidElement {
     const { state, setValue, onFocus, onBlur, registerElement, ids } =
-        useField<Json | null>(() => props.controller);
-    const form = useForm();
+        useFormField<Json | null>(() => props.controller);
+    const submitting = useFormState("submitting");
 
     const options = createMemo<readonly ResolvedOption[]>(
         () => state().options ?? [],
@@ -821,7 +843,7 @@ function PureformChoiceRenderer(
     const err = createMemo(() => firstErrorMessage(state().feedback));
     const isLoading = createMemo(() => Boolean(state().validating));
     const isDisabled = createMemo(
-        () => state().disabled || isLoading() || form().submitting,
+        () => state().disabled || isLoading() || submitting(),
     );
 
     const selectItems = createMemo(() =>
@@ -891,8 +913,8 @@ function PureformMultiChoiceRenderer(
     props: FieldRendererProps<Json>,
 ): SolidElement {
     const { state, setValue, onFocus, onBlur, registerElement } =
-        useField<Json>(() => props.controller);
-    const form = useForm();
+        useFormField<Json>(() => props.controller);
+    const submitting = useFormState("submitting");
 
     const options = createMemo<readonly ResolvedOption[]>(
         () => state().options ?? [],
@@ -902,7 +924,7 @@ function PureformMultiChoiceRenderer(
         return Array.isArray(val) ? (val as readonly Json[]) : [];
     });
     const err = createMemo(() => firstErrorMessage(state().feedback));
-    const isDisabled = createMemo(() => state().disabled || form().submitting);
+    const isDisabled = createMemo(() => state().disabled || submitting());
 
     const toggleOption = (optVal: Json, checked: boolean) => {
         if (state().readOnly || isDisabled()) return;
@@ -1052,7 +1074,7 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
 }
 
 function PureformStepGroupView(props: GroupRendererProps): SolidElement {
-    const wiz = useWizard();
+    const wiz = useFormWizard();
     const isActive = createMemo(() => {
         const steps = wiz.steps();
         if (steps.length === 0) return true;
@@ -1060,7 +1082,7 @@ function PureformStepGroupView(props: GroupRendererProps): SolidElement {
             (s) => s.id === props.compiled.schemaPath && s.active,
         );
     });
-    const [hasMounted, setHasMounted] = createSignal(isActive());
+    const [hasMounted, setHasMounted] = createSignal(untrack(isActive));
 
     createEffect(
         () => isActive(),
@@ -1072,9 +1094,11 @@ function PureformStepGroupView(props: GroupRendererProps): SolidElement {
     return (
         <Show when={hasMounted()}>
             {(_mounted) => (
-                <div style={{ display: isActive() ? "contents" : "none" }}>
-                    <PureformGroupCard {...props} />
-                </div>
+                <StepActiveContext value={isActive}>
+                    <div style={{ display: isActive() ? "contents" : "none" }}>
+                        <PureformGroupCard {...props} />
+                    </div>
+                </StepActiveContext>
             )}
         </Show>
     );
@@ -1126,8 +1150,10 @@ function PureformArrayItemGroupRenderer(
 }
 
 function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
-    const { state, append, remove, move } = useArray(() => props.controller);
-    const form = useForm();
+    const { state, append, remove, move } = useFormArray(
+        () => props.controller,
+    );
+    const submitting = useFormState("submitting");
     const isEditMode = useBuilderEditMode();
     const flip = createFlipAnimator();
     const [pendingRemove, setPendingRemove] = createSignal<{
@@ -1145,7 +1171,7 @@ function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
             isEditMode() ||
             state().disabled ||
             state().readOnly ||
-            form().submitting,
+            submitting(),
     );
     const minItems = createMemo(() => props.node.minItems ?? 0);
     const maxItems = createMemo(() => props.node.maxItems);
@@ -1351,7 +1377,7 @@ function resolveCalloutTone(raw: unknown): CalloutTone {
 }
 
 function PureformContentRenderer(props: ContentRendererProps): SolidElement {
-    const { state } = useContent(() => props.controller);
+    const { state } = useFormContent(() => props.controller);
     const tone = createMemo<CalloutTone>(() =>
         resolveCalloutTone(
             (props.node.ui as { readonly tone?: unknown } | undefined)?.tone,

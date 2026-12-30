@@ -79,17 +79,17 @@ export function ContactForm() {
 }
 ```
 
-## 3. Bind custom inputs with `useField`
+## 3. Bind custom inputs with `useFormField`
 
-In Solid, `useField` returns reactive accessors (`state`, `ids`, `controller`) along with `setValue`, `onFocus`, `onBlur`, and a `registerElement` ref callback. Read `state()` inside JSX expressions so Solid tracks updates fine-grainedly.
+In Solid, `useFormField` returns reactive accessors (`state`, `ids`, `controller`) along with `setValue`, `onFocus`, `onBlur`, and a `registerElement` ref callback. Read `state()` inside JSX expressions so Solid tracks updates fine-grainedly.
 
 ```tsx
 import { For, Show } from "solid-js";
-import { useField } from "@formgraph/solid-web";
+import { useFormField } from "@formgraph/solid-web";
 
 export function NameField() {
     const { state, setValue, onFocus, onBlur, registerElement, ids } =
-        useField<string>("name");
+        useFormField<string>("name");
 
     return (
         <Show when={state().visible}>
@@ -132,22 +132,22 @@ export function NameField() {
 
 ## 4. Subscribe to form state and arrays
 
-Use `useForm` with a property key or selector to read form-level flags as a Solid `Accessor`, and use `useArray` with `<For>` for repeatable rows.
+Use `useFormState` with a property key or selector to read form-level flags as a Solid `Accessor`, and use `useFormArray` with `<For>` for repeatable rows.
 
 ```tsx
 import { For } from "solid-js";
 import {
     ScopeProvider,
-    useArray,
-    useField,
-    useForm,
+    useFormArray,
+    useFormField,
+    useFormState,
     useFormEngine,
 } from "@formgraph/solid-web";
 
 export function SubmitControls() {
     const engine = useFormEngine();
-    const submitting = useForm("submitting");
-    const dirty = useForm("dirty");
+    const submitting = useFormState("submitting");
+    const dirty = useFormState("dirty");
 
     return (
         <div>
@@ -166,7 +166,7 @@ export function SubmitControls() {
 }
 
 function ItemRow() {
-    const { state, setValue } = useField<string>("./title");
+    const { state, setValue } = useFormField<string>("./title");
     return (
         <input
             value={state().value ?? ""}
@@ -176,7 +176,7 @@ function ItemRow() {
 }
 
 export function ItemList() {
-    const { state, append, remove } = useArray("items");
+    const { state, append, remove } = useFormArray("items");
 
     return (
         <div>

@@ -111,6 +111,6 @@ export function useFormEngine(): FormEngine {
  * Returns a reactive `Accessor<ScopeController | null>` for the nearest
  * enclosing `<ScopeProvider>` (or `<FormProvider scope={...}>`).
  */
-export function useScope(): Accessor<ScopeController | null> {
+export function useFormScope(): Accessor<ScopeController | null> {
     return useContext(ScopeContext);
 }

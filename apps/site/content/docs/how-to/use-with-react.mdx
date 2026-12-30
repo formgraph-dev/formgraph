@@ -99,16 +99,16 @@ export function ProfileForm() {
 
 > **Likely failure:** Creating the engine in `useMemo` and disposing it in `useEffect` breaks under React `StrictMode` (which replays setup → cleanup → setup, permanently disposing the memoized instance so edits are ignored and `submit()` returns `{ status: "aborted", reason: "disposed" }`). Keep creation and `dispose()` paired inside the same effect, or own the engine lifecycle outside the component.
 
-## 3. Bind custom inputs with `useField`
+## 3. Bind custom inputs with `useFormField`
 
-When you want a bespoke layout instead of `<FormRenderer />`, call `useField` inside any component wrapped by `<FormProvider>` and attach `useRegisterElement(controller)` so focus management still targets your input.
+When you want a bespoke layout instead of `<FormRenderer />`, call `useFormField` inside any component wrapped by `<FormProvider>` and attach `useRegisterElement(controller)` so focus management still targets your input.
 
 ```tsx
-import { useField, useRegisterElement } from "@formgraph/react-web";
+import { useFormField, useRegisterElement } from "@formgraph/react-web";
 
 export function EmailInput() {
     const { state, setValue, onFocus, onBlur, ids, controller } =
-        useField<string>("email");
+        useFormField<string>("email");
     const inputRef = useRegisterElement(controller);
 
     if (!state.visible) return null;
@@ -146,18 +146,18 @@ export function EmailInput() {
 }
 ```
 
-> **Likely failure:** Calling `useField`, `useForm`, or `useArray` outside `<FormProvider>` throws a missing-context error. Move the hook into a child component rendered inside `<FormProvider>`.
+> **Likely failure:** Calling `useFormField`, `useFormState`, or `useFormArray` outside `<FormProvider>` throws a missing-context error. Move the hook into a child component rendered inside `<FormProvider>`.
 
-## 4. Subscribe selectively with `useForm` and `shallowEqual`
+## 4. Subscribe selectively with `useFormState` and `shallowEqual`
 
-Avoid re-rendering submit bars on every keystroke by passing a property key or selector to `useForm`. Pass `shallowEqual` whenever your selector returns a new object or array.
+Avoid re-rendering submit bars on every keystroke by passing a property key or selector to `useFormState`. Pass `shallowEqual` whenever your selector returns a new object or array.
 
 ```tsx
-import { shallowEqual, useForm, useFormEngine } from "@formgraph/react-web";
+import { shallowEqual, useFormState, useFormEngine } from "@formgraph/react-web";
 
 export function SubmitBar() {
     const engine = useFormEngine();
-    const { dirty, submitting } = useForm(
+    const { dirty, submitting } = useFormState(
         (s) => ({ dirty: s.dirty, submitting: s.submitting }),
         shallowEqual,
     );
@@ -181,15 +181,15 @@ export function SubmitBar() {
 
 > **Likely failure:** Omitting `shallowEqual` when selecting a derived object causes React to treat every snapshot as changed and re-render on every engine commit.
 
-## 5. Render repeatable arrays with `useArray`
+## 5. Render repeatable arrays with `useFormArray`
 
-For repeatable rows, use `useArray` and key each row by its stable `row.key` (never the numeric index).
+For repeatable rows, use `useFormArray` and key each row by its stable `row.key` (never the numeric index).
 
 ```tsx
-import { ScopeProvider, useArray, useField } from "@formgraph/react-web";
+import { ScopeProvider, useFormArray, useFormField } from "@formgraph/react-web";
 
 function TagRow() {
-    const { state, setValue, onBlur } = useField<string>("./label");
+    const { state, setValue, onBlur } = useFormField<string>("./label");
     return (
         <input
             value={state.value ?? ""}
@@ -200,7 +200,7 @@ function TagRow() {
 }
 
 export function TagList() {
-    const { state, append, remove } = useArray("tags");
+    const { state, append, remove } = useFormArray("tags");
 
     return (
         <div>

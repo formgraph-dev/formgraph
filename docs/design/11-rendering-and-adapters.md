@@ -215,7 +215,7 @@ import { useSyncExternalStoreWithSelector } from "use-sync-external-store/shim/w
 const useReadable = <T,>(r: Readable<T>) =>
     useSyncExternalStore(r.subscribe, r.get, r.get); // 3rd arg = getServerSnapshot
 
-type UseFieldResult<V, T> = {
+type UseFormFieldResult<V, T> = {
     state: T;
     setValue(v: V): void;
     onFocus(): void;
@@ -223,20 +223,20 @@ type UseFieldResult<V, T> = {
     ids: FieldIds;
     controller: FieldController<V>;
 };
-function useField<V = Json>(
+function useFormField<V = Json>(
     target: string | FieldController<V>,
-): UseFieldResult<V, FieldState<V>>;
-function useField<V, K extends keyof FieldState<V>>(
+): UseFormFieldResult<V, FieldState<V>>;
+function useFormField<V, K extends keyof FieldState<V>>(
     target: string | FieldController<V>,
     key: K,
     eq?: (a: FieldState<V>[K], b: FieldState<V>[K]) => boolean,
-): UseFieldResult<V, FieldState<V>[K]>;
-function useField<V, T>(
+): UseFormFieldResult<V, FieldState<V>[K]>;
+function useFormField<V, T>(
     target: string | FieldController<V>,
     pick: (s: FieldState<V>) => T,
     eq?: (a: T, b: T) => boolean,
-): UseFieldResult<V, T>;
-function useField<V, T = FieldState<V>>(
+): UseFormFieldResult<V, T>;
+function useFormField<V, T = FieldState<V>>(
     target: string | FieldController<V>,
     pick?: keyof FieldState<V> | ((s: FieldState<V>) => T),
     eq?: (a: T, b: T) => boolean,
@@ -249,7 +249,7 @@ function useField<V, T = FieldState<V>>(
         [pick],
     ); // stable key shorthand
     const engine = useFormEngine();
-    const scope = useScope();
+    const scope = useFormScope();
     const c =
         typeof target === "string" ? engine.field<V>(target, scope) : target; // path (./ resolved against row scope) or a controller from renderer props
     const identity = useCallback((s: FieldState<V>) => s as unknown as T, []);
@@ -271,21 +271,21 @@ function useField<V, T = FieldState<V>>(
 
 const {
     state: { value, showFeedback, feedback },
-} = useField<string>("./city");
-const { state: dirty } = useField("/notes", (s) => s.dirty); // inline is fine; re-renders only when dirty flips
-const { state: dirty2 } = useField("/notes", "dirty"); // key shorthand, same effect
+} = useFormField<string>("./city");
+const { state: dirty } = useFormField("/notes", (s) => s.dirty); // inline is fine; re-renders only when dirty flips
+const { state: dirty2 } = useFormField("/notes", "dirty"); // key shorthand, same effect
 
-function useForm(): FormState;
-function useForm<K extends keyof FormState>(
+function useFormState(): FormState;
+function useFormState<K extends keyof FormState>(
     key: K,
     eq?: (a: FormState[K], b: FormState[K]) => boolean,
 ): FormState[K];
-function useForm<T>(
+function useFormState<T>(
     select: (s: FormState) => T,
     eq?: (a: T, b: T) => boolean,
 ): T;
-const phase = useForm("phase"); // engine.form.select('phase'); re-renders only on phase change
-const canSubmit = useForm((s) => s.valid && !s.validating);
+const phase = useFormState("phase"); // engine.form.select('phase'); re-renders only on phase change
+const canSubmit = useFormState((s) => s.valid && !s.validating);
 
 // any tracked computation, one subscription for the component (03 §2.6)
 function useTracked<T>(fn: () => NotAsync<T>, eq?: (a: T, b: T) => boolean): T; // runs fn in observeReads, subscribes to what it read, useSyncExternalStore on the result
@@ -298,7 +298,7 @@ const canShip = useTracked(
 
 - `useTracked` re-evaluates when `fn`/`eq` changes as well as when a tracked handle changes, and re-renders only when its selected result changes. It's React-only: in Solid, Vue, Svelte 5 and Angular, plain `createMemo` / `computed` / `$derived` / `computed()` track `get()` calls directly through the adapter's read observer.
 
-- Inline selectors are allowed. The React adapter uses the selector-aware external-store binding (the official shim shown above, or equivalent adapter-local semantics): a changed `select` **or** `eq` recomputes the selection even when the underlying state reference hasn't changed, without changing `c.state.subscribe` or resubscribing. With no selector it reads the whole `c.state`. A ref-only wrapper around `c.select` is not sufficient because that handle may return its cached result. `useForm` and `useTracked` require the same callback-change invalidation. Other adapters use their framework's equivalent; this adds no core dependency.
+- Inline selectors are allowed. The React adapter uses the selector-aware external-store binding (the official shim shown above, or equivalent adapter-local semantics): a changed `select` **or** `eq` recomputes the selection even when the underlying state reference hasn't changed, without changing `c.state.subscribe` or resubscribing. With no selector it reads the whole `c.state`. A ref-only wrapper around `c.select` is not sufficient because that handle may return its cached result. `useFormState` and `useTracked` require the same callback-change invalidation. Other adapters use their framework's equivalent; this adds no core dependency.
 - `select` memoizes: the derived `get()` returns the **same result object** while the input `FieldState` is unchanged, or while `eq(prev, next)` holds (default `Object.is`). `useSyncExternalStore` requires this. Selectors returning new objects need `eq` (for example `shallowEqual`).
 - **Server rendering:** `get` doubles as `getServerSnapshot`, since the engine state is the same on server and client after `resume` ([09 §9](./09-loading-and-submission.md#9-server-rendering)). Every adapter must provide the equivalent (Vue `onServerPrefetch`, Solid/Svelte SSR reads `get()` once and doesn't subscribe).
 - `<FormProvider engine>`, `<ScopeProvider path>` (rows and data-scoped groups), and `<FormRenderer renderers />`.
@@ -465,8 +465,8 @@ createFormEngine({ …, platform: { nextFrame: (fn) => InteractionManager.runAft
 **Adapters and escape hatches.** Platform-agnostic framework cores (`@formgraph/react`, `@formgraph/vue`, `@formgraph/solid`, `@formgraph/svelte`) carry zero DOM/HTML dependencies and run on Web, React Native, native framework runtimes (e.g. Solid native), TUI, and SSR. Platform packages (`@formgraph/<framework>-web`, and future `@formgraph/react-native` or native counterparts) layer platform-specific reference renderers, fallbacks, and focus drivers on top of the framework core and `@formgraph/binding-web`. Desktop (Electron/Tauri) uses the `*-web` adapters. Every adapter:
 
 - accepts `focusDriver`, `idPrefix`/`idFormat(ids)` and `platform` overrides on its provider, and installs the `onSubmitFailed` default only if the host didn't pass one;
-- exposes the raw `engine` and `controller` (`useFormEngine()`, `useField(...).controller`), so anything the hooks don't cover is reachable directly;
-- renders nothing itself outside `<FormRenderer/>`, which is optional: hosts can lay out fields by hand with `useField`.
+- exposes the raw `engine` and `controller` (`useFormEngine()`, `useFormField(...).controller`), so anything the hooks don't cover is reachable directly;
+- renders nothing itself outside `<FormRenderer/>`, which is optional: hosts can lay out fields by hand with `useFormField`.
 
 Fully native hosts (Swift/Kotlin) are out of scope for 1.0; the contract and semantics docs are the spec for any future port.
 

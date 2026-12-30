@@ -5,7 +5,7 @@
     import {
         registerElement,
         useFormEngineGetter,
-        useScopeController,
+        useFormScopeController,
     } from "@formgraph/svelte";
     import type { Snippet } from "svelte";
 
@@ -24,7 +24,7 @@
     } = $props();
 
     const engine = useFormEngineGetter();
-    const scope = useScopeController(() => controller);
+    const scope = useFormScopeController(() => controller);
     const state = $derived(scope.state.current);
 
     const ids = $derived.by(() => {

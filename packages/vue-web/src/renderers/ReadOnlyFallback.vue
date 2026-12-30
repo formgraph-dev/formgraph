@@ -6,7 +6,7 @@ import {
 import type { FieldController } from "@formgraph/engine/core";
 import type { Field } from "@formgraph/schema";
 import {
-    useField,
+    useFormField,
     useRegisterElement,
     type FieldRendererProps,
 } from "@formgraph/vue";
@@ -20,7 +20,7 @@ const props = defineProps<{
     readonly compiled: FieldRendererProps["compiled"];
 }>();
 
-const { state, ids, onFocus, onBlur } = useField(() => props.controller);
+const { state, ids, onFocus, onBlur } = useFormField(() => props.controller);
 const registerRef = useRegisterElement(() => props.controller);
 
 const hasFeedback = computed(() => state.value.feedback.length > 0);

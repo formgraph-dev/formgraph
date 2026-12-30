@@ -1,7 +1,12 @@
 import {
     resolveRelativeDataPath,
+    resolveStateSelector,
     shallowEqual,
     subscribeShared,
+    type NestedKeyOf,
+    type SelectorPath,
+    type SelectorPathValue,
+    type StateSelector,
 } from "@formgraph/binding-core";
 import type {
     StepInfo,
@@ -41,11 +46,9 @@ import {
     type ShallowRef,
 } from "vue";
 
-import { useFormEngineRef, useScope } from "./context.js";
+import { useFormEngineRef, useFormScope } from "./context.js";
 
-export { shallowEqual };
-
-const IDENTITY = <T>(x: T): T => x;
+export { shallowEqual, type SelectorPath, type SelectorPathValue };
 
 function isRelativePath(path: string): boolean {
     return (
@@ -165,9 +168,9 @@ function resolveArrayController(
     return engine.array(target);
 }
 
-// ─── useField ────────────────────────────────────────────────────────────────
+// ─── useFormField ────────────────────────────────────────────────────────────────
 
-export interface UseFieldResult<V = Json, T = FieldState<V>> {
+export interface UseFormFieldResult<V = Json, T = FieldState<V>> {
     readonly state: Readonly<ShallowRef<T>>;
     readonly setValue: (value: V) => void;
     readonly onChange: (value: V) => void;
@@ -178,29 +181,78 @@ export interface UseFieldResult<V = Json, T = FieldState<V>> {
     readonly registerElement: (el: unknown) => void;
 }
 
-export function useField<V = Json>(
+export function useFormField<V = Json>(
     target: MaybeRefOrGetter<string | FieldController<V>>,
-): UseFieldResult<V, FieldState<V>>;
-export function useField<
+): UseFormFieldResult<V, FieldState<V>>;
+export function useFormField<
     V = Json,
     K extends keyof FieldState<V> = keyof FieldState<V>,
 >(
     target: MaybeRefOrGetter<string | FieldController<V>>,
     key: K,
     eq?: (a: FieldState<V>[K], b: FieldState<V>[K]) => boolean,
-): UseFieldResult<V, FieldState<V>[K]>;
-export function useField<V = Json, T = FieldState<V>>(
+): UseFormFieldResult<V, FieldState<V>[K]>;
+export function useFormField<
+    V = Json,
+    const K1 extends keyof FieldState<V> = keyof FieldState<V>,
+>(
+    target: MaybeRefOrGetter<string | FieldController<V>>,
+    path: readonly [K1],
+    eq?: (a: FieldState<V>[K1], b: FieldState<V>[K1]) => boolean,
+): UseFormFieldResult<V, FieldState<V>[K1]>;
+export function useFormField<
+    V,
+    const K1 extends keyof FieldState<V>,
+    const K2 extends NestedKeyOf<FieldState<V>[K1]>,
+>(
+    target: MaybeRefOrGetter<string | FieldController<V>>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<FieldState<V>, [K1, K2]>,
+        b: SelectorPathValue<FieldState<V>, [K1, K2]>,
+    ) => boolean,
+): UseFormFieldResult<V, SelectorPathValue<FieldState<V>, [K1, K2]>>;
+export function useFormField<
+    V,
+    const K1 extends keyof FieldState<V>,
+    const K2 extends NestedKeyOf<FieldState<V>[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<FieldState<V>, [K1, K2]>>,
+>(
+    target: MaybeRefOrGetter<string | FieldController<V>>,
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<FieldState<V>, [K1, K2, K3]>,
+        b: SelectorPathValue<FieldState<V>, [K1, K2, K3]>,
+    ) => boolean,
+): UseFormFieldResult<V, SelectorPathValue<FieldState<V>, [K1, K2, K3]>>;
+export function useFormField<
+    V,
+    const K1 extends keyof FieldState<V>,
+    const K2 extends NestedKeyOf<FieldState<V>[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<FieldState<V>, [K1, K2]>>,
+    const K4 extends NestedKeyOf<
+        SelectorPathValue<FieldState<V>, [K1, K2, K3]>
+    >,
+>(
+    target: MaybeRefOrGetter<string | FieldController<V>>,
+    path: readonly [K1, K2, K3, K4],
+    eq?: (
+        a: SelectorPathValue<FieldState<V>, [K1, K2, K3, K4]>,
+        b: SelectorPathValue<FieldState<V>, [K1, K2, K3, K4]>,
+    ) => boolean,
+): UseFormFieldResult<V, SelectorPathValue<FieldState<V>, [K1, K2, K3, K4]>>;
+export function useFormField<V = Json, T = FieldState<V>>(
     target: MaybeRefOrGetter<string | FieldController<V>>,
     select: (state: FieldState<V>) => T,
     eq?: (a: T, b: T) => boolean,
-): UseFieldResult<V, T>;
-export function useField<V = Json, T = FieldState<V>>(
+): UseFormFieldResult<V, T>;
+export function useFormField<V = Json, T = FieldState<V>>(
     target: MaybeRefOrGetter<string | FieldController<V>>,
-    selectOrKey?: keyof FieldState<V> | ((state: FieldState<V>) => T),
+    selectOrKey?: StateSelector<FieldState<V>, T>,
     eq?: (a: T, b: T) => boolean,
-): UseFieldResult<V, T> {
+): UseFormFieldResult<V, T> {
     const engineRef = useFormEngineRef();
-    const scope = useScope();
+    const scope = useFormScope();
 
     const controller = computed<FieldController<V>>(() =>
         resolveFieldController<V>(
@@ -210,20 +262,11 @@ export function useField<V = Json, T = FieldState<V>>(
         ),
     );
 
-    const resolveSelector = (): ((s: FieldState<V>) => T) => {
-        if (selectOrKey === undefined) {
-            return IDENTITY as unknown as (s: FieldState<V>) => T;
-        }
-        if (typeof selectOrKey === "string") {
-            const prop = selectOrKey as keyof FieldState<V>;
-            return (s: FieldState<V>) => s[prop] as unknown as T;
-        }
-        return selectOrKey;
-    };
+    const selector = resolveStateSelector<FieldState<V>, T>(selectOrKey);
 
     const state = useExternalStoreWithSelector<FieldState<V>, T>(
         () => controller.value,
-        resolveSelector,
+        () => selector,
         () => eq ?? Object.is,
     );
 
@@ -255,19 +298,56 @@ export function useField<V = Json, T = FieldState<V>>(
     };
 }
 
-// ─── useForm ─────────────────────────────────────────────────────────────────
+// ─── useFormState ─────────────────────────────────────────────────────────────────
 
-export function useForm(): Readonly<ShallowRef<FormState>>;
-export function useForm<K extends keyof FormState>(
+export function useFormState(): Readonly<ShallowRef<FormState>>;
+export function useFormState<K extends keyof FormState>(
     key: K,
     eq?: (a: FormState[K], b: FormState[K]) => boolean,
 ): Readonly<ShallowRef<FormState[K]>>;
-export function useForm<T>(
+export function useFormState<const K1 extends keyof FormState>(
+    path: readonly [K1],
+    eq?: (a: FormState[K1], b: FormState[K1]) => boolean,
+): Readonly<ShallowRef<FormState[K1]>>;
+export function useFormState<
+    const K1 extends keyof FormState,
+    const K2 extends NestedKeyOf<FormState[K1]>,
+>(
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<FormState, [K1, K2]>,
+        b: SelectorPathValue<FormState, [K1, K2]>,
+    ) => boolean,
+): Readonly<ShallowRef<SelectorPathValue<FormState, [K1, K2]>>>;
+export function useFormState<
+    const K1 extends keyof FormState,
+    const K2 extends NestedKeyOf<FormState[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<FormState, [K1, K2]>>,
+>(
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<FormState, [K1, K2, K3]>,
+        b: SelectorPathValue<FormState, [K1, K2, K3]>,
+    ) => boolean,
+): Readonly<ShallowRef<SelectorPathValue<FormState, [K1, K2, K3]>>>;
+export function useFormState<
+    const K1 extends keyof FormState,
+    const K2 extends NestedKeyOf<FormState[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<FormState, [K1, K2]>>,
+    const K4 extends NestedKeyOf<SelectorPathValue<FormState, [K1, K2, K3]>>,
+>(
+    path: readonly [K1, K2, K3, K4],
+    eq?: (
+        a: SelectorPathValue<FormState, [K1, K2, K3, K4]>,
+        b: SelectorPathValue<FormState, [K1, K2, K3, K4]>,
+    ) => boolean,
+): Readonly<ShallowRef<SelectorPathValue<FormState, [K1, K2, K3, K4]>>>;
+export function useFormState<T>(
     select: (state: FormState) => T,
     eq?: (a: T, b: T) => boolean,
 ): Readonly<ShallowRef<T>>;
-export function useForm<T = FormState>(
-    selectOrKey?: keyof FormState | ((state: FormState) => T),
+export function useFormState<T = FormState>(
+    selectOrKey?: StateSelector<FormState, T>,
     eq?: (a: T, b: T) => boolean,
 ): Readonly<ShallowRef<T>> {
     const engineRef = useFormEngineRef();
@@ -278,32 +358,72 @@ export function useForm<T = FormState>(
             subscribe: (listener: () => void) => engine.subscribeForm(listener),
         };
     });
-    const resolveSelector = (): ((s: FormState) => T) => {
-        if (selectOrKey === undefined) {
-            return IDENTITY as unknown as (s: FormState) => T;
-        }
-        if (typeof selectOrKey === "string") {
-            const prop = selectOrKey as keyof FormState;
-            return (s: FormState) => s[prop] as unknown as T;
-        }
-        return selectOrKey;
-    };
+    const selector = resolveStateSelector<FormState, T>(selectOrKey);
     return useExternalStoreWithSelector<FormState, T>(
         () => formReadable.value,
-        resolveSelector,
+        () => selector,
         () => eq ?? Object.is,
     );
 }
 
-// ─── useScopeController ──────────────────────────────────────────────────────
+// ─── useFormScopeController ──────────────────────────────────────────────────────
 
-export function useScopeController(
+export function useFormScopeController(
     target?: MaybeRefOrGetter<string | ScopeController>,
 ): {
     readonly state: Readonly<ShallowRef<ScopeState>>;
     readonly controller: ComputedRef<ScopeController>;
 };
-export function useScopeController<T>(
+export function useFormScopeController<K extends keyof ScopeState>(
+    target: MaybeRefOrGetter<string | ScopeController> | undefined,
+    key: K,
+    eq?: (a: ScopeState[K], b: ScopeState[K]) => boolean,
+): {
+    readonly state: Readonly<ShallowRef<ScopeState[K]>>;
+    readonly controller: ComputedRef<ScopeController>;
+};
+export function useFormScopeController<const K1 extends keyof ScopeState>(
+    target: MaybeRefOrGetter<string | ScopeController> | undefined,
+    path: readonly [K1],
+    eq?: (a: ScopeState[K1], b: ScopeState[K1]) => boolean,
+): {
+    readonly state: Readonly<ShallowRef<ScopeState[K1]>>;
+    readonly controller: ComputedRef<ScopeController>;
+};
+export function useFormScopeController<
+    const K1 extends keyof ScopeState,
+    const K2 extends NestedKeyOf<ScopeState[K1]>,
+>(
+    target: MaybeRefOrGetter<string | ScopeController> | undefined,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<ScopeState, [K1, K2]>,
+        b: SelectorPathValue<ScopeState, [K1, K2]>,
+    ) => boolean,
+): {
+    readonly state: Readonly<
+        ShallowRef<SelectorPathValue<ScopeState, [K1, K2]>>
+    >;
+    readonly controller: ComputedRef<ScopeController>;
+};
+export function useFormScopeController<
+    const K1 extends keyof ScopeState,
+    const K2 extends NestedKeyOf<ScopeState[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<ScopeState, [K1, K2]>>,
+>(
+    target: MaybeRefOrGetter<string | ScopeController> | undefined,
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<ScopeState, [K1, K2, K3]>,
+        b: SelectorPathValue<ScopeState, [K1, K2, K3]>,
+    ) => boolean,
+): {
+    readonly state: Readonly<
+        ShallowRef<SelectorPathValue<ScopeState, [K1, K2, K3]>>
+    >;
+    readonly controller: ComputedRef<ScopeController>;
+};
+export function useFormScopeController<T>(
     target: MaybeRefOrGetter<string | ScopeController> | undefined,
     select: (state: ScopeState) => T,
     eq?: (a: T, b: T) => boolean,
@@ -311,16 +431,16 @@ export function useScopeController<T>(
     readonly state: Readonly<ShallowRef<T>>;
     readonly controller: ComputedRef<ScopeController>;
 };
-export function useScopeController<T = ScopeState>(
+export function useFormScopeController<T = ScopeState>(
     target?: MaybeRefOrGetter<string | ScopeController>,
-    select?: (state: ScopeState) => T,
+    select?: StateSelector<ScopeState, T>,
     eq?: (a: T, b: T) => boolean,
 ): {
     readonly state: Readonly<ShallowRef<T>>;
     readonly controller: ComputedRef<ScopeController>;
 } {
     const engineRef = useFormEngineRef();
-    const parentScope = useScope();
+    const parentScope = useFormScope();
 
     const controller = computed<ScopeController>(() => {
         const engine = engineRef.value;
@@ -337,18 +457,19 @@ export function useScopeController<T = ScopeState>(
         return engine.scope(raw);
     });
 
+    const selector = resolveStateSelector<ScopeState, T>(select);
     const state = useExternalStoreWithSelector<ScopeState, T>(
         () => controller.value,
-        () => select ?? (IDENTITY as unknown as (s: ScopeState) => T),
+        () => selector,
         () => eq ?? Object.is,
     );
 
     return { state, controller };
 }
 
-// ─── useArray ────────────────────────────────────────────────────────────────
+// ─── useFormArray ────────────────────────────────────────────────────────────────
 
-export interface UseArrayResult<T = ArrayState> {
+export interface UseFormArrayResult<T = ArrayState> {
     readonly state: Readonly<ShallowRef<T>>;
     readonly controller: ComputedRef<ArrayController>;
     readonly append: (value?: Json, opts?: ArrayMutationOptions) => void;
@@ -368,29 +489,63 @@ export interface UseArrayResult<T = ArrayState> {
     readonly registerElement: (el: unknown) => void;
 }
 
-export function useArray(
+export function useFormArray(
     target: MaybeRefOrGetter<string | ArrayController>,
-): UseArrayResult<ArrayState>;
-export function useArray<T>(
+): UseFormArrayResult<ArrayState>;
+export function useFormArray<K extends keyof ArrayState>(
+    target: MaybeRefOrGetter<string | ArrayController>,
+    key: K,
+    eq?: (a: ArrayState[K], b: ArrayState[K]) => boolean,
+): UseFormArrayResult<ArrayState[K]>;
+export function useFormArray<const K1 extends keyof ArrayState>(
+    target: MaybeRefOrGetter<string | ArrayController>,
+    path: readonly [K1],
+    eq?: (a: ArrayState[K1], b: ArrayState[K1]) => boolean,
+): UseFormArrayResult<ArrayState[K1]>;
+export function useFormArray<
+    const K1 extends keyof ArrayState,
+    const K2 extends NestedKeyOf<ArrayState[K1]>,
+>(
+    target: MaybeRefOrGetter<string | ArrayController>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<ArrayState, [K1, K2]>,
+        b: SelectorPathValue<ArrayState, [K1, K2]>,
+    ) => boolean,
+): UseFormArrayResult<SelectorPathValue<ArrayState, [K1, K2]>>;
+export function useFormArray<
+    const K1 extends keyof ArrayState,
+    const K2 extends NestedKeyOf<ArrayState[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<ArrayState, [K1, K2]>>,
+>(
+    target: MaybeRefOrGetter<string | ArrayController>,
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<ArrayState, [K1, K2, K3]>,
+        b: SelectorPathValue<ArrayState, [K1, K2, K3]>,
+    ) => boolean,
+): UseFormArrayResult<SelectorPathValue<ArrayState, [K1, K2, K3]>>;
+export function useFormArray<T>(
     target: MaybeRefOrGetter<string | ArrayController>,
     select: (state: ArrayState) => T,
     eq?: (a: T, b: T) => boolean,
-): UseArrayResult<T>;
-export function useArray<T = ArrayState>(
+): UseFormArrayResult<T>;
+export function useFormArray<T = ArrayState>(
     target: MaybeRefOrGetter<string | ArrayController>,
-    select?: (state: ArrayState) => T,
+    select?: StateSelector<ArrayState, T>,
     eq?: (a: T, b: T) => boolean,
-): UseArrayResult<T> {
+): UseFormArrayResult<T> {
     const engineRef = useFormEngineRef();
-    const scope = useScope();
+    const scope = useFormScope();
 
     const controller = computed<ArrayController>(() =>
         resolveArrayController(toValue(target), engineRef.value, scope.value),
     );
 
+    const selector = resolveStateSelector<ArrayState, T>(select);
     const state = useExternalStoreWithSelector<ArrayState, T>(
         () => controller.value,
-        () => select ?? (IDENTITY as unknown as (s: ArrayState) => T),
+        () => selector,
         () => eq ?? Object.is,
     );
 
@@ -419,15 +574,66 @@ export function useArray<T = ArrayState>(
     };
 }
 
-// ─── useDynamicGroup ─────────────────────────────────────────────────────────
+// ─── useFormDynamicGroup ─────────────────────────────────────────────────────────
 
-export function useDynamicGroup(
+export function useFormDynamicGroup(
     target: MaybeRefOrGetter<string | DynamicGroupController>,
 ): {
     readonly state: Readonly<ShallowRef<DynamicGroupState>>;
     readonly controller: ComputedRef<DynamicGroupController>;
 };
-export function useDynamicGroup<T>(
+export function useFormDynamicGroup<K extends keyof DynamicGroupState>(
+    target: MaybeRefOrGetter<string | DynamicGroupController>,
+    key: K,
+    eq?: (a: DynamicGroupState[K], b: DynamicGroupState[K]) => boolean,
+): {
+    readonly state: Readonly<ShallowRef<DynamicGroupState[K]>>;
+    readonly controller: ComputedRef<DynamicGroupController>;
+};
+export function useFormDynamicGroup<const K1 extends keyof DynamicGroupState>(
+    target: MaybeRefOrGetter<string | DynamicGroupController>,
+    path: readonly [K1],
+    eq?: (a: DynamicGroupState[K1], b: DynamicGroupState[K1]) => boolean,
+): {
+    readonly state: Readonly<ShallowRef<DynamicGroupState[K1]>>;
+    readonly controller: ComputedRef<DynamicGroupController>;
+};
+export function useFormDynamicGroup<
+    const K1 extends keyof DynamicGroupState,
+    const K2 extends NestedKeyOf<DynamicGroupState[K1]>,
+>(
+    target: MaybeRefOrGetter<string | DynamicGroupController>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<DynamicGroupState, [K1, K2]>,
+        b: SelectorPathValue<DynamicGroupState, [K1, K2]>,
+    ) => boolean,
+): {
+    readonly state: Readonly<
+        ShallowRef<SelectorPathValue<DynamicGroupState, [K1, K2]>>
+    >;
+    readonly controller: ComputedRef<DynamicGroupController>;
+};
+export function useFormDynamicGroup<
+    const K1 extends keyof DynamicGroupState,
+    const K2 extends NestedKeyOf<DynamicGroupState[K1]>,
+    const K3 extends NestedKeyOf<
+        SelectorPathValue<DynamicGroupState, [K1, K2]>
+    >,
+>(
+    target: MaybeRefOrGetter<string | DynamicGroupController>,
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<DynamicGroupState, [K1, K2, K3]>,
+        b: SelectorPathValue<DynamicGroupState, [K1, K2, K3]>,
+    ) => boolean,
+): {
+    readonly state: Readonly<
+        ShallowRef<SelectorPathValue<DynamicGroupState, [K1, K2, K3]>>
+    >;
+    readonly controller: ComputedRef<DynamicGroupController>;
+};
+export function useFormDynamicGroup<T>(
     target: MaybeRefOrGetter<string | DynamicGroupController>,
     select: (state: DynamicGroupState) => T,
     eq?: (a: T, b: T) => boolean,
@@ -435,16 +641,16 @@ export function useDynamicGroup<T>(
     readonly state: Readonly<ShallowRef<T>>;
     readonly controller: ComputedRef<DynamicGroupController>;
 };
-export function useDynamicGroup<T = DynamicGroupState>(
+export function useFormDynamicGroup<T = DynamicGroupState>(
     target: MaybeRefOrGetter<string | DynamicGroupController>,
-    select?: (state: DynamicGroupState) => T,
+    select?: StateSelector<DynamicGroupState, T>,
     eq?: (a: T, b: T) => boolean,
 ): {
     readonly state: Readonly<ShallowRef<T>>;
     readonly controller: ComputedRef<DynamicGroupController>;
 } {
     const engineRef = useFormEngineRef();
-    const scope = useScope();
+    const scope = useFormScope();
 
     const controller = computed<DynamicGroupController>(() => {
         const raw = toValue(target);
@@ -459,29 +665,54 @@ export function useDynamicGroup<T = DynamicGroupState>(
         return engine.dynamicGroup(raw);
     });
 
+    const selector = resolveStateSelector<DynamicGroupState, T>(select);
     const state = useExternalStoreWithSelector<DynamicGroupState, T>(
         () => controller.value.state,
-        () => select ?? (IDENTITY as unknown as (s: DynamicGroupState) => T),
+        () => selector,
         () => eq ?? Object.is,
     );
 
     return { state, controller };
 }
 
-// ─── useContent ──────────────────────────────────────────────────────────────
+// ─── useFormContent ──────────────────────────────────────────────────────────────
 
-export interface UseContentScopeOptions {
+export interface UseFormContentScopeOptions {
     readonly scopePath?: MaybeRefOrGetter<DataPath | undefined>;
 }
 
-export function useContent(
+export function useFormContent(
     target: MaybeRefOrGetter<string | ContentController>,
-    scope?: DataPath | Ref<DataPath | undefined> | UseContentScopeOptions,
+    scope?: DataPath | Ref<DataPath | undefined> | UseFormContentScopeOptions,
 ): {
     readonly state: Readonly<ShallowRef<ContentState>>;
     readonly controller: ComputedRef<ContentController>;
 };
-export function useContent<T>(
+export function useFormContent<const K1 extends keyof ContentState>(
+    target: MaybeRefOrGetter<string | ContentController>,
+    path: readonly [K1],
+    eq?: (a: ContentState[K1], b: ContentState[K1]) => boolean,
+): {
+    readonly state: Readonly<ShallowRef<ContentState[K1]>>;
+    readonly controller: ComputedRef<ContentController>;
+};
+export function useFormContent<
+    const K1 extends keyof ContentState,
+    const K2 extends NestedKeyOf<ContentState[K1]>,
+>(
+    target: MaybeRefOrGetter<string | ContentController>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<ContentState, [K1, K2]>,
+        b: SelectorPathValue<ContentState, [K1, K2]>,
+    ) => boolean,
+): {
+    readonly state: Readonly<
+        ShallowRef<SelectorPathValue<ContentState, [K1, K2]>>
+    >;
+    readonly controller: ComputedRef<ContentController>;
+};
+export function useFormContent<T>(
     target: MaybeRefOrGetter<string | ContentController>,
     select: (state: ContentState) => T,
     eq?: (a: T, b: T) => boolean,
@@ -489,12 +720,13 @@ export function useContent<T>(
     readonly state: Readonly<ShallowRef<T>>;
     readonly controller: ComputedRef<ContentController>;
 };
-export function useContent<T = ContentState>(
+export function useFormContent<T = ContentState>(
     target: MaybeRefOrGetter<string | ContentController>,
     selectOrScope?:
         | DataPath
         | Ref<DataPath | undefined>
-        | UseContentScopeOptions
+        | UseFormContentScopeOptions
+        | readonly string[]
         | ((state: ContentState) => T),
     eq?: (a: T, b: T) => boolean,
 ): {
@@ -502,7 +734,8 @@ export function useContent<T = ContentState>(
     readonly controller: ComputedRef<ContentController>;
 } {
     const engineRef = useFormEngineRef();
-    const isSelector = typeof selectOrScope === "function";
+    const isSelector =
+        typeof selectOrScope === "function" || Array.isArray(selectOrScope);
 
     const controller = computed<ContentController>(() => {
         const raw = toValue(target);
@@ -520,21 +753,25 @@ export function useContent<T = ContentState>(
         return engineRef.value.content(raw, sp);
     });
 
+    const selector = resolveStateSelector<ContentState, T>(
+        isSelector
+            ? (selectOrScope as
+                  | readonly string[]
+                  | ((state: ContentState) => T))
+            : undefined,
+    );
     const state = useExternalStoreWithSelector<ContentState, T>(
         () => controller.value,
-        () =>
-            isSelector
-                ? (selectOrScope as (state: ContentState) => T)
-                : (IDENTITY as unknown as (s: ContentState) => T),
+        () => selector,
         () => eq ?? Object.is,
     );
 
     return { state, controller };
 }
 
-// ─── useWizard ───────────────────────────────────────────────────────────────
+// ─── useFormWizard ───────────────────────────────────────────────────────────────
 
-export interface UseWizardResult {
+export interface UseFormWizardResult {
     readonly steps: Readonly<ShallowRef<readonly StepInfo[]>>;
     readonly current: Readonly<ShallowRef<number>>;
     readonly canNext: Readonly<ShallowRef<boolean>>;
@@ -547,7 +784,7 @@ export interface UseWizardResult {
     readonly controller: WizardController;
 }
 
-export function useWizard(): UseWizardResult {
+export function useFormWizard(): UseFormWizardResult {
     const engineRef = useFormEngineRef();
     const controllerRef = computed<WizardController>(() => {
         const engine = engineRef.value as FormEngine & {
@@ -555,7 +792,7 @@ export function useWizard(): UseWizardResult {
         };
         if (typeof engine.wizard !== "function") {
             throw new Error(
-                "@formgraph/vue: useWizard() requires the wizard plugin to be installed on the engine.",
+                "@formgraph/vue: useFormWizard() requires the wizard plugin to be installed on the engine.",
             );
         }
         return engine.wizard();

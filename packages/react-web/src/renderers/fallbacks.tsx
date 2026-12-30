@@ -9,8 +9,8 @@ import type {
     FieldController,
 } from "@formgraph/engine/core";
 import {
-    useContent,
-    useField,
+    useFormContent,
+    useFormField,
     useRegisterElement,
     type FallbackRendererProps,
     type FieldRendererProps,
@@ -23,7 +23,7 @@ import { Fragment } from "react";
  * Shown by default in development builds when no renderer matches a field.
  */
 export function DiagnosticFallback({ controller, node }: FieldRendererProps) {
-    const { state, ids, onFocus, onBlur } = useField(controller);
+    const { state, ids, onFocus, onBlur } = useFormField(controller);
     const ref = useRegisterElement(controller);
     const hasFeedback = state.feedback.length > 0;
     const describedBy = describeBy(
@@ -85,7 +85,7 @@ export function DiagnosticFallback({ controller, node }: FieldRendererProps) {
  * Shown by default in production builds when no renderer matches a field.
  */
 export function ReadOnlyFallback({ controller, node }: FieldRendererProps) {
-    const { state, ids, onFocus, onBlur } = useField(controller);
+    const { state, ids, onFocus, onBlur } = useFormField(controller);
     const ref = useRegisterElement(controller);
     const hasFeedback = state.feedback.length > 0;
     const describedBy = describeBy(
@@ -136,7 +136,7 @@ function BuiltInContentFallback({
 }: {
     readonly controller: ContentController;
 }) {
-    const { state } = useContent(controller);
+    const { state } = useFormContent(controller);
     return (
         <div>
             {state.label ? <p>{state.label}</p> : null}

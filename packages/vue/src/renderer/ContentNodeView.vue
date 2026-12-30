@@ -3,7 +3,7 @@ import { resolveDataPath } from "@formgraph/binding-core";
 import type { CompiledNode, Content } from "@formgraph/schema";
 import { computed } from "vue";
 
-import { useContent } from "../composables.js";
+import { useFormContent } from "../composables.js";
 import type { WalkContext } from "./walkContext.js";
 
 defineOptions({ name: "FormGraphContentNodeView" });
@@ -15,7 +15,7 @@ const props = defineProps<{
     readonly ctx: WalkContext;
 }>();
 
-const { state, controller } = useContent(() => {
+const { state, controller } = useFormContent(() => {
     const scopePath =
         props.rowIndices.length > 0 && props.compiled.dataScope.includes("[*]")
             ? resolveDataPath(props.compiled.dataScope, props.rowIndices)

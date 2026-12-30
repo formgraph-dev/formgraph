@@ -38,7 +38,7 @@
 - JSON Logic evaluator with dependency inference, step budget, `fn` registry.
 - Conditions and hidden policy.
 - Sync validation, implied rules ([01 §3.3.1](./01-schema-contract.md#331-implied-rules)), severity, and the error model, including `setInputError`. Regex engine hook ([06 §2.2](./06-validation.md#22-regex-safety)).
-- Minimal React adapter: `useField`.
+- Minimal React adapter: `useFormField`.
 - Realistic benchmark: 1,000 fields / 100 rows, including dependents and validation. Keystroke tick under 1ms p95 on M1-class hardware.
 - Property tests (precedence, array operations) and contract fuzzing (random valid contracts → no crashes, no cycles missed) start here and grow with each milestone.
 

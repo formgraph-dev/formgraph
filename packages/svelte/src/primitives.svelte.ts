@@ -1,7 +1,12 @@
 import {
     resolveRelativeDataPath,
+    resolveStateSelector,
     shallowEqual,
     subscribeShared,
+    type NestedKeyOf,
+    type SelectorPath,
+    type SelectorPathValue,
+    type StateSelector,
 } from "@formgraph/binding-core";
 import type {
     StepInfo,
@@ -30,9 +35,9 @@ import type { DataPath, Json } from "@formgraph/schema";
 import { untrack } from "svelte";
 import { createSubscriber } from "svelte/reactivity";
 
-import { useFormEngineGetter, useScope } from "./context.js";
+import { useFormEngineGetter, useFormScope } from "./context.js";
 
-export { shallowEqual };
+export { shallowEqual, type SelectorPath, type SelectorPathValue };
 
 export type MaybeGetter<T> = T | (() => T);
 
@@ -44,8 +49,6 @@ export interface SvelteReadable<T> {
     readonly current: T;
     subscribe(run: (value: T) => void): () => void;
 }
-
-const IDENTITY = <T>(x: T): T => x;
 
 function resolveMaybeGetter<T>(value: MaybeGetter<T>): T {
     return typeof value === "function" ? (value as () => T)() : value;
@@ -244,9 +247,9 @@ function resolveArrayController(
     return engine.array(target);
 }
 
-// ─── useField ────────────────────────────────────────────────────────────────
+// ─── useFormField ────────────────────────────────────────────────────────────────
 
-export interface UseFieldResult<V = Json, T = FieldState<V>> {
+export interface UseFormFieldResult<V = Json, T = FieldState<V>> {
     readonly state: SvelteReadable<T>;
     readonly setValue: (value: V) => void;
     readonly onChange: (value: V) => void;
@@ -257,29 +260,78 @@ export interface UseFieldResult<V = Json, T = FieldState<V>> {
     readonly registerElement: (el: unknown) => () => void;
 }
 
-export function useField<V = Json>(
+export function useFormField<V = Json>(
     target: MaybeGetter<string | FieldController<V>>,
-): UseFieldResult<V, FieldState<V>>;
-export function useField<
+): UseFormFieldResult<V, FieldState<V>>;
+export function useFormField<
     V = Json,
     K extends keyof FieldState<V> = keyof FieldState<V>,
 >(
     target: MaybeGetter<string | FieldController<V>>,
     key: K,
     eq?: (a: FieldState<V>[K], b: FieldState<V>[K]) => boolean,
-): UseFieldResult<V, FieldState<V>[K]>;
-export function useField<V = Json, T = FieldState<V>>(
+): UseFormFieldResult<V, FieldState<V>[K]>;
+export function useFormField<
+    V = Json,
+    const K1 extends keyof FieldState<V> = keyof FieldState<V>,
+>(
+    target: MaybeGetter<string | FieldController<V>>,
+    path: readonly [K1],
+    eq?: (a: FieldState<V>[K1], b: FieldState<V>[K1]) => boolean,
+): UseFormFieldResult<V, FieldState<V>[K1]>;
+export function useFormField<
+    V,
+    const K1 extends keyof FieldState<V>,
+    const K2 extends NestedKeyOf<FieldState<V>[K1]>,
+>(
+    target: MaybeGetter<string | FieldController<V>>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<FieldState<V>, [K1, K2]>,
+        b: SelectorPathValue<FieldState<V>, [K1, K2]>,
+    ) => boolean,
+): UseFormFieldResult<V, SelectorPathValue<FieldState<V>, [K1, K2]>>;
+export function useFormField<
+    V,
+    const K1 extends keyof FieldState<V>,
+    const K2 extends NestedKeyOf<FieldState<V>[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<FieldState<V>, [K1, K2]>>,
+>(
+    target: MaybeGetter<string | FieldController<V>>,
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<FieldState<V>, [K1, K2, K3]>,
+        b: SelectorPathValue<FieldState<V>, [K1, K2, K3]>,
+    ) => boolean,
+): UseFormFieldResult<V, SelectorPathValue<FieldState<V>, [K1, K2, K3]>>;
+export function useFormField<
+    V,
+    const K1 extends keyof FieldState<V>,
+    const K2 extends NestedKeyOf<FieldState<V>[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<FieldState<V>, [K1, K2]>>,
+    const K4 extends NestedKeyOf<
+        SelectorPathValue<FieldState<V>, [K1, K2, K3]>
+    >,
+>(
+    target: MaybeGetter<string | FieldController<V>>,
+    path: readonly [K1, K2, K3, K4],
+    eq?: (
+        a: SelectorPathValue<FieldState<V>, [K1, K2, K3, K4]>,
+        b: SelectorPathValue<FieldState<V>, [K1, K2, K3, K4]>,
+    ) => boolean,
+): UseFormFieldResult<V, SelectorPathValue<FieldState<V>, [K1, K2, K3, K4]>>;
+export function useFormField<V = Json, T = FieldState<V>>(
     target: MaybeGetter<string | FieldController<V>>,
     select: (state: FieldState<V>) => T,
     eq?: (a: T, b: T) => boolean,
-): UseFieldResult<V, T>;
-export function useField<V = Json, T = FieldState<V>>(
+): UseFormFieldResult<V, T>;
+export function useFormField<V = Json, T = FieldState<V>>(
     target: MaybeGetter<string | FieldController<V>>,
-    selectOrKey?: keyof FieldState<V> | ((state: FieldState<V>) => T),
+    selectOrKey?: StateSelector<FieldState<V>, T>,
     eq?: (a: T, b: T) => boolean,
-): UseFieldResult<V, T> {
+): UseFormFieldResult<V, T> {
     const getEngine = useFormEngineGetter();
-    const getScope = useScope();
+    const getScope = useFormScope();
 
     const controller = $derived.by<FieldController<V>>(() =>
         resolveFieldController<V>(
@@ -289,20 +341,11 @@ export function useField<V = Json, T = FieldState<V>>(
         ),
     );
 
-    const resolveSelector = (): ((s: FieldState<V>) => T) => {
-        if (selectOrKey === undefined) {
-            return IDENTITY as unknown as (s: FieldState<V>) => T;
-        }
-        if (typeof selectOrKey === "string") {
-            const prop = selectOrKey as keyof FieldState<V>;
-            return (s: FieldState<V>) => s[prop] as unknown as T;
-        }
-        return selectOrKey;
-    };
+    const selector = resolveStateSelector<FieldState<V>, T>(selectOrKey);
 
     const state = useExternalStoreWithSelector<FieldState<V>, T>(
         () => controller,
-        resolveSelector,
+        () => selector,
         () => eq ?? Object.is,
     );
 
@@ -328,19 +371,56 @@ export function useField<V = Json, T = FieldState<V>>(
     };
 }
 
-// ─── useForm ─────────────────────────────────────────────────────────────────
+// ─── useFormState ─────────────────────────────────────────────────────────────────
 
-export function useForm(): SvelteReadable<FormState>;
-export function useForm<K extends keyof FormState>(
+export function useFormState(): SvelteReadable<FormState>;
+export function useFormState<K extends keyof FormState>(
     key: K,
     eq?: (a: FormState[K], b: FormState[K]) => boolean,
 ): SvelteReadable<FormState[K]>;
-export function useForm<T>(
+export function useFormState<const K1 extends keyof FormState>(
+    path: readonly [K1],
+    eq?: (a: FormState[K1], b: FormState[K1]) => boolean,
+): SvelteReadable<FormState[K1]>;
+export function useFormState<
+    const K1 extends keyof FormState,
+    const K2 extends NestedKeyOf<FormState[K1]>,
+>(
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<FormState, [K1, K2]>,
+        b: SelectorPathValue<FormState, [K1, K2]>,
+    ) => boolean,
+): SvelteReadable<SelectorPathValue<FormState, [K1, K2]>>;
+export function useFormState<
+    const K1 extends keyof FormState,
+    const K2 extends NestedKeyOf<FormState[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<FormState, [K1, K2]>>,
+>(
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<FormState, [K1, K2, K3]>,
+        b: SelectorPathValue<FormState, [K1, K2, K3]>,
+    ) => boolean,
+): SvelteReadable<SelectorPathValue<FormState, [K1, K2, K3]>>;
+export function useFormState<
+    const K1 extends keyof FormState,
+    const K2 extends NestedKeyOf<FormState[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<FormState, [K1, K2]>>,
+    const K4 extends NestedKeyOf<SelectorPathValue<FormState, [K1, K2, K3]>>,
+>(
+    path: readonly [K1, K2, K3, K4],
+    eq?: (
+        a: SelectorPathValue<FormState, [K1, K2, K3, K4]>,
+        b: SelectorPathValue<FormState, [K1, K2, K3, K4]>,
+    ) => boolean,
+): SvelteReadable<SelectorPathValue<FormState, [K1, K2, K3, K4]>>;
+export function useFormState<T>(
     select: (state: FormState) => T,
     eq?: (a: T, b: T) => boolean,
 ): SvelteReadable<T>;
-export function useForm<T = FormState>(
-    selectOrKey?: keyof FormState | ((state: FormState) => T),
+export function useFormState<T = FormState>(
+    selectOrKey?: StateSelector<FormState, T>,
     eq?: (a: T, b: T) => boolean,
 ): SvelteReadable<T> {
     const getEngine = useFormEngineGetter();
@@ -351,32 +431,68 @@ export function useForm<T = FormState>(
             subscribe: (listener: () => void) => engine.subscribeForm(listener),
         };
     });
-    const resolveSelector = (): ((s: FormState) => T) => {
-        if (selectOrKey === undefined) {
-            return IDENTITY as unknown as (s: FormState) => T;
-        }
-        if (typeof selectOrKey === "string") {
-            const prop = selectOrKey as keyof FormState;
-            return (s: FormState) => s[prop] as unknown as T;
-        }
-        return selectOrKey;
-    };
+    const selector = resolveStateSelector<FormState, T>(selectOrKey);
     return useExternalStoreWithSelector<FormState, T>(
         () => formReadable,
-        resolveSelector,
+        () => selector,
         () => eq ?? Object.is,
     );
 }
 
-// ─── useScopeController ──────────────────────────────────────────────────────
+// ─── useFormScopeController ──────────────────────────────────────────────────────
 
-export function useScopeController(
+export function useFormScopeController(
     target?: MaybeGetter<string | ScopeController>,
 ): {
     readonly state: SvelteReadable<ScopeState>;
     readonly controller: () => ScopeController;
 };
-export function useScopeController<T>(
+export function useFormScopeController<K extends keyof ScopeState>(
+    target: MaybeGetter<string | ScopeController> | undefined,
+    key: K,
+    eq?: (a: ScopeState[K], b: ScopeState[K]) => boolean,
+): {
+    readonly state: SvelteReadable<ScopeState[K]>;
+    readonly controller: () => ScopeController;
+};
+export function useFormScopeController<const K1 extends keyof ScopeState>(
+    target: MaybeGetter<string | ScopeController> | undefined,
+    path: readonly [K1],
+    eq?: (a: ScopeState[K1], b: ScopeState[K1]) => boolean,
+): {
+    readonly state: SvelteReadable<ScopeState[K1]>;
+    readonly controller: () => ScopeController;
+};
+export function useFormScopeController<
+    const K1 extends keyof ScopeState,
+    const K2 extends NestedKeyOf<ScopeState[K1]>,
+>(
+    target: MaybeGetter<string | ScopeController> | undefined,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<ScopeState, [K1, K2]>,
+        b: SelectorPathValue<ScopeState, [K1, K2]>,
+    ) => boolean,
+): {
+    readonly state: SvelteReadable<SelectorPathValue<ScopeState, [K1, K2]>>;
+    readonly controller: () => ScopeController;
+};
+export function useFormScopeController<
+    const K1 extends keyof ScopeState,
+    const K2 extends NestedKeyOf<ScopeState[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<ScopeState, [K1, K2]>>,
+>(
+    target: MaybeGetter<string | ScopeController> | undefined,
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<ScopeState, [K1, K2, K3]>,
+        b: SelectorPathValue<ScopeState, [K1, K2, K3]>,
+    ) => boolean,
+): {
+    readonly state: SvelteReadable<SelectorPathValue<ScopeState, [K1, K2, K3]>>;
+    readonly controller: () => ScopeController;
+};
+export function useFormScopeController<T>(
     target: MaybeGetter<string | ScopeController> | undefined,
     select: (state: ScopeState) => T,
     eq?: (a: T, b: T) => boolean,
@@ -384,16 +500,16 @@ export function useScopeController<T>(
     readonly state: SvelteReadable<T>;
     readonly controller: () => ScopeController;
 };
-export function useScopeController<T = ScopeState>(
+export function useFormScopeController<T = ScopeState>(
     target?: MaybeGetter<string | ScopeController>,
-    select?: (state: ScopeState) => T,
+    select?: StateSelector<ScopeState, T>,
     eq?: (a: T, b: T) => boolean,
 ): {
     readonly state: SvelteReadable<T>;
     readonly controller: () => ScopeController;
 } {
     const getEngine = useFormEngineGetter();
-    const getParentScope = useScope();
+    const getParentScope = useFormScope();
 
     const controller = $derived.by<ScopeController>(() => {
         const engine = getEngine();
@@ -411,18 +527,19 @@ export function useScopeController<T = ScopeState>(
         return engine.scope(raw);
     });
 
+    const selector = resolveStateSelector<ScopeState, T>(select);
     const state = useExternalStoreWithSelector<ScopeState, T>(
         () => controller,
-        () => select ?? (IDENTITY as unknown as (s: ScopeState) => T),
+        () => selector,
         () => eq ?? Object.is,
     );
 
     return { state, controller: () => controller };
 }
 
-// ─── useArray ────────────────────────────────────────────────────────────────
+// ─── useFormArray ────────────────────────────────────────────────────────────────
 
-export interface UseArrayResult<T = ArrayState> {
+export interface UseFormArrayResult<T = ArrayState> {
     readonly state: SvelteReadable<T>;
     readonly controller: () => ArrayController;
     readonly append: (value?: Json, opts?: ArrayMutationOptions) => void;
@@ -442,21 +559,54 @@ export interface UseArrayResult<T = ArrayState> {
     readonly registerElement: (el: unknown) => () => void;
 }
 
-export function useArray(
+export function useFormArray(
     target: MaybeGetter<string | ArrayController>,
-): UseArrayResult<ArrayState>;
-export function useArray<T>(
+): UseFormArrayResult<ArrayState>;
+export function useFormArray<K extends keyof ArrayState>(
+    target: MaybeGetter<string | ArrayController>,
+    key: K,
+    eq?: (a: ArrayState[K], b: ArrayState[K]) => boolean,
+): UseFormArrayResult<ArrayState[K]>;
+export function useFormArray<const K1 extends keyof ArrayState>(
+    target: MaybeGetter<string | ArrayController>,
+    path: readonly [K1],
+    eq?: (a: ArrayState[K1], b: ArrayState[K1]) => boolean,
+): UseFormArrayResult<ArrayState[K1]>;
+export function useFormArray<
+    const K1 extends keyof ArrayState,
+    const K2 extends NestedKeyOf<ArrayState[K1]>,
+>(
+    target: MaybeGetter<string | ArrayController>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<ArrayState, [K1, K2]>,
+        b: SelectorPathValue<ArrayState, [K1, K2]>,
+    ) => boolean,
+): UseFormArrayResult<SelectorPathValue<ArrayState, [K1, K2]>>;
+export function useFormArray<
+    const K1 extends keyof ArrayState,
+    const K2 extends NestedKeyOf<ArrayState[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<ArrayState, [K1, K2]>>,
+>(
+    target: MaybeGetter<string | ArrayController>,
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<ArrayState, [K1, K2, K3]>,
+        b: SelectorPathValue<ArrayState, [K1, K2, K3]>,
+    ) => boolean,
+): UseFormArrayResult<SelectorPathValue<ArrayState, [K1, K2, K3]>>;
+export function useFormArray<T>(
     target: MaybeGetter<string | ArrayController>,
     select: (state: ArrayState) => T,
     eq?: (a: T, b: T) => boolean,
-): UseArrayResult<T>;
-export function useArray<T = ArrayState>(
+): UseFormArrayResult<T>;
+export function useFormArray<T = ArrayState>(
     target: MaybeGetter<string | ArrayController>,
-    select?: (state: ArrayState) => T,
+    select?: StateSelector<ArrayState, T>,
     eq?: (a: T, b: T) => boolean,
-): UseArrayResult<T> {
+): UseFormArrayResult<T> {
     const getEngine = useFormEngineGetter();
-    const getScope = useScope();
+    const getScope = useFormScope();
 
     const controller = $derived.by<ArrayController>(() =>
         resolveArrayController(
@@ -466,9 +616,10 @@ export function useArray<T = ArrayState>(
         ),
     );
 
+    const selector = resolveStateSelector<ArrayState, T>(select);
     const state = useExternalStoreWithSelector<ArrayState, T>(
         () => controller,
-        () => select ?? (IDENTITY as unknown as (s: ArrayState) => T),
+        () => selector,
         () => eq ?? Object.is,
     );
 
@@ -497,15 +648,66 @@ export function useArray<T = ArrayState>(
     };
 }
 
-// ─── useDynamicGroup ─────────────────────────────────────────────────────────
+// ─── useFormDynamicGroup ─────────────────────────────────────────────────────────
 
-export function useDynamicGroup(
+export function useFormDynamicGroup(
     target: MaybeGetter<string | DynamicGroupController>,
 ): {
     readonly state: SvelteReadable<DynamicGroupState>;
     readonly controller: () => DynamicGroupController;
 };
-export function useDynamicGroup<T>(
+export function useFormDynamicGroup<K extends keyof DynamicGroupState>(
+    target: MaybeGetter<string | DynamicGroupController>,
+    key: K,
+    eq?: (a: DynamicGroupState[K], b: DynamicGroupState[K]) => boolean,
+): {
+    readonly state: SvelteReadable<DynamicGroupState[K]>;
+    readonly controller: () => DynamicGroupController;
+};
+export function useFormDynamicGroup<const K1 extends keyof DynamicGroupState>(
+    target: MaybeGetter<string | DynamicGroupController>,
+    path: readonly [K1],
+    eq?: (a: DynamicGroupState[K1], b: DynamicGroupState[K1]) => boolean,
+): {
+    readonly state: SvelteReadable<DynamicGroupState[K1]>;
+    readonly controller: () => DynamicGroupController;
+};
+export function useFormDynamicGroup<
+    const K1 extends keyof DynamicGroupState,
+    const K2 extends NestedKeyOf<DynamicGroupState[K1]>,
+>(
+    target: MaybeGetter<string | DynamicGroupController>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<DynamicGroupState, [K1, K2]>,
+        b: SelectorPathValue<DynamicGroupState, [K1, K2]>,
+    ) => boolean,
+): {
+    readonly state: SvelteReadable<
+        SelectorPathValue<DynamicGroupState, [K1, K2]>
+    >;
+    readonly controller: () => DynamicGroupController;
+};
+export function useFormDynamicGroup<
+    const K1 extends keyof DynamicGroupState,
+    const K2 extends NestedKeyOf<DynamicGroupState[K1]>,
+    const K3 extends NestedKeyOf<
+        SelectorPathValue<DynamicGroupState, [K1, K2]>
+    >,
+>(
+    target: MaybeGetter<string | DynamicGroupController>,
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<DynamicGroupState, [K1, K2, K3]>,
+        b: SelectorPathValue<DynamicGroupState, [K1, K2, K3]>,
+    ) => boolean,
+): {
+    readonly state: SvelteReadable<
+        SelectorPathValue<DynamicGroupState, [K1, K2, K3]>
+    >;
+    readonly controller: () => DynamicGroupController;
+};
+export function useFormDynamicGroup<T>(
     target: MaybeGetter<string | DynamicGroupController>,
     select: (state: DynamicGroupState) => T,
     eq?: (a: T, b: T) => boolean,
@@ -513,16 +715,16 @@ export function useDynamicGroup<T>(
     readonly state: SvelteReadable<T>;
     readonly controller: () => DynamicGroupController;
 };
-export function useDynamicGroup<T = DynamicGroupState>(
+export function useFormDynamicGroup<T = DynamicGroupState>(
     target: MaybeGetter<string | DynamicGroupController>,
-    select?: (state: DynamicGroupState) => T,
+    select?: StateSelector<DynamicGroupState, T>,
     eq?: (a: T, b: T) => boolean,
 ): {
     readonly state: SvelteReadable<T>;
     readonly controller: () => DynamicGroupController;
 } {
     const getEngine = useFormEngineGetter();
-    const getScope = useScope();
+    const getScope = useFormScope();
 
     const controller = $derived.by<DynamicGroupController>(() => {
         const raw = resolveMaybeGetter(target);
@@ -537,29 +739,52 @@ export function useDynamicGroup<T = DynamicGroupState>(
         return engine.dynamicGroup(raw);
     });
 
+    const selector = resolveStateSelector<DynamicGroupState, T>(select);
     const state = useExternalStoreWithSelector<DynamicGroupState, T>(
         () => controller.state,
-        () => select ?? (IDENTITY as unknown as (s: DynamicGroupState) => T),
+        () => selector,
         () => eq ?? Object.is,
     );
 
     return { state, controller: () => controller };
 }
 
-// ─── useContent ──────────────────────────────────────────────────────────────
+// ─── useFormContent ──────────────────────────────────────────────────────────────
 
-export interface UseContentScopeOptions {
+export interface UseFormContentScopeOptions {
     readonly scopePath?: MaybeGetter<DataPath | undefined>;
 }
 
-export function useContent(
+export function useFormContent(
     target: MaybeGetter<string | ContentController>,
-    scope?: DataPath | UseContentScopeOptions,
+    scope?: DataPath | UseFormContentScopeOptions,
 ): {
     readonly state: SvelteReadable<ContentState>;
     readonly controller: () => ContentController;
 };
-export function useContent<T>(
+export function useFormContent<const K1 extends keyof ContentState>(
+    target: MaybeGetter<string | ContentController>,
+    path: readonly [K1],
+    eq?: (a: ContentState[K1], b: ContentState[K1]) => boolean,
+): {
+    readonly state: SvelteReadable<ContentState[K1]>;
+    readonly controller: () => ContentController;
+};
+export function useFormContent<
+    const K1 extends keyof ContentState,
+    const K2 extends NestedKeyOf<ContentState[K1]>,
+>(
+    target: MaybeGetter<string | ContentController>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<ContentState, [K1, K2]>,
+        b: SelectorPathValue<ContentState, [K1, K2]>,
+    ) => boolean,
+): {
+    readonly state: SvelteReadable<SelectorPathValue<ContentState, [K1, K2]>>;
+    readonly controller: () => ContentController;
+};
+export function useFormContent<T>(
     target: MaybeGetter<string | ContentController>,
     select: (state: ContentState) => T,
     eq?: (a: T, b: T) => boolean,
@@ -567,11 +792,12 @@ export function useContent<T>(
     readonly state: SvelteReadable<T>;
     readonly controller: () => ContentController;
 };
-export function useContent<T = ContentState>(
+export function useFormContent<T = ContentState>(
     target: MaybeGetter<string | ContentController>,
     selectOrScope?:
         | DataPath
-        | UseContentScopeOptions
+        | UseFormContentScopeOptions
+        | readonly string[]
         | ((state: ContentState) => T),
     eq?: (a: T, b: T) => boolean,
 ): {
@@ -579,7 +805,8 @@ export function useContent<T = ContentState>(
     readonly controller: () => ContentController;
 } {
     const getEngine = useFormEngineGetter();
-    const isSelector = typeof selectOrScope === "function";
+    const isSelector =
+        typeof selectOrScope === "function" || Array.isArray(selectOrScope);
 
     const controller = $derived.by<ContentController>(() => {
         const raw = resolveMaybeGetter(target);
@@ -595,21 +822,25 @@ export function useContent<T = ContentState>(
         return getEngine().content(raw, sp);
     });
 
+    const selector = resolveStateSelector<ContentState, T>(
+        isSelector
+            ? (selectOrScope as
+                  | readonly string[]
+                  | ((state: ContentState) => T))
+            : undefined,
+    );
     const state = useExternalStoreWithSelector<ContentState, T>(
         () => controller,
-        () =>
-            isSelector
-                ? (selectOrScope as (state: ContentState) => T)
-                : (IDENTITY as unknown as (s: ContentState) => T),
+        () => selector,
         () => eq ?? Object.is,
     );
 
     return { state, controller: () => controller };
 }
 
-// ─── useWizard ───────────────────────────────────────────────────────────────
+// ─── useFormWizard ───────────────────────────────────────────────────────────────
 
-export interface UseWizardResult {
+export interface UseFormWizardResult {
     readonly steps: SvelteReadable<readonly StepInfo[]>;
     readonly current: SvelteReadable<number>;
     readonly canNext: SvelteReadable<boolean>;
@@ -622,7 +853,7 @@ export interface UseWizardResult {
     readonly controller: WizardController;
 }
 
-export function useWizard(): UseWizardResult {
+export function useFormWizard(): UseFormWizardResult {
     const getEngine = useFormEngineGetter();
     const controller = $derived.by<WizardController>(() => {
         const engine = getEngine() as FormEngine & {
@@ -630,7 +861,7 @@ export function useWizard(): UseWizardResult {
         };
         if (typeof engine.wizard !== "function") {
             throw new Error(
-                "@formgraph/svelte: useWizard() requires the wizard plugin to be installed on the engine.",
+                "@formgraph/svelte: useFormWizard() requires the wizard plugin to be installed on the engine.",
             );
         }
         return engine.wizard();

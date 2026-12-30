@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { ContentController } from "@formgraph/engine/core";
     import type { CompiledNode, Content } from "@formgraph/schema";
-    import { useContent } from "@formgraph/svelte";
+    import { useFormContent } from "@formgraph/svelte";
 
     let {
         controller,
@@ -13,7 +13,7 @@
         readonly compiled: CompiledNode<Content>;
     } = $props();
 
-    const content = useContent(() => controller);
+    const content = useFormContent(() => controller);
     const state = $derived(content.state.current);
     const variant = $derived(
         (node.ui as { readonly variant?: string } | undefined)?.variant,

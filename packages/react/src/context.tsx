@@ -75,6 +75,6 @@ export function useFormEngine(): FormEngine {
     return engine;
 }
 
-export function useScope(): ScopeController | null {
+export function useFormScope(): ScopeController | null {
     return useContext(ScopeContext);
 }

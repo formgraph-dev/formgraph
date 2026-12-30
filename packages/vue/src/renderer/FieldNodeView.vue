@@ -3,7 +3,7 @@ import { emitMissingRendererWarning } from "@formgraph/binding-core";
 import type { CompiledNode, DataPath, Field } from "@formgraph/schema";
 import { computed } from "vue";
 
-import { useField } from "../composables.js";
+import { useFormField } from "../composables.js";
 import type { WalkContext } from "./walkContext.js";
 
 defineOptions({ name: "FormGraphFieldNodeView" });
@@ -15,7 +15,7 @@ const props = defineProps<{
     readonly ctx: WalkContext;
 }>();
 
-const { state: visible, controller } = useField(
+const { state: visible, controller } = useFormField(
     () => props.ctx.engine.field(props.dataPath),
     "visible",
 );

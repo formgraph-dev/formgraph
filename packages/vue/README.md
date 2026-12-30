@@ -6,8 +6,8 @@ Zero DOM or HTML dependencies — usable on Web (via `@formgraph/vue-web`), nati
 
 ## Exports
 
-- **Context:** `FormProvider`, `ScopeProvider`, `useFormEngine`, `useScope`
-- **Composables:** `useReadable`, `useField`, `useForm`, `useScopeController`, `useArray`, `useDynamicGroup`, `useContent`, `useWizard`, `useTracked`, `useRegisterElement`, `shallowEqual`
+- **Context:** `FormProvider`, `ScopeProvider`, `useFormEngine`, `useFormScope`
+- **Composables:** `useReadable`, `useFormField`, `useFormState`, `useFormScopeController`, `useFormArray`, `useFormDynamicGroup`, `useFormContent`, `useFormWizard`, `useTracked`, `useRegisterElement`, `shallowEqual`
 - **Renderer registry:** `defineRenderers`, `rankWith`, `and`, `or`, `not`, `isKind`, `isField`, `isFieldType`, `hasVariant`, `hasExt`, `getNodeVariant`
 - **Headless renderer:** `FormRenderer` (renders container children via the default slot)
 - **Platform:** `createVueFormEngine`, `createDefaultOnSubmitFailed`

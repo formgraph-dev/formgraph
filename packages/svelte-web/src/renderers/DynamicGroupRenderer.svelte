@@ -4,9 +4,9 @@
     import type { CompiledNode, DynamicGroup } from "@formgraph/schema";
     import {
         registerElement,
-        useDynamicGroup,
+        useFormDynamicGroup,
         useFormEngineGetter,
-        useScopeController,
+        useFormScopeController,
     } from "@formgraph/svelte";
     import type { Snippet } from "svelte";
 
@@ -25,8 +25,8 @@
     } = $props();
 
     const engine = useFormEngineGetter();
-    const dyn = useDynamicGroup(() => controller);
-    const scope = useScopeController();
+    const dyn = useFormDynamicGroup(() => controller);
+    const scope = useFormScopeController();
     const dynState = $derived(dyn.state.current);
     const scopeState = $derived(scope.state.current);
 

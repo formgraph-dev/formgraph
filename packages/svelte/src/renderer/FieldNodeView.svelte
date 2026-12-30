@@ -2,7 +2,7 @@
     import { emitMissingRendererWarning } from "@formgraph/binding-core";
     import type { CompiledNode, DataPath, Field } from "@formgraph/schema";
 
-    import { useField } from "../primitives.svelte.js";
+    import { useFormField } from "../primitives.svelte.js";
     import type { WalkContext } from "./walkContext.js";
 
     let {
@@ -17,7 +17,7 @@
         readonly ctx: WalkContext;
     } = $props();
 
-    const field = useField(() => ctx.engine.field(dataPath), "visible");
+    const field = useFormField(() => ctx.engine.field(dataPath), "visible");
 
     const resolved = $derived(
         ctx.renderers.resolve(compiled, {

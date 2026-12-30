@@ -3,7 +3,7 @@ import { resolveDataPath } from "@formgraph/binding-core";
 import type { CompiledNode, Group } from "@formgraph/schema";
 import { computed } from "vue";
 
-import { useScopeController } from "../composables.js";
+import { useFormScopeController } from "../composables.js";
 import { ScopeProvider } from "../context.js";
 import NodeView from "./NodeView.vue";
 import { resolveCompiledChild, type WalkContext } from "./walkContext.js";
@@ -17,7 +17,7 @@ const props = defineProps<{
     readonly ctx: WalkContext;
 }>();
 
-const { state, controller } = useScopeController(() =>
+const { state, controller } = useFormScopeController(() =>
     props.ctx.engine.scope(
         resolveDataPath(props.compiled.schemaPath, props.rowIndices),
     ),
