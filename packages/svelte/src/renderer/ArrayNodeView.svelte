@@ -3,7 +3,7 @@
     import type { ArrayNode, CompiledNode } from "@formgraph/schema";
 
     import ScopeProvider from "../ScopeProvider.svelte";
-    import { useArray } from "../primitives.svelte.js";
+    import { useFormArray } from "../primitives.svelte.js";
     import NodeView from "./NodeView.svelte";
     import { resolveCompiledChild, type WalkContext } from "./walkContext.js";
 
@@ -19,7 +19,7 @@
         readonly ctx: WalkContext;
     } = $props();
 
-    const arr = useArray(() =>
+    const arr = useFormArray(() =>
         ctx.engine.array(resolveDataPath(compiled.schemaPath, rowIndices)),
     );
 

@@ -17,13 +17,13 @@ import type {
 import type { DataPath, Json } from "@formgraph/schema";
 import {
     defineRenderers,
-    useArray,
-    useContent,
-    useDynamicGroup,
-    useField,
+    useFormArray,
+    useFormContent,
+    useFormDynamicGroup,
+    useFormField,
     useFormEngineAccessor,
     useRegisterElement,
-    useScopeController,
+    useFormScopeController,
     type ArrayRendererProps,
     type ContentRendererProps,
     type DynamicGroupRendererProps,
@@ -79,9 +79,9 @@ function getDescribedBy(
 export function TextFieldRenderer(
     props: FieldRendererProps<string | null>,
 ): SolidElement {
-    const { state, setValue, onFocus, onBlur, ids } = useField<string | null>(
-        () => props.controller,
-    );
+    const { state, setValue, onFocus, onBlur, ids } = useFormField<
+        string | null
+    >(() => props.controller);
     const inputRef = useRegisterElement<HTMLElement>(() => props.controller);
 
     const variant = createMemo(
@@ -185,9 +185,9 @@ export function TextFieldRenderer(
 export function NumberFieldRenderer(
     props: FieldRendererProps<number | null>,
 ): SolidElement {
-    const { state, setValue, onFocus, onBlur, ids } = useField<number | null>(
-        () => props.controller,
-    );
+    const { state, setValue, onFocus, onBlur, ids } = useFormField<
+        number | null
+    >(() => props.controller);
     const inputRef = useRegisterElement<HTMLInputElement>(
         () => props.controller,
     );
@@ -296,9 +296,9 @@ export function NumberFieldRenderer(
 export function BooleanFieldRenderer(
     props: FieldRendererProps<boolean | null>,
 ): SolidElement {
-    const { state, setValue, onFocus, onBlur, ids } = useField<boolean | null>(
-        () => props.controller,
-    );
+    const { state, setValue, onFocus, onBlur, ids } = useFormField<
+        boolean | null
+    >(() => props.controller);
     const inputRef = useRegisterElement<HTMLInputElement>(
         () => props.controller,
     );
@@ -355,7 +355,7 @@ export function BooleanFieldRenderer(
 export function ChoiceFieldRenderer(
     props: FieldRendererProps<Json>,
 ): SolidElement {
-    const { state, setValue, onFocus, onBlur, ids } = useField<Json>(
+    const { state, setValue, onFocus, onBlur, ids } = useFormField<Json>(
         () => props.controller,
     );
     const inputRef = useRegisterElement<HTMLElement>(() => props.controller);
@@ -628,9 +628,9 @@ export function ChoiceFieldRenderer(
 export function DateFieldRenderer(
     props: FieldRendererProps<string | null>,
 ): SolidElement {
-    const { state, setValue, onFocus, onBlur, ids } = useField<string | null>(
-        () => props.controller,
-    );
+    const { state, setValue, onFocus, onBlur, ids } = useFormField<
+        string | null
+    >(() => props.controller);
     const inputRef = useRegisterElement<HTMLInputElement>(
         () => props.controller,
     );
@@ -732,7 +732,7 @@ function useContainerIds(
 
 export function GroupRenderer(props: GroupRendererProps): SolidElement {
     const engineAccessor = useFormEngineAccessor();
-    const { state } = useScopeController(() => props.controller);
+    const { state } = useFormScopeController(() => props.controller);
     const groupRef = useRegisterElement<HTMLFieldSetElement>(
         () => props.controller,
     );
@@ -787,7 +787,9 @@ export function GroupRenderer(props: GroupRendererProps): SolidElement {
 
 export function ArrayRenderer(props: ArrayRendererProps): SolidElement {
     const engineAccessor = useFormEngineAccessor();
-    const { state, append, remove, move } = useArray(() => props.controller);
+    const { state, append, remove, move } = useFormArray(
+        () => props.controller,
+    );
     const arrayRef = useRegisterElement<HTMLFieldSetElement>(
         () => props.controller,
     );
@@ -915,9 +917,9 @@ export function DynamicGroupRenderer(
     props: DynamicGroupRendererProps,
 ): SolidElement {
     const engineAccessor = useFormEngineAccessor();
-    const { state: dynState } = useDynamicGroup(() => props.controller);
+    const { state: dynState } = useFormDynamicGroup(() => props.controller);
     const { state: scopeState, controller: scopeController } =
-        useScopeController();
+        useFormScopeController();
     const groupRef = useRegisterElement<HTMLFieldSetElement>(() =>
         scopeController(),
     );
@@ -997,7 +999,7 @@ export function DynamicGroupRenderer(
 // ─── ContentRenderer ─────────────────────────────────────────────────────────
 
 export function ContentRenderer(props: ContentRendererProps): SolidElement {
-    const { state } = useContent(() => props.controller);
+    const { state } = useFormContent(() => props.controller);
     const variant = createMemo(
         () =>
             (props.node.ui as { readonly variant?: string } | undefined)

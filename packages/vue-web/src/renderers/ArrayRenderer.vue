@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import type { ArrayController } from "@formgraph/engine/core";
 import type { ArrayNode, CompiledNode } from "@formgraph/schema";
-import { useArray, useFormEngineRef, useRegisterElement } from "@formgraph/vue";
+import {
+    useFormArray,
+    useFormEngineRef,
+    useRegisterElement,
+} from "@formgraph/vue";
 import { computed } from "vue";
 
 import FieldFeedback from "./FieldFeedback.vue";
@@ -16,7 +20,7 @@ const props = defineProps<{
 }>();
 
 const engineRef = useFormEngineRef();
-const { state, append, remove, move } = useArray(() => props.controller);
+const { state, append, remove, move } = useFormArray(() => props.controller);
 const refEl = useRegisterElement(() => props.controller);
 
 const label = computed(() =>

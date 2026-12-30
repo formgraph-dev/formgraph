@@ -715,7 +715,7 @@ const engine = createFormEngine({
 
 ```tsx
 function TextInput({ controller }: FieldRendererProps<'text'>) {
-  const { state, setValue, onFocus, onBlur } = useField<string>(controller);   // the controller itself, not a path
+  const { state, setValue, onFocus, onBlur } = useFormField<string>(controller);   // the controller itself, not a path
   return (
     <label htmlFor={controller.ids.input}>
       {state.label}

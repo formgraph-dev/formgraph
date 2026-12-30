@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { ContentController } from "@formgraph/engine/core";
-    import { useContent } from "@formgraph/svelte";
+    import { useFormContent } from "@formgraph/svelte";
 
     let {
         controller,
@@ -8,7 +8,7 @@
         readonly controller: ContentController;
     } = $props();
 
-    const content = useContent(() => controller);
+    const content = useFormContent(() => controller);
     const state = $derived(content.state.current);
 </script>
 

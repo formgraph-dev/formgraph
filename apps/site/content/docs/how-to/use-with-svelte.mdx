@@ -82,16 +82,16 @@ Create the engine with `createSvelteWebFormEngine` so FormGraph wires the DOM fo
 
 > **Likely failure:** Omitting `onDestroy(() => engine.dispose())` leaks active timers, async validations, and plugin subscriptions when the component unmounts.
 
-## 3. Bind custom inputs with `useField` and `use:registerElement`
+## 3. Bind custom inputs with `useFormField` and `use:registerElement`
 
-In Svelte 5, `useField` returns a `SvelteReadable<FieldState<V>>` handle for `state`, getter functions for `ids` and `controller`, and mutation helpers (`setValue`, `onChange`, `onFocus`, `onBlur`). Read `state.current` inside templates and runes (or use `$state` store syntax), and attach the `registerElement` Svelte action so focus management targets your input.
+In Svelte 5, `useFormField` returns a `SvelteReadable<FieldState<V>>` handle for `state`, getter functions for `ids` and `controller`, and mutation helpers (`setValue`, `onChange`, `onFocus`, `onBlur`). Read `state.current` inside templates and runes (or use `$state` store syntax), and attach the `registerElement` Svelte action so focus management targets your input.
 
 ```svelte
 <script lang="ts">
-    import { registerElement, useField } from "@formgraph/svelte-web";
+    import { registerElement, useFormField } from "@formgraph/svelte-web";
 
     const { state, setValue, onFocus, onBlur, ids, controller } =
-        useField<string>("email");
+        useFormField<string>("email");
 </script>
 
 {#if state.current.visible}
@@ -126,18 +126,18 @@ In Svelte 5, `useField` returns a `SvelteReadable<FieldState<V>>` handle for `st
 {/if}
 ```
 
-> **Likely failure:** Reading `state.value` instead of `state.current.value` evaluates to `undefined` because `state` is a `SvelteReadable<FieldState<string>>`. Calling `useField`, `useForm`, or `useArray` outside `<FormProvider>` throws a missing-context error.
+> **Likely failure:** Reading `state.value` instead of `state.current.value` evaluates to `undefined` because `state` is a `SvelteReadable<FieldState<string>>`. Calling `useFormField`, `useFormState`, or `useFormArray` outside `<FormProvider>` throws a missing-context error.
 
-## 4. Subscribe selectively with `useForm` and `shallowEqual`
+## 4. Subscribe selectively with `useFormState` and `shallowEqual`
 
-Pass a property key or selector to `useForm` to subscribe to specific form-level flags. Pass `shallowEqual` whenever a selector returns a new object or array.
+Pass a property key or selector to `useFormState` to subscribe to specific form-level flags. Pass `shallowEqual` whenever a selector returns a new object or array.
 
 ```svelte
 <script lang="ts">
-    import { shallowEqual, useForm, useFormEngine } from "@formgraph/svelte-web";
+    import { shallowEqual, useFormState, useFormEngine } from "@formgraph/svelte-web";
 
     const engine = useFormEngine();
-    const formFlags = useForm(
+    const formFlags = useFormState(
         (s) => ({ dirty: s.dirty, submitting: s.submitting }),
         shallowEqual,
     );
@@ -157,16 +157,16 @@ Pass a property key or selector to `useForm` to subscribe to specific form-level
 </div>
 ```
 
-## 5. Render repeatable arrays with `useArray`
+## 5. Render repeatable arrays with `useFormArray`
 
-Use `useArray` with `<ScopeProvider>` and key each `#each` block by its stable `row.key` (never the numeric index). Inside `<ScopeProvider>`, pass relative paths such as `"./label"` to `useField`.
+Use `useFormArray` with `<ScopeProvider>` and key each `#each` block by its stable `row.key` (never the numeric index). Inside `<ScopeProvider>`, pass relative paths such as `"./label"` to `useFormField`.
 
 ```svelte
 <!-- TagRow.svelte -->
 <script lang="ts">
-    import { useField } from "@formgraph/svelte-web";
+    import { useFormField } from "@formgraph/svelte-web";
 
-    const { state, setValue, onBlur } = useField<string>("./label");
+    const { state, setValue, onBlur } = useFormField<string>("./label");
 </script>
 
 <input
@@ -179,10 +179,10 @@ Use `useArray` with `<ScopeProvider>` and key each `#each` block by its stable `
 ```svelte
 <!-- TagList.svelte -->
 <script lang="ts">
-    import { ScopeProvider, useArray } from "@formgraph/svelte-web";
+    import { ScopeProvider, useFormArray } from "@formgraph/svelte-web";
     import TagRow from "./TagRow.svelte";
 
-    const { state, append, remove } = useArray("tags");
+    const { state, append, remove } = useFormArray("tags");
 </script>
 
 <div>

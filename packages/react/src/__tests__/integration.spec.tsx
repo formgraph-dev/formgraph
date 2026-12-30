@@ -7,10 +7,10 @@ import { describe, expect, test } from "vitest";
 import { FormProvider } from "../context.js";
 import { FormRenderer } from "../FormRenderer.js";
 import {
-    useArray,
-    useContent,
-    useField,
-    useForm,
+    useFormArray,
+    useFormContent,
+    useFormField,
+    useFormState,
     useTracked,
 } from "../hooks.js";
 import {
@@ -41,7 +41,7 @@ const schema: FormSchema = {
 };
 
 function TextStub({ controller }: FieldRendererProps<string>) {
-    const { state } = useField<string>(controller);
+    const { state } = useFormField<string>(controller);
     return createElement(
         "x-text",
         { "data-id": controller.ids.input },
@@ -82,12 +82,12 @@ describe("@formgraph/react platform-agnostic integration", () => {
         engine.dispose();
     });
 
-    test("supports useForm and useTracked during server rendering", () => {
+    test("supports useFormState and useTracked during server rendering", () => {
         const engine = createFormEngine({ schema, server: true });
         engine.field("alpha").set("tracked-val");
 
         function Probe() {
-            const form = useForm();
+            const form = useFormState();
             const val = useTracked(() => engine.field("alpha").get().value);
             return createElement(
                 "x-probe",
@@ -196,7 +196,7 @@ describe("@formgraph/react platform-agnostic integration", () => {
         expect(engine.content(graftedPath).get().label).toBe("Grafted intro");
 
         function RowArray({ controller, renderRow }: ArrayRendererProps) {
-            const { state } = useArray(controller);
+            const { state } = useFormArray(controller);
             return createElement(
                 "x-array",
                 null,
@@ -211,7 +211,7 @@ describe("@formgraph/react platform-agnostic integration", () => {
         }
 
         function NoteContent({ controller }: ContentRendererProps) {
-            const { state } = useContent(controller);
+            const { state } = useFormContent(controller);
             return createElement("x-note", null, state.label);
         }
 

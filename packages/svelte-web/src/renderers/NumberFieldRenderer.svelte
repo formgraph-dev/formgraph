@@ -2,7 +2,7 @@
     import { describeBy, parseNumberInput } from "@formgraph/binding-web";
     import type { FieldController, Notice } from "@formgraph/engine/core";
     import type { CompiledNode, Field } from "@formgraph/schema";
-    import { registerElement, useField } from "@formgraph/svelte";
+    import { registerElement, useFormField } from "@formgraph/svelte";
 
     import FieldFeedback from "./FieldFeedback.svelte";
 
@@ -16,7 +16,7 @@
         readonly compiled: CompiledNode<Field>;
     } = $props();
 
-    const field = useField<number | null>(() => controller);
+    const field = useFormField<number | null>(() => controller);
     const fieldState = $derived(field.state.current);
     const ids = $derived(field.ids());
 

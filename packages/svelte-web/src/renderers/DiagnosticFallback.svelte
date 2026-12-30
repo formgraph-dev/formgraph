@@ -4,7 +4,7 @@
     import type { Field } from "@formgraph/schema";
     import {
         registerElement,
-        useField,
+        useFormField,
         type FieldRendererProps,
     } from "@formgraph/svelte";
 
@@ -18,7 +18,7 @@
         readonly compiled: FieldRendererProps["compiled"];
     } = $props();
 
-    const field = useField(() => controller);
+    const field = useFormField(() => controller);
     const state = $derived(field.state.current);
     const ids = $derived(field.ids());
     const hasFeedback = $derived(state.feedback.length > 0);

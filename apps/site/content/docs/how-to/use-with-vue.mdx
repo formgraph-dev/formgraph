@@ -80,16 +80,16 @@ async function handleSubmit() {
 
 > **Likely failure:** Omitting `onUnmounted(() => engine.dispose())` leaks active timers, async validations, and plugin subscriptions when the component unmounts.
 
-## 3. Bind custom inputs with `useField`
+## 3. Bind custom inputs with `useFormField`
 
-When you want custom markup instead of `<FormRenderer />`, call `useField` inside any component rendered under `<FormProvider>`. `useField` returns a read-only `ShallowRef` for `state`, `ComputedRef` handles for `ids` and `controller`, a `registerElement` template ref callback, and mutation helpers (`setValue`, `onChange`, `onFocus`, `onBlur`).
+When you want custom markup instead of `<FormRenderer />`, call `useFormField` inside any component rendered under `<FormProvider>`. `useFormField` returns a read-only `ShallowRef` for `state`, `ComputedRef` handles for `ids` and `controller`, a `registerElement` template ref callback, and mutation helpers (`setValue`, `onChange`, `onFocus`, `onBlur`).
 
 ```vue
 <script setup lang="ts">
-import { useField } from "@formgraph/vue-web";
+import { useFormField } from "@formgraph/vue-web";
 
 const { state, setValue, onFocus, onBlur, ids, registerElement } =
-    useField<string>("email");
+    useFormField<string>("email");
 
 function handleInput(e: Event) {
     setValue((e.target as HTMLInputElement).value);
@@ -125,18 +125,18 @@ function handleInput(e: Event) {
 </template>
 ```
 
-> **Likely failure:** Mutating `state.value.value = "..."` directly does not update the engine because `state` is a read-only snapshot ref. Always write through `setValue(...)` or `onChange(...)`. Calling `useField`, `useForm`, or `useArray` outside `<FormProvider>` throws a missing-context error.
+> **Likely failure:** Mutating `state.value.value = "..."` directly does not update the engine because `state` is a read-only snapshot ref. Always write through `setValue(...)` or `onChange(...)`. Calling `useFormField`, `useFormState`, or `useFormArray` outside `<FormProvider>` throws a missing-context error.
 
-## 4. Subscribe selectively with `useForm` and `shallowEqual`
+## 4. Subscribe selectively with `useFormState` and `shallowEqual`
 
-Pass a property key or selector to `useForm` so submit bars only update when the selected flags change. Pass `shallowEqual` whenever a selector returns a new object or array.
+Pass a property key or selector to `useFormState` so submit bars only update when the selected flags change. Pass `shallowEqual` whenever a selector returns a new object or array.
 
 ```vue
 <script setup lang="ts">
-import { shallowEqual, useForm, useFormEngine } from "@formgraph/vue-web";
+import { shallowEqual, useFormState, useFormEngine } from "@formgraph/vue-web";
 
 const engine = useFormEngine();
-const formFlags = useForm(
+const formFlags = useFormState(
     (s) => ({ dirty: s.dirty, submitting: s.submitting }),
     shallowEqual,
 );
@@ -158,16 +158,16 @@ const formFlags = useForm(
 </template>
 ```
 
-## 5. Render repeatable arrays with `useArray`
+## 5. Render repeatable arrays with `useFormArray`
 
-Use `useArray` together with `<ScopeProvider>` and key each row by its stable `row.key` (never the numeric index). Inside `<ScopeProvider>`, pass relative paths such as `"./label"` to `useField`.
+Use `useFormArray` together with `<ScopeProvider>` and key each row by its stable `row.key` (never the numeric index). Inside `<ScopeProvider>`, pass relative paths such as `"./label"` to `useFormField`.
 
 ```vue
 <!-- TagRow.vue -->
 <script setup lang="ts">
-import { useField } from "@formgraph/vue-web";
+import { useFormField } from "@formgraph/vue-web";
 
-const { state, setValue, onBlur } = useField<string>("./label");
+const { state, setValue, onBlur } = useFormField<string>("./label");
 </script>
 
 <template>
@@ -182,10 +182,10 @@ const { state, setValue, onBlur } = useField<string>("./label");
 ```vue
 <!-- TagList.vue -->
 <script setup lang="ts">
-import { ScopeProvider, useArray } from "@formgraph/vue-web";
+import { ScopeProvider, useFormArray } from "@formgraph/vue-web";
 import TagRow from "./TagRow.vue";
 
-const { state, append, remove } = useArray("tags");
+const { state, append, remove } = useFormArray("tags");
 </script>
 
 <template>

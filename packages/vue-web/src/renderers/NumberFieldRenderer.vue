@@ -2,7 +2,7 @@
 import { describeBy, parseNumberInput } from "@formgraph/binding-web";
 import type { FieldController, Notice } from "@formgraph/engine/core";
 import type { CompiledNode, Field } from "@formgraph/schema";
-import { useField, useRegisterElement } from "@formgraph/vue";
+import { useFormField, useRegisterElement } from "@formgraph/vue";
 import { computed, ref, watch } from "vue";
 
 import FieldFeedback from "./FieldFeedback.vue";
@@ -15,7 +15,7 @@ const props = defineProps<{
     readonly compiled: CompiledNode<Field>;
 }>();
 
-const { state, setValue, onFocus, onBlur, ids } = useField<number | null>(
+const { state, setValue, onFocus, onBlur, ids } = useFormField<number | null>(
     () => props.controller,
 );
 const inputRef = useRegisterElement(() => props.controller);

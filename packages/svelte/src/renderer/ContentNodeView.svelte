@@ -2,7 +2,7 @@
     import { resolveDataPath } from "@formgraph/binding-core";
     import type { CompiledNode, Content } from "@formgraph/schema";
 
-    import { useContent } from "../primitives.svelte.js";
+    import { useFormContent } from "../primitives.svelte.js";
     import type { WalkContext } from "./walkContext.js";
 
     let {
@@ -17,7 +17,7 @@
         readonly ctx: WalkContext;
     } = $props();
 
-    const content = useContent(() => {
+    const content = useFormContent(() => {
         const scopePath =
             rowIndices.length > 0 && compiled.dataScope.includes("[*]")
                 ? resolveDataPath(compiled.dataScope, rowIndices)

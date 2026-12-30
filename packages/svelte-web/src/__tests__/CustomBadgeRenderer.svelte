@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { FieldController } from "@formgraph/engine/core";
     import type { CompiledNode, Field } from "@formgraph/schema";
-    import { useField } from "@formgraph/svelte";
+    import { useFormField } from "@formgraph/svelte";
 
     let {
         controller,
@@ -13,7 +13,7 @@
         readonly compiled: CompiledNode<Field>;
     } = $props();
 
-    const field = useField<string>(() => controller);
+    const field = useFormField<string>(() => controller);
     const fieldState = $derived(field.state.current);
 </script>
 

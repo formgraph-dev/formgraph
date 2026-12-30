@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ContentController } from "@formgraph/engine/core";
 import type { CompiledNode, Content } from "@formgraph/schema";
-import { useContent } from "@formgraph/vue";
+import { useFormContent } from "@formgraph/vue";
 import { computed } from "vue";
 
 defineOptions({ name: "ContentRenderer" });
@@ -12,7 +12,7 @@ const props = defineProps<{
     readonly compiled: CompiledNode<Content>;
 }>();
 
-const { state } = useContent(() => props.controller);
+const { state } = useFormContent(() => props.controller);
 
 const variant = computed(
     () => (props.node.ui as { readonly variant?: string } | undefined)?.variant,

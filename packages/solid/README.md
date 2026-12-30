@@ -2,8 +2,8 @@
 
 Platform-agnostic SolidJS 2 adapter for FormGraph:
 
-- `FormProvider`, `ScopeProvider`, `useFormEngine`, `useFormEngineAccessor`, `useScope`
-- Reactive primitives: `useReadable`, `useField`, `useForm`, `useScopeController`, `useArray`, `useDynamicGroup`, `useContent`, `useWizard`, `useTracked`, `useRegisterElement`
+- `FormProvider`, `ScopeProvider`, `useFormEngine`, `useFormEngineAccessor`, `useFormScope`
+- Reactive primitives: `useReadable`, `useFormField`, `useFormState`, `useFormScopeController`, `useFormArray`, `useFormDynamicGroup`, `useFormContent`, `useFormWizard`, `useTracked`, `useRegisterElement`
 - Ranked renderer registry (`defineRenderers`, `rankWith`, `isField`, `isFieldType`, `isKind`, `hasVariant`, `hasExt`, `and`, `or`, `not`)
 - Headless `FormRenderer` with zero DOM or `@solidjs/web` dependencies (reusable for Solid native / custom renderers)
 

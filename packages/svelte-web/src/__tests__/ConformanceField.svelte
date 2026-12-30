@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { FieldController } from "@formgraph/engine/core";
     import type { CompiledNode, Field } from "@formgraph/schema";
-    import { registerElement, useField } from "@formgraph/svelte";
+    import { registerElement, useFormField } from "@formgraph/svelte";
 
     import type {
         ConformanceFieldHelpers,
@@ -22,7 +22,7 @@
         readonly helpers: ConformanceFieldHelpers;
     } = $props();
 
-    const field = useField(() => controller);
+    const field = useFormField(() => controller);
     const fieldState = $derived(field.state.current);
     const ids = $derived(field.ids());
     const instanceState: Record<string, unknown> = {};

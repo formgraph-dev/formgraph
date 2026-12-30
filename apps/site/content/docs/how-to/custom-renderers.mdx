@@ -11,11 +11,11 @@ Replace FormGraph's default HTML inputs with your own design-system components o
 
 ## 1. Write a renderer component
 
-A field renderer receives `FieldRendererProps<V, N>` containing `controller`, `node`, and `path`. Bind it to the engine with `useField(controller)` and register the DOM element with `useRegisterElement(controller)` so focus-on-error works.
+A field renderer receives `FieldRendererProps<V, N>` containing `controller`, `node`, and `path`. Bind it to the engine with `useFormField(controller)` and register the DOM element with `useRegisterElement(controller)` so focus-on-error works.
 
 ```tsx
 import {
-    useField,
+    useFormField,
     useRegisterElement,
     type FieldRendererProps,
 } from "@formgraph/react-web";
@@ -24,7 +24,7 @@ export function CurrencyFieldRenderer({
     controller,
 }: FieldRendererProps<number | null>) {
     const { state, setValue, onFocus, onBlur, ids } =
-        useField<number | null>(controller);
+        useFormField<number | null>(controller);
     const inputRef = useRegisterElement(controller);
 
     return (

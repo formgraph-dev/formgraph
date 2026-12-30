@@ -4,7 +4,7 @@ import type { CompiledNode, Group } from "@formgraph/schema";
 import {
     useFormEngineRef,
     useRegisterElement,
-    useScopeController,
+    useFormScopeController,
 } from "@formgraph/vue";
 import { computed } from "vue";
 
@@ -19,7 +19,7 @@ const props = defineProps<{
 }>();
 
 const engineRef = useFormEngineRef();
-const { state } = useScopeController(() => props.controller);
+const { state } = useFormScopeController(() => props.controller);
 const refEl = useRegisterElement(() => props.controller);
 
 const label = computed(() =>

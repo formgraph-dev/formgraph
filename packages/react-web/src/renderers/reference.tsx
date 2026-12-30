@@ -9,13 +9,13 @@ import {
 import type { FieldState, Notice } from "@formgraph/engine/core";
 import {
     defineRenderers,
-    useArray,
-    useContent,
-    useDynamicGroup,
-    useField,
+    useFormArray,
+    useFormContent,
+    useFormDynamicGroup,
+    useFormField,
     useFormEngine,
     useRegisterElement,
-    useScopeController,
+    useFormScopeController,
     type ArrayRendererProps,
     type ContentRendererProps,
     type DynamicGroupRendererProps,
@@ -60,7 +60,7 @@ export function TextFieldRenderer({
     node,
 }: FieldRendererProps<string>) {
     const { state, setValue, onFocus, onBlur, ids } =
-        useField<string>(controller);
+        useFormField<string>(controller);
     const ref = useRegisterElement(controller);
     const describedBy = getDescribedBy(state.description, state.feedback, ids);
     const variant = (node.ui as { readonly variant?: string } | undefined)
@@ -132,9 +132,9 @@ export function NumberFieldRenderer({
     controller,
     node,
 }: FieldRendererProps<number | null>) {
-    const { state, setValue, onFocus, onBlur, ids } = useField<number | null>(
-        controller,
-    );
+    const { state, setValue, onFocus, onBlur, ids } = useFormField<
+        number | null
+    >(controller);
     const ref = useRegisterElement(controller);
     const [raw, setRaw] = useState<string>(() =>
         state.value === null || state.value === undefined
@@ -240,7 +240,7 @@ export function BooleanFieldRenderer({
     controller,
 }: FieldRendererProps<boolean>) {
     const { state, setValue, onFocus, onBlur, ids } =
-        useField<boolean>(controller);
+        useFormField<boolean>(controller);
     const ref = useRegisterElement(controller);
     const describedBy = getDescribedBy(state.description, state.feedback, ids);
 
@@ -284,7 +284,7 @@ export function ChoiceFieldRenderer({
     node,
 }: FieldRendererProps<Json>) {
     const { state, setValue, onFocus, onBlur, ids } =
-        useField<Json>(controller);
+        useFormField<Json>(controller);
     const ref = useRegisterElement(controller);
     const describedBy = getDescribedBy(state.description, state.feedback, ids);
     const options = state.options ?? [];
@@ -397,7 +397,7 @@ export function DateFieldRenderer({
     node,
 }: FieldRendererProps<string>) {
     const { state, setValue, onFocus, onBlur, ids } =
-        useField<string>(controller);
+        useFormField<string>(controller);
     const ref = useRegisterElement(controller);
     const describedBy = getDescribedBy(state.description, state.feedback, ids);
     const inputType = resolveDateInputType(node);
@@ -441,7 +441,7 @@ export function GroupRenderer({
     children,
 }: GroupRendererProps) {
     const engine = useFormEngine();
-    const { state } = useScopeController(controller);
+    const { state } = useFormScopeController(controller);
     const ref = useRegisterElement(controller);
     const label = node.label
         ? engine.resolveText(node.label, state.path)
@@ -474,7 +474,7 @@ export function ArrayRenderer({
     renderRow,
 }: ArrayRendererProps) {
     const engine = useFormEngine();
-    const { state, append, remove, move } = useArray(controller);
+    const { state, append, remove, move } = useFormArray(controller);
     const ref = useRegisterElement(controller);
     const label = node.label
         ? engine.resolveText(node.label, state.path)
@@ -546,9 +546,9 @@ export function DynamicGroupRenderer({
     controller,
     children,
 }: DynamicGroupRendererProps) {
-    const { state } = useDynamicGroup(controller);
+    const { state } = useFormDynamicGroup(controller);
     const { state: scopeState, controller: scopeController } =
-        useScopeController();
+        useFormScopeController();
     const ref = useRegisterElement(scopeController);
 
     return (
@@ -576,7 +576,7 @@ export function DynamicGroupRenderer({
 }
 
 export function ContentRenderer({ controller, node }: ContentRendererProps) {
-    const { state } = useContent(controller);
+    const { state } = useFormContent(controller);
     const variant = (node.ui as { readonly variant?: string } | undefined)
         ?.variant;
 

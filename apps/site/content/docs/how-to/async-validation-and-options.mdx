@@ -208,10 +208,10 @@ Reference the provider in the schema:
 Read `state.validating` for async validation and `state.options` (`items`, `status`, `hasMore`, `search`, `loadMore`, `open`, `retry`) inside your field renderer or hook:
 
 ```tsx
-import { useField } from "@formgraph/react-web";
+import { useFormField } from "@formgraph/react-web";
 
 export function CityPicker() {
-    const { state, setValue } = useField<string | null>("city");
+    const { state, setValue } = useFormField<string | null>("city");
     const opts = state.options;
 
     if (!opts) return null;

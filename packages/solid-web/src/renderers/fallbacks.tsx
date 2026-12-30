@@ -10,8 +10,8 @@ import type {
 } from "@formgraph/engine/core";
 import type { Field } from "@formgraph/schema";
 import {
-    useContent,
-    useField,
+    useFormContent,
+    useFormField,
     useRegisterElement,
     type FallbackRendererProps,
     type FieldRendererProps,
@@ -23,7 +23,9 @@ import { For, Show, createMemo, type Element as SolidElement } from "solid-js";
  * Shown by default in development builds when no renderer matches a field.
  */
 export function DiagnosticFallback(props: FieldRendererProps): SolidElement {
-    const { state, ids, onFocus, onBlur } = useField(() => props.controller);
+    const { state, ids, onFocus, onBlur } = useFormField(
+        () => props.controller,
+    );
     const ref = useRegisterElement<HTMLElement>(() => props.controller);
 
     const describedBy = createMemo(() =>
@@ -89,7 +91,9 @@ export function DiagnosticFallback(props: FieldRendererProps): SolidElement {
  * Shown by default in production builds when no renderer matches a field.
  */
 export function ReadOnlyFallback(props: FieldRendererProps): SolidElement {
-    const { state, ids, onFocus, onBlur } = useField(() => props.controller);
+    const { state, ids, onFocus, onBlur } = useFormField(
+        () => props.controller,
+    );
     const ref = useRegisterElement<HTMLElement>(() => props.controller);
 
     const describedBy = createMemo(() =>
@@ -145,7 +149,7 @@ export function ReadOnlyFallback(props: FieldRendererProps): SolidElement {
 function BuiltInContentFallback(props: {
     readonly controller: ContentController;
 }): SolidElement {
-    const { state } = useContent(() => props.controller);
+    const { state } = useFormContent(() => props.controller);
     return (
         <div>
             <Show when={state().label}>{(label) => <p>{label()}</p>}</Show>

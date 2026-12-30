@@ -71,16 +71,16 @@ export const engine = createFormEngine({
 
 > **Likely failure:** If `wizard.steps` is empty, verify that your step containers have `kind: "group"` and `step: true`.
 
-## 2. Navigate steps with `engine.wizard()` or `useWizard()`
+## 2. Navigate steps with `engine.wizard()` or `useFormWizard()`
 
-Call `engine.wizard()` (or `useWizard()` in React, Solid, Vue, or Svelte) to read `steps`, `current`, `canNext`, and `canPrev`, and advance with `await next()`.
+Call `engine.wizard()` (or `useFormWizard()` in React, Solid, Vue, or Svelte) to read `steps`, `current`, `canNext`, and `canPrev`, and advance with `await next()`.
 
 ```tsx
 import { useState } from "react";
-import { useWizard } from "@formgraph/react-web";
+import { useFormWizard } from "@formgraph/react-web";
 
 export function WizardNav() {
-    const { steps, current, canNext, canPrev, next, prev, goTo } = useWizard();
+    const { steps, current, canNext, canPrev, next, prev, goTo } = useFormWizard();
     const [pendingConfirm, setPendingConfirm] = useState(false);
 
     async function handleNext() {

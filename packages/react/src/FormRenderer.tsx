@@ -25,11 +25,11 @@ import { Fragment, useRef, type ReactNode } from "react";
 
 import { ScopeProvider, useFormEngine } from "./context.js";
 import {
-    useArray,
-    useContent,
-    useDynamicGroup,
-    useField,
-    useScopeController,
+    useFormArray,
+    useFormContent,
+    useFormDynamicGroup,
+    useFormField,
+    useFormScopeController,
 } from "./hooks.js";
 import {
     defineRenderers,
@@ -74,7 +74,7 @@ function FieldNodeView({
         platform: ctx.platform,
         parent,
     });
-    const { state: visible } = useField(controller, "visible");
+    const { state: visible } = useFormField(controller, "visible");
 
     // Emit W_NO_RENDERER synchronously on first fallback render (also works in SSR)
     // and deduplicate per fieldType per FormRenderer mount.
@@ -130,7 +130,7 @@ function GroupNodeView({
 }) {
     const dataPath = resolveDataPath(compiled.schemaPath, rowIndices);
     const controller: ScopeController = ctx.engine.scope(dataPath);
-    const { state } = useScopeController(controller);
+    const { state } = useFormScopeController(controller);
     const resolved = ctx.renderers.resolve(compiled, {
         platform: ctx.platform,
         parent,
@@ -188,7 +188,7 @@ function ArrayNodeView({
 }) {
     const dataPath = resolveDataPath(compiled.schemaPath, rowIndices);
     const controller: ArrayController = ctx.engine.array(dataPath);
-    const { state } = useArray(controller);
+    const { state } = useFormArray(controller);
     const resolved = ctx.renderers.resolve(compiled, {
         platform: ctx.platform,
         parent,
@@ -259,8 +259,8 @@ function DynamicGroupNodeView({
     const controller: DynamicGroupController =
         ctx.engine.dynamicGroup(dataPath);
     const scopeController = ctx.engine.scope(dataPath);
-    const { state: dynamicState } = useDynamicGroup(controller);
-    const { state: scopeState } = useScopeController(scopeController);
+    const { state: dynamicState } = useFormDynamicGroup(controller);
+    const { state: scopeState } = useFormScopeController(scopeController);
     const resolved = ctx.renderers.resolve(compiled, {
         platform: ctx.platform,
         parent,
@@ -342,7 +342,7 @@ function ContentNodeView({
         compiled.schemaPath,
         scopePath,
     );
-    const { state } = useContent(controller);
+    const { state } = useFormContent(controller);
     const resolved = ctx.renderers.resolve(compiled, {
         platform: ctx.platform,
         parent,

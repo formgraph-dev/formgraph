@@ -3,7 +3,7 @@ import { resolveDataPath } from "@formgraph/binding-core";
 import type { ArrayNode, CompiledNode } from "@formgraph/schema";
 import { computed, h, type VNodeChild } from "vue";
 
-import { useArray } from "../composables.js";
+import { useFormArray } from "../composables.js";
 import { ScopeProvider } from "../context.js";
 import NodeView from "./NodeView.vue";
 import { resolveCompiledChild, type WalkContext } from "./walkContext.js";
@@ -17,7 +17,7 @@ const props = defineProps<{
     readonly ctx: WalkContext;
 }>();
 
-const { state, controller } = useArray(() =>
+const { state, controller } = useFormArray(() =>
     props.ctx.engine.array(
         resolveDataPath(props.compiled.schemaPath, props.rowIndices),
     ),

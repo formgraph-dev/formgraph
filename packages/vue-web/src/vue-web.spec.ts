@@ -11,8 +11,8 @@ describe("@formgraph/vue-web public surface", () => {
         expect(typeof vueWeb.FormRenderer).toBe("object");
         expect(typeof vueWeb.FormProvider).toBe("object");
         expect(typeof vueWeb.ScopeProvider).toBe("object");
-        expect(typeof vueWeb.useField).toBe("function");
-        expect(typeof vueWeb.useForm).toBe("function");
+        expect(typeof vueWeb.useFormField).toBe("function");
+        expect(typeof vueWeb.useFormState).toBe("function");
         expect(typeof vueWeb.useTracked).toBe("function");
         expect(vueWeb.referenceRenderers).toBe(
             vueWebRenderers.referenceRenderers,

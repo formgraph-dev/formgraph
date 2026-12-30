@@ -7,7 +7,7 @@ import {
 } from "@formgraph/binding-web";
 import type { FieldController } from "@formgraph/engine/core";
 import type { CompiledNode, Field } from "@formgraph/schema";
-import { useField, useRegisterElement } from "@formgraph/vue";
+import { useFormField, useRegisterElement } from "@formgraph/vue";
 import { computed } from "vue";
 
 import FieldFeedback from "./FieldFeedback.vue";
@@ -20,7 +20,7 @@ const props = defineProps<{
     readonly compiled: CompiledNode<Field>;
 }>();
 
-const { state, setValue, onFocus, onBlur, ids } = useField<string | null>(
+const { state, setValue, onFocus, onBlur, ids } = useFormField<string | null>(
     () => props.controller,
 );
 const inputRef = useRegisterElement(() => props.controller);

@@ -1,7 +1,12 @@
 import {
     resolveRelativeDataPath,
+    resolveStateSelector,
     shallowEqual,
     subscribeShared,
+    type NestedKeyOf,
+    type SelectorPath,
+    type SelectorPathValue,
+    type StateSelector,
 } from "@formgraph/binding-core";
 import type {
     StepInfo,
@@ -35,9 +40,9 @@ import {
     type Accessor,
 } from "solid-js";
 
-import { useFormEngineAccessor, useScope } from "./context.js";
+import { useFormEngineAccessor, useFormScope } from "./context.js";
 
-export { shallowEqual };
+export { shallowEqual, type SelectorPath, type SelectorPathValue };
 
 export type MaybeAccessor<T> = T | Accessor<T>;
 
@@ -147,9 +152,12 @@ export function useRegisterElement<TElement = unknown>(
     };
 }
 
-// ─── useField ────────────────────────────────────────────────────────────────
+// ─── useFormField ────────────────────────────────────────────────────────────────
 
-export interface UseFieldResult<TValue = Json, TSelected = FieldState<TValue>> {
+export interface UseFormFieldResult<
+    TValue = Json,
+    TSelected = FieldState<TValue>,
+> {
     readonly state: Accessor<TSelected>;
     readonly setValue: (value: TValue) => void;
     readonly onChange: (value: TValue) => void;
@@ -176,31 +184,88 @@ function resolveFieldController<TValue>(
     return engine.field(pathOrController) as unknown as FieldController<TValue>;
 }
 
-export function useField<TValue = Json>(
+export function useFormField<TValue = Json>(
     pathOrController: MaybeAccessor<string | FieldController<TValue>>,
-): UseFieldResult<TValue, FieldState<TValue>>;
-export function useField<
+): UseFormFieldResult<TValue, FieldState<TValue>>;
+export function useFormField<
     TValue = Json,
     K extends keyof FieldState<TValue> = keyof FieldState<TValue>,
 >(
     pathOrController: MaybeAccessor<string | FieldController<TValue>>,
     key: K,
     eq?: (a: FieldState<TValue>[K], b: FieldState<TValue>[K]) => boolean,
-): UseFieldResult<TValue, FieldState<TValue>[K]>;
-export function useField<TValue = Json, TSelected = FieldState<TValue>>(
+): UseFormFieldResult<TValue, FieldState<TValue>[K]>;
+export function useFormField<
+    TValue = Json,
+    const K1 extends keyof FieldState<TValue> = keyof FieldState<TValue>,
+>(
+    pathOrController: MaybeAccessor<string | FieldController<TValue>>,
+    path: readonly [K1],
+    eq?: (a: FieldState<TValue>[K1], b: FieldState<TValue>[K1]) => boolean,
+): UseFormFieldResult<TValue, FieldState<TValue>[K1]>;
+export function useFormField<
+    TValue,
+    const K1 extends keyof FieldState<TValue>,
+    const K2 extends NestedKeyOf<FieldState<TValue>[K1]>,
+>(
+    pathOrController: MaybeAccessor<string | FieldController<TValue>>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<FieldState<TValue>, [K1, K2]>,
+        b: SelectorPathValue<FieldState<TValue>, [K1, K2]>,
+    ) => boolean,
+): UseFormFieldResult<TValue, SelectorPathValue<FieldState<TValue>, [K1, K2]>>;
+export function useFormField<
+    TValue,
+    const K1 extends keyof FieldState<TValue>,
+    const K2 extends NestedKeyOf<FieldState<TValue>[K1]>,
+    const K3 extends NestedKeyOf<
+        SelectorPathValue<FieldState<TValue>, [K1, K2]>
+    >,
+>(
+    pathOrController: MaybeAccessor<string | FieldController<TValue>>,
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<FieldState<TValue>, [K1, K2, K3]>,
+        b: SelectorPathValue<FieldState<TValue>, [K1, K2, K3]>,
+    ) => boolean,
+): UseFormFieldResult<
+    TValue,
+    SelectorPathValue<FieldState<TValue>, [K1, K2, K3]>
+>;
+export function useFormField<
+    TValue,
+    const K1 extends keyof FieldState<TValue>,
+    const K2 extends NestedKeyOf<FieldState<TValue>[K1]>,
+    const K3 extends NestedKeyOf<
+        SelectorPathValue<FieldState<TValue>, [K1, K2]>
+    >,
+    const K4 extends NestedKeyOf<
+        SelectorPathValue<FieldState<TValue>, [K1, K2, K3]>
+    >,
+>(
+    pathOrController: MaybeAccessor<string | FieldController<TValue>>,
+    path: readonly [K1, K2, K3, K4],
+    eq?: (
+        a: SelectorPathValue<FieldState<TValue>, [K1, K2, K3, K4]>,
+        b: SelectorPathValue<FieldState<TValue>, [K1, K2, K3, K4]>,
+    ) => boolean,
+): UseFormFieldResult<
+    TValue,
+    SelectorPathValue<FieldState<TValue>, [K1, K2, K3, K4]>
+>;
+export function useFormField<TValue = Json, TSelected = FieldState<TValue>>(
     pathOrController: MaybeAccessor<string | FieldController<TValue>>,
     select: (state: FieldState<TValue>) => TSelected,
     eq?: (a: TSelected, b: TSelected) => boolean,
-): UseFieldResult<TValue, TSelected>;
-export function useField<TValue = Json, TSelected = FieldState<TValue>>(
+): UseFormFieldResult<TValue, TSelected>;
+export function useFormField<TValue = Json, TSelected = FieldState<TValue>>(
     pathOrController: MaybeAccessor<string | FieldController<TValue>>,
-    selectOrKey?:
-        | keyof FieldState<TValue>
-        | ((state: FieldState<TValue>) => TSelected),
+    selectOrKey?: StateSelector<FieldState<TValue>, TSelected>,
     eq: (a: TSelected, b: TSelected) => boolean = Object.is,
-): UseFieldResult<TValue, TSelected> {
+): UseFormFieldResult<TValue, TSelected> {
     const engineAccessor = useFormEngineAccessor();
-    const scopeAccessor = useScope();
+    const scopeAccessor = useFormScope();
 
     const controller = createMemo<FieldController<TValue>>(() =>
         resolveFieldController<TValue>(
@@ -210,20 +275,13 @@ export function useField<TValue = Json, TSelected = FieldState<TValue>>(
         ),
     );
 
-    const resolveSelector = (): ((s: FieldState<TValue>) => TSelected) => {
-        if (selectOrKey === undefined) {
-            return (s) => s as unknown as TSelected;
-        }
-        if (typeof selectOrKey === "string") {
-            const prop = selectOrKey as keyof FieldState<TValue>;
-            return (s) => s[prop] as unknown as TSelected;
-        }
-        return selectOrKey;
-    };
+    const selector = resolveStateSelector<FieldState<TValue>, TSelected>(
+        selectOrKey,
+    );
 
     const state = useExternalStoreWithSelector<FieldState<TValue>, TSelected>(
         () => controller(),
-        resolveSelector,
+        () => selector,
         () => eq,
     );
 
@@ -242,19 +300,56 @@ export function useField<TValue = Json, TSelected = FieldState<TValue>>(
     };
 }
 
-// ─── useForm ─────────────────────────────────────────────────────────────────
+// ─── useFormState ─────────────────────────────────────────────────────────────────
 
-export function useForm(): Accessor<FormState>;
-export function useForm<K extends keyof FormState>(
+export function useFormState(): Accessor<FormState>;
+export function useFormState<K extends keyof FormState>(
     key: K,
     eq?: (a: FormState[K], b: FormState[K]) => boolean,
 ): Accessor<FormState[K]>;
-export function useForm<TSelected>(
+export function useFormState<const K1 extends keyof FormState>(
+    path: readonly [K1],
+    eq?: (a: FormState[K1], b: FormState[K1]) => boolean,
+): Accessor<FormState[K1]>;
+export function useFormState<
+    const K1 extends keyof FormState,
+    const K2 extends NestedKeyOf<FormState[K1]>,
+>(
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<FormState, [K1, K2]>,
+        b: SelectorPathValue<FormState, [K1, K2]>,
+    ) => boolean,
+): Accessor<SelectorPathValue<FormState, [K1, K2]>>;
+export function useFormState<
+    const K1 extends keyof FormState,
+    const K2 extends NestedKeyOf<FormState[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<FormState, [K1, K2]>>,
+>(
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<FormState, [K1, K2, K3]>,
+        b: SelectorPathValue<FormState, [K1, K2, K3]>,
+    ) => boolean,
+): Accessor<SelectorPathValue<FormState, [K1, K2, K3]>>;
+export function useFormState<
+    const K1 extends keyof FormState,
+    const K2 extends NestedKeyOf<FormState[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<FormState, [K1, K2]>>,
+    const K4 extends NestedKeyOf<SelectorPathValue<FormState, [K1, K2, K3]>>,
+>(
+    path: readonly [K1, K2, K3, K4],
+    eq?: (
+        a: SelectorPathValue<FormState, [K1, K2, K3, K4]>,
+        b: SelectorPathValue<FormState, [K1, K2, K3, K4]>,
+    ) => boolean,
+): Accessor<SelectorPathValue<FormState, [K1, K2, K3, K4]>>;
+export function useFormState<TSelected>(
     select: (state: FormState) => TSelected,
     eq?: (a: TSelected, b: TSelected) => boolean,
 ): Accessor<TSelected>;
-export function useForm<TSelected = FormState>(
-    selectOrKey?: keyof FormState | ((state: FormState) => TSelected),
+export function useFormState<TSelected = FormState>(
+    selectOrKey?: StateSelector<FormState, TSelected>,
     eq: (a: TSelected, b: TSelected) => boolean = Object.is,
 ): Accessor<TSelected> {
     const engineAccessor = useFormEngineAccessor();
@@ -265,32 +360,68 @@ export function useForm<TSelected = FormState>(
             subscribe: (listener: () => void) => engine.subscribeForm(listener),
         };
     });
-    const resolveSelector = (): ((s: FormState) => TSelected) => {
-        if (selectOrKey === undefined) {
-            return (s) => s as unknown as TSelected;
-        }
-        if (typeof selectOrKey === "string") {
-            const prop = selectOrKey as keyof FormState;
-            return (s) => s[prop] as unknown as TSelected;
-        }
-        return selectOrKey;
-    };
+    const selector = resolveStateSelector<FormState, TSelected>(selectOrKey);
     return useExternalStoreWithSelector<FormState, TSelected>(
         () => formReadable(),
-        resolveSelector,
+        () => selector,
         () => eq,
     );
 }
 
-// ─── useScopeController ──────────────────────────────────────────────────────
+// ─── useFormScopeController ──────────────────────────────────────────────────────
 
-export function useScopeController(
+export function useFormScopeController(
     pathOrController?: MaybeAccessor<DataPath | ScopeController | undefined>,
 ): {
     readonly state: Accessor<ScopeState>;
     readonly controller: Accessor<ScopeController>;
 };
-export function useScopeController<TSelected>(
+export function useFormScopeController<K extends keyof ScopeState>(
+    pathOrController: MaybeAccessor<DataPath | ScopeController | undefined>,
+    key: K,
+    eq?: (a: ScopeState[K], b: ScopeState[K]) => boolean,
+): {
+    readonly state: Accessor<ScopeState[K]>;
+    readonly controller: Accessor<ScopeController>;
+};
+export function useFormScopeController<const K1 extends keyof ScopeState>(
+    pathOrController: MaybeAccessor<DataPath | ScopeController | undefined>,
+    path: readonly [K1],
+    eq?: (a: ScopeState[K1], b: ScopeState[K1]) => boolean,
+): {
+    readonly state: Accessor<ScopeState[K1]>;
+    readonly controller: Accessor<ScopeController>;
+};
+export function useFormScopeController<
+    const K1 extends keyof ScopeState,
+    const K2 extends NestedKeyOf<ScopeState[K1]>,
+>(
+    pathOrController: MaybeAccessor<DataPath | ScopeController | undefined>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<ScopeState, [K1, K2]>,
+        b: SelectorPathValue<ScopeState, [K1, K2]>,
+    ) => boolean,
+): {
+    readonly state: Accessor<SelectorPathValue<ScopeState, [K1, K2]>>;
+    readonly controller: Accessor<ScopeController>;
+};
+export function useFormScopeController<
+    const K1 extends keyof ScopeState,
+    const K2 extends NestedKeyOf<ScopeState[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<ScopeState, [K1, K2]>>,
+>(
+    pathOrController: MaybeAccessor<DataPath | ScopeController | undefined>,
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<ScopeState, [K1, K2, K3]>,
+        b: SelectorPathValue<ScopeState, [K1, K2, K3]>,
+    ) => boolean,
+): {
+    readonly state: Accessor<SelectorPathValue<ScopeState, [K1, K2, K3]>>;
+    readonly controller: Accessor<ScopeController>;
+};
+export function useFormScopeController<TSelected>(
     pathOrController: MaybeAccessor<DataPath | ScopeController | undefined>,
     select: (state: ScopeState) => TSelected,
     eq?: (a: TSelected, b: TSelected) => boolean,
@@ -298,16 +429,16 @@ export function useScopeController<TSelected>(
     readonly state: Accessor<TSelected>;
     readonly controller: Accessor<ScopeController>;
 };
-export function useScopeController<TSelected = ScopeState>(
+export function useFormScopeController<TSelected = ScopeState>(
     pathOrController?: MaybeAccessor<DataPath | ScopeController | undefined>,
-    select?: (state: ScopeState) => TSelected,
+    select?: StateSelector<ScopeState, TSelected>,
     eq: (a: TSelected, b: TSelected) => boolean = Object.is,
 ): {
     readonly state: Accessor<TSelected>;
     readonly controller: Accessor<ScopeController>;
 } {
     const engineAccessor = useFormEngineAccessor();
-    const parentScopeAccessor = useScope();
+    const parentScopeAccessor = useFormScope();
 
     const controller = createMemo<ScopeController>(() => {
         const input =
@@ -329,18 +460,19 @@ export function useScopeController<TSelected = ScopeState>(
         return engineAccessor().scope(input);
     });
 
+    const selector = resolveStateSelector<ScopeState, TSelected>(select);
     const state = useExternalStoreWithSelector<ScopeState, TSelected>(
         () => controller(),
-        () => select ?? ((s) => s as unknown as TSelected),
+        () => selector,
         () => eq,
     );
 
     return { state, controller };
 }
 
-// ─── useArray ────────────────────────────────────────────────────────────────
+// ─── useFormArray ────────────────────────────────────────────────────────────────
 
-export interface UseArrayResult<TSelected = ArrayState> {
+export interface UseFormArrayResult<TSelected = ArrayState> {
     readonly state: Accessor<TSelected>;
     readonly append: (value?: Json, opts?: ArrayMutationOptions) => void;
     readonly insert: (
@@ -360,21 +492,54 @@ export interface UseArrayResult<TSelected = ArrayState> {
     readonly controller: Accessor<ArrayController>;
 }
 
-export function useArray(
+export function useFormArray(
     pathOrController: MaybeAccessor<string | ArrayController>,
-): UseArrayResult<ArrayState>;
-export function useArray<TSelected>(
+): UseFormArrayResult<ArrayState>;
+export function useFormArray<K extends keyof ArrayState>(
+    pathOrController: MaybeAccessor<string | ArrayController>,
+    key: K,
+    eq?: (a: ArrayState[K], b: ArrayState[K]) => boolean,
+): UseFormArrayResult<ArrayState[K]>;
+export function useFormArray<const K1 extends keyof ArrayState>(
+    pathOrController: MaybeAccessor<string | ArrayController>,
+    path: readonly [K1],
+    eq?: (a: ArrayState[K1], b: ArrayState[K1]) => boolean,
+): UseFormArrayResult<ArrayState[K1]>;
+export function useFormArray<
+    const K1 extends keyof ArrayState,
+    const K2 extends NestedKeyOf<ArrayState[K1]>,
+>(
+    pathOrController: MaybeAccessor<string | ArrayController>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<ArrayState, [K1, K2]>,
+        b: SelectorPathValue<ArrayState, [K1, K2]>,
+    ) => boolean,
+): UseFormArrayResult<SelectorPathValue<ArrayState, [K1, K2]>>;
+export function useFormArray<
+    const K1 extends keyof ArrayState,
+    const K2 extends NestedKeyOf<ArrayState[K1]>,
+    const K3 extends NestedKeyOf<SelectorPathValue<ArrayState, [K1, K2]>>,
+>(
+    pathOrController: MaybeAccessor<string | ArrayController>,
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<ArrayState, [K1, K2, K3]>,
+        b: SelectorPathValue<ArrayState, [K1, K2, K3]>,
+    ) => boolean,
+): UseFormArrayResult<SelectorPathValue<ArrayState, [K1, K2, K3]>>;
+export function useFormArray<TSelected>(
     pathOrController: MaybeAccessor<string | ArrayController>,
     select: (state: ArrayState) => TSelected,
     eq?: (a: TSelected, b: TSelected) => boolean,
-): UseArrayResult<TSelected>;
-export function useArray<TSelected = ArrayState>(
+): UseFormArrayResult<TSelected>;
+export function useFormArray<TSelected = ArrayState>(
     pathOrController: MaybeAccessor<string | ArrayController>,
-    select?: (state: ArrayState) => TSelected,
+    select?: StateSelector<ArrayState, TSelected>,
     eq: (a: TSelected, b: TSelected) => boolean = Object.is,
-): UseArrayResult<TSelected> {
+): UseFormArrayResult<TSelected> {
     const engineAccessor = useFormEngineAccessor();
-    const scopeAccessor = useScope();
+    const scopeAccessor = useFormScope();
 
     const controller = createMemo<ArrayController>(() => {
         const input = resolveValue(pathOrController);
@@ -390,9 +555,10 @@ export function useArray<TSelected = ArrayState>(
         return engineAccessor().array(input);
     });
 
+    const selector = resolveStateSelector<ArrayState, TSelected>(select);
     const state = useExternalStoreWithSelector<ArrayState, TSelected>(
         () => controller(),
-        () => select ?? ((s) => s as unknown as TSelected),
+        () => selector,
         () => eq,
     );
 
@@ -416,15 +582,64 @@ export function useArray<TSelected = ArrayState>(
     };
 }
 
-// ─── useDynamicGroup ─────────────────────────────────────────────────────────
+// ─── useFormDynamicGroup ─────────────────────────────────────────────────────────
 
-export function useDynamicGroup(
+export function useFormDynamicGroup(
     pathOrController: MaybeAccessor<string | DynamicGroupController>,
 ): {
     readonly state: Accessor<DynamicGroupState>;
     readonly controller: Accessor<DynamicGroupController>;
 };
-export function useDynamicGroup<TSelected>(
+export function useFormDynamicGroup<K extends keyof DynamicGroupState>(
+    pathOrController: MaybeAccessor<string | DynamicGroupController>,
+    key: K,
+    eq?: (a: DynamicGroupState[K], b: DynamicGroupState[K]) => boolean,
+): {
+    readonly state: Accessor<DynamicGroupState[K]>;
+    readonly controller: Accessor<DynamicGroupController>;
+};
+export function useFormDynamicGroup<const K1 extends keyof DynamicGroupState>(
+    pathOrController: MaybeAccessor<string | DynamicGroupController>,
+    path: readonly [K1],
+    eq?: (a: DynamicGroupState[K1], b: DynamicGroupState[K1]) => boolean,
+): {
+    readonly state: Accessor<DynamicGroupState[K1]>;
+    readonly controller: Accessor<DynamicGroupController>;
+};
+export function useFormDynamicGroup<
+    const K1 extends keyof DynamicGroupState,
+    const K2 extends NestedKeyOf<DynamicGroupState[K1]>,
+>(
+    pathOrController: MaybeAccessor<string | DynamicGroupController>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<DynamicGroupState, [K1, K2]>,
+        b: SelectorPathValue<DynamicGroupState, [K1, K2]>,
+    ) => boolean,
+): {
+    readonly state: Accessor<SelectorPathValue<DynamicGroupState, [K1, K2]>>;
+    readonly controller: Accessor<DynamicGroupController>;
+};
+export function useFormDynamicGroup<
+    const K1 extends keyof DynamicGroupState,
+    const K2 extends NestedKeyOf<DynamicGroupState[K1]>,
+    const K3 extends NestedKeyOf<
+        SelectorPathValue<DynamicGroupState, [K1, K2]>
+    >,
+>(
+    pathOrController: MaybeAccessor<string | DynamicGroupController>,
+    path: readonly [K1, K2, K3],
+    eq?: (
+        a: SelectorPathValue<DynamicGroupState, [K1, K2, K3]>,
+        b: SelectorPathValue<DynamicGroupState, [K1, K2, K3]>,
+    ) => boolean,
+): {
+    readonly state: Accessor<
+        SelectorPathValue<DynamicGroupState, [K1, K2, K3]>
+    >;
+    readonly controller: Accessor<DynamicGroupController>;
+};
+export function useFormDynamicGroup<TSelected>(
     pathOrController: MaybeAccessor<string | DynamicGroupController>,
     select: (state: DynamicGroupState) => TSelected,
     eq?: (a: TSelected, b: TSelected) => boolean,
@@ -432,16 +647,16 @@ export function useDynamicGroup<TSelected>(
     readonly state: Accessor<TSelected>;
     readonly controller: Accessor<DynamicGroupController>;
 };
-export function useDynamicGroup<TSelected = DynamicGroupState>(
+export function useFormDynamicGroup<TSelected = DynamicGroupState>(
     pathOrController: MaybeAccessor<string | DynamicGroupController>,
-    select?: (state: DynamicGroupState) => TSelected,
+    select?: StateSelector<DynamicGroupState, TSelected>,
     eq: (a: TSelected, b: TSelected) => boolean = Object.is,
 ): {
     readonly state: Accessor<TSelected>;
     readonly controller: Accessor<DynamicGroupController>;
 } {
     const engineAccessor = useFormEngineAccessor();
-    const scopeAccessor = useScope();
+    const scopeAccessor = useFormScope();
 
     const controller = createMemo<DynamicGroupController>(() => {
         const input = resolveValue(pathOrController);
@@ -457,34 +672,57 @@ export function useDynamicGroup<TSelected = DynamicGroupState>(
         return engineAccessor().dynamicGroup(input);
     });
 
+    const selector = resolveStateSelector<DynamicGroupState, TSelected>(select);
     const state = useExternalStoreWithSelector<DynamicGroupState, TSelected>(
         () => controller().state,
-        () => select ?? ((s) => s as unknown as TSelected),
+        () => selector,
         () => eq,
     );
 
     return { state, controller };
 }
 
-// ─── useContent ──────────────────────────────────────────────────────────────
+// ─── useFormContent ──────────────────────────────────────────────────────────────
 
 /**
- * Explicit scope options for `useContent(nodeId, { scopePath })`.
+ * Explicit scope options for `useFormContent(nodeId, { scopePath })`.
  * Keeps scope overrides unambiguous from selector functions (including
- * zero-arity selectors like `useContent("note", () => "fixed")`).
+ * zero-arity selectors like `useFormContent("note", () => "fixed")`).
  */
-export interface UseContentScopeOptions {
+export interface UseFormContentScopeOptions {
     readonly scopePath?: MaybeAccessor<DataPath | undefined>;
 }
 
-export function useContent(
+export function useFormContent(
     nodeIdOrController: MaybeAccessor<string | ContentController>,
-    scope?: DataPath | UseContentScopeOptions,
+    scope?: DataPath | UseFormContentScopeOptions,
 ): {
     readonly state: Accessor<ContentState>;
     readonly controller: Accessor<ContentController>;
 };
-export function useContent<TSelected>(
+export function useFormContent<const K1 extends keyof ContentState>(
+    nodeIdOrController: MaybeAccessor<string | ContentController>,
+    path: readonly [K1],
+    eq?: (a: ContentState[K1], b: ContentState[K1]) => boolean,
+): {
+    readonly state: Accessor<ContentState[K1]>;
+    readonly controller: Accessor<ContentController>;
+};
+export function useFormContent<
+    const K1 extends keyof ContentState,
+    const K2 extends NestedKeyOf<ContentState[K1]>,
+>(
+    nodeIdOrController: MaybeAccessor<string | ContentController>,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<ContentState, [K1, K2]>,
+        b: SelectorPathValue<ContentState, [K1, K2]>,
+    ) => boolean,
+): {
+    readonly state: Accessor<SelectorPathValue<ContentState, [K1, K2]>>;
+    readonly controller: Accessor<ContentController>;
+};
+export function useFormContent<TSelected>(
     nodeIdOrController: MaybeAccessor<string | ContentController>,
     select: (state: ContentState) => TSelected,
     eq?: (a: TSelected, b: TSelected) => boolean,
@@ -492,22 +730,48 @@ export function useContent<TSelected>(
     readonly state: Accessor<TSelected>;
     readonly controller: Accessor<ContentController>;
 };
-export function useContent<TSelected>(
+export function useFormContent<const K1 extends keyof ContentState>(
     nodeIdOrController: MaybeAccessor<string | ContentController>,
-    scope: DataPath | UseContentScopeOptions,
+    scope: DataPath | UseFormContentScopeOptions,
+    path: readonly [K1],
+    eq?: (a: ContentState[K1], b: ContentState[K1]) => boolean,
+): {
+    readonly state: Accessor<ContentState[K1]>;
+    readonly controller: Accessor<ContentController>;
+};
+export function useFormContent<
+    const K1 extends keyof ContentState,
+    const K2 extends NestedKeyOf<ContentState[K1]>,
+>(
+    nodeIdOrController: MaybeAccessor<string | ContentController>,
+    scope: DataPath | UseFormContentScopeOptions,
+    path: readonly [K1, K2],
+    eq?: (
+        a: SelectorPathValue<ContentState, [K1, K2]>,
+        b: SelectorPathValue<ContentState, [K1, K2]>,
+    ) => boolean,
+): {
+    readonly state: Accessor<SelectorPathValue<ContentState, [K1, K2]>>;
+    readonly controller: Accessor<ContentController>;
+};
+export function useFormContent<TSelected>(
+    nodeIdOrController: MaybeAccessor<string | ContentController>,
+    scope: DataPath | UseFormContentScopeOptions,
     select: (state: ContentState) => TSelected,
     eq?: (a: TSelected, b: TSelected) => boolean,
 ): {
     readonly state: Accessor<TSelected>;
     readonly controller: Accessor<ContentController>;
 };
-export function useContent<TSelected = ContentState>(
+export function useFormContent<TSelected = ContentState>(
     nodeIdOrController: MaybeAccessor<string | ContentController>,
     selectOrScope?:
         | DataPath
-        | UseContentScopeOptions
+        | UseFormContentScopeOptions
+        | readonly string[]
         | ((state: ContentState) => TSelected),
     selectOrEq?:
+        | readonly string[]
         | ((state: ContentState) => TSelected)
         | ((a: TSelected, b: TSelected) => boolean),
     maybeEq?: (a: TSelected, b: TSelected) => boolean,
@@ -516,14 +780,19 @@ export function useContent<TSelected = ContentState>(
     readonly controller: Accessor<ContentController>;
 } {
     const engineAccessor = useFormEngineAccessor();
-    const activeScopeAccessor = useScope();
+    const activeScopeAccessor = useFormScope();
 
     let scopeInput: MaybeAccessor<DataPath | undefined> | undefined;
-    let select: ((state: ContentState) => TSelected) | undefined;
+    let rawSelect:
+        | readonly string[]
+        | ((state: ContentState) => TSelected)
+        | undefined;
     let eq: (a: TSelected, b: TSelected) => boolean = Object.is;
 
-    if (typeof selectOrScope === "function") {
-        select = selectOrScope;
+    if (typeof selectOrScope === "function" || Array.isArray(selectOrScope)) {
+        rawSelect = selectOrScope as
+            | readonly string[]
+            | ((state: ContentState) => TSelected);
         if (typeof selectOrEq === "function") {
             eq = selectOrEq as (a: TSelected, b: TSelected) => boolean;
         }
@@ -531,9 +800,11 @@ export function useContent<TSelected = ContentState>(
         scopeInput =
             typeof selectOrScope === "string"
                 ? selectOrScope
-                : selectOrScope.scopePath;
-        if (typeof selectOrEq === "function") {
-            select = selectOrEq as (state: ContentState) => TSelected;
+                : (selectOrScope as UseFormContentScopeOptions).scopePath;
+        if (typeof selectOrEq === "function" || Array.isArray(selectOrEq)) {
+            rawSelect = selectOrEq as
+                | readonly string[]
+                | ((state: ContentState) => TSelected);
         }
         if (maybeEq) {
             eq = maybeEq;
@@ -552,18 +823,19 @@ export function useContent<TSelected = ContentState>(
         return engineAccessor().content(input, resolvedScopePath);
     });
 
+    const selector = resolveStateSelector<ContentState, TSelected>(rawSelect);
     const state = useExternalStoreWithSelector<ContentState, TSelected>(
         () => controller(),
-        () => select ?? ((s) => s as unknown as TSelected),
+        () => selector,
         () => eq,
     );
 
     return { state, controller };
 }
 
-// ─── useWizard ───────────────────────────────────────────────────────────────
+// ─── useFormWizard ───────────────────────────────────────────────────────────────
 
-export interface UseWizardResult {
+export interface UseFormWizardResult {
     readonly steps: Accessor<readonly StepInfo[]>;
     readonly current: Accessor<number>;
     readonly canNext: Accessor<boolean>;
@@ -576,7 +848,7 @@ export interface UseWizardResult {
     readonly controller: Accessor<WizardController>;
 }
 
-export function useWizard(): UseWizardResult {
+export function useFormWizard(): UseFormWizardResult {
     const engineAccessor = useFormEngineAccessor();
     const controller = createMemo<WizardController>(() => {
         const engine = engineAccessor() as FormEngine & {
@@ -584,7 +856,7 @@ export function useWizard(): UseWizardResult {
         };
         if (typeof engine.wizard !== "function") {
             throw new Error(
-                "@formgraph/solid: useWizard() requires the wizard plugin to be installed on the engine.",
+                "@formgraph/solid: useFormWizard() requires the wizard plugin to be installed on the engine.",
             );
         }
         return engine.wizard();

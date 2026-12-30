@@ -4,7 +4,7 @@ import {
     compileSchema,
     type FormSchema,
 } from "@formgraph/schema";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import {
     and,
@@ -12,6 +12,7 @@ import {
     defineRenderers,
     emitMissingRendererWarning,
     formatReadOnlyFallbackValue,
+    getAtSelectorPath,
     hasVariant,
     isFieldType,
     not,
@@ -20,9 +21,12 @@ import {
     rankWith,
     resolveDataPath,
     resolveRelativeDataPath,
+    resolveStateSelector,
     shallowEqual,
     subscribeShared,
     truncateJson,
+    type SelectorPath,
+    type SelectorPathValue,
 } from "./index.js";
 
 describe("@formgraph/binding-core", () => {
@@ -282,6 +286,66 @@ describe("@formgraph/binding-core", () => {
                 compiledRes.schema.nodes.get(asSchemaPath("plainGroup"))!,
             ).component,
         ).toBe(DefaultGroup);
+    });
+
+    it("resolves top-level keys, nested key-path tuples, and selector functions", () => {
+        interface SampleState {
+            readonly dirty: boolean;
+            readonly counts: {
+                readonly error: number;
+                readonly warning: number;
+            };
+            readonly meta?: {
+                readonly nested: { readonly label: string } | null;
+            };
+        }
+
+        const sample: SampleState = {
+            dirty: true,
+            counts: { error: 2, warning: 1 },
+            meta: { nested: { label: "ok" } },
+        };
+
+        expect(resolveStateSelector<SampleState>(undefined)(sample)).toBe(
+            sample,
+        );
+        expect(
+            resolveStateSelector<SampleState, boolean>("dirty")(sample),
+        ).toBe(true);
+        expect(
+            resolveStateSelector<SampleState, number>(["counts", "error"])(
+                sample,
+            ),
+        ).toBe(2);
+        expect(getAtSelectorPath(sample, ["meta", "nested", "label"])).toBe(
+            "ok",
+        );
+        expect(
+            getAtSelectorPath({ ...sample, meta: { nested: null } }, [
+                "meta",
+                "nested",
+                "label",
+            ]),
+        ).toBeUndefined();
+        expect(
+            resolveStateSelector<SampleState, number>(
+                (s) => s.counts.error + s.counts.warning,
+            )(sample),
+        ).toBe(3);
+
+        // Compile-time path & return-type inference
+        expectTypeOf<["counts", "error"]>().toExtend<
+            SelectorPath<SampleState>
+        >();
+        expectTypeOf<["meta", "nested", "label"]>().toExtend<
+            SelectorPath<SampleState>
+        >();
+        expectTypeOf<
+            SelectorPathValue<SampleState, ["counts", "error"]>
+        >().toEqualTypeOf<number>();
+        expectTypeOf<
+            SelectorPathValue<SampleState, ["meta", "nested", "label"]>
+        >().toEqualTypeOf<string | undefined>();
     });
 
     it("focuses external validation failures and prefers focusable children of invalid groups", async () => {

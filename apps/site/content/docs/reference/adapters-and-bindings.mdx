@@ -141,8 +141,8 @@ Every framework ships a headless adapter (`@formgraph/<fw>`) and a DOM renderer 
 
 All four headless adapters (`@formgraph/react`, `@formgraph/solid`, `@formgraph/vue`, `@formgraph/svelte`) export:
 
-- **Providers & context**: `FormProvider`, `ScopeProvider`, `useFormEngine`, `useScope`, `FormRenderer` (and `FormProviderProps`, `ScopeProviderProps`, `FormRendererProps`). Calling `useFormEngine` (or any hook that reads engine context) outside `<FormProvider>` throws an `Error`. Calling `useWizard` without the wizard plugin installed throws an `Error`.
-- **Reactive hooks / primitives / composables**: `useReadable`, `useField`, `useForm`, `useScopeController`, `useArray`, `useDynamicGroup`, `useContent`, `useWizard`, `useTracked`, `useRegisterElement`, `shallowEqual`.
+- **Providers & context**: `FormProvider`, `ScopeProvider`, `useFormEngine`, `useFormScope`, `FormRenderer` (and `FormProviderProps`, `ScopeProviderProps`, `FormRendererProps`). Calling `useFormEngine` (or any hook that reads engine context) outside `<FormProvider>` throws an `Error`. Calling `useFormWizard` without the wizard plugin installed throws an `Error`.
+- **Reactive hooks / primitives / composables**: `useReadable`, `useFormField`, `useFormState`, `useFormScopeController`, `useFormArray`, `useFormDynamicGroup`, `useFormContent`, `useFormWizard`, `useTracked`, `useRegisterElement`, `shallowEqual`.
 - **Engine factory**: `createReactFormEngine` / `createSolidFormEngine` / `createVueFormEngine` / `createSvelteFormEngine` and `createDefaultOnSubmitFailed`.
 - **Renderer registry**: `defineRenderers`, `rankWith`, `and`, `or`, `not`, `isField`, `isFieldType`, `isKind`, `getNodeVariant`, `hasVariant`, `hasExt`, and framework-typed prop interfaces (`FieldRendererProps`, `GroupRendererProps`, `ArrayRendererProps`, `DynamicGroupRendererProps`, `ContentRendererProps`, `FallbackRendererProps`, `AnyRendererComponent`, `RendererRegistry`, `RendererRegistryConfig`, `PerKindFallbackConfig`).
 
@@ -150,10 +150,10 @@ All four headless adapters (`@formgraph/react`, `@formgraph/solid`, `@formgraph/
 
 | Package | Reactive Return Type | Extra / Framework-Specific Exports |
 | --- | --- | --- |
-| `@formgraph/react` | Plain snapshot values (`T`) via `useSyncExternalStore` | `useRegisterElement(controller)` returns a React ref callback `(el: T \| null) => void` (not included on `UseFieldResult`). |
-| `@formgraph/solid` | Solid `Accessor<T>` | `useFormEngineAccessor()`, `MaybeAccessor<T>`, `UseContentScopeOptions`. `useField` and `useArray` include `registerElement` directly. |
-| `@formgraph/vue` | `Readonly<ShallowRef<T>>` (`ids` and `controller` are `ComputedRef`) | `useFormEngineRef()`, `UseContentScopeOptions`. Targets accept `MaybeRefOrGetter<T>`. `useField` and `useArray` include `registerElement`. |
-| `@formgraph/svelte` | `SvelteReadable<T>` (`.current` for Svelte 5 runes and `.subscribe` for `$store` syntax) | `useFormEngineGetter()`, `toStore(readable)`, `registerElement` (Svelte action `use:registerElement={controller}`), `useRegisterElement` (Svelte 5 attachment), `ElementRegistrable`, `MaybeGetter<T>`, `SvelteReadable<T>`, `UseContentScopeOptions`. `ids` and `controller` are getters (`() => FieldIds`, `() => FieldController`). |
+| `@formgraph/react` | Plain snapshot values (`T`) via `useSyncExternalStore` | `useRegisterElement(controller)` returns a React ref callback `(el: T \| null) => void` (not included on `UseFormFieldResult`). |
+| `@formgraph/solid` | Solid `Accessor<T>` | `useFormEngineAccessor()`, `MaybeAccessor<T>`, `UseFormContentScopeOptions`. `useFormField` and `useFormArray` include `registerElement` directly. |
+| `@formgraph/vue` | `Readonly<ShallowRef<T>>` (`ids` and `controller` are `ComputedRef`) | `useFormEngineRef()`, `UseFormContentScopeOptions`. Targets accept `MaybeRefOrGetter<T>`. `useFormField` and `useFormArray` include `registerElement`. |
+| `@formgraph/svelte` | `SvelteReadable<T>` (`.current` for Svelte 5 runes and `.subscribe` for `$store` syntax) | `useFormEngineGetter()`, `toStore(readable)`, `registerElement` (Svelte action `use:registerElement={controller}`), `useRegisterElement` (Svelte 5 attachment), `ElementRegistrable`, `MaybeGetter<T>`, `SvelteReadable<T>`, `UseFormContentScopeOptions`. `ids` and `controller` are getters (`() => FieldIds`, `() => FieldController`). |
 
 ### Web Renderer Kit Exports (`@formgraph/*-web` and `./renderers`)
 

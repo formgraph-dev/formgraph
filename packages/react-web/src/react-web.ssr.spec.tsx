@@ -2,8 +2,8 @@ import { createFormEngine, type SchemaSource } from "@formgraph/engine";
 import {
     defineRenderers,
     FormProvider,
-    useField,
-    useForm,
+    useFormField,
+    useFormState,
     useTracked,
 } from "@formgraph/react";
 import type { Evaluator, FormSchema } from "@formgraph/schema";
@@ -87,7 +87,7 @@ describe("@formgraph/react SSR integration", () => {
         expect(serverHtml).toContain("Not available on this device");
     });
 
-    test("useField, useForm, and useTracked render cleanly in SSR via getServerSnapshot", () => {
+    test("useFormField, useFormState, and useTracked render cleanly in SSR via getServerSnapshot", () => {
         const engine = createFormEngine({
             schema: ssrSchema,
             server: true,
@@ -95,8 +95,8 @@ describe("@formgraph/react SSR integration", () => {
         engine.field("alpha").set("world");
 
         const Summary = () => {
-            const { state: val } = useField<string>("alpha", "value");
-            const phase = useForm("phase");
+            const { state: val } = useFormField<string>("alpha", "value");
+            const phase = useFormState("phase");
             const computed = useTracked(() => {
                 const raw = engine.field("alpha").get().value;
                 return `${typeof raw === "string" ? raw : ""}:${phase}`;

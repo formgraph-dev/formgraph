@@ -3,7 +3,7 @@
     import type { CompiledNode, Group } from "@formgraph/schema";
 
     import ScopeProvider from "../ScopeProvider.svelte";
-    import { useScopeController } from "../primitives.svelte.js";
+    import { useFormScopeController } from "../primitives.svelte.js";
     import NodeView from "./NodeView.svelte";
     import { resolveCompiledChild, type WalkContext } from "./walkContext.js";
 
@@ -19,7 +19,7 @@
         readonly ctx: WalkContext;
     } = $props();
 
-    const scope = useScopeController(() =>
+    const scope = useFormScopeController(() =>
         ctx.engine.scope(resolveDataPath(compiled.schemaPath, rowIndices)),
     );
 

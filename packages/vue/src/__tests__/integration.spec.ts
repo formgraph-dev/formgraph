@@ -10,14 +10,14 @@ import {
     FormRenderer,
     ScopeProvider,
     shallowEqual,
-    useArray,
-    useContent,
-    useField,
-    useForm,
+    useFormArray,
+    useFormContent,
+    useFormField,
+    useFormState,
     useRegisterElement,
-    useScope,
+    useFormScope,
     useTracked,
-    useWizard,
+    useFormWizard,
     type ContentRendererProps,
     type FieldRendererProps,
 } from "../index.js";
@@ -102,7 +102,7 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
         const TextComp = defineComponent({
             props: ["controller", "node", "compiled"],
             setup(props: FieldRendererProps<string>) {
-                const { state } = useField<string>(() => props.controller);
+                const { state } = useFormField<string>(() => props.controller);
                 return () =>
                     h(
                         "span",
@@ -115,7 +115,7 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
         const ContentComp = defineComponent({
             props: ["controller", "node", "compiled"],
             setup(props: ContentRendererProps) {
-                const { state } = useContent(() => props.controller);
+                const { state } = useFormContent(() => props.controller);
                 return () =>
                     h(
                         "em",
@@ -152,7 +152,7 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
         engine.dispose();
     });
 
-    test("supports ScopeProvider relative paths, useForm, useArray, useTracked, and useRegisterElement", async () => {
+    test("supports ScopeProvider relative paths, useFormState, useFormArray, useTracked, and useRegisterElement", async () => {
         const engine = createFormEngine({
             schema: SAMPLE_SCHEMA,
             registry: testRegistry,
@@ -171,10 +171,13 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
 
         const Probe = defineComponent({
             setup() {
-                const scope = useScope();
+                const scope = useFormScope();
                 capturedScopePath = scope.value?.path ?? null;
 
-                const bioField = useField<string, { val: string | undefined }>(
+                const bioField = useFormField<
+                    string,
+                    { val: string | undefined }
+                >(
                     "./bio",
                     (s) => ({
                         val: s.value,
@@ -183,10 +186,10 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
                 );
                 capturedBio = bioField.state.value.val ?? "";
 
-                const formSummary = useForm((s) => s.dirty);
+                const formSummary = useFormState((s) => s.dirty);
                 expect(formSummary.value).toBe(false);
 
-                const items = useArray("items");
+                const items = useFormArray("items");
                 capturedCount = items.state.value.rows.length;
 
                 const tracked = useTracked(() => {
@@ -234,7 +237,7 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
         engine.dispose();
     });
 
-    test("useWizard exposes reactive steps, current, and canNext", async () => {
+    test("useFormWizard exposes reactive steps, current, and canNext", async () => {
         const wizardSchema: FormSchema = {
             schemaVersion: "1.0",
             formId: "vue-wizard",
@@ -269,10 +272,10 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
         const WizardProbe = defineComponent({
             setup() {
                 const target = ref("a");
-                const field = useField<string>(target);
+                const field = useFormField<string>(target);
                 expect(field.ids.value.input).toBeTruthy();
 
-                const wiz = useWizard();
+                const wiz = useFormWizard();
                 stepCount = wiz.steps.value.length;
                 currentIndex = wiz.current.value;
                 canNextVal = wiz.canNext.value;
@@ -327,7 +330,7 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
         engine.dispose();
     });
 
-    test("useContent treats zero-arity functions as selectors and supports { scopePath }", async () => {
+    test("useFormContent treats zero-arity functions as selectors and supports { scopePath }", async () => {
         const schemaWithContent: FormSchema = {
             schemaVersion: "1.0",
             formId: "content-selector",
@@ -344,7 +347,7 @@ describe("@formgraph/vue integration (platform-agnostic SSR & composables)", () 
 
         const Probe = defineComponent({
             setup() {
-                const { state } = useContent("note", () => "fixed");
+                const { state } = useFormContent("note", () => "fixed");
                 return () => {
                     selected = state.value;
                     return h("span", String(state.value));

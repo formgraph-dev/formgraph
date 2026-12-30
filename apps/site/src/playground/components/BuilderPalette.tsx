@@ -997,16 +997,36 @@ function OutlineBranch(props: {
     readonly nodeNotices?: ReadonlyMap<string, NodeNoticeSummary>;
     readonly onOpenNodeNotices?: (nodePathKey: string) => void;
 }): SolidElement {
+    const keyedNodes = createMemo(() => {
+        const seen = new Map<string, number>();
+        return props.nodes.map((node) => {
+            const count = seen.get(node.id) ?? 0;
+            seen.set(node.id, count + 1);
+            return {
+                key: count === 0 ? node.id : `${node.id}#${count}`,
+                node,
+            };
+        });
+    });
+
     return (
-        <For each={props.nodes}>
-            {(node, index) => {
-                const path = () => [...props.parentPath, node.id];
-                const pathKey = () => path().join("/");
-                const isSelected = () => pathsEqual(props.activePath, path());
-                const container = () => isContainerNode(node);
-                const children = () => getChildNodes(node);
-                const isCollapsed = () => props.collapsedKeys().has(pathKey());
-                const noticeSummary = () => props.nodeNotices?.get(pathKey());
+        <For each={keyedNodes()} keyed={(entry) => entry.key}>
+            {(entry, index) => {
+                const node = () => entry().node;
+                const path = createMemo(() => [...props.parentPath, node().id]);
+                const pathKey = createMemo(() => path().join("/"));
+                const isSelected = createMemo(() =>
+                    pathsEqual(props.activePath, path()),
+                );
+                const container = createMemo(() => isContainerNode(node()));
+                const children = createMemo(() => getChildNodes(node()));
+                const displayLabel = createMemo(() => nodeDisplayLabel(node()));
+                const isCollapsed = createMemo(() =>
+                    props.collapsedKeys().has(pathKey()),
+                );
+                const noticeSummary = createMemo(() =>
+                    props.nodeNotices?.get(pathKey()),
+                );
                 const [dropZone, setDropZone] =
                     createSignal<OutlineDropZone>(null);
                 let rowEl: HTMLDivElement | undefined;
@@ -1016,7 +1036,7 @@ function OutlineBranch(props: {
                     return Boolean(
                         d &&
                         d.kind === "node" &&
-                        d.nodeId === node.id &&
+                        d.nodeId === node().id &&
                         pathsEqual(d.parentPath, props.parentPath),
                     );
                 });
@@ -1027,7 +1047,7 @@ function OutlineBranch(props: {
                     if (!payload) return false;
                     if (payload.kind === "palette") return true;
                     if (
-                        payload.nodeId === node.id &&
+                        payload.nodeId === node().id &&
                         pathsEqual(payload.parentPath, props.parentPath)
                     ) {
                         return false;
@@ -1106,13 +1126,13 @@ function OutlineBranch(props: {
                                 props.onDragStateChange({
                                     kind: "node",
                                     parentPath: props.parentPath,
-                                    nodeId: node.id,
+                                    nodeId: node().id,
                                 });
                                 if (e.dataTransfer) {
                                     e.dataTransfer.effectAllowed = "move";
                                     e.dataTransfer.setData(
                                         "text/plain",
-                                        node.id,
+                                        node().id,
                                     );
                                 }
                             }}
@@ -1162,7 +1182,7 @@ function OutlineBranch(props: {
                                 } else {
                                     props.onDropOnNode(
                                         props.parentPath,
-                                        node.id,
+                                        node().id,
                                         zone,
                                         payload,
                                     );
@@ -1200,8 +1220,8 @@ function OutlineBranch(props: {
                                         class={outlineToggleBtnStyles}
                                         aria-label={
                                             isCollapsed()
-                                                ? `Expand ${nodeDisplayLabel(node)}`
-                                                : `Collapse ${nodeDisplayLabel(node)}`
+                                                ? `Expand ${displayLabel()}`
+                                                : `Collapse ${displayLabel()}`
                                         }
                                         aria-expanded={
                                             isCollapsed() ? "false" : "true"
@@ -1225,13 +1245,11 @@ function OutlineBranch(props: {
                                 </Show>
                                 <span class={outlineNodeIconStyles}>
                                     <LucideIcon
-                                        icon={nodeIcon(node)}
+                                        icon={nodeIcon(node())}
                                         size={14}
                                     />
                                 </span>
-                                <OutlineTruncatedLabel
-                                    text={nodeDisplayLabel(node)}
-                                />
+                                <OutlineTruncatedLabel text={displayLabel()} />
                                 <Show
                                     when={
                                         container() &&
@@ -1274,7 +1292,7 @@ function OutlineBranch(props: {
                                                         },
                                                     ),
                                                 }}
-                                                aria-label={`View ${summary().count} notice${summary().count === 1 ? "" : "s"} for ${nodeDisplayLabel(node)}`}
+                                                aria-label={`View ${summary().count} notice${summary().count === 1 ? "" : "s"} for ${displayLabel()}`}
                                                 icon={
                                                     <LucideIcon
                                                         icon={
@@ -1301,7 +1319,7 @@ function OutlineBranch(props: {
                                     )}
                                 </Show>
                                 <OutlineRowMenu
-                                    nodeId={node.id}
+                                    nodeId={node().id}
                                     isContainer={container()}
                                     canUnparent={props.parentPath.length > 0}
                                     canMoveUp={index() > 0}
@@ -1313,7 +1331,7 @@ function OutlineBranch(props: {
                                         if (prev) {
                                             props.onReorderNode(
                                                 props.parentPath,
-                                                node.id,
+                                                node().id,
                                                 prev.id,
                                             );
                                         }
@@ -1323,7 +1341,7 @@ function OutlineBranch(props: {
                                         if (next) {
                                             props.onReorderNode(
                                                 props.parentPath,
-                                                node.id,
+                                                node().id,
                                                 next.id,
                                             );
                                         }
@@ -1344,14 +1362,14 @@ function OutlineBranch(props: {
                                             {
                                                 kind: "node",
                                                 parentPath: props.parentPath,
-                                                nodeId: node.id,
+                                                nodeId: node().id,
                                             },
                                         );
                                     }}
                                     onAddAbove={(kind) => {
                                         props.onDropOnNode(
                                             props.parentPath,
-                                            node.id,
+                                            node().id,
                                             "before",
                                             { kind: "palette", addKind: kind },
                                         );
@@ -1359,7 +1377,7 @@ function OutlineBranch(props: {
                                     onAddBelow={(kind) => {
                                         props.onDropOnNode(
                                             props.parentPath,
-                                            node.id,
+                                            node().id,
                                             "after",
                                             { kind: "palette", addKind: kind },
                                         );

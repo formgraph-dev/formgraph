@@ -53,4 +53,12 @@ export {
     type TesterContext,
     type UiVariantQuery,
 } from "./registry.js";
+export {
+    getAtSelectorPath,
+    resolveStateSelector,
+    type NestedKeyOf,
+    type SelectorPath,
+    type SelectorPathValue,
+    type StateSelector,
+} from "./selectors.js";
 export { shallowEqual, subscribeShared } from "./subscribe.js";

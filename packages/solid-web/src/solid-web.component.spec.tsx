@@ -18,8 +18,8 @@ import {
     isFieldType,
     isKind,
     rankWith,
-    useField,
-    useForm,
+    useFormField,
+    useFormState,
     useRegisterElement,
     useTracked,
     type FieldRendererProps,
@@ -50,7 +50,7 @@ const solidConformanceHarness = createAdapterConformanceHarness({
     }),
     createRenderer(spec, helpers) {
         return function ConformanceRenderer(props: FieldRendererProps) {
-            const { state, ids } = useField(() => props.controller);
+            const { state, ids } = useFormField(() => props.controller);
             const instanceState: Record<string, unknown> = {};
             const registerRef = useRegisterElement<HTMLElement>(
                 () => props.controller,
@@ -106,7 +106,7 @@ const solidConformanceHarness = createAdapterConformanceHarness({
     },
     mountSelector(host, { engine, select, onRender }) {
         function Probe() {
-            const value = useForm(() => select());
+            const value = useFormState(() => select());
             createEffect(
                 () => value(),
                 (v) => {

@@ -134,7 +134,7 @@ type LocaleSource = AsyncSource<{ locale: LocaleTag }, LocaleBundle | null>;   /
 - The engine loads the active locale (and its fallback chain) on start and on `setLocale`. Inline `locales` and loaded bundles merge per key, loaded keys winning.
 - **`setLocale` is atomic.** `engine.form`'s `locale` and every lookup keep using the **old** locale until all bundles in the new chain have loaded (or failed). Then the locale switches and all text re-resolves in one tick (§4). If a bundle fails, the switch still happens, `status` is `'error'`, and the missing keys fall through the chain to `default`.
 - **Latest call wins.** Each `setLocale` bumps a generation and aborts the previous call's loads ([08 §3](./08-async-data-and-registries.md#3-load-lifecycle)); a slower earlier call can never switch the locale after a later one. `setLocale` returns a Promise that resolves when its switch is applied, or when it is superseded.
-- `engine.form`'s `localeStatus` is `'loading' | 'ready' | 'error'` (`useForm('localeStatus')`). While it is `'loading'`, text shows the previous locale, so there's no flash of raw keys.
+- `engine.form`'s `localeStatus` is `'loading' | 'ready' | 'error'` (`useFormState('localeStatus')`). While it is `'loading'`, text shows the previous locale, so there's no flash of raw keys.
 - Like every source, it may read a CDN, a bundled file, or storage ([D17](./README.md)).
 - **Server rendering:** loaded bundles are exported in `EngineState.localeBundles` and installed on `resume` without calling the source, so the first client render matches the server ([09 §9](./09-loading-and-submission.md#9-server-rendering)).
 

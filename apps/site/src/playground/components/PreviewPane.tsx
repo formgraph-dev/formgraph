@@ -7,9 +7,9 @@ import type {
 import { resolveContainerColumnsStyle } from "@formgraph/layout-web";
 import {
     FormProvider,
-    useForm,
+    useFormState,
     useReadable,
-    useWizard,
+    useFormWizard,
 } from "@formgraph/solid";
 import { FormRenderer } from "@formgraph/solid-web";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
@@ -151,8 +151,10 @@ function PreviewInner(props: {
     readonly mode: BuilderMode;
     readonly onClearSelection?: () => void;
 }): SolidElement {
-    const form = useForm();
-    const wiz = useWizard();
+    const isValid = useFormState("valid");
+    const isDirty = useFormState("dirty");
+    const isSubmitting = useFormState("submitting");
+    const wiz = useFormWizard();
     const suppressTransition = useSuppressPreviewTransition();
     const isEditMode = () => props.mode === "edit";
     const canUndo = useReadable(() => props.engine.history.canUndo);
@@ -224,12 +226,12 @@ function PreviewInner(props: {
                     <div class={statusBarStyles}>
                         <div class={badgeGroupStyles}>
                             <span class={pillStyles}>
-                                {form().valid ? "Valid" : "Has errors"}
+                                {isValid() ? "Valid" : "Has errors"}
                             </span>
                             <span class={pillStyles}>
-                                {form().dirty ? "Dirty" : "Clean"}
+                                {isDirty() ? "Dirty" : "Clean"}
                             </span>
-                            <Show when={form().submitting}>
+                            <Show when={isSubmitting()}>
                                 {(_shown) => (
                                     <span class={pillStyles}>Submitting…</span>
                                 )}
@@ -247,7 +249,7 @@ function PreviewInner(props: {
                                     type="button"
                                     size="small"
                                     aria-label="Undo form value"
-                                    disabled={form().submitting || !canUndo()}
+                                    disabled={isSubmitting() || !canUndo()}
                                     icon={<LucideIcon icon={Undo2} size={18} />}
                                     onClick={() => props.engine.history.undo()}
                                 />
@@ -263,7 +265,7 @@ function PreviewInner(props: {
                                     type="button"
                                     size="small"
                                     aria-label="Redo form value"
-                                    disabled={form().submitting || !canRedo()}
+                                    disabled={isSubmitting() || !canRedo()}
                                     icon={<LucideIcon icon={Redo2} size={18} />}
                                     onClick={() => props.engine.history.redo()}
                                 />
@@ -366,19 +368,19 @@ function PreviewInner(props: {
                                             type="submit"
                                             variant="filled"
                                             label={
-                                                form().submitting
+                                                isSubmitting()
                                                     ? "Submitting…"
                                                     : "Submit"
                                             }
                                             disabled={
-                                                form().submitting ||
+                                                isSubmitting() ||
                                                 (hasSteps() && wiz.canNext())
                                             }
                                         />
                                     </ActionTooltip>
                                     <ActionTooltip
                                         text={
-                                            form().dirty
+                                            isDirty()
                                                 ? "Reset form"
                                                 : "Nothing to reset"
                                         }
@@ -389,8 +391,7 @@ function PreviewInner(props: {
                                             color="error"
                                             label="Reset"
                                             disabled={
-                                                form().submitting ||
-                                                !form().dirty
+                                                isSubmitting() || !isDirty()
                                             }
                                             onClick={() =>
                                                 setConfirmResetOpen(true)
@@ -414,7 +415,7 @@ function PreviewInner(props: {
                                                 variant="outlined"
                                                 aria-label="Previous step"
                                                 disabled={
-                                                    form().submitting ||
+                                                    isSubmitting() ||
                                                     !wiz.canPrev()
                                                 }
                                                 icon={
@@ -443,7 +444,7 @@ function PreviewInner(props: {
                                                 variant="tonal"
                                                 aria-label="Next step"
                                                 disabled={
-                                                    form().submitting ||
+                                                    isSubmitting() ||
                                                     !wiz.canNext()
                                                 }
                                                 icon={

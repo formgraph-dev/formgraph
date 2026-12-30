@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { useForm } from "@formgraph/svelte";
+    import { useFormState } from "@formgraph/svelte";
 
     let {
         select,
@@ -9,7 +9,7 @@
         readonly onRender: (value: unknown) => void;
     } = $props();
 
-    const value = useForm(() => select());
+    const value = useFormState(() => select());
 
     $effect(() => {
         onRender(value.current);
