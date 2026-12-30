@@ -796,6 +796,8 @@ describe("Registry & typed schema loading (Phase 6)", () => {
             onMissingPlugin: "warning",
         });
         await engine.ready;
+        expect(engine.dynamicGroup("dg").state.get().status).toBe("ready");
+        expect(engine.resolveNode("dg.dynField")?.kind).toBe("field");
         expect(engine.field("dg.dynField").get().visible).toBe(true);
         expect(
             engine.diagnostics.some(
@@ -803,6 +805,38 @@ describe("Registry & typed schema loading (Phase 6)", () => {
             ),
         ).toBe(true);
         engine.dispose();
+
+        // Negative control: composite node budget exceeded after warning is emitted.
+        const rejectedEngine = createFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "dg-warn-budget",
+                nodes: [
+                    {
+                        kind: "field",
+                        id: "kind",
+                        fieldType: "text",
+                        defaultValue: "a",
+                    },
+                    {
+                        kind: "dynamic-group",
+                        id: "dg",
+                        dataScope: true,
+                        discriminator: "/kind",
+                        schemaSourceId: "dyn-src",
+                    },
+                ],
+            },
+            registry: reg,
+            limits: { nodes: 2 },
+            onMissingPlugin: "warning",
+        });
+        await rejectedEngine.ready;
+        expect(rejectedEngine.dynamicGroup("dg").state.get().status).toBe(
+            "error",
+        );
+        expect(rejectedEngine.resolveNode("dg.dynField")).toBeUndefined();
+        rejectedEngine.dispose();
     });
 
     it("brands Registry with global Symbol.for so cross-realm isRegistry checks succeed", () => {
@@ -866,6 +900,15 @@ describe("Registry & typed schema loading (Phase 6)", () => {
             createFormEngine({
                 schema: loadedWithoutPlugin.schema,
                 registry: regWithPlugin,
+            }),
+        ).toThrowError(EngineDiagnosticError);
+
+        // Strict mode escalates W_UNKNOWN_PLUGIN_OPTION on the precompiled path too.
+        expect(() =>
+            createFormEngine({
+                schema: loadedWithoutPlugin.schema,
+                onMissingPlugin: "warning",
+                strict: true,
             }),
         ).toThrowError(EngineDiagnosticError);
     });

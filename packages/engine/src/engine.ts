@@ -12,6 +12,7 @@ import {
     createDiagnostic,
     DEFAULT_LIMITS,
     getLocaleFallbackChain,
+    isErrorDiagnostic,
     isValidBcp47Tag,
     normalizeBcp47Tag,
     parsePathRef,
@@ -1197,7 +1198,7 @@ export class FormEngine<
                 },
             );
             const firstPluginOptErr = pluginOptDiags.find((d) =>
-                d.code.startsWith("E_"),
+                isErrorDiagnostic(d, options.strict),
             );
             if (firstPluginOptErr) {
                 throw new EngineDiagnosticError(

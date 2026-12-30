@@ -969,8 +969,13 @@ export class DynamicGroupManager {
             }
 
             this.#putInCache(entry, discKey, compiledRes.compiled);
+            const appliedDp = this.#host.fromRowKeyPath(entry.rk);
+            if (appliedDp === null) {
+                return;
+            }
+            entry.lastDataPath = appliedDp;
             this.#applyCompiled(
-                liveDp,
+                appliedDp,
                 entry,
                 discriminator,
                 discKey,
