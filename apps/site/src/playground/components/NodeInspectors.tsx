@@ -78,9 +78,23 @@ const stepperControlsStyles = css({
 });
 
 const stepperReadoutStyles = css({
-    minWidth: "2.25rem",
+    width: "3.5rem",
+    paddingBlock: "0.15rem",
+    paddingInline: "0.3rem",
+    borderRadius: "0.35rem",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "outlineVariant",
+    backgroundColor: "surfaceContainerLowest",
+    color: "onSurface",
     textAlign: "center",
+    textStyle: "labelMedium",
     fontVariantNumeric: "tabular-nums",
+    "&::-webkit-outer-spin-button, &::-webkit-inner-spin-button": {
+        WebkitAppearance: "none",
+        margin: 0,
+    },
+    appearance: "textfield",
 });
 
 const fieldGroupStyles = css({
@@ -173,6 +187,7 @@ function OptionalNumberSlider(props: {
     readonly value: number | undefined;
     readonly min: number;
     readonly max: number;
+    readonly allowAboveMax?: boolean;
     readonly step?: number;
     readonly emptyLabel?: string;
     readonly onChange: (next: number | undefined) => void;
@@ -191,8 +206,24 @@ function OptionalNumberSlider(props: {
 
     const increment = () => {
         const base = props.value ?? props.min;
-        const next = Math.min(props.max, base + step());
+        const next = props.allowAboveMax
+            ? base + step()
+            : Math.min(props.max, base + step());
         props.onChange(next);
+    };
+
+    const handleNumericInput = (raw: string) => {
+        const trimmed = raw.trim();
+        if (trimmed === "") {
+            props.onChange(undefined);
+            return;
+        }
+        const parsed = Number(trimmed);
+        if (!Number.isFinite(parsed)) return;
+        const clamped = props.allowAboveMax
+            ? Math.max(props.min, parsed)
+            : Math.min(props.max, Math.max(props.min, parsed));
+        props.onChange(clamped);
     };
 
     return (
@@ -213,19 +244,26 @@ function OptionalNumberSlider(props: {
                         icon={<LucideIcon icon={Minus} size={14} />}
                         onClick={decrement}
                     />
-                    <Text
-                        as="span"
-                        textStyle="labelMedium"
+                    <input
+                        type="number"
                         class={stepperReadoutStyles}
-                    >
-                        {props.value !== undefined
-                            ? String(props.value)
-                            : (props.emptyLabel ?? "—")}
-                    </Text>
+                        aria-label={`${props.label} value`}
+                        min={props.min}
+                        max={props.allowAboveMax ? undefined : props.max}
+                        step={step()}
+                        placeholder={props.emptyLabel ?? "—"}
+                        value={
+                            props.value !== undefined ? String(props.value) : ""
+                        }
+                        onInput={(e) =>
+                            handleNumericInput(e.currentTarget.value)
+                        }
+                    />
                     <IconButton
                         type="button"
                         size="xsmall"
                         disabled={
+                            !props.allowAboveMax &&
                             props.value !== undefined &&
                             props.value >= props.max
                         }
@@ -733,6 +771,7 @@ export function FieldInspector(props: {
                                         value={d().minLength}
                                         min={0}
                                         max={500}
+                                        allowAboveMax
                                         onChange={(minLength) =>
                                             commit({ minLength })
                                         }
@@ -742,6 +781,7 @@ export function FieldInspector(props: {
                                         value={d().maxLength}
                                         min={0}
                                         max={500}
+                                        allowAboveMax
                                         onChange={(maxLength) =>
                                             commit({ maxLength })
                                         }
@@ -1118,6 +1158,7 @@ export function ArrayInspector(props: {
                             value={d().minItems}
                             min={0}
                             max={50}
+                            allowAboveMax
                             onChange={(minItems) => commit({ minItems })}
                         />
                         <OptionalNumberSlider
@@ -1125,6 +1166,7 @@ export function ArrayInspector(props: {
                             value={d().maxItems}
                             min={0}
                             max={50}
+                            allowAboveMax
                             onChange={(maxItems) => commit({ maxItems })}
                         />
                     </InspectorSection>

@@ -1347,6 +1347,7 @@ function readNodeDisplayLabel(node: Node): string {
 function buildOutlineTreeNodes(
     nodes: readonly Node[],
     parentPath: NodePath,
+    parentValuePrefix: string,
     pathByValue: Map<string, NodePath>,
 ): readonly OutlineTreeNode[] {
     const seen = new Map<string, number>();
@@ -1354,13 +1355,15 @@ function buildOutlineTreeNodes(
         const count = seen.get(node.id) ?? 0;
         seen.set(node.id, count + 1);
         const path = [...parentPath, node.id];
-        const pathKey = path.join("/");
-        const value = count === 0 ? pathKey : `${pathKey}#${count}`;
+        const baseValue = parentValuePrefix
+            ? `${parentValuePrefix}/${node.id}`
+            : node.id;
+        const value = count === 0 ? baseValue : `${baseValue}#${count}`;
         pathByValue.set(value, path);
         const childNodes = getNodeChildren(node);
         const children =
             childNodes.length > 0
-                ? buildOutlineTreeNodes(childNodes, path, pathByValue)
+                ? buildOutlineTreeNodes(childNodes, path, value, pathByValue)
                 : undefined;
         return {
             value,
@@ -1377,6 +1380,6 @@ function buildOutlineTreeNodes(
 
 export function buildOutlineTree(nodes: readonly Node[]): OutlineTreeResult {
     const pathByValue = new Map<string, NodePath>();
-    const items = buildOutlineTreeNodes(nodes, [], pathByValue);
+    const items = buildOutlineTreeNodes(nodes, [], "", pathByValue);
     return { items, pathByValue };
 }

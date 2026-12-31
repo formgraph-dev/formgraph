@@ -932,7 +932,12 @@ export function ContainerColumnsControl(props: {
                     value={columnCountValue()}
                     onValueChange={(d) => {
                         const next = d.value[0];
-                        if (!next) return;
+                        if (!next) {
+                            if (columnCountValue()[0] === "auto") {
+                                selectColumns(undefined);
+                            }
+                            return;
+                        }
                         selectColumns(
                             next === "auto" ? undefined : Number(next),
                         );
@@ -1321,7 +1326,7 @@ export function LayoutSection(props: {
                     >
                         {currentSpan() !== undefined
                             ? formatSpanLabel(currentSpan()!)
-                            : `Auto (${effectiveSpan()}/${totalTracks()})`}
+                            : "Auto"}
                     </Text>
                 </div>
 
@@ -1336,7 +1341,12 @@ export function LayoutSection(props: {
                     value={widthPresetValue()}
                     onValueChange={(d) => {
                         const next = d.value[0];
-                        if (!next) return;
+                        if (!next) {
+                            if (widthPresetValue()[0] === "auto") {
+                                setSpan(undefined);
+                            }
+                            return;
+                        }
                         if (next === "auto") setSpan(undefined);
                         else if (next === "full") setSpan("full");
                         else setSpan(Number(next));
@@ -1488,7 +1498,12 @@ export function LayoutSection(props: {
                                 value={startPresetValue()}
                                 onValueChange={(d) => {
                                     const next = d.value[0];
-                                    if (!next) return;
+                                    if (!next) {
+                                        if (startPresetValue()[0] === "auto") {
+                                            setStart(undefined);
+                                        }
+                                        return;
+                                    }
                                     if (next === "auto") setStart(undefined);
                                     else if (next === "left") setStart(1);
                                     else if (next === "center") {

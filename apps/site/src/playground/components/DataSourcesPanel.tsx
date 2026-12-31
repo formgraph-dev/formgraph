@@ -237,13 +237,13 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                 }}
             >
                 <Tabs.List aria-label="Data source categories">
-                    <Tabs.Tab value="providers" controls>
+                    <Tabs.Tab value="providers" controls={false}>
                         <Tabs.Label>
                             Options Providers ({props.providers.length})
                         </Tabs.Label>
                         <Tabs.Indicator />
                     </Tabs.Tab>
-                    <Tabs.Tab value="validators" controls>
+                    <Tabs.Tab value="validators" controls={false}>
                         <Tabs.Label>
                             Async Validators ({props.validationSources.length})
                         </Tabs.Label>
@@ -333,7 +333,13 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
 
                                     const addOption = () => {
                                         updateProvider(idx(), (cur) => {
-                                            const n = cur.options.length + 1;
+                                            const used = new Set(
+                                                cur.options.map((o) => o.value),
+                                            );
+                                            let n = 1;
+                                            while (used.has(`option-${n}`)) {
+                                                n += 1;
+                                            }
                                             return {
                                                 ...cur,
                                                 options: [

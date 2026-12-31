@@ -697,6 +697,26 @@ describe("tree operations", () => {
             "address",
             "city",
         ]);
+
+        const duplicateOutline = buildOutlineTree([
+            {
+                kind: "group",
+                id: "x",
+                nodes: [{ kind: "field", id: "a", fieldType: "text" }],
+            },
+            {
+                kind: "group",
+                id: "x",
+                nodes: [{ kind: "field", id: "a", fieldType: "text" }],
+            },
+        ]);
+        expect(duplicateOutline.items.map((i) => i.value)).toEqual([
+            "x",
+            "x#1",
+        ]);
+        expect(duplicateOutline.items[0]!.children?.[0]?.value).toBe("x/a");
+        expect(duplicateOutline.items[1]!.children?.[0]?.value).toBe("x#1/a");
+        expect(duplicateOutline.pathByValue.get("x#1/a")).toEqual(["x", "a"]);
     });
 
     it("resolves and patches layout draft span and start with baseline preservation and clamping", () => {

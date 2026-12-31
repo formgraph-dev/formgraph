@@ -513,7 +513,7 @@ export function SubmissionsInspector(
                                                 <Tabs.List aria-label="Submission data">
                                                     <Tabs.Tab
                                                         value="payload"
-                                                        controls
+                                                        controls={false}
                                                     >
                                                         <Tabs.Label>
                                                             Payload
@@ -522,7 +522,7 @@ export function SubmissionsInspector(
                                                     </Tabs.Tab>
                                                     <Tabs.Tab
                                                         value="response"
-                                                        controls
+                                                        controls={false}
                                                     >
                                                         <Tabs.Label>
                                                             Response

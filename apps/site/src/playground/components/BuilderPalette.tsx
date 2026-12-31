@@ -1,7 +1,6 @@
 import { css, cva } from "$css";
 import {
     buildOutlineTree,
-    collectContainerPaths,
     countBuilderNodes,
     isDescendantOrSelfPath,
     type OutlineTreeNode,
@@ -1183,6 +1182,20 @@ function OutlineBranch(props: {
                     </>
                 );
 
+                const onRowClick = (e: MouseEvent) => {
+                    const target = e.target as HTMLElement | null;
+                    if (
+                        target?.closest(
+                            "button, [role='menuitem'], [data-part='branch-indicator']",
+                        )
+                    ) {
+                        return;
+                    }
+                    if (isSelected()) {
+                        props.onSelectNode(path());
+                    }
+                };
+
                 return (
                     <Show
                         when={hasBranch()}
@@ -1200,6 +1213,7 @@ function OutlineBranch(props: {
                                 data-has-notice={
                                     noticeSummary() ? "true" : undefined
                                 }
+                                onClick={onRowClick}
                                 {...dragHandlers}
                             >
                                 {renderRowBody()}
@@ -1218,6 +1232,7 @@ function OutlineBranch(props: {
                                 data-has-notice={
                                     noticeSummary() ? "true" : undefined
                                 }
+                                onClick={onRowClick}
                                 {...dragHandlers}
                             >
                                 {renderRowBody()}
@@ -1319,10 +1334,22 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
     );
     const [rootDropOver, setRootDropOver] = createSignal(false);
     const nodeCount = createMemo(() => countBuilderNodes(props.nodes));
-    const allContainerKeys = createMemo(() =>
-        collectContainerPaths(props.nodes).map((p) => p.join("/")),
-    );
     const outlineTree = createMemo(() => buildOutlineTree(props.nodes));
+    const allContainerKeys = createMemo(() => {
+        const keys: string[] = [];
+        const walk = (items: readonly OutlineTreeNode[]) => {
+            for (const item of items) {
+                if (isContainerNode(item.node)) {
+                    keys.push(item.value);
+                    if (item.children && item.children.length > 0) {
+                        walk(item.children);
+                    }
+                }
+            }
+        };
+        walk(outlineTree().items);
+        return keys;
+    });
     const expandedValue = createMemo(
         () => allContainerKeys().filter((k) => !collapsedKeys().has(k)),
         { equals: arraysShallowEqual },
