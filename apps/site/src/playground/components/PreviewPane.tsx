@@ -40,6 +40,7 @@ import {
     TrackGuideOverlay,
     useSuppressPreviewTransition,
     type BuilderMode,
+    type NodeMoveCapabilities,
     type PreviewDragState,
 } from "./PreviewLinkContext";
 import { playgroundRenderers } from "./pureformRenderers";
@@ -410,7 +411,6 @@ function PreviewInner(props: {
                                         <Button
                                             type="button"
                                             variant="outlined"
-                                            color="error"
                                             label="Reset"
                                             disabled={
                                                 isSubmitting() || !isDirty()
@@ -530,6 +530,7 @@ export interface PreviewPaneProps {
     readonly engine: PlaygroundEngine | null;
     readonly targetId: string;
     readonly mode?: BuilderMode;
+    readonly compact?: boolean;
     readonly activeBreakpoint?: () => LayoutBreakpoint;
     readonly conditionalPaths?: ReadonlySet<string>;
     readonly dragging?: () => PreviewDragState | null;
@@ -538,6 +539,13 @@ export interface PreviewPaneProps {
     readonly activeNodePath?: readonly string[] | null;
     readonly onEditNode?: (path: readonly string[]) => void;
     readonly onExitEdit?: () => void;
+    readonly getNodeMoveCapabilities?: (
+        path: readonly string[],
+    ) => NodeMoveCapabilities;
+    readonly onMoveNode?: (
+        path: readonly string[],
+        direction: "up" | "down",
+    ) => void;
     readonly onDuplicateNode?: (path: readonly string[]) => void;
     readonly onDeleteNode?: (path: readonly string[]) => void;
     readonly onDropOnNode?: (
@@ -567,6 +575,7 @@ export function PreviewPane(props: PreviewPaneProps): SolidElement {
             resetKey={props.presetId}
             engineKey={props.engine}
             mode={() => props.mode ?? "live"}
+            compact={() => Boolean(props.compact)}
             activeBreakpoint={props.activeBreakpoint}
             conditionalPaths={() => props.conditionalPaths ?? new Set<string>()}
             nodeNotices={() => props.nodeNotices ?? new Map()}
@@ -575,6 +584,8 @@ export function PreviewPane(props: PreviewPaneProps): SolidElement {
             activePath={() => props.activeNodePath ?? null}
             onEditNode={(path) => props.onEditNode?.(path)}
             onExitEdit={props.onExitEdit}
+            getNodeMoveCapabilities={props.getNodeMoveCapabilities}
+            onMoveNode={props.onMoveNode}
             onDuplicateNode={props.onDuplicateNode}
             onDeleteNode={props.onDeleteNode}
             onDropOnNode={props.onDropOnNode}

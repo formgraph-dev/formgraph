@@ -2,6 +2,7 @@ import { css, cva } from "$css";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Badge } from "@pureform/solid-web/badge";
 import { Button } from "@pureform/solid-web/button";
+import { ButtonGroup } from "@pureform/solid-web/button-group";
 import { IconButton } from "@pureform/solid-web/icon-button";
 import { Select } from "@pureform/solid-web/select";
 import { Slider } from "@pureform/solid-web/slider";
@@ -26,7 +27,7 @@ import {
     ZoomIn,
     ZoomOut,
 } from "lucide";
-import { createMemo, For, Show, type Element as SolidElement } from "solid-js";
+import { createMemo, Show, type Element as SolidElement } from "solid-js";
 
 import type { NoticeSeverity } from "../notices";
 import { PLAYGROUND_PRESETS } from "../presets";
@@ -38,6 +39,7 @@ import {
     type ViewportBreakpointId,
 } from "../viewport";
 import { ActionTooltip } from "./ActionTooltip";
+import { arraysShallowEqual, connectedPosition } from "./InspectorSection";
 import type { BuilderMode } from "./PreviewLinkContext";
 
 const toolbarStyles = cva({
@@ -100,48 +102,16 @@ const presetWrapStyles = cva({
     },
 });
 
-const segmentedGroupStyles = css({
-    display: "inline-flex",
-    alignItems: "center",
-    padding: "0.15rem",
-    borderRadius: "medium",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: "outlineVariant",
-    backgroundColor: "surfaceContainerLowest",
-    gap: "0.15rem",
-});
-
-const segmentBtnStyles = cva({
-    base: {
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: "0.3rem",
-        height: "1.85rem",
-        paddingInline: "0.6rem",
-        borderRadius: "small",
-        border: "none",
-        cursor: "pointer",
-        textStyle: "labelMedium",
-        transition: "background-color 140ms ease, color 140ms ease",
-        whiteSpace: "nowrap",
+const breakpointFullWidthStyles = css({
+    width: "100%",
+    "& > *": {
+        flex: "1 1 0",
+        minWidth: "0",
     },
-    variants: {
-        active: {
-            true: {
-                backgroundColor: "primary",
-                color: "onPrimary",
-            },
-            false: {
-                backgroundColor: "transparent",
-                color: "onSurfaceVariant",
-                _hover: {
-                    backgroundColor: "surfaceContainerHigh",
-                    color: "onSurface",
-                },
-            },
-        },
+    "& button": {
+        width: "100%",
+        minWidth: "0",
+        paddingInline: "0.35rem",
     },
 });
 
@@ -231,69 +201,50 @@ export interface ViewportBreakpointControlProps {
     readonly fullWidth?: boolean;
 }
 
-const breakpointWrapStyles = cva({
-    base: {
-        display: "inline-flex",
-        alignItems: "center",
-        padding: "0.15rem",
-        borderRadius: "medium",
-        borderWidth: "1px",
-        borderStyle: "solid",
-        borderColor: "outlineVariant",
-        backgroundColor: "surfaceContainerLowest",
-        gap: "0.15rem",
-    },
-    variants: {
-        fullWidth: {
-            true: {
-                display: "grid",
-                gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-                width: "100%",
-            },
-            false: {},
-        },
-    },
-});
-
 export function ViewportBreakpointControl(
     props: ViewportBreakpointControlProps,
 ): SolidElement {
+    const breakpointValue = createMemo(
+        () => (props.isCustomWidth ? [] : [props.breakpoint]),
+        { equals: arraysShallowEqual },
+    );
+
     return (
-        <div
-            class={breakpointWrapStyles({
-                fullWidth: Boolean(props.fullWidth),
-            })}
-            role="group"
+        <ButtonGroup.Root
+            connected
+            selectable="single"
+            size="xsmall"
+            variant="outlined"
+            color="secondary"
             aria-label="Viewport breakpoint"
+            class={props.fullWidth ? breakpointFullWidthStyles : undefined}
+            value={breakpointValue()}
+            onValueChange={(d) => {
+                const next = d.value[0];
+                if (next) {
+                    props.onChangeBreakpoint(next as ViewportBreakpointId);
+                }
+            }}
         >
-            <For each={VIEWPORT_BREAKPOINTS}>
-                {(bp) => (
-                    <ActionTooltip text={bp.label}>
-                        <button
-                            type="button"
-                            class={segmentBtnStyles({
-                                active:
-                                    !props.isCustomWidth &&
-                                    props.breakpoint === bp.id,
-                            })}
-                            aria-pressed={
-                                !props.isCustomWidth &&
-                                props.breakpoint === bp.id
-                                    ? "true"
-                                    : "false"
-                            }
-                            onClick={() => props.onChangeBreakpoint(bp.id)}
-                        >
+            {VIEWPORT_BREAKPOINTS.map((bp, idx) => (
+                <ActionTooltip text={bp.label}>
+                    <ButtonGroup.Button
+                        value={bp.id}
+                        position={connectedPosition(
+                            idx,
+                            VIEWPORT_BREAKPOINTS.length,
+                        )}
+                        icon={
                             <LucideIcon
                                 icon={breakpointIcon(bp.id)}
                                 size={13}
                             />
-                            <span>{bp.shortLabel}</span>
-                        </button>
-                    </ActionTooltip>
-                )}
-            </For>
-        </div>
+                        }
+                        label={bp.shortLabel}
+                    />
+                </ActionTooltip>
+            ))}
+        </ButtonGroup.Root>
     );
 }
 
@@ -465,39 +416,43 @@ export function BuilderToolbar(props: BuilderToolbarProps): SolidElement {
         PLAYGROUND_PRESETS.map((p) => ({ value: p.id, label: p.title })),
     );
 
+    const modeValue = createMemo(() => [props.mode], {
+        equals: arraysShallowEqual,
+    });
+
     const renderModeToggle = () => (
-        <div
-            class={segmentedGroupStyles}
-            role="group"
+        <ButtonGroup.Root
+            connected
+            selectable="single"
+            size="xsmall"
+            variant="outlined"
+            color="secondary"
             aria-label="Builder mode"
+            value={modeValue()}
+            onValueChange={(d) => {
+                const next = d.value[0];
+                if (next === "edit" || next === "live") {
+                    props.onChangeMode(next);
+                }
+            }}
         >
             <ActionTooltip text="Edit mode — design layout with FormGraph logic paused">
-                <button
-                    type="button"
-                    class={segmentBtnStyles({
-                        active: props.mode === "edit",
-                    })}
-                    aria-pressed={props.mode === "edit" ? "true" : "false"}
-                    onClick={() => props.onChangeMode("edit")}
-                >
-                    <LucideIcon icon={PencilRuler} size={14} />
-                    <span>Edit</span>
-                </button>
+                <ButtonGroup.Button
+                    value="edit"
+                    position="first"
+                    icon={<LucideIcon icon={PencilRuler} size={14} />}
+                    label="Edit"
+                />
             </ActionTooltip>
             <ActionTooltip text="Live mode — run FormGraph validation, rules, and submission">
-                <button
-                    type="button"
-                    class={segmentBtnStyles({
-                        active: props.mode === "live",
-                    })}
-                    aria-pressed={props.mode === "live" ? "true" : "false"}
-                    onClick={() => props.onChangeMode("live")}
-                >
-                    <LucideIcon icon={Play} size={14} />
-                    <span>Live</span>
-                </button>
+                <ButtonGroup.Button
+                    value="live"
+                    position="last"
+                    icon={<LucideIcon icon={Play} size={14} />}
+                    label="Live"
+                />
             </ActionTooltip>
-        </div>
+        </ButtonGroup.Root>
     );
 
     const renderHistoryButtons = () => (

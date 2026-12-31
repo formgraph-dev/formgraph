@@ -373,3 +373,60 @@ export function solveGridLayout<T extends GridLayoutInputItem>(
         items: placed,
     };
 }
+
+export interface StartColumnPositions {
+    readonly maxStart: number;
+    readonly centerStart: number;
+    readonly rightStart: number;
+}
+
+/**
+ * Computes 1-based start column bounds and alignment anchors for an item of
+ * width `span` within a `gridColumns`-track grid.
+ */
+export function computeStartColumnPositions(
+    span: number,
+    gridColumns = DEFAULT_TRACKS,
+): StartColumnPositions {
+    const total = clampTracks(gridColumns);
+    const effectiveSpan = clampTrack(span, total) ?? total;
+    const maxStart = Math.max(1, total + 1 - effectiveSpan);
+    return {
+        maxStart,
+        centerStart: Math.max(1, Math.floor((total - effectiveSpan) / 2) + 1),
+        rightStart: maxStart,
+    };
+}
+
+export interface TrackFraction {
+    readonly numerator: number;
+    readonly denominator: number;
+    readonly tracks: number;
+}
+
+const STANDARD_TRACK_FRACTIONS: readonly (readonly [number, number])[] = [
+    [2, 3],
+    [1, 2],
+    [1, 3],
+    [1, 4],
+];
+
+/**
+ * Returns standard fractional widths (`2/3`, `1/2`, `1/3`, `1/4`) that divide
+ * `gridColumns` cleanly into whole track counts (`1 <= tracks < gridColumns`).
+ */
+export function computeDivisibleTrackFractions(
+    gridColumns = DEFAULT_TRACKS,
+): readonly TrackFraction[] {
+    const total = clampTracks(gridColumns);
+    const result: TrackFraction[] = [];
+    for (const [numerator, denominator] of STANDARD_TRACK_FRACTIONS) {
+        if ((total * numerator) % denominator === 0) {
+            const tracks = (total * numerator) / denominator;
+            if (tracks >= 1 && tracks < total) {
+                result.push({ numerator, denominator, tracks });
+            }
+        }
+    }
+    return result;
+}

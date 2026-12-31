@@ -1,11 +1,19 @@
 import { css, cva } from "$css";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Button } from "@pureform/solid-web/button";
+import { ButtonGroup } from "@pureform/solid-web/button-group";
 import { Card } from "@pureform/solid-web/card";
 import { Select } from "@pureform/solid-web/select";
 import { Text } from "@pureform/solid-web/text";
 import { TextField } from "@pureform/solid-web/text-field";
-import { AlertTriangle, ArrowUpRight, CircleAlert, Info } from "lucide";
+import {
+    AlertTriangle,
+    ArrowUpRight,
+    CheckCircle2,
+    CircleAlert,
+    Code2,
+    Info,
+} from "lucide";
 import {
     createEffect,
     createMemo,
@@ -16,6 +24,7 @@ import {
 } from "solid-js";
 
 import type { NoticeSeverity, SchemaNotice } from "../notices";
+import { arraysShallowEqual } from "./InspectorSection";
 
 const panelStyles = css({
     display: "flex",
@@ -23,65 +32,25 @@ const panelStyles = css({
     gap: "0.85rem",
 });
 
-const filtersBarStyles = css({
+const filtersStackStyles = css({
     display: "flex",
+    flexDirection: "column",
+    gap: "0.55rem",
+});
+
+const filtersTopRowStyles = css({
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "0.5rem",
     flexWrap: "wrap",
+});
+
+const filtersControlsRowStyles = css({
+    display: "grid",
+    gridTemplateColumns: { base: "1fr", sm: "1fr 13rem" },
+    gap: "0.55rem",
     alignItems: "center",
-    gap: "0.5rem 0.75rem",
-});
-
-const severityGroupStyles = css({
-    display: "inline-flex",
-    alignItems: "center",
-    padding: "0.15rem",
-    borderRadius: "medium",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: "outlineVariant",
-    backgroundColor: "surfaceContainerLowest",
-    gap: "0.15rem",
-});
-
-const severityChipStyles = cva({
-    base: {
-        display: "inline-flex",
-        alignItems: "center",
-        gap: "0.3rem",
-        height: "1.85rem",
-        paddingInline: "0.6rem",
-        borderRadius: "small",
-        border: "none",
-        cursor: "pointer",
-        textStyle: "labelMedium",
-        transition: "background-color 140ms ease, color 140ms ease",
-        whiteSpace: "nowrap",
-    },
-    variants: {
-        active: {
-            true: {
-                backgroundColor: "primary",
-                color: "onPrimary",
-            },
-            false: {
-                backgroundColor: "transparent",
-                color: "onSurfaceVariant",
-                _hover: {
-                    backgroundColor: "surfaceContainerHigh",
-                    color: "onSurface",
-                },
-            },
-        },
-    },
-});
-
-const fieldSelectWrapStyles = css({
-    minWidth: "12rem",
-    flex: "0 1 14rem",
-});
-
-const searchWrapStyles = css({
-    minWidth: "12rem",
-    flex: "1 1 14rem",
 });
 
 const listStyles = css({
@@ -90,11 +59,28 @@ const listStyles = css({
     gap: "0.5rem",
 });
 
-const noticeCardInnerStyles = css({
-    display: "flex",
-    flexDirection: "column",
-    gap: "0.25rem",
-    padding: "0.5rem 0.7rem",
+const noticeCardInnerStyles = cva({
+    base: {
+        display: "flex",
+        flexDirection: "column",
+        gap: "0.3rem",
+        padding: "0.6rem 0.75rem",
+        borderInlineStartWidth: "3px",
+        borderInlineStartStyle: "solid",
+    },
+    variants: {
+        severity: {
+            error: {
+                borderInlineStartColor: "error",
+            },
+            warning: {
+                borderInlineStartColor: "warning",
+            },
+            info: {
+                borderInlineStartColor: "info",
+            },
+        },
+    },
 });
 
 const noticeHeaderStyles = css({
@@ -111,6 +97,13 @@ const noticeMetaStyles = css({
     gap: "0.45rem",
     flexWrap: "wrap",
     minWidth: "0",
+});
+
+const noticeActionsStyles = css({
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "0.25rem",
+    flexShrink: 0,
 });
 
 const severityBadgeStyles = cva({
@@ -164,13 +157,23 @@ const hintTextStyles = css({
 });
 
 const emptyStateStyles = css({
-    padding: "1.5rem 1rem",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: "0.5rem",
+    padding: "1.75rem 1rem",
     borderRadius: "medium",
     borderWidth: "1px",
     borderStyle: "dashed",
     borderColor: "outlineVariant",
+    backgroundColor: "surfaceContainerLow",
     textAlign: "center",
     color: "onSurfaceVariant",
+});
+
+const cleanIconStyles = css({
+    color: "primary",
 });
 
 type SeverityFilter = "all" | NoticeSeverity;
@@ -209,6 +212,7 @@ export interface NoticesPanelProps {
     readonly notices: readonly SchemaNotice[];
     readonly initialNodePathKey?: string | null;
     readonly onSelectNode?: (path: readonly string[]) => void;
+    readonly onOpenJson?: () => void;
 }
 
 export function NoticesPanel(props: NoticesPanelProps): SolidElement {
@@ -304,67 +308,78 @@ export function NoticesPanel(props: NoticesPanelProps): SolidElement {
             searchQuery().trim().length > 0,
     );
 
+    const resetFilters = () => {
+        setSeverityFilter("all");
+        setFieldFilter(ALL_FIELDS_VALUE);
+        setSearchQuery("");
+    };
+
+    const severityFilterValue = createMemo(() => [severityFilter()], {
+        equals: arraysShallowEqual,
+    });
+
     return (
         <div class={panelStyles}>
-            <div class={filtersBarStyles}>
-                <div
-                    class={severityGroupStyles}
-                    role="group"
-                    aria-label="Filter notices by severity"
-                >
-                    <button
-                        type="button"
-                        class={severityChipStyles({
-                            active: severityFilter() === "all",
-                        })}
-                        aria-pressed={
-                            severityFilter() === "all" ? "true" : "false"
-                        }
-                        onClick={() => setSeverityFilter("all")}
-                    >
-                        All ({counts().total})
-                    </button>
-                    <button
-                        type="button"
-                        class={severityChipStyles({
-                            active: severityFilter() === "error",
-                        })}
-                        aria-pressed={
-                            severityFilter() === "error" ? "true" : "false"
-                        }
-                        onClick={() => setSeverityFilter("error")}
-                    >
-                        Errors ({counts().error})
-                    </button>
-                    <button
-                        type="button"
-                        class={severityChipStyles({
-                            active: severityFilter() === "warning",
-                        })}
-                        aria-pressed={
-                            severityFilter() === "warning" ? "true" : "false"
-                        }
-                        onClick={() => setSeverityFilter("warning")}
-                    >
-                        Warnings ({counts().warning})
-                    </button>
-                    <Show when={counts().info > 0}>
-                        <button
-                            type="button"
-                            class={severityChipStyles({
-                                active: severityFilter() === "info",
-                            })}
-                            aria-pressed={
-                                severityFilter() === "info" ? "true" : "false"
+            <div class={filtersStackStyles}>
+                <div class={filtersTopRowStyles}>
+                    <ButtonGroup.Root
+                        connected
+                        selectable="single"
+                        size="xsmall"
+                        variant="outlined"
+                        color="secondary"
+                        aria-label="Filter notices by severity"
+                        value={severityFilterValue()}
+                        onValueChange={(d) => {
+                            const next = d.value[0];
+                            if (next) {
+                                setSeverityFilter(next as SeverityFilter);
                             }
-                            onClick={() => setSeverityFilter("info")}
-                        >
-                            Info ({counts().info})
-                        </button>
+                        }}
+                    >
+                        <ButtonGroup.Button
+                            value="all"
+                            position="first"
+                            label={`All (${counts().total})`}
+                        />
+                        <ButtonGroup.Button
+                            value="error"
+                            position="middle"
+                            label={`Errors (${counts().error})`}
+                        />
+                        <ButtonGroup.Button
+                            value="warning"
+                            position={counts().info > 0 ? "middle" : "last"}
+                            label={`Warnings (${counts().warning})`}
+                        />
+                        <Show when={counts().info > 0}>
+                            <ButtonGroup.Button
+                                value="info"
+                                position="last"
+                                label={`Info (${counts().info})`}
+                            />
+                        </Show>
+                    </ButtonGroup.Root>
+
+                    <Show when={hasActiveFilters()}>
+                        <Button
+                            type="button"
+                            variant="text"
+                            size="small"
+                            label="Clear filters"
+                            onClick={resetFilters}
+                        />
                     </Show>
                 </div>
 
-                <div class={fieldSelectWrapStyles}>
+                <div class={filtersControlsRowStyles}>
+                    <TextField
+                        variant="outlined"
+                        aria-label="Search notices"
+                        placeholder="Search code, message, or path…"
+                        value={searchQuery()}
+                        onValueChange={(d) => setSearchQuery(d.value)}
+                    />
                     <Select
                         variant="outlined"
                         aria-label="Filter notices by field"
@@ -375,41 +390,35 @@ export function NoticesPanel(props: NoticesPanelProps): SolidElement {
                         }}
                     />
                 </div>
-
-                <div class={searchWrapStyles}>
-                    <TextField
-                        variant="outlined"
-                        aria-label="Search notices"
-                        placeholder="Search code, message, or path…"
-                        value={searchQuery()}
-                        onValueChange={(d) => setSearchQuery(d.value)}
-                    />
-                </div>
-
-                <Show when={hasActiveFilters()}>
-                    <Button
-                        type="button"
-                        variant="text"
-                        size="small"
-                        label="Clear filters"
-                        onClick={() => {
-                            setSeverityFilter("all");
-                            setFieldFilter(ALL_FIELDS_VALUE);
-                            setSearchQuery("");
-                        }}
-                    />
-                </Show>
             </div>
 
             <Show
                 when={filteredNotices().length > 0}
                 fallback={
                     <div class={emptyStateStyles}>
+                        <Show when={props.notices.length === 0}>
+                            <span class={cleanIconStyles}>
+                                <LucideIcon icon={CheckCircle2} size={24} />
+                            </span>
+                        </Show>
                         <Text as="p" textStyle="bodyMedium">
                             {props.notices.length === 0
-                                ? "No schema notices."
+                                ? "Schema is clean — no notices."
                                 : "No notices match the current filters."}
                         </Text>
+                        <Show
+                            when={
+                                props.notices.length > 0 && hasActiveFilters()
+                            }
+                        >
+                            <Button
+                                type="button"
+                                variant="tonal"
+                                size="small"
+                                label="Clear filters"
+                                onClick={resetFilters}
+                            />
+                        </Show>
                     </div>
                 }
             >
@@ -417,7 +426,11 @@ export function NoticesPanel(props: NoticesPanelProps): SolidElement {
                     <For each={filteredNotices()} keyed={(notice) => notice.id}>
                         {(notice) => (
                             <Card.Root variant="outlined" padded={false}>
-                                <div class={noticeCardInnerStyles}>
+                                <div
+                                    class={noticeCardInnerStyles({
+                                        severity: notice().severity,
+                                    })}
+                                >
                                     <div class={noticeHeaderStyles}>
                                         <div class={noticeMetaStyles}>
                                             <span
@@ -456,31 +469,58 @@ export function NoticesPanel(props: NoticesPanelProps): SolidElement {
                                                 )}
                                             </Show>
                                         </div>
-                                        <Show
-                                            when={
-                                                notice().nodePath &&
-                                                props.onSelectNode
-                                            }
-                                        >
-                                            <Button
-                                                type="button"
-                                                variant="text"
-                                                size="small"
-                                                label="Inspect field"
-                                                icon={
-                                                    <LucideIcon
-                                                        icon={ArrowUpRight}
-                                                        size={14}
-                                                    />
+                                        <div class={noticeActionsStyles}>
+                                            <Show
+                                                when={
+                                                    notice().nodePath &&
+                                                    props.onSelectNode
                                                 }
-                                                onClick={() => {
-                                                    const p = notice().nodePath;
-                                                    if (p) {
-                                                        props.onSelectNode?.(p);
+                                            >
+                                                <Button
+                                                    type="button"
+                                                    variant="text"
+                                                    size="small"
+                                                    label="Inspect field"
+                                                    icon={
+                                                        <LucideIcon
+                                                            icon={ArrowUpRight}
+                                                            size={14}
+                                                        />
                                                     }
-                                                }}
-                                            />
-                                        </Show>
+                                                    onClick={() => {
+                                                        const p =
+                                                            notice().nodePath;
+                                                        if (p) {
+                                                            props.onSelectNode?.(
+                                                                p,
+                                                            );
+                                                        }
+                                                    }}
+                                                />
+                                            </Show>
+                                            <Show
+                                                when={
+                                                    !notice().nodePath &&
+                                                    props.onOpenJson
+                                                }
+                                            >
+                                                <Button
+                                                    type="button"
+                                                    variant="text"
+                                                    size="small"
+                                                    label="Open JSON"
+                                                    icon={
+                                                        <LucideIcon
+                                                            icon={Code2}
+                                                            size={14}
+                                                        />
+                                                    }
+                                                    onClick={() =>
+                                                        props.onOpenJson?.()
+                                                    }
+                                                />
+                                            </Show>
+                                        </div>
                                     </div>
                                     <Text as="p" textStyle="bodySmall">
                                         {notice().message}

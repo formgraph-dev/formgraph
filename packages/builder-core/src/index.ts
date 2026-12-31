@@ -1,4 +1,12 @@
 export type { Readable } from "@formgraph/engine/interop";
+export {
+    clampTrack,
+    clampTracks,
+    computeDivisibleTrackFractions,
+    computeStartColumnPositions,
+    type StartColumnPositions,
+    type TrackFraction,
+} from "@formgraph/layout-core";
 
 export {
     type BuilderCatalog,
@@ -23,6 +31,10 @@ export {
     nodeToDraft,
     nodeToFieldDraft,
     nodeToGroupDraft,
+    patchLayoutDraftSpan,
+    patchLayoutDraftStart,
+    resolveLayoutDraftSpan,
+    resolveLayoutDraftStart,
 } from "./drafts";
 export {
     computeContainerDropGeometry,
@@ -76,12 +88,18 @@ export {
 export {
     applyDropOnContainer,
     applyDropOnNode,
+    buildOutlineTree,
+    collectContainerPaths,
+    collectFieldDataPaths,
+    countBuilderNodes,
     createDesignSchema,
     deleteNode,
     duplicateNodeAtPath,
     extractBuilderSchemaState,
     findNodeAtPath,
     type FormMetadataPatch,
+    getNodeChildren,
+    getNodeMoveCapabilities,
     insertExistingNode,
     insertNode,
     moveNode,
@@ -115,10 +133,14 @@ export type {
     FoundNodeInfo,
     GroupNode,
     InsertNodeOptions,
+    LayoutDraftScope,
     NodeDropEdge,
+    NodeMoveCapabilities,
     NodeNoticeSummary,
     NodePath,
     NoticeSeverity,
+    OutlineTreeNode,
+    OutlineTreeResult,
     RowTrailingSpace,
     SchemaNotice,
     SchemaValidationResult,

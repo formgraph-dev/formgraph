@@ -1,4 +1,13 @@
 import { css, cva } from "$css";
+import {
+    clampTracks,
+    computeDivisibleTrackFractions,
+    computeStartColumnPositions,
+    patchLayoutDraftSpan,
+    patchLayoutDraftStart,
+    resolveLayoutDraftSpan,
+    resolveLayoutDraftStart,
+} from "@formgraph/builder-core";
 import type {
     ContainerColumns,
     LayoutAlignment,
@@ -6,21 +15,21 @@ import type {
     SpanValue,
 } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
-import { Chip } from "@pureform/solid-web/chip";
+import { ButtonGroup } from "@pureform/solid-web/button-group";
 import { IconButton } from "@pureform/solid-web/icon-button";
+import { Select } from "@pureform/solid-web/select";
 import { Slider } from "@pureform/solid-web/slider";
+import { Switch } from "@pureform/solid-web/switch";
 import { Text } from "@pureform/solid-web/text";
 import { TextField } from "@pureform/solid-web/text-field";
 import {
     ChevronDown,
-    ChevronUp,
     Eye,
     type IconNode,
     LayoutGrid,
     Minus,
     Plus,
     RotateCcw,
-    X,
 } from "lucide";
 import {
     createEffect,
@@ -35,19 +44,72 @@ import {
 import type { BuilderLayoutDraft } from "../builderModel";
 import { ActionTooltip } from "./ActionTooltip";
 
-const sectionRootStyles = css({
-    borderRadius: "medium",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: "outlineVariant",
-    backgroundColor: "surfaceContainerLowest",
+const sectionRootStyles = cva({
+    base: {
+        borderRadius: "medium",
+        borderWidth: "1px",
+        borderStyle: "solid",
+        borderColor: "outlineVariant",
+        backgroundColor: "surfaceContainerLowest",
+        transition:
+            "border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease",
+        "@media (prefers-reduced-motion: reduce)": {
+            transition: "none",
+        },
+    },
+    variants: {
+        open: {
+            true: {
+                borderColor:
+                    "color-mix(in srgb, var(--colors-outline) 55%, var(--colors-outline-variant))",
+                boxShadow: "0 1px 3px rgba(0, 0, 0, 0.08)",
+            },
+            false: {
+                _hover: {
+                    borderColor:
+                        "color-mix(in srgb, var(--colors-outline) 45%, var(--colors-outline-variant))",
+                },
+            },
+        },
+    },
 });
 
-const sectionHeaderRowStyles = css({
-    display: "flex",
-    alignItems: "center",
-    gap: "0.25rem",
-    paddingInlineEnd: "0.25rem",
+const sectionHeaderRowStyles = cva({
+    base: {
+        display: "flex",
+        alignItems: "center",
+        gap: "0.3rem",
+        paddingInlineEnd: "0.5rem",
+        borderStartStartRadius: "calc(var(--radii-medium) - 1px)",
+        borderStartEndRadius: "calc(var(--radii-medium) - 1px)",
+        transition:
+            "background-color 160ms ease, border-color 160ms ease, border-radius 160ms ease",
+        _hover: {
+            backgroundColor: "surfaceContainerLow",
+        },
+        "@media (prefers-reduced-motion: reduce)": {
+            transition: "none",
+        },
+    },
+    variants: {
+        open: {
+            true: {
+                backgroundColor:
+                    "color-mix(in srgb, var(--colors-surface-container-low) 75%, transparent)",
+                borderBlockEndWidth: "1px",
+                borderBlockEndStyle: "solid",
+                borderBlockEndColor:
+                    "color-mix(in srgb, var(--colors-outline-variant) 70%, transparent)",
+            },
+            false: {
+                borderEndStartRadius: "calc(var(--radii-medium) - 1px)",
+                borderEndEndRadius: "calc(var(--radii-medium) - 1px)",
+                borderBlockEndWidth: "1px",
+                borderBlockEndStyle: "solid",
+                borderBlockEndColor: "transparent",
+            },
+        },
+    },
 });
 
 const sectionTriggerStyles = css({
@@ -57,40 +119,111 @@ const sectionTriggerStyles = css({
     alignItems: "center",
     justifyContent: "space-between",
     gap: "0.5rem",
-    padding: "0.5rem 0.75rem",
+    paddingBlock: "0.7rem",
+    paddingInline: "0.95rem 0.6rem",
     background: "transparent",
     border: "none",
     cursor: "pointer",
     color: "onSurface",
     textAlign: "start",
     borderRadius: "medium",
-    _hover: {
-        backgroundColor: "surfaceContainerLow",
+    outline: "none",
+    _focusVisible: {
+        outlineWidth: "2px",
+        outlineStyle: "solid",
+        outlineColor: "primary",
+        outlineOffset: "-2px",
     },
 });
 
 const sectionTriggerLeftStyles = css({
     display: "flex",
     alignItems: "center",
-    gap: "0.45rem",
+    gap: "0.5rem",
     minWidth: "0",
     flexWrap: "wrap",
 });
 
-const sectionIconStyles = css({
+const sectionTitleStyles = css({
+    fontWeight: "600",
+    letterSpacing: "0.01em",
+});
+
+const sectionIconBadgeStyles = cva({
+    base: {
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: "1.5rem",
+        height: "1.5rem",
+        borderRadius: "small",
+        flexShrink: 0,
+        transition: "background-color 160ms ease, color 160ms ease",
+        "@media (prefers-reduced-motion: reduce)": {
+            transition: "none",
+        },
+    },
+    variants: {
+        open: {
+            true: {
+                backgroundColor: "secondaryContainer",
+                color: "onSecondaryContainer",
+            },
+            false: {
+                backgroundColor: "surfaceContainerHigh",
+                color: "onSurfaceVariant",
+            },
+        },
+    },
+});
+
+const sectionChevronStyles = cva({
+    base: {
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        color: "onSurfaceVariant",
+        flexShrink: 0,
+        transition:
+            "transform 200ms cubic-bezier(0.2, 0, 0, 1), color 160ms ease",
+        "@media (prefers-reduced-motion: reduce)": {
+            transition: "none",
+        },
+    },
+    variants: {
+        open: {
+            true: {
+                transform: "rotate(180deg)",
+                color: "onSurface",
+            },
+            false: {
+                transform: "rotate(0deg)",
+            },
+        },
+    },
+});
+
+const sectionHeaderActionsStyles = css({
     display: "inline-flex",
-    color: "onSurfaceVariant",
+    alignItems: "center",
+    gap: "0.15rem",
     flexShrink: 0,
 });
 
 const summaryPillStyles = css({
     display: "inline-flex",
     alignItems: "center",
-    padding: "0.08rem 0.45rem",
+    paddingBlock: "0.1rem",
+    paddingInline: "0.5rem",
     borderRadius: "full",
-    backgroundColor: "secondaryContainer",
-    color: "onSecondaryContainer",
+    backgroundColor: "surfaceContainerHigh",
+    color: "onSurfaceVariant",
     textStyle: "labelSmall",
+    fontVariantNumeric: "tabular-nums",
+    maxWidth: "100%",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
 });
 
 const disclosureStyles = cva({
@@ -118,17 +251,10 @@ const disclosureStyles = cva({
 });
 
 const disclosureBodyStyles = css({
-    padding: "0.25rem 0.75rem 0.75rem",
+    padding: "0.95rem 1rem 1rem",
     display: "flex",
     flexDirection: "column",
-    gap: "0.65rem",
-});
-
-const chipRowStyles = css({
-    display: "flex",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: "0.35rem",
+    gap: "0.85rem",
 });
 
 const rowBetweenStyles = css({
@@ -180,6 +306,62 @@ const gridTwoStyles = css({
 
 const mutedLabelStyles = css({
     color: "onSurfaceVariant",
+});
+
+export const buttonGroupFullStyles = css({
+    width: "100%",
+    "& > button": {
+        flex: "1 1 0",
+        minWidth: "0",
+        paddingInline: "0.35rem",
+    },
+});
+
+const layoutGroupStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.45rem",
+});
+
+const valueReadoutStyles = css({
+    color: "onSurface",
+    fontVariantNumeric: "tabular-nums",
+});
+
+const advancedToggleStyles = css({
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "0.5rem",
+    width: "100%",
+    paddingBlock: "0.45rem",
+    paddingInline: "0.55rem",
+    borderRadius: "small",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "outlineVariant",
+    backgroundColor: "surfaceContainerLow",
+    color: "onSurfaceVariant",
+    cursor: "pointer",
+    textStyle: "labelMedium",
+    transition: "background-color 140ms ease, color 140ms ease",
+    _hover: {
+        backgroundColor: "surfaceContainerHigh",
+        color: "onSurface",
+    },
+});
+
+const advancedBodyStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.75rem",
+    paddingTop: "0.65rem",
+});
+
+const alignGridStyles = css({
+    display: "grid",
+    gridTemplateColumns: "1fr 1fr",
+    gap: "0.55rem",
 });
 
 const DEFAULT_COLLAPSE_MS = 240;
@@ -256,15 +438,18 @@ export interface InspectorSectionProps {
     readonly defaultOpen?: boolean;
     readonly onReset?: () => void;
     readonly resetLabel?: string;
+    readonly headerActions?: SolidElement;
     readonly children: SolidElement;
 }
 
 export function InspectorSection(props: InspectorSectionProps): SolidElement {
-    const [open, setOpen] = createSignal(props.defaultOpen ?? false);
+    const [open, setOpen] = createSignal(
+        untrack(() => props.defaultOpen ?? false),
+    );
 
     return (
-        <div class={sectionRootStyles}>
-            <div class={sectionHeaderRowStyles}>
+        <div class={sectionRootStyles({ open: open() })}>
+            <div class={sectionHeaderRowStyles({ open: open() })}>
                 <button
                     type="button"
                     class={sectionTriggerStyles}
@@ -274,12 +459,20 @@ export function InspectorSection(props: InspectorSectionProps): SolidElement {
                     <span class={sectionTriggerLeftStyles}>
                         <Show when={props.icon}>
                             {(ic) => (
-                                <span class={sectionIconStyles}>
+                                <span
+                                    class={sectionIconBadgeStyles({
+                                        open: open(),
+                                    })}
+                                >
                                     <LucideIcon icon={ic()} size={14} />
                                 </span>
                             )}
                         </Show>
-                        <Text as="span" textStyle="labelMedium">
+                        <Text
+                            as="span"
+                            textStyle="labelLarge"
+                            class={sectionTitleStyles}
+                        >
                             {props.title}
                         </Text>
                         <Show when={props.summary}>
@@ -288,34 +481,47 @@ export function InspectorSection(props: InspectorSectionProps): SolidElement {
                             )}
                         </Show>
                     </span>
-                    <span class={sectionIconStyles}>
-                        <LucideIcon
-                            icon={open() ? ChevronUp : ChevronDown}
-                            size={15}
-                        />
+                    <span class={sectionChevronStyles({ open: open() })}>
+                        <LucideIcon icon={ChevronDown} size={16} />
                     </span>
                 </button>
-                <Show when={Boolean(props.onReset && props.summary)}>
-                    {(_canReset) => (
-                        <ActionTooltip
-                            text={
-                                props.resetLabel ??
-                                `Reset ${props.title.toLowerCase()}`
-                            }
-                        >
-                            <IconButton
-                                type="button"
-                                size="xsmall"
-                                color="error"
-                                aria-label={
-                                    props.resetLabel ??
-                                    `Reset ${props.title.toLowerCase()}`
-                                }
-                                icon={<LucideIcon icon={RotateCcw} size={14} />}
-                                onClick={() => props.onReset?.()}
-                            />
-                        </ActionTooltip>
-                    )}
+                <Show
+                    when={
+                        Boolean(props.onReset && props.summary) ||
+                        Boolean(props.headerActions)
+                    }
+                >
+                    <div class={sectionHeaderActionsStyles}>
+                        <Show when={Boolean(props.onReset && props.summary)}>
+                            {(_canReset) => (
+                                <ActionTooltip
+                                    text={
+                                        props.resetLabel ??
+                                        `Reset ${props.title.toLowerCase()}`
+                                    }
+                                >
+                                    <IconButton
+                                        type="button"
+                                        size="xsmall"
+                                        aria-label={
+                                            props.resetLabel ??
+                                            `Reset ${props.title.toLowerCase()}`
+                                        }
+                                        icon={
+                                            <LucideIcon
+                                                icon={RotateCcw}
+                                                size={14}
+                                            />
+                                        }
+                                        onClick={() => props.onReset?.()}
+                                    />
+                                </ActionTooltip>
+                            )}
+                        </Show>
+                        <Show when={props.headerActions}>
+                            {props.headerActions}
+                        </Show>
+                    </div>
                 </Show>
             </div>
             <Collapsible open={open()}>
@@ -345,6 +551,27 @@ const BREAKPOINTS: readonly {
 const TRACK_PRESETS = [undefined, 5, 12, 16, 24] as const;
 const MAX_UI_TRACKS = 24;
 const MAX_DISCRETE_GRID_BAR_TRACKS = 32;
+
+export function arraysShallowEqual(
+    a: readonly string[],
+    b: readonly string[],
+): boolean {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) return false;
+    }
+    return true;
+}
+
+export function connectedPosition(
+    index: number,
+    length: number,
+): "single" | "first" | "middle" | "last" {
+    if (length <= 1) return "single";
+    if (index === 0) return "first";
+    if (index === length - 1) return "last";
+    return "middle";
+}
 
 const ALIGNMENT_OPTIONS: readonly {
     readonly value: LayoutAlignment | undefined;
@@ -447,10 +674,29 @@ export function ContainerColumnsControl(props: {
         Math.max(1, Math.round(props.tracks ?? 12)),
     );
 
-    const visibleColumnChoices = createMemo(() =>
-        COLUMN_CHOICES.filter(
-            (col) => col === undefined || col <= activeTracks(),
-        ),
+    const visibleColumnChoices = createMemo(
+        () =>
+            COLUMN_CHOICES.filter(
+                (col) => col === undefined || col <= activeTracks(),
+            ),
+        {
+            equals: (a, b) =>
+                a.length === b.length && a.every((v, i) => v === b[i]),
+        },
+    );
+
+    const trackPresetValue = createMemo(
+        () => [props.tracks === undefined ? "auto" : String(props.tracks)],
+        { equals: arraysShallowEqual },
+    );
+
+    const scopeValue = createMemo(() => [scope()], {
+        equals: arraysShallowEqual,
+    });
+
+    const columnCountValue = createMemo(
+        () => [activeValue() === undefined ? "auto" : String(activeValue())],
+        { equals: arraysShallowEqual },
     );
 
     const [trackSliderEl, setTrackSliderEl] =
@@ -482,18 +728,27 @@ export function ContainerColumnsControl(props: {
         };
     });
 
+    const hasScopeOverride = (s: ColumnsScope): boolean => {
+        if (s === "all") return typeof props.columns === "number";
+        return (
+            props.columns !== undefined &&
+            typeof props.columns === "object" &&
+            props.columns[s] !== undefined
+        );
+    };
+
     return (
         <>
             <Show when={props.onChangeTracks}>
                 {(onTracks) => (
-                    <>
+                    <div class={layoutGroupStyles}>
                         <div class={rowBetweenStyles}>
                             <Text
                                 as="span"
                                 textStyle="labelSmall"
                                 class={mutedLabelStyles}
                             >
-                                Tracks ({props.tracks ?? "12 · default"})
+                                Tracks
                             </Text>
                             <div class={orderControlStyles}>
                                 <IconButton
@@ -508,7 +763,11 @@ export function ContainerColumnsControl(props: {
                                         )
                                     }
                                 />
-                                <Text as="span" textStyle="labelMedium">
+                                <Text
+                                    as="span"
+                                    textStyle="labelMedium"
+                                    class={valueReadoutStyles}
+                                >
                                     {String(activeTracks())}
                                 </Text>
                                 <IconButton
@@ -526,8 +785,59 @@ export function ContainerColumnsControl(props: {
                                         )
                                     }
                                 />
+                                <ActionTooltip text="Reset tracks to default">
+                                    <IconButton
+                                        type="button"
+                                        size="xsmall"
+                                        disabled={props.tracks === undefined}
+                                        aria-label="Reset tracks to default"
+                                        icon={
+                                            <LucideIcon
+                                                icon={RotateCcw}
+                                                size={13}
+                                            />
+                                        }
+                                        onClick={() => onTracks()(undefined)}
+                                    />
+                                </ActionTooltip>
                             </div>
                         </div>
+                        <ButtonGroup.Root
+                            connected
+                            selectable="single"
+                            size="xsmall"
+                            variant="outlined"
+                            color="secondary"
+                            aria-label="Track count presets"
+                            class={buttonGroupFullStyles}
+                            value={trackPresetValue()}
+                            onValueChange={(d) => {
+                                const next = d.value[0];
+                                if (!next) return;
+                                onTracks()(
+                                    next === "auto" ? undefined : Number(next),
+                                );
+                            }}
+                        >
+                            {TRACK_PRESETS.map((preset, idx) => (
+                                <ButtonGroup.Button
+                                    value={
+                                        preset === undefined
+                                            ? "auto"
+                                            : String(preset)
+                                    }
+                                    position={connectedPosition(
+                                        idx,
+                                        TRACK_PRESETS.length,
+                                    )}
+                                    label={
+                                        preset === undefined
+                                            ? "Auto"
+                                            : String(preset)
+                                    }
+                                />
+                            ))}
+                        </ButtonGroup.Root>
                         <div ref={setTrackSliderEl}>
                             <Slider
                                 aria-label="Track count"
@@ -553,102 +863,112 @@ export function ContainerColumnsControl(props: {
                                 }}
                             />
                         </div>
-                        <div class={rowBetweenStyles}>
-                            <Text
-                                as="span"
-                                textStyle="labelSmall"
-                                class={mutedLabelStyles}
-                            >
-                                Track presets
-                            </Text>
-                            <div class={chipRowStyles}>
-                                <For each={TRACK_PRESETS} keyed={false}>
-                                    {(preset) => (
-                                        <Chip
-                                            type="button"
-                                            density="-2"
-                                            label={
-                                                preset() === undefined
-                                                    ? "Auto"
-                                                    : `${preset()}`
-                                            }
-                                            selected={props.tracks === preset()}
-                                            onSelectedChange={() =>
-                                                onTracks()(preset())
-                                            }
-                                        />
-                                    )}
-                                </For>
-                            </div>
-                        </div>
-                    </>
+                    </div>
                 )}
             </Show>
-            <div class={rowBetweenStyles}>
-                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
-                    {props.label ?? "Columns"}
-                </Text>
-                <div class={chipRowStyles}>
-                    <Chip
-                        type="button"
-                        density="-2"
-                        label={
-                            typeof props.columns === "number"
-                                ? `All · ${props.columns}`
-                                : "All"
-                        }
-                        selected={scope() === "all"}
-                        onSelectedChange={() => setScope("all")}
-                    />
-                    <For each={BREAKPOINTS} keyed={(b) => b.key}>
-                        {(bp) => {
-                            const bpVal = () =>
-                                props.columns &&
-                                typeof props.columns === "object"
-                                    ? props.columns[bp().key]
-                                    : undefined;
-                            return (
-                                <Chip
-                                    type="button"
-                                    density="-2"
-                                    label={
-                                        bpVal() !== undefined
-                                            ? `${bp().key} · ${bpVal()}`
-                                            : bp().key
-                                    }
-                                    selected={scope() === bp().key}
-                                    onSelectedChange={() => setScope(bp().key)}
-                                />
-                            );
-                        }}
-                    </For>
+
+            <div class={layoutGroupStyles}>
+                <div class={rowBetweenStyles}>
+                    <Text
+                        as="span"
+                        textStyle="labelSmall"
+                        class={mutedLabelStyles}
+                    >
+                        {props.label ?? "Columns"}
+                    </Text>
+                    <Text
+                        as="span"
+                        textStyle="labelSmall"
+                        class={valueReadoutStyles}
+                    >
+                        {scope() === "all"
+                            ? activeValue() !== undefined
+                                ? `${activeValue()} cols`
+                                : "Auto"
+                            : `${scope().toUpperCase()}: ${activeValue() !== undefined ? `${activeValue()} cols` : "Auto"}`}
+                    </Text>
                 </div>
-            </div>
-            <div class={rowBetweenStyles}>
-                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
-                    {scope() === "all"
-                        ? "Default columns"
-                        : `Columns (${scope()})`}
-                </Text>
-                <div class={chipRowStyles}>
-                    <For each={visibleColumnChoices()} keyed={false}>
-                        {(col) => (
-                            <Chip
-                                type="button"
-                                density="-2"
-                                label={
-                                    col() === undefined ? "Auto" : `${col()}`
+                <ButtonGroup.Root
+                    connected
+                    selectable="single"
+                    size="xsmall"
+                    variant="outlined"
+                    color="secondary"
+                    aria-label="Columns breakpoint"
+                    class={buttonGroupFullStyles}
+                    value={scopeValue()}
+                    onValueChange={(d) => {
+                        const next = d.value[0];
+                        if (next) setScope(next as ColumnsScope);
+                    }}
+                >
+                    <ButtonGroup.Button
+                        value="all"
+                        position="first"
+                        label={hasScopeOverride("all") ? "All•" : "All"}
+                    />
+                    {BREAKPOINTS.map((bp, idx) => (
+                        <ButtonGroup.Button
+                            value={bp.key}
+                            position={
+                                idx === BREAKPOINTS.length - 1
+                                    ? "last"
+                                    : "middle"
+                            }
+                            label={
+                                hasScopeOverride(bp.key) ? `${bp.key}•` : bp.key
+                            }
+                        />
+                    ))}
+                </ButtonGroup.Root>
+                <ButtonGroup.Root
+                    connected
+                    selectable="single"
+                    size="xsmall"
+                    variant="outlined"
+                    color="secondary"
+                    aria-label="Column count"
+                    class={buttonGroupFullStyles}
+                    value={columnCountValue()}
+                    onValueChange={(d) => {
+                        const next = d.value[0];
+                        if (!next) return;
+                        selectColumns(
+                            next === "auto" ? undefined : Number(next),
+                        );
+                    }}
+                >
+                    <For
+                        each={visibleColumnChoices()}
+                        keyed={(c) => c ?? "auto"}
+                    >
+                        {(col, idx) => (
+                            <ButtonGroup.Button
+                                value={
+                                    col() === undefined ? "auto" : String(col())
                                 }
-                                selected={activeValue() === col()}
-                                onSelectedChange={() => selectColumns(col())}
+                                position={connectedPosition(
+                                    idx(),
+                                    visibleColumnChoices().length,
+                                )}
+                                label={
+                                    col() === undefined ? "Auto" : String(col())
+                                }
                             />
                         )}
                     </For>
-                </div>
+                </ButtonGroup.Root>
             </div>
         </>
     );
 }
+
+const FRACTION_LABELS: Record<string, string> = {
+    "2/3": "⅔",
+    "1/2": "½",
+    "1/3": "⅓",
+    "1/4": "¼",
+};
 
 export function LayoutSection(props: {
     readonly layout: BuilderLayoutDraft | undefined;
@@ -660,21 +980,7 @@ export function LayoutSection(props: {
     readonly columns?: ContainerColumns | undefined;
     readonly onChangeColumns?: (cols: ContainerColumns | undefined) => void;
 }): SolidElement {
-    const totalTracks = createMemo(() =>
-        Math.max(1, Math.round(props.containerTracks ?? 12)),
-    );
-
-    const resolveSpanCount = (
-        val: SpanValue | undefined,
-        fallback: number,
-    ): number => {
-        const total = totalTracks();
-        if (val === "full") return total;
-        if (typeof val === "number" && Number.isFinite(val)) {
-            return Math.min(total, Math.max(1, Math.round(val)));
-        }
-        return fallback;
-    };
+    const totalTracks = createMemo(() => clampTracks(props.containerTracks));
 
     const spanPresets = createMemo<
         readonly {
@@ -690,19 +996,12 @@ export function LayoutSection(props: {
             { value: undefined, label: "Auto" },
             { value: "full", label: "Full" },
         ];
-        const fractions: readonly [number, number, string][] = [
-            [2, 3, "⅔"],
-            [1, 2, "½"],
-            [1, 3, "⅓"],
-            [1, 4, "¼"],
-        ];
-        for (const [num, den, label] of fractions) {
-            if ((total * num) % den === 0) {
-                const count = (total * num) / den;
-                if (count >= 1 && count < total) {
-                    presets.push({ value: count, label });
-                }
-            }
+        for (const frac of computeDivisibleTrackFractions(total)) {
+            const key = `${frac.numerator}/${frac.denominator}`;
+            presets.push({
+                value: frac.tracks,
+                label: FRACTION_LABELS[key] ?? key,
+            });
         }
         return presets;
     });
@@ -748,123 +1047,29 @@ export function LayoutSection(props: {
         return cfg ? current()[cfg.startField] : current().startAll;
     });
 
-    const effectiveSpan = createMemo(() => {
-        const cur = current();
-        const cfg = activeBpConfig();
-        const total = totalTracks();
-        if (!cfg) return resolveSpanCount(cur.spanAll, total);
-        let resolved: SpanValue | undefined = cur.spanAll;
-        for (const bp of BREAKPOINTS) {
-            const v = cur[bp.spanField];
-            if (v !== undefined) resolved = v;
-            if (bp.key === cfg.key) break;
-        }
-        return resolveSpanCount(resolved, total);
-    });
-
-    const effectiveStart = createMemo(() => {
-        const cur = current();
-        const cfg = activeBpConfig();
-        const total = totalTracks();
-        if (!cfg) {
-            return Math.min(total, Math.max(1, cur.startAll ?? 1));
-        }
-        let resolved: number | undefined = cur.startAll;
-        for (const bp of BREAKPOINTS) {
-            const v = cur[bp.startField];
-            if (v !== undefined) resolved = v;
-            if (bp.key === cfg.key) break;
-        }
-        return Math.min(total, Math.max(1, resolved ?? 1));
-    });
-
-    const maxStart = createMemo(() =>
-        Math.max(1, totalTracks() + 1 - effectiveSpan()),
+    const effectiveSpan = createMemo(() =>
+        resolveLayoutDraftSpan(current(), activeBp(), totalTracks()),
     );
 
+    const effectiveStart = createMemo(() =>
+        resolveLayoutDraftStart(current(), activeBp(), totalTracks()),
+    );
+
+    const startPositions = createMemo(() =>
+        computeStartColumnPositions(effectiveSpan(), totalTracks()),
+    );
+    const maxStart = () => startPositions().maxStart;
+    const centerStart = () => startPositions().centerStart;
+    const rightStart = () => startPositions().rightStart;
+
     const setSpan = (val: SpanValue | undefined) => {
-        const nextSpan = val;
-        const cur = current();
-        const cfg = activeBpConfig();
-        const total = totalTracks();
-        const nextSpanCount =
-            nextSpan !== undefined
-                ? resolveSpanCount(nextSpan, total)
-                : undefined;
-        if (!cfg) {
-            const curStart = cur.startAll;
-            const clampedStart =
-                nextSpanCount !== undefined && curStart !== undefined
-                    ? Math.min(curStart, Math.max(1, total + 1 - nextSpanCount))
-                    : curStart;
-            props.onChange({
-                ...cur,
-                spanAll: nextSpan,
-                spanXs: undefined,
-                spanSm: undefined,
-                spanMd: undefined,
-                spanLg: undefined,
-                spanXl: undefined,
-                startAll: clampedStart,
-            });
-            return;
-        }
-        const startField = cfg.startField;
-        const explicitStart = cur[startField];
-        const inheritedStart = effectiveStart();
-        const maxAllowedStart =
-            nextSpanCount !== undefined
-                ? Math.max(1, total + 1 - nextSpanCount)
-                : total;
-        const nextStart =
-            nextSpanCount !== undefined && inheritedStart > maxAllowedStart
-                ? maxAllowedStart
-                : explicitStart;
-        const preserveSpanBaseline =
-            cur.spanAll !== undefined && cfg.key !== "xs"
-                ? { spanXs: cur.spanXs ?? cur.spanAll }
-                : {};
-        const preserveStartBaseline =
-            nextStart !== explicitStart &&
-            cur.startAll !== undefined &&
-            cfg.key !== "xs"
-                ? { startAll: undefined, startXs: cur.startXs ?? cur.startAll }
-                : {};
-        props.onChange({
-            ...cur,
-            ...preserveSpanBaseline,
-            ...preserveStartBaseline,
-            spanAll: undefined,
-            [cfg.spanField]: nextSpan,
-            [startField]: nextStart,
-        });
+        props.onChange(
+            patchLayoutDraftSpan(current(), activeBp(), val, totalTracks()),
+        );
     };
 
     const setStart = (val: number | undefined) => {
-        const cur = current();
-        const cfg = activeBpConfig();
-        if (!cfg) {
-            props.onChange({
-                ...cur,
-                startAll: val,
-                startXs: undefined,
-                startSm: undefined,
-                startMd: undefined,
-                startLg: undefined,
-                startXl: undefined,
-            });
-            return;
-        }
-        const preserveStartBaseline =
-            cur.startAll !== undefined && cfg.key !== "xs"
-                ? { startXs: cur.startXs ?? cur.startAll }
-                : {};
-        props.onChange({
-            ...cur,
-            ...preserveStartBaseline,
-            startAll: undefined,
-            [cfg.startField]: val,
-        });
+        props.onChange(patchLayoutDraftStart(current(), activeBp(), val));
     };
 
     const setNewRow = (val: boolean | undefined) => {
@@ -894,13 +1099,6 @@ export function LayoutSection(props: {
             order: val,
         });
     };
-
-    const centerStart = createMemo(() =>
-        Math.max(1, Math.floor((totalTracks() - effectiveSpan()) / 2) + 1),
-    );
-    const rightStart = createMemo(() =>
-        Math.max(1, totalTracks() + 1 - effectiveSpan()),
-    );
 
     const formatSpanLabel = (sp: SpanValue): string =>
         sp === "full" ? "full" : `${sp}/${totalTracks()}`;
@@ -964,6 +1162,74 @@ export function LayoutSection(props: {
         props.onChangeColumns?.(undefined);
     };
 
+    const advancedCount = createMemo(() => {
+        const cur = current();
+        let count = 0;
+        if (
+            cur.startAll !== undefined ||
+            BREAKPOINTS.some((b) => cur[b.startField] !== undefined)
+        ) {
+            count += 1;
+        }
+        if (cur.justify !== undefined) count += 1;
+        if (cur.align !== undefined) count += 1;
+        if (cur.order !== undefined) count += 1;
+        return count;
+    });
+
+    const [advancedOpen, setAdvancedOpen] = createSignal(
+        untrack(() => advancedCount() > 0),
+    );
+
+    const hasBpOverride = (bp: BreakpointKey | "all"): boolean => {
+        const cur = current();
+        if (bp === "all") {
+            return cur.spanAll !== undefined || cur.startAll !== undefined;
+        }
+        const cfg = BREAKPOINTS.find((b) => b.key === bp);
+        if (!cfg) return false;
+        return (
+            cur[cfg.spanField] !== undefined ||
+            cur[cfg.startField] !== undefined
+        );
+    };
+
+    const alignSelectItems = ALIGNMENT_OPTIONS.map((opt) => ({
+        value: opt.value ?? "__auto__",
+        label: opt.label,
+    }));
+
+    const activeBpValue = createMemo(() => [activeBp()], {
+        equals: arraysShallowEqual,
+    });
+
+    const widthPresetValue = createMemo(
+        () =>
+            currentSpan() === undefined
+                ? ["auto"]
+                : currentSpan() === "full"
+                  ? ["full"]
+                  : [String(currentSpan())],
+        { equals: arraysShallowEqual },
+    );
+
+    const startPresetValue = createMemo(
+        () => [
+            currentStart() === undefined
+                ? "auto"
+                : currentStart() === 1
+                  ? "left"
+                  : currentStart() === centerStart() &&
+                      centerStart() !== 1 &&
+                      centerStart() !== rightStart()
+                    ? "center"
+                    : currentStart() === rightStart() && rightStart() !== 1
+                      ? "right"
+                      : "custom",
+        ],
+        { equals: arraysShallowEqual },
+    );
+
     return (
         <InspectorSection
             title="Layout"
@@ -985,307 +1251,395 @@ export function LayoutSection(props: {
                 )}
             </Show>
 
+            <div class={layoutGroupStyles}>
+                <div class={rowBetweenStyles}>
+                    <Text
+                        as="span"
+                        textStyle="labelSmall"
+                        class={mutedLabelStyles}
+                    >
+                        Breakpoint
+                    </Text>
+                    <Text
+                        as="span"
+                        textStyle="labelSmall"
+                        class={mutedLabelStyles}
+                    >
+                        {activeBp() === "all"
+                            ? "All sizes"
+                            : `${activeBp().toUpperCase()} and up`}
+                    </Text>
+                </div>
+                <ButtonGroup.Root
+                    connected
+                    selectable="single"
+                    size="xsmall"
+                    variant="outlined"
+                    color="secondary"
+                    aria-label="Layout breakpoint"
+                    class={buttonGroupFullStyles}
+                    value={activeBpValue()}
+                    onValueChange={(d) => {
+                        const next = d.value[0];
+                        if (next) setActiveBp(next as ColumnsScope);
+                    }}
+                >
+                    <ButtonGroup.Button
+                        value="all"
+                        position="first"
+                        label={hasBpOverride("all") ? "All•" : "All"}
+                    />
+                    {BREAKPOINTS.map((bp, idx) => (
+                        <ButtonGroup.Button
+                            value={bp.key}
+                            position={
+                                idx === BREAKPOINTS.length - 1
+                                    ? "last"
+                                    : "middle"
+                            }
+                            label={
+                                hasBpOverride(bp.key) ? `${bp.key}•` : bp.key
+                            }
+                        />
+                    ))}
+                </ButtonGroup.Root>
+            </div>
+
+            <div class={layoutGroupStyles}>
+                <div class={rowBetweenStyles}>
+                    <Text
+                        as="span"
+                        textStyle="labelSmall"
+                        class={mutedLabelStyles}
+                    >
+                        Width
+                    </Text>
+                    <Text
+                        as="span"
+                        textStyle="labelSmall"
+                        class={valueReadoutStyles}
+                    >
+                        {currentSpan() !== undefined
+                            ? formatSpanLabel(currentSpan()!)
+                            : `Auto (${effectiveSpan()}/${totalTracks()})`}
+                    </Text>
+                </div>
+
+                <ButtonGroup.Root
+                    connected
+                    selectable="single"
+                    size="xsmall"
+                    variant="outlined"
+                    color="secondary"
+                    aria-label="Width presets"
+                    class={buttonGroupFullStyles}
+                    value={widthPresetValue()}
+                    onValueChange={(d) => {
+                        const next = d.value[0];
+                        if (!next) return;
+                        if (next === "auto") setSpan(undefined);
+                        else if (next === "full") setSpan("full");
+                        else setSpan(Number(next));
+                    }}
+                >
+                    <For
+                        each={spanPresets()}
+                        keyed={(p) =>
+                            p.value === undefined ? "auto" : String(p.value)
+                        }
+                    >
+                        {(preset, idx) => (
+                            <ButtonGroup.Button
+                                value={
+                                    preset().value === undefined
+                                        ? "auto"
+                                        : String(preset().value)
+                                }
+                                position={connectedPosition(
+                                    idx(),
+                                    spanPresets().length,
+                                )}
+                                label={preset().label}
+                            />
+                        )}
+                    </For>
+                </ButtonGroup.Root>
+
+                <Show when={totalTracks() <= MAX_DISCRETE_GRID_BAR_TRACKS}>
+                    {(_showGridBar) => (
+                        <div
+                            class={visualGridBarStyles}
+                            style={{
+                                "grid-template-columns": `repeat(${totalTracks()}, minmax(0, 1fr))`,
+                            }}
+                            aria-hidden="true"
+                        >
+                            <For each={trackCells()} keyed={false}>
+                                {(cell) => (
+                                    <div
+                                        class={gridCellStyles({
+                                            filled:
+                                                cell() >= effectiveStart() &&
+                                                cell() <=
+                                                    Math.min(
+                                                        totalTracks(),
+                                                        effectiveStart() +
+                                                            effectiveSpan() -
+                                                            1,
+                                                    ),
+                                        })}
+                                    />
+                                )}
+                            </For>
+                        </div>
+                    )}
+                </Show>
+
+                <Show when={totalTracks() > 1}>
+                    {(_canSlideSpan) => (
+                        <Slider
+                            aria-label={`Column span for ${activeBp()}`}
+                            min={1}
+                            max={totalTracks()}
+                            step={1}
+                            value={effectiveSpan()}
+                            onValueChange={(ev) => {
+                                const n = Array.isArray(ev.value)
+                                    ? ev.value[0]
+                                    : ev.value;
+                                if (
+                                    typeof n === "number" &&
+                                    Number.isFinite(n)
+                                ) {
+                                    setSpan(
+                                        Math.min(
+                                            totalTracks(),
+                                            Math.max(1, Math.round(n)),
+                                        ),
+                                    );
+                                }
+                            }}
+                        />
+                    )}
+                </Show>
+            </div>
+
             <div class={rowBetweenStyles}>
                 <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
-                    Breakpoint
+                    Start on new row
                 </Text>
-                <div class={chipRowStyles}>
-                    <Chip
-                        type="button"
-                        density="-2"
-                        label={(() => {
-                            const sp = current().spanAll;
-                            const st = current().startAll;
-                            if (sp !== undefined && st !== undefined) {
-                                return `All · @${st}/${sp}`;
-                            }
-                            if (sp !== undefined) return `All · ${sp}`;
-                            if (st !== undefined) return `All · @${st}`;
-                            return "All";
-                        })()}
-                        selected={activeBp() === "all"}
-                        onSelectedChange={() => setActiveBp("all")}
-                    />
-                    <For each={BREAKPOINTS} keyed={(b) => b.key}>
-                        {(bp) => {
-                            const badge = () => {
-                                const sp = current()[bp().spanField];
-                                const st = current()[bp().startField];
-                                if (sp !== undefined && st !== undefined) {
-                                    return `${bp().key} · @${st}/${sp}`;
-                                }
-                                if (sp !== undefined) {
-                                    return `${bp().key} · ${sp}`;
-                                }
-                                if (st !== undefined) {
-                                    return `${bp().key} · @${st}`;
-                                }
-                                return bp().key;
-                            };
-                            return (
-                                <Chip
+                <Switch
+                    aria-label="Start on new row"
+                    checked={current().newRow === true}
+                    onCheckedChange={(ev) => setNewRow(ev.checked)}
+                />
+            </div>
+
+            <div>
+                <button
+                    type="button"
+                    class={advancedToggleStyles}
+                    aria-expanded={advancedOpen() ? "true" : "false"}
+                    onClick={() => setAdvancedOpen((v) => !v)}
+                >
+                    <span class={sectionTriggerLeftStyles}>
+                        <span>Position &amp; alignment</span>
+                        <Show when={advancedCount() > 0}>
+                            <span class={summaryPillStyles}>
+                                {advancedCount()} set
+                            </span>
+                        </Show>
+                    </span>
+                    <span
+                        class={sectionChevronStyles({ open: advancedOpen() })}
+                    >
+                        <LucideIcon icon={ChevronDown} size={15} />
+                    </span>
+                </button>
+                <Collapsible open={advancedOpen()}>
+                    <div class={advancedBodyStyles}>
+                        <div class={layoutGroupStyles}>
+                            <div class={rowBetweenStyles}>
+                                <Text
+                                    as="span"
+                                    textStyle="labelSmall"
+                                    class={mutedLabelStyles}
+                                >
+                                    Start column
+                                </Text>
+                                <Text
+                                    as="span"
+                                    textStyle="labelSmall"
+                                    class={valueReadoutStyles}
+                                >
+                                    {currentStart() !== undefined
+                                        ? `Col ${currentStart()}`
+                                        : "Auto"}
+                                </Text>
+                            </div>
+                            <ButtonGroup.Root
+                                connected
+                                selectable="single"
+                                size="xsmall"
+                                variant="outlined"
+                                color="secondary"
+                                aria-label="Start column preset"
+                                class={buttonGroupFullStyles}
+                                value={startPresetValue()}
+                                onValueChange={(d) => {
+                                    const next = d.value[0];
+                                    if (!next) return;
+                                    if (next === "auto") setStart(undefined);
+                                    else if (next === "left") setStart(1);
+                                    else if (next === "center") {
+                                        setStart(centerStart());
+                                    } else if (next === "right") {
+                                        setStart(rightStart());
+                                    }
+                                }}
+                            >
+                                <ButtonGroup.Button
+                                    value="auto"
+                                    position="first"
+                                    label="Auto"
+                                />
+                                <ButtonGroup.Button
+                                    value="left"
+                                    position="middle"
+                                    label="Left"
+                                />
+                                <ButtonGroup.Button
+                                    value="center"
+                                    position="middle"
+                                    label="Center"
+                                />
+                                <ButtonGroup.Button
+                                    value="right"
+                                    position="last"
+                                    label="Right"
+                                />
+                            </ButtonGroup.Root>
+                            <Show when={maxStart() > 1}>
+                                {(_canSlideStart) => (
+                                    <Slider
+                                        aria-label={`Start column for ${activeBp()}`}
+                                        min={1}
+                                        max={maxStart()}
+                                        step={1}
+                                        value={Math.min(
+                                            effectiveStart(),
+                                            maxStart(),
+                                        )}
+                                        onValueChange={(ev) => {
+                                            const n = Array.isArray(ev.value)
+                                                ? ev.value[0]
+                                                : ev.value;
+                                            if (
+                                                typeof n === "number" &&
+                                                Number.isFinite(n)
+                                            ) {
+                                                setStart(
+                                                    Math.min(
+                                                        maxStart(),
+                                                        Math.max(
+                                                            1,
+                                                            Math.round(n),
+                                                        ),
+                                                    ),
+                                                );
+                                            }
+                                        }}
+                                    />
+                                )}
+                            </Show>
+                        </div>
+
+                        <div class={alignGridStyles}>
+                            <Select
+                                variant="outlined"
+                                label="Horizontal align"
+                                value={current().justify ?? "__auto__"}
+                                items={alignSelectItems}
+                                onValueChange={(d) => {
+                                    if (!d.value) return;
+                                    setJustify(
+                                        d.value === "__auto__"
+                                            ? undefined
+                                            : (d.value as LayoutAlignment),
+                                    );
+                                }}
+                            />
+                            <Select
+                                variant="outlined"
+                                label="Vertical align"
+                                value={current().align ?? "__auto__"}
+                                items={alignSelectItems}
+                                onValueChange={(d) => {
+                                    if (!d.value) return;
+                                    setAlign(
+                                        d.value === "__auto__"
+                                            ? undefined
+                                            : (d.value as LayoutAlignment),
+                                    );
+                                }}
+                            />
+                        </div>
+
+                        <div class={rowBetweenStyles}>
+                            <Text
+                                as="span"
+                                textStyle="labelSmall"
+                                class={mutedLabelStyles}
+                            >
+                                Display order
+                            </Text>
+                            <div class={orderControlStyles}>
+                                <IconButton
                                     type="button"
-                                    density="-2"
-                                    label={badge()}
-                                    selected={activeBp() === bp().key}
-                                    onSelectedChange={() =>
-                                        setActiveBp(bp().key)
+                                    size="xsmall"
+                                    aria-label="Decrease order"
+                                    icon={<LucideIcon icon={Minus} size={14} />}
+                                    onClick={() =>
+                                        setOrder((current().order ?? 0) - 1)
                                     }
                                 />
-                            );
-                        }}
-                    </For>
-                </div>
-            </div>
-
-            <div class={rowBetweenStyles}>
-                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
-                    Width ({activeBp()}:{" "}
-                    {currentSpan() !== undefined
-                        ? formatSpanLabel(currentSpan()!)
-                        : "auto"}
-                    )
-                </Text>
-                <div class={chipRowStyles}>
-                    <For each={spanPresets()} keyed={(p) => p.label}>
-                        {(preset) => (
-                            <Chip
-                                type="button"
-                                density="-2"
-                                label={preset().label}
-                                selected={currentSpan() === preset().value}
-                                onSelectedChange={() => setSpan(preset().value)}
-                            />
-                        )}
-                    </For>
-                </div>
-            </div>
-
-            <Show when={totalTracks() <= MAX_DISCRETE_GRID_BAR_TRACKS}>
-                {(_showGridBar) => (
-                    <div
-                        class={visualGridBarStyles}
-                        style={{
-                            "grid-template-columns": `repeat(${totalTracks()}, minmax(0, 1fr))`,
-                        }}
-                        aria-hidden="true"
-                    >
-                        <For each={trackCells()} keyed={false}>
-                            {(cell) => (
-                                <div
-                                    class={gridCellStyles({
-                                        filled:
-                                            cell() >= effectiveStart() &&
-                                            cell() <=
-                                                Math.min(
-                                                    totalTracks(),
-                                                    effectiveStart() +
-                                                        effectiveSpan() -
-                                                        1,
-                                                ),
-                                    })}
+                                <Text
+                                    as="span"
+                                    textStyle="labelMedium"
+                                    class={valueReadoutStyles}
+                                >
+                                    {current().order !== undefined
+                                        ? String(current().order)
+                                        : "Auto"}
+                                </Text>
+                                <IconButton
+                                    type="button"
+                                    size="xsmall"
+                                    aria-label="Increase order"
+                                    icon={<LucideIcon icon={Plus} size={14} />}
+                                    onClick={() =>
+                                        setOrder((current().order ?? 0) + 1)
+                                    }
                                 />
-                            )}
-                        </For>
+                                <ActionTooltip text="Reset order to auto">
+                                    <IconButton
+                                        type="button"
+                                        size="xsmall"
+                                        disabled={current().order === undefined}
+                                        aria-label="Reset order to auto"
+                                        icon={
+                                            <LucideIcon
+                                                icon={RotateCcw}
+                                                size={13}
+                                            />
+                                        }
+                                        onClick={() => setOrder(undefined)}
+                                    />
+                                </ActionTooltip>
+                            </div>
+                        </div>
                     </div>
-                )}
-            </Show>
-
-            <Show when={totalTracks() > 1}>
-                {(_canSlideSpan) => (
-                    <Slider
-                        aria-label={`Column span for ${activeBp()}`}
-                        min={1}
-                        max={totalTracks()}
-                        step={1}
-                        value={effectiveSpan()}
-                        onValueChange={(ev) => {
-                            const n = Array.isArray(ev.value)
-                                ? ev.value[0]
-                                : ev.value;
-                            if (typeof n === "number" && Number.isFinite(n)) {
-                                setSpan(
-                                    Math.min(
-                                        totalTracks(),
-                                        Math.max(1, Math.round(n)),
-                                    ),
-                                );
-                            }
-                        }}
-                    />
-                )}
-            </Show>
-
-            <div class={rowBetweenStyles}>
-                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
-                    Start column ({activeBp()}:{" "}
-                    {currentStart() !== undefined
-                        ? `col ${currentStart()}`
-                        : "auto"}
-                    )
-                </Text>
-                <div class={chipRowStyles}>
-                    <Chip
-                        type="button"
-                        density="-2"
-                        label="Auto"
-                        selected={currentStart() === undefined}
-                        onSelectedChange={() => setStart(undefined)}
-                    />
-                    <Chip
-                        type="button"
-                        density="-2"
-                        label="Left"
-                        selected={currentStart() === 1}
-                        onSelectedChange={() => setStart(1)}
-                    />
-                    <Chip
-                        type="button"
-                        density="-2"
-                        label="Center"
-                        selected={
-                            currentStart() !== undefined &&
-                            currentStart() === centerStart() &&
-                            centerStart() !== 1 &&
-                            centerStart() !== rightStart()
-                        }
-                        onSelectedChange={() => setStart(centerStart())}
-                    />
-                    <Chip
-                        type="button"
-                        density="-2"
-                        label="Right"
-                        selected={
-                            currentStart() !== undefined &&
-                            currentStart() === rightStart() &&
-                            rightStart() !== 1
-                        }
-                        onSelectedChange={() => setStart(rightStart())}
-                    />
-                </div>
-            </div>
-
-            <Show when={maxStart() > 1}>
-                {(_canSlideStart) => (
-                    <Slider
-                        aria-label={`Start column for ${activeBp()}`}
-                        min={1}
-                        max={maxStart()}
-                        step={1}
-                        value={Math.min(effectiveStart(), maxStart())}
-                        onValueChange={(ev) => {
-                            const n = Array.isArray(ev.value)
-                                ? ev.value[0]
-                                : ev.value;
-                            if (typeof n === "number" && Number.isFinite(n)) {
-                                setStart(
-                                    Math.min(
-                                        maxStart(),
-                                        Math.max(1, Math.round(n)),
-                                    ),
-                                );
-                            }
-                        }}
-                    />
-                )}
-            </Show>
-
-            <div class={rowBetweenStyles}>
-                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
-                    Row flow
-                </Text>
-                <div class={chipRowStyles}>
-                    <Chip
-                        type="button"
-                        density="-2"
-                        label="Auto"
-                        selected={!current().newRow}
-                        onSelectedChange={() => setNewRow(undefined)}
-                    />
-                    <Chip
-                        type="button"
-                        density="-2"
-                        label="New row"
-                        selected={current().newRow === true}
-                        onSelectedChange={() => setNewRow(true)}
-                    />
-                </div>
-            </div>
-
-            <div class={rowBetweenStyles}>
-                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
-                    Horizontal align
-                </Text>
-                <div class={chipRowStyles}>
-                    <For each={ALIGNMENT_OPTIONS} keyed={(o) => o.label}>
-                        {(opt) => (
-                            <Chip
-                                type="button"
-                                density="-2"
-                                label={opt().label}
-                                selected={current().justify === opt().value}
-                                onSelectedChange={() => setJustify(opt().value)}
-                            />
-                        )}
-                    </For>
-                </div>
-            </div>
-
-            <div class={rowBetweenStyles}>
-                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
-                    Vertical align
-                </Text>
-                <div class={chipRowStyles}>
-                    <For each={ALIGNMENT_OPTIONS} keyed={(o) => o.label}>
-                        {(opt) => (
-                            <Chip
-                                type="button"
-                                density="-2"
-                                label={opt().label}
-                                selected={current().align === opt().value}
-                                onSelectedChange={() => setAlign(opt().value)}
-                            />
-                        )}
-                    </For>
-                </div>
-            </div>
-
-            <div class={rowBetweenStyles}>
-                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
-                    Order
-                </Text>
-                <div class={orderControlStyles}>
-                    <IconButton
-                        type="button"
-                        size="xsmall"
-                        aria-label="Decrease order"
-                        icon={<LucideIcon icon={Minus} size={14} />}
-                        onClick={() => setOrder((current().order ?? 0) - 1)}
-                    />
-                    <Text as="span" textStyle="labelMedium">
-                        {current().order !== undefined
-                            ? String(current().order)
-                            : "Auto"}
-                    </Text>
-                    <IconButton
-                        type="button"
-                        size="xsmall"
-                        aria-label="Increase order"
-                        icon={<LucideIcon icon={Plus} size={14} />}
-                        onClick={() => setOrder((current().order ?? 0) + 1)}
-                    />
-                    <Show when={current().order !== undefined}>
-                        {(_hasOrder) => (
-                            <IconButton
-                                type="button"
-                                size="xsmall"
-                                aria-label="Reset order to auto"
-                                icon={<LucideIcon icon={X} size={14} />}
-                                onClick={() => setOrder(undefined)}
-                            />
-                        )}
-                    </Show>
-                </div>
+                </Collapsible>
             </div>
         </InspectorSection>
     );

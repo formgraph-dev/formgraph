@@ -15,7 +15,10 @@ import type {
     DesignSchemaResult,
     FoundNodeInfo,
     NodeDropEdge,
+    NodeMoveCapabilities,
     NodePath,
+    OutlineTreeNode,
+    OutlineTreeResult,
 } from "./types";
 import {
     applyContainerColumns,
@@ -1259,4 +1262,121 @@ export function createDesignSchema(schema: FormSchema): DesignSchemaResult {
         schema: cloned as unknown as FormSchema,
         conditionalPaths,
     };
+}
+
+export function getNodeMoveCapabilities(
+    nodes: readonly Node[],
+    path: NodePath,
+): NodeMoveCapabilities {
+    const info = findNodeAtPath(nodes, path);
+    if (!info) return { canMoveUp: false, canMoveDown: false };
+    return {
+        canMoveUp: info.index > 0,
+        canMoveDown: info.index < info.siblings.length - 1,
+    };
+}
+
+export function collectFieldDataPaths(
+    nodes: readonly Node[],
+    prefix = "",
+    out: string[] = [],
+): readonly string[] {
+    for (const node of nodes) {
+        if (node.kind === "field") {
+            out.push(prefix ? `${prefix}/${node.id}` : `/${node.id}`);
+        } else if (node.kind === "group") {
+            const nextPrefix =
+                node.dataScope === true
+                    ? prefix
+                        ? `${prefix}/${node.id}`
+                        : `/${node.id}`
+                    : prefix;
+            collectFieldDataPaths(node.nodes, nextPrefix, out);
+        }
+    }
+    return out;
+}
+
+export function getNodeChildren(node: Node): readonly Node[] {
+    const raw = node as unknown as Record<string, unknown>;
+    if (raw["kind"] === "group" && Array.isArray(raw["nodes"])) {
+        return raw["nodes"] as readonly Node[];
+    }
+    if (
+        raw["kind"] === "array" &&
+        isPlainObject(raw["item"]) &&
+        Array.isArray(raw["item"]["nodes"])
+    ) {
+        return raw["item"]["nodes"] as readonly Node[];
+    }
+    return [];
+}
+
+export function countBuilderNodes(nodes: readonly Node[]): number {
+    let total = 0;
+    for (const node of nodes) {
+        total += 1;
+        total += countBuilderNodes(getNodeChildren(node));
+    }
+    return total;
+}
+
+export function collectContainerPaths(
+    nodes: readonly Node[],
+    parentPath: NodePath = [],
+): readonly NodePath[] {
+    const paths: NodePath[] = [];
+    for (const node of nodes) {
+        const path = [...parentPath, node.id];
+        if (node.kind === "group" || node.kind === "array") {
+            paths.push(path);
+            paths.push(...collectContainerPaths(getNodeChildren(node), path));
+        }
+    }
+    return paths;
+}
+
+function readNodeDisplayLabel(node: Node): string {
+    const raw = node as unknown as Record<string, unknown>;
+    if (typeof raw["label"] === "string" && raw["label"].trim()) {
+        return raw["label"];
+    }
+    return node.id;
+}
+
+function buildOutlineTreeNodes(
+    nodes: readonly Node[],
+    parentPath: NodePath,
+    pathByValue: Map<string, NodePath>,
+): readonly OutlineTreeNode[] {
+    const seen = new Map<string, number>();
+    return nodes.map((node, siblingIndex) => {
+        const count = seen.get(node.id) ?? 0;
+        seen.set(node.id, count + 1);
+        const path = [...parentPath, node.id];
+        const pathKey = path.join("/");
+        const value = count === 0 ? pathKey : `${pathKey}#${count}`;
+        pathByValue.set(value, path);
+        const childNodes = getNodeChildren(node);
+        const children =
+            childNodes.length > 0
+                ? buildOutlineTreeNodes(childNodes, path, pathByValue)
+                : undefined;
+        return {
+            value,
+            label: readNodeDisplayLabel(node),
+            node,
+            path,
+            parentPath,
+            siblings: nodes,
+            siblingIndex,
+            ...(children ? { children } : {}),
+        };
+    });
+}
+
+export function buildOutlineTree(nodes: readonly Node[]): OutlineTreeResult {
+    const pathByValue = new Map<string, NodePath>();
+    const items = buildOutlineTreeNodes(nodes, [], pathByValue);
+    return { items, pathByValue };
 }

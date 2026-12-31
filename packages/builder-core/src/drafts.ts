@@ -1,3 +1,4 @@
+import { clampTrack, clampTracks } from "@formgraph/layout-core";
 import type {
     LayoutAlignment,
     LayoutBreakpoint,
@@ -18,6 +19,7 @@ import type {
     ContentNode,
     FieldNode,
     GroupNode,
+    LayoutDraftScope,
 } from "./types";
 import {
     applyContainerColumns,
@@ -104,6 +106,155 @@ function readAlignment(v: unknown): LayoutAlignment | undefined {
         return v;
     }
     return undefined;
+}
+
+const SPAN_FIELD_BY_BP: Record<
+    LayoutBreakpoint,
+    "spanXs" | "spanSm" | "spanMd" | "spanLg" | "spanXl"
+> = {
+    xs: "spanXs",
+    sm: "spanSm",
+    md: "spanMd",
+    lg: "spanLg",
+    xl: "spanXl",
+};
+
+const START_FIELD_BY_BP: Record<
+    LayoutBreakpoint,
+    "startXs" | "startSm" | "startMd" | "startLg" | "startXl"
+> = {
+    xs: "startXs",
+    sm: "startSm",
+    md: "startMd",
+    lg: "startLg",
+    xl: "startXl",
+};
+
+export function resolveLayoutDraftSpan(
+    layout: BuilderLayoutDraft | undefined,
+    scope: LayoutDraftScope,
+    totalTracks: number,
+): number {
+    const total = clampTracks(totalTracks);
+    const cur = layout ?? {};
+    if (scope === "all") {
+        return clampTrack(cur.spanAll, total) ?? total;
+    }
+    let resolved: SpanValue | undefined = cur.spanAll;
+    for (const bp of LAYOUT_BREAKPOINT_KEYS) {
+        const v = cur[SPAN_FIELD_BY_BP[bp]];
+        if (v !== undefined) resolved = v;
+        if (bp === scope) break;
+    }
+    return clampTrack(resolved, total) ?? total;
+}
+
+export function resolveLayoutDraftStart(
+    layout: BuilderLayoutDraft | undefined,
+    scope: LayoutDraftScope,
+    totalTracks: number,
+): number {
+    const total = clampTracks(totalTracks);
+    const cur = layout ?? {};
+    if (scope === "all") {
+        return clampTrack(cur.startAll, total) ?? 1;
+    }
+    let resolved: number | undefined = cur.startAll;
+    for (const bp of LAYOUT_BREAKPOINT_KEYS) {
+        const v = cur[START_FIELD_BY_BP[bp]];
+        if (v !== undefined) resolved = v;
+        if (bp === scope) break;
+    }
+    return clampTrack(resolved, total) ?? 1;
+}
+
+export function patchLayoutDraftSpan(
+    layout: BuilderLayoutDraft | undefined,
+    scope: LayoutDraftScope,
+    span: SpanValue | undefined,
+    totalTracks: number,
+): BuilderLayoutDraft {
+    const cur = layout ?? {};
+    const total = clampTracks(totalTracks);
+    const nextSpanCount =
+        span !== undefined ? (clampTrack(span, total) ?? total) : undefined;
+    if (scope === "all") {
+        const curStart = cur.startAll;
+        const clampedStart =
+            nextSpanCount !== undefined && curStart !== undefined
+                ? Math.min(curStart, Math.max(1, total + 1 - nextSpanCount))
+                : curStart;
+        return {
+            ...cur,
+            spanAll: span,
+            spanXs: undefined,
+            spanSm: undefined,
+            spanMd: undefined,
+            spanLg: undefined,
+            spanXl: undefined,
+            startAll: clampedStart,
+        };
+    }
+    const spanField = SPAN_FIELD_BY_BP[scope];
+    const startField = START_FIELD_BY_BP[scope];
+    const explicitStart = cur[startField];
+    const inheritedStart = resolveLayoutDraftStart(cur, scope, total);
+    const maxAllowedStart =
+        nextSpanCount !== undefined
+            ? Math.max(1, total + 1 - nextSpanCount)
+            : total;
+    const nextStart =
+        nextSpanCount !== undefined && inheritedStart > maxAllowedStart
+            ? maxAllowedStart
+            : explicitStart;
+    const preserveSpanBaseline =
+        cur.spanAll !== undefined && scope !== "xs"
+            ? { spanXs: cur.spanXs ?? cur.spanAll }
+            : {};
+    const preserveStartBaseline =
+        nextStart !== explicitStart &&
+        cur.startAll !== undefined &&
+        scope !== "xs"
+            ? { startAll: undefined, startXs: cur.startXs ?? cur.startAll }
+            : {};
+    return {
+        ...cur,
+        ...preserveSpanBaseline,
+        ...preserveStartBaseline,
+        spanAll: undefined,
+        [spanField]: span,
+        [startField]: nextStart,
+    };
+}
+
+export function patchLayoutDraftStart(
+    layout: BuilderLayoutDraft | undefined,
+    scope: LayoutDraftScope,
+    start: number | undefined,
+): BuilderLayoutDraft {
+    const cur = layout ?? {};
+    if (scope === "all") {
+        return {
+            ...cur,
+            startAll: start,
+            startXs: undefined,
+            startSm: undefined,
+            startMd: undefined,
+            startLg: undefined,
+            startXl: undefined,
+        };
+    }
+    const startField = START_FIELD_BY_BP[scope];
+    const preserveStartBaseline =
+        cur.startAll !== undefined && scope !== "xs"
+            ? { startXs: cur.startXs ?? cur.startAll }
+            : {};
+    return {
+        ...cur,
+        ...preserveStartBaseline,
+        startAll: undefined,
+        [startField]: start,
+    };
 }
 
 export function extractLayoutDraft(

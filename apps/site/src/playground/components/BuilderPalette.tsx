@@ -1,10 +1,18 @@
-import { css, cva, cx } from "$css";
+import { css, cva } from "$css";
+import {
+    buildOutlineTree,
+    collectContainerPaths,
+    countBuilderNodes,
+    isDescendantOrSelfPath,
+    type OutlineTreeNode,
+} from "@formgraph/builder-core";
 import type { Node } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { IconButton } from "@pureform/solid-web/icon-button";
 import { Menu } from "@pureform/solid-web/menu";
 import { Tabs } from "@pureform/solid-web/tabs";
 import { Text } from "@pureform/solid-web/text";
+import { Tree } from "@pureform/solid-web/tree";
 import {
     AlertTriangle,
     ArrowDown,
@@ -13,7 +21,6 @@ import {
     ArrowUpFromLine,
     Calendar,
     CheckSquare,
-    ChevronRight,
     ChevronsDownUp,
     ChevronsUpDown,
     CircleAlert,
@@ -46,6 +53,7 @@ import {
 import { isWizardStepNode, type BuilderAddKind } from "../builderModel";
 import type { NodeNoticeSummary } from "../notices";
 import { ActionTooltip } from "./ActionTooltip";
+import { arraysShallowEqual } from "./InspectorSection";
 import {
     PALETTE_DRAG_MIME,
     pathsEqual,
@@ -263,98 +271,16 @@ const outlineHeaderBarStyles = css({
     paddingInline: "0.15rem",
 });
 
-const outlineChildrenCollapseStyles = cva({
-    base: {
-        overflow: "hidden",
-        transition:
-            "height 200ms cubic-bezier(0.2, 0, 0, 1), opacity 160ms ease",
-        "@media (prefers-reduced-motion: reduce)": {
-            transitionDuration: "0ms",
-        },
-    },
-    variants: {
-        collapsed: {
-            false: {
-                height: "auto",
-                opacity: 1,
-            },
-            true: {
-                height: "0",
-                opacity: 0,
-            },
-        },
-    },
-});
-
-const outlineChildrenBranchStyles = css({
-    position: "relative",
-    marginBlockStart: "0.15rem",
-    marginInlineStart: "0.92rem",
-    paddingInlineStart: "0.65rem",
-    borderInlineStartWidth: "1px",
-    borderInlineStartStyle: "solid",
-    borderInlineStartColor: "outlineVariant",
-    display: "flex",
-    flexDirection: "column",
-    gap: "0.15rem",
-});
-
-const outlineNodeWrapperStyles = css({
-    position: "relative",
-    display: "flex",
-    flexDirection: "column",
-});
-
-const outlineRowConnectorStyles = cva({
-    base: {
-        _before: {
-            content: '""',
-            position: "absolute",
-            insetInlineStart: "-0.65rem",
-            top: "50%",
-            transform: "translateY(-50%)",
-            height: "1px",
-            backgroundColor: "outlineVariant",
-            pointerEvents: "none",
-            zIndex: 1,
-        },
-    },
-    variants: {
-        kind: {
-            container: {
-                _before: {
-                    width: "0.65rem",
-                },
-            },
-            leaf: {
-                _before: {
-                    width: "1.6rem",
-                },
-            },
-        },
-    },
-});
-
 const outlineRowStyles = cva({
     base: {
         position: "relative",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: "0.25rem",
-        minHeight: "1.9rem",
-        paddingBlock: "0.2rem",
-        paddingInline: "0.35rem",
-        borderRadius: "small",
         cursor: "grab",
         userSelect: "none",
-        transition:
-            "background-color 120ms ease, outline-color 120ms ease, opacity 120ms ease",
-        "& > [data-outline-actions]": {
+        "& [data-outline-actions]": {
             opacity: 0,
             transition: "opacity 120ms ease",
         },
-        "&:hover > [data-outline-actions], &:focus-within > [data-outline-actions], &[data-selected='true'] > [data-outline-actions], &[data-has-notice='true'] > [data-outline-actions]":
+        "&:hover [data-outline-actions], &:focus-within [data-outline-actions], &[data-selected='true'] [data-outline-actions], &[data-has-notice='true'] [data-outline-actions]":
             {
                 opacity: 1,
             },
@@ -363,19 +289,6 @@ const outlineRowStyles = cva({
         },
     },
     variants: {
-        selected: {
-            true: {
-                backgroundColor: "secondaryContainer",
-                color: "onSecondaryContainer",
-            },
-            false: {
-                backgroundColor: "transparent",
-                color: "onSurface",
-                _hover: {
-                    backgroundColor: "surfaceContainerHigh",
-                },
-            },
-        },
         dropZone: {
             none: {},
             into: {
@@ -410,6 +323,35 @@ const outlineRowStyles = cva({
     },
 });
 
+const outlineTreeContentStyles = css({
+    minWidth: "0",
+    flex: "1 1 auto",
+    overflow: "hidden",
+});
+
+const outlineIndicatorStyles = css({
+    cursor: "pointer",
+    borderRadius: "small",
+    padding: "0.1rem",
+    _hover: {
+        backgroundColor:
+            "color-mix(in srgb, var(--colors-on-surface) 8%, transparent)",
+    },
+});
+
+const outlineGroupStyles = css({
+    position: "relative",
+    _before: {
+        content: '""',
+        position: "absolute",
+        insetBlock: "0.15rem",
+        insetInlineStart: "0.7rem",
+        width: "1px",
+        backgroundColor: "outlineVariant",
+        pointerEvents: "none",
+    },
+});
+
 const outlineDropLineStyles = cva({
     base: {
         position: "absolute",
@@ -428,45 +370,6 @@ const outlineDropLineStyles = cva({
             },
             after: {
                 bottom: "-1px",
-            },
-        },
-    },
-});
-
-const outlineToggleBtnStyles = css({
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    width: "1.15rem",
-    height: "1.15rem",
-    padding: "0",
-    border: "none",
-    borderRadius: "small",
-    backgroundColor: "transparent",
-    color: "onSurfaceVariant",
-    cursor: "pointer",
-    flexShrink: 0,
-    _hover: {
-        backgroundColor: "surfaceContainerHighest",
-        color: "onSurface",
-    },
-});
-
-const outlineChevronStyles = cva({
-    base: {
-        display: "inline-flex",
-        transition: "transform 180ms cubic-bezier(0.2, 0, 0, 1)",
-        "@media (prefers-reduced-motion: reduce)": {
-            transitionDuration: "0ms",
-        },
-    },
-    variants: {
-        expanded: {
-            true: {
-                transform: "rotate(90deg)",
-            },
-            false: {
-                transform: "rotate(0deg)",
             },
         },
     },
@@ -501,12 +404,6 @@ const outlineExpandIconLayerStyles = cva({
             },
         },
     },
-});
-
-const outlineToggleSpacerStyles = css({
-    width: "1.15rem",
-    height: "1.15rem",
-    flexShrink: 0,
 });
 
 const outlineCountBadgeStyles = css({
@@ -572,21 +469,6 @@ const outlineMenuContentStyles = css({
 
 const dangerMenuItemStyles = css({
     color: "error",
-});
-
-const outlineLabelStyles = css({
-    display: "flex",
-    alignItems: "center",
-    gap: "0.4rem",
-    minWidth: "0",
-    flex: "1 1 auto",
-    overflow: "hidden",
-});
-
-const outlineNodeIconStyles = css({
-    display: "inline-flex",
-    alignItems: "center",
-    flexShrink: 0,
 });
 
 const outlineTextSlotStyles = css({
@@ -657,69 +539,8 @@ function nodeIcon(node: Node): IconNode {
     return Type;
 }
 
-function nodeDisplayLabel(node: Node): string {
-    const raw = node as unknown as Record<string, unknown>;
-    if (typeof raw["label"] === "string" && raw["label"].trim()) {
-        return raw["label"];
-    }
-    return node.id;
-}
-
-function getChildNodes(node: Node): readonly Node[] {
-    const raw = node as unknown as Record<string, unknown>;
-    if (raw["kind"] === "group" && Array.isArray(raw["nodes"])) {
-        return raw["nodes"] as readonly Node[];
-    }
-    if (
-        raw["kind"] === "array" &&
-        raw["item"] &&
-        typeof raw["item"] === "object" &&
-        Array.isArray((raw["item"] as Record<string, unknown>)["nodes"])
-    ) {
-        return (raw["item"] as Record<string, unknown>)[
-            "nodes"
-        ] as readonly Node[];
-    }
-    return [];
-}
-
-function countNodes(nodes: readonly Node[]): number {
-    let total = 0;
-    for (const node of nodes) {
-        total += 1;
-        total += countNodes(getChildNodes(node));
-    }
-    return total;
-}
-
 function isContainerNode(node: Node): boolean {
     return node.kind === "group" || node.kind === "array";
-}
-
-function collectContainerKeys(
-    nodes: readonly Node[],
-    parentPath: readonly string[] = [],
-): string[] {
-    const keys: string[] = [];
-    for (const node of nodes) {
-        const path = [...parentPath, node.id];
-        if (isContainerNode(node)) {
-            keys.push(path.join("/"));
-            keys.push(...collectContainerKeys(getChildNodes(node), path));
-        }
-    }
-    return keys;
-}
-
-function isDescendantPath(
-    candidate: readonly string[],
-    ancestor: readonly string[],
-): boolean {
-    if (candidate.length < ancestor.length) return false;
-    for (let i = 0; i < ancestor.length; i += 1) {
-        if (candidate[i] !== ancestor[i]) return false;
-    }
-    return true;
 }
 
 type OutlineDropZone = "before" | "after" | "into" | null;
@@ -992,9 +813,8 @@ function OutlineRowMenu(props: {
 }
 
 function OutlineBranch(props: {
-    readonly nodes: readonly Node[];
-    readonly parentPath: readonly string[];
-    readonly depth: number;
+    readonly items: readonly OutlineTreeNode[];
+    readonly parentIndexPath: readonly number[];
     readonly activePath: readonly string[] | null;
     readonly collapsedKeys: () => ReadonlySet<string>;
     readonly onToggleCollapse: (key: string) => void;
@@ -1026,30 +846,25 @@ function OutlineBranch(props: {
     readonly nodeNotices?: ReadonlyMap<string, NodeNoticeSummary>;
     readonly onOpenNodeNotices?: (nodePathKey: string) => void;
 }): SolidElement {
-    const keyedNodes = createMemo(() => {
-        const seen = new Map<string, number>();
-        return props.nodes.map((node) => {
-            const count = seen.get(node.id) ?? 0;
-            seen.set(node.id, count + 1);
-            return {
-                key: count === 0 ? node.id : `${node.id}#${count}`,
-                node,
-            };
-        });
-    });
-
     return (
-        <For each={keyedNodes()} keyed={(entry) => entry.key}>
+        <For each={props.items} keyed={(entry) => entry.value}>
             {(entry, index) => {
                 const node = () => entry().node;
-                const path = createMemo(() => [...props.parentPath, node().id]);
-                const pathKey = createMemo(() => path().join("/"));
+                const path = () => entry().path;
+                const parentPath = () => entry().parentPath;
+                const pathKey = () => entry().value;
+                const indexPath = createMemo(() => [
+                    ...props.parentIndexPath,
+                    index(),
+                ]);
                 const isSelected = createMemo(() =>
                     pathsEqual(props.activePath, path()),
                 );
                 const container = createMemo(() => isContainerNode(node()));
-                const children = createMemo(() => getChildNodes(node()));
-                const displayLabel = createMemo(() => nodeDisplayLabel(node()));
+                const childItems = () => entry().children;
+                const hasBranch = () =>
+                    Boolean(childItems() && childItems()!.length > 0);
+                const displayLabel = () => entry().label;
                 const isCollapsed = createMemo(() =>
                     props.collapsedKeys().has(pathKey()),
                 );
@@ -1058,7 +873,7 @@ function OutlineBranch(props: {
                 );
                 const [dropZone, setDropZone] =
                     createSignal<OutlineDropZone>(null);
-                let rowEl: HTMLDivElement | undefined;
+                let rowEl: HTMLElement | undefined;
 
                 const isDraggingSelf = createMemo(() => {
                     const d = props.dragging();
@@ -1066,7 +881,7 @@ function OutlineBranch(props: {
                         d &&
                         d.kind === "node" &&
                         d.nodeId === node().id &&
-                        pathsEqual(d.parentPath, props.parentPath),
+                        pathsEqual(d.parentPath, parentPath()),
                     );
                 });
 
@@ -1077,12 +892,12 @@ function OutlineBranch(props: {
                     if (payload.kind === "palette") return true;
                     if (
                         payload.nodeId === node().id &&
-                        pathsEqual(payload.parentPath, props.parentPath)
+                        pathsEqual(payload.parentPath, parentPath())
                     ) {
                         return false;
                     }
                     const draggedPath = [...payload.parentPath, payload.nodeId];
-                    return !isDescendantPath(path(), draggedPath);
+                    return !isDescendantOrSelfPath(path(), draggedPath);
                 };
 
                 const computeZone = (e: DragEvent): OutlineDropZone => {
@@ -1111,191 +926,131 @@ function OutlineBranch(props: {
                         : null;
                 };
 
-                return (
-                    <div class={outlineNodeWrapperStyles}>
-                        <div
-                            ref={(el) => {
-                                rowEl = el;
-                            }}
-                            class={cx(
-                                outlineRowStyles({
-                                    selected: isSelected(),
-                                    dropZone:
-                                        dropZone() === "into" ? "into" : "none",
-                                    notice:
-                                        dropZone() === "into"
-                                            ? "none"
-                                            : noticeSummary()
-                                                    ?.highestSeverity ===
-                                                "error"
-                                              ? "error"
-                                              : noticeSummary()
-                                                      ?.highestSeverity ===
-                                                  "warning"
-                                                ? "warning"
-                                                : "none",
-                                    dragging: isDraggingSelf(),
-                                }),
-                                props.depth > 0
-                                    ? outlineRowConnectorStyles({
-                                          kind: container()
-                                              ? "container"
-                                              : "leaf",
-                                      })
-                                    : undefined,
-                            )}
-                            draggable="true"
-                            data-selected={isSelected() ? "true" : undefined}
-                            data-has-notice={
-                                noticeSummary() ? "true" : undefined
+                const rowClass = () =>
+                    outlineRowStyles({
+                        dropZone: dropZone() === "into" ? "into" : "none",
+                        notice:
+                            dropZone() === "into"
+                                ? "none"
+                                : noticeSummary()?.highestSeverity === "error"
+                                  ? "error"
+                                  : noticeSummary()?.highestSeverity ===
+                                      "warning"
+                                    ? "warning"
+                                    : "none",
+                        dragging: isDraggingSelf(),
+                    });
+
+                const dragHandlers = {
+                    draggable: "true" as const,
+                    onDragStart: (e: DragEvent) => {
+                        e.stopPropagation();
+                        props.onDragStateChange({
+                            kind: "node",
+                            parentPath: parentPath(),
+                            nodeId: node().id,
+                        });
+                        if (e.dataTransfer) {
+                            e.dataTransfer.effectAllowed = "move";
+                            e.dataTransfer.setData("text/plain", node().id);
+                        }
+                    },
+                    onDragEnd: () => {
+                        setDropZone(null);
+                        props.onDragStateChange(null);
+                    },
+                    onDragOver: (e: DragEvent) => {
+                        const payload = readPayload(e.dataTransfer);
+                        if (!canAcceptDrop(payload)) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (e.dataTransfer) {
+                            e.dataTransfer.dropEffect =
+                                payload?.kind === "palette" ? "copy" : "move";
+                        }
+                        setDropZone(computeZone(e));
+                    },
+                    onDragLeave: (e: DragEvent) => {
+                        if (
+                            rowEl &&
+                            e.relatedTarget instanceof Node &&
+                            rowEl.contains(e.relatedTarget)
+                        ) {
+                            return;
+                        }
+                        setDropZone(null);
+                    },
+                    onDrop: (e: DragEvent) => {
+                        const payload = readPayload(e.dataTransfer);
+                        const zone = dropZone();
+                        setDropZone(null);
+                        props.onDragStateChange(null);
+                        if (!payload || !zone || !canAcceptDrop(payload)) {
+                            return;
+                        }
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (zone === "into") {
+                            props.onExpandKey(pathKey());
+                            props.onDropOnContainer(path(), payload);
+                        } else {
+                            props.onDropOnNode(
+                                parentPath(),
+                                node().id,
+                                zone,
+                                payload,
+                            );
+                        }
+                    },
+                };
+
+                const renderRowBody = () => (
+                    <>
+                        <Show
+                            when={
+                                dropZone() === "before" ||
+                                dropZone() === "after"
                             }
-                            onClick={() => props.onSelectNode(path())}
-                            onDragStart={(e) => {
-                                e.stopPropagation();
-                                props.onDragStateChange({
-                                    kind: "node",
-                                    parentPath: props.parentPath,
-                                    nodeId: node().id,
-                                });
-                                if (e.dataTransfer) {
-                                    e.dataTransfer.effectAllowed = "move";
-                                    e.dataTransfer.setData(
-                                        "text/plain",
-                                        node().id,
-                                    );
-                                }
-                            }}
-                            onDragEnd={() => {
-                                setDropZone(null);
-                                props.onDragStateChange(null);
-                            }}
-                            onDragOver={(e) => {
-                                const payload = readPayload(e.dataTransfer);
-                                if (!canAcceptDrop(payload)) return;
-                                e.preventDefault();
-                                e.stopPropagation();
-                                if (e.dataTransfer) {
-                                    e.dataTransfer.dropEffect =
-                                        payload?.kind === "palette"
-                                            ? "copy"
-                                            : "move";
-                                }
-                                setDropZone(computeZone(e));
-                            }}
-                            onDragLeave={(e) => {
-                                if (
-                                    rowEl &&
-                                    e.relatedTarget instanceof Node &&
-                                    rowEl.contains(e.relatedTarget)
-                                ) {
-                                    return;
-                                }
-                                setDropZone(null);
-                            }}
-                            onDrop={(e) => {
-                                const payload = readPayload(e.dataTransfer);
-                                const zone = dropZone();
-                                setDropZone(null);
-                                props.onDragStateChange(null);
-                                if (
-                                    !payload ||
-                                    !zone ||
-                                    !canAcceptDrop(payload)
-                                )
-                                    return;
-                                e.preventDefault();
-                                e.stopPropagation();
-                                if (zone === "into") {
-                                    props.onExpandKey(pathKey());
-                                    props.onDropOnContainer(path(), payload);
-                                } else {
-                                    props.onDropOnNode(
-                                        props.parentPath,
-                                        node().id,
-                                        zone,
-                                        payload,
-                                    );
-                                }
-                            }}
                         >
-                            <Show
-                                when={
-                                    dropZone() === "before" ||
-                                    dropZone() === "after"
-                                }
-                            >
-                                <div
-                                    class={outlineDropLineStyles({
-                                        edge:
-                                            dropZone() === "before"
-                                                ? "before"
-                                                : "after",
-                                    })}
-                                    aria-hidden="true"
-                                />
-                            </Show>
-                            <div class={outlineLabelStyles}>
-                                <Show
-                                    when={container()}
-                                    fallback={
-                                        <span
-                                            class={outlineToggleSpacerStyles}
-                                            aria-hidden="true"
-                                        />
-                                    }
-                                >
-                                    <button
-                                        type="button"
-                                        class={outlineToggleBtnStyles}
-                                        aria-label={
-                                            isCollapsed()
-                                                ? `Expand ${displayLabel()}`
-                                                : `Collapse ${displayLabel()}`
-                                        }
-                                        aria-expanded={
-                                            isCollapsed() ? "false" : "true"
-                                        }
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            props.onToggleCollapse(pathKey());
-                                        }}
-                                    >
-                                        <span
-                                            class={outlineChevronStyles({
-                                                expanded: !isCollapsed(),
-                                            })}
-                                        >
-                                            <LucideIcon
-                                                icon={ChevronRight}
-                                                size={13}
-                                            />
-                                        </span>
-                                    </button>
-                                </Show>
-                                <span class={outlineNodeIconStyles}>
-                                    <LucideIcon
-                                        icon={nodeIcon(node())}
-                                        size={14}
-                                    />
-                                </span>
+                            <div
+                                class={outlineDropLineStyles({
+                                    edge:
+                                        dropZone() === "before"
+                                            ? "before"
+                                            : "after",
+                                })}
+                                aria-hidden="true"
+                            />
+                        </Show>
+                        <Tree.Leading>
+                            <LucideIcon icon={nodeIcon(node())} size={14} />
+                        </Tree.Leading>
+                        <Tree.Content class={outlineTreeContentStyles}>
+                            <Tree.Text>
                                 <OutlineTruncatedLabel text={displayLabel()} />
-                                <Show
-                                    when={
-                                        container() &&
-                                        isCollapsed() &&
-                                        children().length > 0
-                                    }
-                                >
-                                    <span class={outlineCountBadgeStyles}>
-                                        {children().length}
-                                    </span>
-                                </Show>
-                            </div>
+                            </Tree.Text>
+                        </Tree.Content>
+                        <Tree.Trailing
+                            onClick={(e: MouseEvent) => e.stopPropagation()}
+                            onPointerDown={(e: PointerEvent) =>
+                                e.stopPropagation()
+                            }
+                        >
                             <div
                                 class={outlineActionsStyles}
                                 data-outline-actions=""
-                                onClick={(e) => e.stopPropagation()}
                             >
+                                <Show
+                                    when={
+                                        hasBranch() &&
+                                        isCollapsed() &&
+                                        childItems()!.length > 0
+                                    }
+                                >
+                                    <span class={outlineCountBadgeStyles}>
+                                        {childItems()!.length}
+                                    </span>
+                                </Show>
                                 <Show when={noticeSummary()}>
                                     {(summary) => (
                                         <ActionTooltip
@@ -1350,54 +1105,57 @@ function OutlineBranch(props: {
                                 <OutlineRowMenu
                                     nodeId={node().id}
                                     isContainer={container()}
-                                    canUnparent={props.parentPath.length > 0}
-                                    canMoveUp={index() > 0}
+                                    canUnparent={parentPath().length > 0}
+                                    canMoveUp={entry().siblingIndex > 0}
                                     canMoveDown={
-                                        index() < props.nodes.length - 1
+                                        entry().siblingIndex <
+                                        entry().siblings.length - 1
                                     }
                                     onMoveUp={() => {
-                                        const prev = props.nodes[index() - 1];
+                                        const prev =
+                                            entry().siblings[
+                                                entry().siblingIndex - 1
+                                            ];
                                         if (prev) {
                                             props.onReorderNode(
-                                                props.parentPath,
+                                                parentPath(),
                                                 node().id,
                                                 prev.id,
                                             );
                                         }
                                     }}
                                     onMoveDown={() => {
-                                        const next = props.nodes[index() + 1];
+                                        const next =
+                                            entry().siblings[
+                                                entry().siblingIndex + 1
+                                            ];
                                         if (next) {
                                             props.onReorderNode(
-                                                props.parentPath,
+                                                parentPath(),
                                                 node().id,
                                                 next.id,
                                             );
                                         }
                                     }}
                                     onUnparent={() => {
-                                        if (props.parentPath.length === 0)
-                                            return;
-                                        const grandParentPath =
-                                            props.parentPath.slice(0, -1);
-                                        const parentId =
-                                            props.parentPath[
-                                                props.parentPath.length - 1
-                                            ]!;
+                                        const p = parentPath();
+                                        if (p.length === 0) return;
+                                        const grandParentPath = p.slice(0, -1);
+                                        const parentId = p[p.length - 1]!;
                                         props.onDropOnNode(
                                             grandParentPath,
                                             parentId,
                                             "after",
                                             {
                                                 kind: "node",
-                                                parentPath: props.parentPath,
+                                                parentPath: p,
                                                 nodeId: node().id,
                                             },
                                         );
                                     }}
                                     onAddAbove={(kind) => {
                                         props.onDropOnNode(
-                                            props.parentPath,
+                                            parentPath(),
                                             node().id,
                                             "before",
                                             { kind: "palette", addKind: kind },
@@ -1405,7 +1163,7 @@ function OutlineBranch(props: {
                                     }}
                                     onAddBelow={(kind) => {
                                         props.onDropOnNode(
-                                            props.parentPath,
+                                            parentPath(),
                                             node().id,
                                             "after",
                                             { kind: "palette", addKind: kind },
@@ -1421,48 +1179,79 @@ function OutlineBranch(props: {
                                     onDelete={() => props.onDeleteNode(path())}
                                 />
                             </div>
-                        </div>
-                        <Show when={container() && children().length > 0}>
-                            <div
-                                class={outlineChildrenCollapseStyles({
-                                    collapsed: isCollapsed(),
-                                })}
-                                aria-hidden={isCollapsed() ? "true" : undefined}
-                                inert={isCollapsed() || undefined}
+                        </Tree.Trailing>
+                    </>
+                );
+
+                return (
+                    <Show
+                        when={hasBranch()}
+                        fallback={
+                            <Tree.Item
+                                ref={(el: HTMLElement) => {
+                                    rowEl = el;
+                                }}
+                                node={entry()}
+                                indexPath={indexPath()}
+                                class={rowClass()}
+                                data-selected={
+                                    isSelected() ? "true" : undefined
+                                }
+                                data-has-notice={
+                                    noticeSummary() ? "true" : undefined
+                                }
+                                {...dragHandlers}
                             >
-                                <div class={outlineChildrenBranchStyles}>
-                                    <OutlineBranch
-                                        nodes={children()}
-                                        parentPath={path()}
-                                        depth={props.depth + 1}
-                                        activePath={props.activePath}
-                                        collapsedKeys={props.collapsedKeys}
-                                        onToggleCollapse={
-                                            props.onToggleCollapse
-                                        }
-                                        onExpandKey={props.onExpandKey}
-                                        dragging={props.dragging}
-                                        onDragStateChange={
-                                            props.onDragStateChange
-                                        }
-                                        onDropOnNode={props.onDropOnNode}
-                                        onDropOnContainer={
-                                            props.onDropOnContainer
-                                        }
-                                        onReorderNode={props.onReorderNode}
-                                        onAddKindInto={props.onAddKindInto}
-                                        onSelectNode={props.onSelectNode}
-                                        onDuplicateNode={props.onDuplicateNode}
-                                        onDeleteNode={props.onDeleteNode}
-                                        nodeNotices={props.nodeNotices}
-                                        onOpenNodeNotices={
-                                            props.onOpenNodeNotices
-                                        }
-                                    />
-                                </div>
-                            </div>
-                        </Show>
-                    </div>
+                                {renderRowBody()}
+                            </Tree.Item>
+                        }
+                    >
+                        <Tree.Branch node={entry()} indexPath={indexPath()}>
+                            <Tree.BranchControl
+                                ref={(el: HTMLElement) => {
+                                    rowEl = el;
+                                }}
+                                class={rowClass()}
+                                data-selected={
+                                    isSelected() ? "true" : undefined
+                                }
+                                data-has-notice={
+                                    noticeSummary() ? "true" : undefined
+                                }
+                                {...dragHandlers}
+                            >
+                                {renderRowBody()}
+                                <Tree.Indicator
+                                    class={outlineIndicatorStyles}
+                                    onClick={(e: MouseEvent) => {
+                                        e.stopPropagation();
+                                        props.onToggleCollapse(pathKey());
+                                    }}
+                                />
+                            </Tree.BranchControl>
+                            <Tree.Group class={outlineGroupStyles}>
+                                <OutlineBranch
+                                    items={childItems()!}
+                                    parentIndexPath={indexPath()}
+                                    activePath={props.activePath}
+                                    collapsedKeys={props.collapsedKeys}
+                                    onToggleCollapse={props.onToggleCollapse}
+                                    onExpandKey={props.onExpandKey}
+                                    dragging={props.dragging}
+                                    onDragStateChange={props.onDragStateChange}
+                                    onDropOnNode={props.onDropOnNode}
+                                    onDropOnContainer={props.onDropOnContainer}
+                                    onReorderNode={props.onReorderNode}
+                                    onAddKindInto={props.onAddKindInto}
+                                    onSelectNode={props.onSelectNode}
+                                    onDuplicateNode={props.onDuplicateNode}
+                                    onDeleteNode={props.onDeleteNode}
+                                    nodeNotices={props.nodeNotices}
+                                    onOpenNodeNotices={props.onOpenNodeNotices}
+                                />
+                            </Tree.Group>
+                        </Tree.Branch>
+                    </Show>
                 );
             }}
         </For>
@@ -1529,9 +1318,21 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
         new Set(),
     );
     const [rootDropOver, setRootDropOver] = createSignal(false);
-    const nodeCount = createMemo(() => countNodes(props.nodes));
+    const nodeCount = createMemo(() => countBuilderNodes(props.nodes));
     const allContainerKeys = createMemo(() =>
-        collectContainerKeys(props.nodes),
+        collectContainerPaths(props.nodes).map((p) => p.join("/")),
+    );
+    const outlineTree = createMemo(() => buildOutlineTree(props.nodes));
+    const expandedValue = createMemo(
+        () => allContainerKeys().filter((k) => !collapsedKeys().has(k)),
+        { equals: arraysShallowEqual },
+    );
+    const selectedValue = createMemo(
+        () =>
+            props.activePath && props.activePath.length > 0
+                ? [props.activePath.join("/")]
+                : [],
+        { equals: arraysShallowEqual },
     );
     const allCollapsed = createMemo(() => {
         const keys = allContainerKeys();
@@ -2000,26 +1801,69 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
                         }
                     >
                         <div class={outlineListStyles}>
-                            <OutlineBranch
-                                nodes={props.nodes}
-                                parentPath={[]}
-                                depth={0}
-                                activePath={props.activePath}
-                                collapsedKeys={collapsedKeys}
-                                onToggleCollapse={toggleCollapse}
-                                nodeNotices={props.nodeNotices}
-                                onOpenNodeNotices={props.onOpenNodeNotices}
-                                onExpandKey={expandKey}
-                                dragging={props.dragging}
-                                onDragStateChange={props.onDragStateChange}
-                                onDropOnNode={props.onDropOnNode}
-                                onDropOnContainer={props.onDropOnContainer}
-                                onReorderNode={props.onReorderNode}
-                                onAddKindInto={props.onAddKindInto}
-                                onSelectNode={props.onSelectNode}
-                                onDuplicateNode={props.onDuplicateNode}
-                                onDeleteNode={props.onDeleteNode}
-                            />
+                            <Tree.Root
+                                items={outlineTree().items}
+                                density="-3"
+                                selectedColor="secondary"
+                                expandOnClick={false}
+                                expandedValue={expandedValue()}
+                                onExpandedValueChange={(d) => {
+                                    const expandedSet = new Set(
+                                        d.expandedValue,
+                                    );
+                                    setCollapsedKeys(
+                                        new Set(
+                                            allContainerKeys().filter(
+                                                (k) => !expandedSet.has(k),
+                                            ),
+                                        ),
+                                    );
+                                }}
+                                selectedValue={selectedValue()}
+                                onSelectedValueChange={(d) => {
+                                    const next = d.selectedValue[0];
+                                    if (!next) return;
+                                    const found =
+                                        outlineTree().pathByValue.get(next);
+                                    if (found) props.onSelectNode(found);
+                                }}
+                                tokens={{
+                                    nodeHeight: "2rem",
+                                    paddingInline: "0.4rem",
+                                    gap: "0.35rem",
+                                    indent: "0.95rem",
+                                    nodeRadius: "0.45rem",
+                                    iconSize: "0.95rem",
+                                }}
+                            >
+                                <Tree.Tree aria-label="Form structure outline">
+                                    <OutlineBranch
+                                        items={outlineTree().items}
+                                        parentIndexPath={[]}
+                                        activePath={props.activePath}
+                                        collapsedKeys={collapsedKeys}
+                                        onToggleCollapse={toggleCollapse}
+                                        nodeNotices={props.nodeNotices}
+                                        onOpenNodeNotices={
+                                            props.onOpenNodeNotices
+                                        }
+                                        onExpandKey={expandKey}
+                                        dragging={props.dragging}
+                                        onDragStateChange={
+                                            props.onDragStateChange
+                                        }
+                                        onDropOnNode={props.onDropOnNode}
+                                        onDropOnContainer={
+                                            props.onDropOnContainer
+                                        }
+                                        onReorderNode={props.onReorderNode}
+                                        onAddKindInto={props.onAddKindInto}
+                                        onSelectNode={props.onSelectNode}
+                                        onDuplicateNode={props.onDuplicateNode}
+                                        onDeleteNode={props.onDeleteNode}
+                                    />
+                                </Tree.Tree>
+                            </Tree.Root>
                             <Show when={props.dragging() !== null}>
                                 <div
                                     class={outlineRootDropZoneStyles({
