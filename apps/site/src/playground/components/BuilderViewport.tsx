@@ -23,7 +23,11 @@ import {
     resolveLogicalWidth,
     type ViewportBreakpointId,
 } from "../viewport";
-import type { BuilderMode, PreviewDragState } from "./PreviewLinkContext";
+import type {
+    BuilderMode,
+    NodeMoveCapabilities,
+    PreviewDragState,
+} from "./PreviewLinkContext";
 import { PreviewPane } from "./PreviewPane";
 
 export interface ViewportMetrics {
@@ -295,6 +299,13 @@ export interface BuilderViewportProps {
     readonly onZoomChange?: (zoom: number) => void;
     readonly onSelectNode: (path: readonly string[]) => void;
     readonly onClearSelection: () => void;
+    readonly getNodeMoveCapabilities?: (
+        path: readonly string[],
+    ) => NodeMoveCapabilities;
+    readonly onMoveNode?: (
+        path: readonly string[],
+        direction: "up" | "down",
+    ) => void;
     readonly onDuplicateNode: (path: readonly string[]) => void;
     readonly onDeleteNode: (path: readonly string[]) => void;
     readonly onDropOnNode: (
@@ -1147,6 +1158,7 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                             targetId={props.targetId}
                             presetId={props.presetId}
                             mode={props.mode}
+                            compact={props.compact}
                             activeBreakpoint={() =>
                                 resolveActiveLayoutBreakpoint(logicalWidth())
                             }
@@ -1156,6 +1168,10 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                             activeNodePath={props.activeNodePath}
                             onEditNode={props.onSelectNode}
                             onExitEdit={props.onClearSelection}
+                            getNodeMoveCapabilities={
+                                props.getNodeMoveCapabilities
+                            }
+                            onMoveNode={props.onMoveNode}
                             onDuplicateNode={props.onDuplicateNode}
                             onDeleteNode={props.onDeleteNode}
                             onDropOnNode={props.onDropOnNode}

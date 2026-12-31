@@ -160,7 +160,6 @@ export function SchemaEditor(props: SchemaEditorProps): SolidElement {
                             <IconButton
                                 type="button"
                                 size="xsmall"
-                                color="error"
                                 aria-label="Reset schema"
                                 disabled={!canReset()}
                                 icon={<LucideIcon icon={RotateCcw} size={15} />}

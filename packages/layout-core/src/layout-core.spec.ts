@@ -4,6 +4,8 @@ import {
     clampTracks,
     clampTrack,
     columnsToDefaultSpan,
+    computeDivisibleTrackFractions,
+    computeStartColumnPositions,
     DEFAULT_TRACKS,
     needsRowBreak,
     normalizeContainerColumns,
@@ -169,6 +171,32 @@ describe("@formgraph/layout-core", () => {
             ["hdr", 1, 1, 24],
             ["a", 2, 1, 16],
             ["b", 2, 17, 8],
+        ]);
+    });
+
+    it("computes start column positions and divisible track fractions", () => {
+        expect(computeStartColumnPositions(6, 12)).toEqual({
+            maxStart: 7,
+            centerStart: 4,
+            rightStart: 7,
+        });
+        expect(computeStartColumnPositions(12, 12)).toEqual({
+            maxStart: 1,
+            centerStart: 1,
+            rightStart: 1,
+        });
+
+        expect(computeDivisibleTrackFractions(12)).toEqual([
+            { numerator: 2, denominator: 3, tracks: 8 },
+            { numerator: 1, denominator: 2, tracks: 6 },
+            { numerator: 1, denominator: 3, tracks: 4 },
+            { numerator: 1, denominator: 4, tracks: 3 },
+        ]);
+        expect(computeDivisibleTrackFractions(5)).toEqual([]);
+        expect(computeDivisibleTrackFractions(6)).toEqual([
+            { numerator: 2, denominator: 3, tracks: 4 },
+            { numerator: 1, denominator: 2, tracks: 3 },
+            { numerator: 1, denominator: 3, tracks: 2 },
         ]);
     });
 });

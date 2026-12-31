@@ -322,6 +322,18 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                                         state().columns,
                                                         state().tracks,
                                                     )}
+                                                    onReset={() => {
+                                                        updateFormMeta({
+                                                            tracks: undefined,
+                                                            hasTracks: true,
+                                                            columns: undefined,
+                                                            hasColumns: true,
+                                                        });
+                                                        props.onTracksChange?.(
+                                                            [],
+                                                        );
+                                                    }}
+                                                    resetLabel="Reset grid layout"
                                                     defaultOpen
                                                 >
                                                     <ContainerColumnsControl

@@ -223,6 +223,29 @@ export type BuilderFailureReason =
     | "no-op"
     | (string & {});
 
+export type LayoutDraftScope = "all" | LayoutBreakpoint;
+
+export interface NodeMoveCapabilities {
+    readonly canMoveUp: boolean;
+    readonly canMoveDown: boolean;
+}
+
+export interface OutlineTreeNode {
+    readonly value: string;
+    readonly label: string;
+    readonly node: Node;
+    readonly path: NodePath;
+    readonly parentPath: NodePath;
+    readonly siblings: readonly Node[];
+    readonly siblingIndex: number;
+    readonly children?: readonly OutlineTreeNode[];
+}
+
+export interface OutlineTreeResult {
+    readonly items: readonly OutlineTreeNode[];
+    readonly pathByValue: ReadonlyMap<string, NodePath>;
+}
+
 export type BuilderCommandResult<TMeta = void> =
     | ([TMeta] extends [void]
           ? { readonly ok: true; readonly activePath: NodePath | null }

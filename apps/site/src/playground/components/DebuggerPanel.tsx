@@ -4,29 +4,62 @@ import {
     type DebugApi,
     type DevtoolsHandle,
 } from "@formgraph/devtools";
-import { Card } from "@pureform/solid-web/card";
+import { LucideIcon } from "@pureform/icons-lucide/solid";
+import { Button } from "@pureform/solid-web/button";
+import { TagsInput } from "@pureform/solid-web/tags-input";
 import { Text } from "@pureform/solid-web/text";
-import { TextField } from "@pureform/solid-web/text-field";
+import { EyeOff, Play, Shield } from "lucide";
 import {
     createEffect,
     createSignal,
+    Show,
     type Element as SolidElement,
 } from "solid-js";
+
+import { InspectorSection } from "./InspectorSection";
 
 const panelStyles = css({
     display: "flex",
     flexDirection: "column",
-    gap: "0.9rem",
+    gap: "0.75rem",
+    height: "100%",
+    minHeight: "0",
 });
 
-const controlsCardStyles = css({
+const pausedStateStyles = css({
     display: "flex",
     flexDirection: "column",
-    gap: "0.75rem",
+    alignItems: "center",
+    justifyContent: "center",
+    textAlign: "center",
+    gap: "0.65rem",
+    padding: "2rem 1.25rem",
+    borderRadius: "medium",
+    borderWidth: "1px",
+    borderStyle: "dashed",
+    borderColor: "outlineVariant",
+    backgroundColor: "surfaceContainerLow",
+});
+
+const pausedIconWrapStyles = css({
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: "2.75rem",
+    height: "2.75rem",
+    borderRadius: "full",
+    backgroundColor: "secondaryContainer",
+    color: "onSecondaryContainer",
+});
+
+const mutedTextStyles = css({
+    color: "onSurfaceVariant",
+    maxWidth: "24rem",
 });
 
 const mountHostStyles = css({
-    minHeight: "28rem",
+    flex: "1 1 0",
+    minHeight: "30rem",
     borderRadius: "medium",
     overflow: "hidden",
     borderWidth: "1px",
@@ -38,6 +71,7 @@ export interface DebuggerPanelProps {
     readonly debugApi: DebugApi | null;
     readonly redactPaths: readonly string[];
     readonly onChangeRedactPaths: (paths: readonly string[]) => void;
+    readonly onSwitchToLive?: () => void;
 }
 
 export function DebuggerPanel(props: DebuggerPanelProps): SolidElement {
@@ -60,48 +94,77 @@ export function DebuggerPanel(props: DebuggerPanelProps): SolidElement {
         },
     );
 
-    const [redactDraft, setRedactDraft] = createSignal<string>((prev) => {
-        const serialized = props.redactPaths.join(", ");
-        if (prev !== undefined) {
-            const currentParsed = prev
-                .split(",")
-                .map((p) => p.trim())
-                .filter(Boolean)
-                .join(", ");
-            if (currentParsed === serialized) return prev;
-        }
-        return serialized;
-    });
-
     return (
         <div class={panelStyles}>
-            <Card.Root variant="outlined">
-                <div class={controlsCardStyles}>
-                    <Text as="p" textStyle="labelMedium">
-                        Debug Plugin Redaction Prefixes (JSON Pointers)
-                    </Text>
-                    <TextField
-                        variant="outlined"
-                        label="Redacted value prefixes (comma-separated)"
-                        placeholder="/ssn, /payment/card"
-                        value={redactDraft()}
-                        onValueChange={(d) => {
-                            setRedactDraft(d.value);
-                            const paths = d.value
-                                .split(",")
-                                .map((p) => p.trim())
-                                .filter(Boolean);
-                            props.onChangeRedactPaths(paths);
-                        }}
-                    />
-                </div>
-            </Card.Root>
+            <InspectorSection
+                title="Value Redaction"
+                icon={Shield}
+                summary={
+                    props.redactPaths.length > 0
+                        ? `${props.redactPaths.length} prefix${props.redactPaths.length === 1 ? "" : "es"}`
+                        : "off"
+                }
+            >
+                <TagsInput
+                    variant="outlined"
+                    label="Redacted JSON Pointer prefixes"
+                    placeholder="/payment/card"
+                    supportingText="Prefixes redacted from captured debug events and state snapshots."
+                    value={[...props.redactPaths]}
+                    onValueChange={(d) => {
+                        const normalized = Array.from(
+                            new Set(
+                                d.value
+                                    .map((raw) => raw.trim())
+                                    .filter(Boolean)
+                                    .map((raw) =>
+                                        raw.startsWith("/") ? raw : `/${raw}`,
+                                    ),
+                            ),
+                        );
+                        props.onChangeRedactPaths(normalized);
+                    }}
+                />
+            </InspectorSection>
 
-            <div
-                ref={setHostEl}
-                class={mountHostStyles}
-                aria-label="FormGraph visual debugger"
-            />
+            <Show
+                when={props.debugApi}
+                fallback={
+                    <div class={pausedStateStyles}>
+                        <div class={pausedIconWrapStyles}>
+                            <LucideIcon icon={EyeOff} size={20} />
+                        </div>
+                        <Text as="h3" textStyle="titleSmall">
+                            Debugger paused in Edit mode
+                        </Text>
+                        <Text
+                            as="p"
+                            textStyle="bodySmall"
+                            class={mutedTextStyles}
+                        >
+                            FormGraph&apos;s reactive DAG and event stream only
+                            run in Live mode. Switch to Live mode to inspect
+                            live values, dependency edges, and captured events.
+                        </Text>
+                        <Show when={props.onSwitchToLive}>
+                            <Button
+                                type="button"
+                                variant="filled"
+                                size="small"
+                                label="Switch to Live mode"
+                                icon={<LucideIcon icon={Play} size={15} />}
+                                onClick={() => props.onSwitchToLive?.()}
+                            />
+                        </Show>
+                    </div>
+                }
+            >
+                <div
+                    ref={setHostEl}
+                    class={mountHostStyles}
+                    aria-label="FormGraph visual debugger"
+                />
+            </Show>
         </div>
     );
 }

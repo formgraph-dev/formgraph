@@ -4,7 +4,11 @@ import { describe, expect, it } from "vitest";
 import {
     applyDropOnContainer,
     applyDropOnNode,
+    buildOutlineTree,
+    collectContainerPaths,
+    collectFieldDataPaths,
     computeContainerDropGeometry,
+    countBuilderNodes,
     createDefaultCatalog,
     createDesignSchema,
     deleteNode,
@@ -12,12 +16,17 @@ import {
     duplicateNodeAtPath,
     fieldDraftToNode,
     findNodeAtPath,
+    getNodeMoveCapabilities,
     insertNode,
     moveNode,
     nodeToDraft,
     nodeToFieldDraft,
+    patchLayoutDraftSpan,
+    patchLayoutDraftStart,
     reorderNode,
     resizeNodeSpan,
+    resolveLayoutDraftSpan,
+    resolveLayoutDraftStart,
     swapNodes,
     updateFormMetadata,
     updateNodeAtPath,
@@ -612,5 +621,121 @@ describe("tree operations", () => {
         )!.node as Extract<FormSchema["nodes"][number], { kind: "group" }>;
         expect(dupScopedGroup.nodes[0]!.id).toBe("inner");
         expect(validateBuilderSchema(dupScoped!.schema).ok).toBe(true);
+    });
+
+    it("computes move capabilities, field data paths, and outline projection", () => {
+        const schema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "profile",
+            nodes: [
+                {
+                    kind: "field",
+                    id: "email",
+                    fieldType: "text",
+                    label: "Email",
+                },
+                {
+                    kind: "group",
+                    id: "flat",
+                    label: "Flat Group",
+                    nodes: [{ kind: "field", id: "phone", fieldType: "text" }],
+                },
+                {
+                    kind: "group",
+                    id: "address",
+                    dataScope: true,
+                    label: "Address",
+                    nodes: [
+                        {
+                            kind: "field",
+                            id: "city",
+                            fieldType: "text",
+                            label: "City",
+                        },
+                    ],
+                },
+            ],
+        };
+
+        expect(getNodeMoveCapabilities(schema.nodes, ["email"])).toEqual({
+            canMoveUp: false,
+            canMoveDown: true,
+        });
+        expect(getNodeMoveCapabilities(schema.nodes, ["flat"])).toEqual({
+            canMoveUp: true,
+            canMoveDown: true,
+        });
+        expect(getNodeMoveCapabilities(schema.nodes, ["address"])).toEqual({
+            canMoveUp: true,
+            canMoveDown: false,
+        });
+        expect(getNodeMoveCapabilities(schema.nodes, ["missing"])).toEqual({
+            canMoveUp: false,
+            canMoveDown: false,
+        });
+
+        expect(collectFieldDataPaths(schema.nodes)).toEqual([
+            "/email",
+            "/phone",
+            "/address/city",
+        ]);
+
+        expect(countBuilderNodes(schema.nodes)).toBe(5);
+        expect(collectContainerPaths(schema.nodes)).toEqual([
+            ["flat"],
+            ["address"],
+        ]);
+
+        const outline = buildOutlineTree(schema.nodes);
+        expect(outline.items.map((i) => i.value)).toEqual([
+            "email",
+            "flat",
+            "address",
+        ]);
+        expect(outline.items[1]!.children?.[0]?.label).toBe("phone");
+        expect(outline.pathByValue.get("address/city")).toEqual([
+            "address",
+            "city",
+        ]);
+
+        const duplicateOutline = buildOutlineTree([
+            {
+                kind: "group",
+                id: "x",
+                nodes: [{ kind: "field", id: "a", fieldType: "text" }],
+            },
+            {
+                kind: "group",
+                id: "x",
+                nodes: [{ kind: "field", id: "a", fieldType: "text" }],
+            },
+        ]);
+        expect(duplicateOutline.items.map((i) => i.value)).toEqual([
+            "x",
+            "x#1",
+        ]);
+        expect(duplicateOutline.items[0]!.children?.[0]?.value).toBe("x/a");
+        expect(duplicateOutline.items[1]!.children?.[0]?.value).toBe("x#1/a");
+        expect(duplicateOutline.pathByValue.get("x#1/a")).toEqual(["x", "a"]);
+    });
+
+    it("resolves and patches layout draft span and start with baseline preservation and clamping", () => {
+        const base = { spanAll: 6 as const, startAll: 7 };
+        expect(resolveLayoutDraftSpan(base, "md", 12)).toBe(6);
+        expect(resolveLayoutDraftStart(base, "md", 12)).toBe(7);
+
+        // Expanding span on md preserves xs baseline from spanAll and clamps start
+        const widened = patchLayoutDraftSpan(base, "md", 8, 12);
+        expect(widened.spanAll).toBeUndefined();
+        expect(widened.spanXs).toBe(6);
+        expect(widened.spanMd).toBe(8);
+        expect(widened.startXs).toBe(7);
+        expect(widened.startMd).toBe(5);
+
+        // Setting start on "all" clears per-breakpoint overrides
+        const resetStart = patchLayoutDraftStart(widened, "all", 2);
+        expect(resetStart.startAll).toBe(2);
+        expect(resetStart.startXs).toBeUndefined();
+        expect(resetStart.startMd).toBeUndefined();
     });
 });

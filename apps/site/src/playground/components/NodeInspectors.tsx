@@ -2,13 +2,22 @@ import { css } from "$css";
 import type { Node } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Button } from "@pureform/solid-web/button";
-import { Chip } from "@pureform/solid-web/chip";
+import { ButtonGroup } from "@pureform/solid-web/button-group";
 import { IconButton } from "@pureform/solid-web/icon-button";
 import { NumberField } from "@pureform/solid-web/number-field";
+import { Select } from "@pureform/solid-web/select";
+import { Slider } from "@pureform/solid-web/slider";
 import { Text } from "@pureform/solid-web/text";
 import { TextArea } from "@pureform/solid-web/text-area";
 import { TextField } from "@pureform/solid-web/text-field";
-import { List, Plus, SlidersHorizontal, Trash2 } from "lucide";
+import {
+    List,
+    Minus,
+    Plus,
+    RotateCcw,
+    SlidersHorizontal,
+    Trash2,
+} from "lucide";
 import { createMemo, For, Show, type Element as SolidElement } from "solid-js";
 
 import {
@@ -30,6 +39,9 @@ import {
 } from "../builderModel";
 import { ActionTooltip } from "./ActionTooltip";
 import {
+    arraysShallowEqual,
+    buttonGroupFullStyles,
+    connectedPosition,
     InspectorSection,
     LayoutSection,
     VisibilitySection,
@@ -47,17 +59,48 @@ const sectionTitleStyles = css({
     letterSpacing: "0.04em",
 });
 
-const gridTwoStyles = css({
-    display: "grid",
-    gridTemplateColumns: { base: "1fr", sm: "1fr 1fr" },
+const stackStyles = css({
+    display: "flex",
+    flexDirection: "column",
     gap: "0.6rem",
 });
 
-const chipRowStyles = css({
+const sliderFieldStyles = css({
     display: "flex",
-    flexWrap: "wrap",
+    flexDirection: "column",
+    gap: "0.25rem",
+});
+
+const stepperControlsStyles = css({
+    display: "inline-flex",
     alignItems: "center",
-    gap: "0.35rem",
+    gap: "0.15rem",
+});
+
+const stepperReadoutStyles = css({
+    width: "3.5rem",
+    paddingBlock: "0.15rem",
+    paddingInline: "0.3rem",
+    borderRadius: "0.35rem",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "outlineVariant",
+    backgroundColor: "surfaceContainerLowest",
+    color: "onSurface",
+    textAlign: "center",
+    textStyle: "labelMedium",
+    fontVariantNumeric: "tabular-nums",
+    "&::-webkit-outer-spin-button, &::-webkit-inner-spin-button": {
+        WebkitAppearance: "none",
+        margin: 0,
+    },
+    appearance: "textfield",
+});
+
+const fieldGroupStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.4rem",
 });
 
 const rowBetweenStyles = css({
@@ -139,6 +182,126 @@ function parseOptionalNumber(d: {
     return Number.isFinite(d.valueAsNumber) ? d.valueAsNumber : undefined;
 }
 
+function OptionalNumberSlider(props: {
+    readonly label: string;
+    readonly value: number | undefined;
+    readonly min: number;
+    readonly max: number;
+    readonly allowAboveMax?: boolean;
+    readonly step?: number;
+    readonly emptyLabel?: string;
+    readonly onChange: (next: number | undefined) => void;
+}): SolidElement {
+    const step = () => props.step ?? 1;
+    const sliderValue = () =>
+        props.value !== undefined
+            ? Math.min(props.max, Math.max(props.min, props.value))
+            : props.min;
+
+    const decrement = () => {
+        if (props.value === undefined) return;
+        const next = Math.max(props.min, props.value - step());
+        props.onChange(next);
+    };
+
+    const increment = () => {
+        const base = props.value ?? props.min;
+        const next = props.allowAboveMax
+            ? base + step()
+            : Math.min(props.max, base + step());
+        props.onChange(next);
+    };
+
+    const handleNumericInput = (raw: string) => {
+        const trimmed = raw.trim();
+        if (trimmed === "") {
+            props.onChange(undefined);
+            return;
+        }
+        const parsed = Number(trimmed);
+        if (!Number.isFinite(parsed)) return;
+        const clamped = props.allowAboveMax
+            ? Math.max(props.min, parsed)
+            : Math.min(props.max, Math.max(props.min, parsed));
+        props.onChange(clamped);
+    };
+
+    return (
+        <div class={sliderFieldStyles}>
+            <div class={rowBetweenStyles}>
+                <Text as="span" textStyle="labelSmall" class={mutedLabelStyles}>
+                    {props.label}
+                </Text>
+                <div class={stepperControlsStyles}>
+                    <IconButton
+                        type="button"
+                        size="xsmall"
+                        disabled={
+                            props.value === undefined ||
+                            props.value <= props.min
+                        }
+                        aria-label={`Decrease ${props.label}`}
+                        icon={<LucideIcon icon={Minus} size={14} />}
+                        onClick={decrement}
+                    />
+                    <input
+                        type="number"
+                        class={stepperReadoutStyles}
+                        aria-label={`${props.label} value`}
+                        min={props.min}
+                        max={props.allowAboveMax ? undefined : props.max}
+                        step={step()}
+                        placeholder={props.emptyLabel ?? "—"}
+                        value={
+                            props.value !== undefined ? String(props.value) : ""
+                        }
+                        onInput={(e) =>
+                            handleNumericInput(e.currentTarget.value)
+                        }
+                    />
+                    <IconButton
+                        type="button"
+                        size="xsmall"
+                        disabled={
+                            !props.allowAboveMax &&
+                            props.value !== undefined &&
+                            props.value >= props.max
+                        }
+                        aria-label={`Increase ${props.label}`}
+                        icon={<LucideIcon icon={Plus} size={14} />}
+                        onClick={increment}
+                    />
+                    <ActionTooltip text={`Reset ${props.label}`}>
+                        <IconButton
+                            type="button"
+                            size="xsmall"
+                            disabled={props.value === undefined}
+                            aria-label={`Reset ${props.label}`}
+                            icon={<LucideIcon icon={RotateCcw} size={13} />}
+                            onClick={() => props.onChange(undefined)}
+                        />
+                    </ActionTooltip>
+                </div>
+            </div>
+            <Slider
+                aria-label={props.label}
+                min={props.min}
+                max={props.max}
+                step={step()}
+                value={sliderValue()}
+                onValueChange={(ev) => {
+                    const n = Array.isArray(ev.value) ? ev.value[0] : ev.value;
+                    if (typeof n === "number" && Number.isFinite(n)) {
+                        props.onChange(
+                            Math.min(props.max, Math.max(props.min, n)),
+                        );
+                    }
+                }}
+            />
+        </div>
+    );
+}
+
 export function FieldInspector(props: {
     readonly node: Node;
     readonly idError?: string;
@@ -185,6 +348,34 @@ export function FieldInspector(props: {
         });
     };
 
+    const fieldStateValue = createMemo(
+        () => {
+            const current = draft();
+            if (!current) return [];
+            return [
+                ...(current.required ? ["required"] : []),
+                ...(current.readOnly ? ["readOnly"] : []),
+                ...(current.disabled ? ["disabled"] : []),
+            ];
+        },
+        { equals: arraysShallowEqual },
+    );
+
+    const textVariantValue = createMemo(
+        () => [draft()?.variant === "textarea" ? "textarea" : "single"],
+        { equals: arraysShallowEqual },
+    );
+
+    const booleanVariantValue = createMemo(
+        () => [draft()?.variant === "switch" ? "switch" : "checkbox"],
+        { equals: arraysShallowEqual },
+    );
+
+    const granularityValue = createMemo(
+        () => [draft()?.granularity ?? "date"],
+        { equals: arraysShallowEqual },
+    );
+
     const detailsSummary = createMemo(() => {
         const current = draft();
         if (!current) return undefined;
@@ -225,71 +416,70 @@ export function FieldInspector(props: {
                         onValueChange={(ev) => commit({ label: ev.value })}
                     />
 
-                    <div class={rowBetweenStyles}>
+                    <Select
+                        variant="outlined"
+                        label="Field type"
+                        value={d().fieldType}
+                        items={FIELD_TYPE_ITEMS.map((item) => ({
+                            value: item.value,
+                            label: item.label,
+                        }))}
+                        onValueChange={(ev) => {
+                            if (ev.value) {
+                                commit({
+                                    fieldType: ev.value as BuilderFieldType,
+                                });
+                            }
+                        }}
+                    />
+
+                    <div class={fieldGroupStyles}>
                         <Text
                             as="span"
                             textStyle="labelSmall"
                             class={mutedLabelStyles}
                         >
-                            Type
+                            State
                         </Text>
-                        <div class={chipRowStyles}>
-                            <For
-                                each={FIELD_TYPE_ITEMS}
-                                keyed={(item) => item.value}
-                            >
-                                {(item) => (
-                                    <Chip
-                                        type="button"
-                                        density="-2"
-                                        label={item().label}
-                                        selected={
-                                            d().fieldType === item().value
-                                        }
-                                        onSelectedChange={() =>
-                                            commit({
-                                                fieldType: item().value,
-                                            })
-                                        }
-                                    />
-                                )}
-                            </For>
-                        </div>
-                    </div>
-
-                    <div class={chipRowStyles}>
-                        <Chip
-                            type="button"
-                            density="-1"
-                            label="Required"
-                            selected={d().required}
-                            onSelectedChange={(ev) =>
-                                commit({ required: ev.selected })
-                            }
-                        />
-                        <Chip
-                            type="button"
-                            density="-1"
-                            label="Read-only"
-                            selected={Boolean(d().readOnly)}
-                            onSelectedChange={(ev) =>
-                                commit({ readOnly: ev.selected })
-                            }
-                        />
-                        <Chip
-                            type="button"
-                            density="-1"
-                            label="Disabled"
-                            selected={Boolean(d().disabled)}
-                            onSelectedChange={(ev) =>
-                                commit({ disabled: ev.selected })
-                            }
-                        />
+                        <ButtonGroup.Root
+                            connected
+                            selectable="multiple"
+                            size="xsmall"
+                            variant="outlined"
+                            color="secondary"
+                            aria-label="Field state flags"
+                            class={buttonGroupFullStyles}
+                            value={fieldStateValue()}
+                            onValueChange={(ev) => {
+                                const set = new Set(ev.value);
+                                commit({
+                                    required: set.has("required"),
+                                    readOnly: set.has("readOnly"),
+                                    disabled: set.has("disabled"),
+                                });
+                            }}
+                        >
+                            <ButtonGroup.Button
+                                value="required"
+                                position="first"
+                                label="Required"
+                            />
+                            <ButtonGroup.Button
+                                value="readOnly"
+                                position="middle"
+                                label="Read-only"
+                            />
+                            <ButtonGroup.Button
+                                value="disabled"
+                                position="last"
+                                label="Disabled"
+                            />
+                        </ButtonGroup.Root>
                     </div>
 
                     <Show when={d().fieldType === "text"}>
                         {(_shown) => (
-                            <div class={rowBetweenStyles}>
+                            <div class={fieldGroupStyles}>
                                 <Text
                                     as="span"
                                     textStyle="labelSmall"
@@ -297,37 +487,44 @@ export function FieldInspector(props: {
                                 >
                                     Display
                                 </Text>
-                                <div class={chipRowStyles}>
-                                    <For
-                                        each={TEXT_VARIANTS}
-                                        keyed={(v) => v.label}
-                                    >
-                                        {(v) => (
-                                            <Chip
-                                                type="button"
-                                                density="-2"
-                                                label={v().label}
-                                                selected={
-                                                    (d().variant === "textarea"
-                                                        ? "textarea"
-                                                        : "") === v().value
-                                                }
-                                                onSelectedChange={() =>
-                                                    commit({
-                                                        variant: v().value,
-                                                    })
-                                                }
-                                            />
-                                        )}
-                                    </For>
-                                </div>
+                                <ButtonGroup.Root
+                                    connected
+                                    selectable="single"
+                                    size="xsmall"
+                                    variant="outlined"
+                                    color="secondary"
+                                    aria-label="Text display variant"
+                                    class={buttonGroupFullStyles}
+                                    value={textVariantValue()}
+                                    onValueChange={(ev) => {
+                                        const next = ev.value[0];
+                                        if (!next) return;
+                                        commit({
+                                            variant:
+                                                next === "textarea"
+                                                    ? "textarea"
+                                                    : "",
+                                        });
+                                    }}
+                                >
+                                    {TEXT_VARIANTS.map((v, idx) => (
+                                        <ButtonGroup.Button
+                                            value={v.value || "single"}
+                                            position={connectedPosition(
+                                                idx,
+                                                TEXT_VARIANTS.length,
+                                            )}
+                                            label={v.label}
+                                        />
+                                    ))}
+                                </ButtonGroup.Root>
                             </div>
                         )}
                     </Show>
 
                     <Show when={d().fieldType === "boolean"}>
                         {(_shown) => (
-                            <div class={rowBetweenStyles}>
+                            <div class={fieldGroupStyles}>
                                 <Text
                                     as="span"
                                     textStyle="labelSmall"
@@ -335,37 +532,44 @@ export function FieldInspector(props: {
                                 >
                                     Style
                                 </Text>
-                                <div class={chipRowStyles}>
-                                    <For
-                                        each={BOOLEAN_VARIANTS}
-                                        keyed={(v) => v.label}
-                                    >
-                                        {(v) => (
-                                            <Chip
-                                                type="button"
-                                                density="-2"
-                                                label={v().label}
-                                                selected={
-                                                    (d().variant === "switch"
-                                                        ? "switch"
-                                                        : "") === v().value
-                                                }
-                                                onSelectedChange={() =>
-                                                    commit({
-                                                        variant: v().value,
-                                                    })
-                                                }
-                                            />
-                                        )}
-                                    </For>
-                                </div>
+                                <ButtonGroup.Root
+                                    connected
+                                    selectable="single"
+                                    size="xsmall"
+                                    variant="outlined"
+                                    color="secondary"
+                                    aria-label="Boolean style variant"
+                                    class={buttonGroupFullStyles}
+                                    value={booleanVariantValue()}
+                                    onValueChange={(ev) => {
+                                        const next = ev.value[0];
+                                        if (!next) return;
+                                        commit({
+                                            variant:
+                                                next === "switch"
+                                                    ? "switch"
+                                                    : "",
+                                        });
+                                    }}
+                                >
+                                    {BOOLEAN_VARIANTS.map((v, idx) => (
+                                        <ButtonGroup.Button
+                                            value={v.value || "checkbox"}
+                                            position={connectedPosition(
+                                                idx,
+                                                BOOLEAN_VARIANTS.length,
+                                            )}
+                                            label={v.label}
+                                        />
+                                    ))}
+                                </ButtonGroup.Root>
                             </div>
                         )}
                     </Show>
 
                     <Show when={d().fieldType === "date-time"}>
                         {(_shown) => (
-                            <div class={rowBetweenStyles}>
+                            <div class={fieldGroupStyles}>
                                 <Text
                                     as="span"
                                     textStyle="labelSmall"
@@ -373,29 +577,37 @@ export function FieldInspector(props: {
                                 >
                                     Granularity
                                 </Text>
-                                <div class={chipRowStyles}>
-                                    <For
-                                        each={GRANULARITY_ITEMS}
-                                        keyed={(g) => g.value}
-                                    >
-                                        {(g) => (
-                                            <Chip
-                                                type="button"
-                                                density="-2"
-                                                label={g().label}
-                                                selected={
-                                                    (d().granularity ??
-                                                        "date") === g().value
-                                                }
-                                                onSelectedChange={() =>
-                                                    commit({
-                                                        granularity: g().value,
-                                                    })
-                                                }
-                                            />
-                                        )}
-                                    </For>
-                                </div>
+                                <ButtonGroup.Root
+                                    connected
+                                    selectable="single"
+                                    size="xsmall"
+                                    variant="outlined"
+                                    color="secondary"
+                                    aria-label="Date and time granularity"
+                                    class={buttonGroupFullStyles}
+                                    value={granularityValue()}
+                                    onValueChange={(ev) => {
+                                        const next = ev.value[0];
+                                        if (!next) return;
+                                        commit({
+                                            granularity: next as
+                                                | "date"
+                                                | "time"
+                                                | "date-time",
+                                        });
+                                    }}
+                                >
+                                    {GRANULARITY_ITEMS.map((g, idx) => (
+                                        <ButtonGroup.Button
+                                            value={g.value}
+                                            position={connectedPosition(
+                                                idx,
+                                                GRANULARITY_ITEMS.length,
+                                            )}
+                                            label={g.label}
+                                        />
+                                    ))}
+                                </ButtonGroup.Root>
                             </div>
                         )}
                     </Show>
@@ -554,48 +766,32 @@ export function FieldInspector(props: {
                                             commit({ placeholder: ev.value })
                                         }
                                     />
-                                    <div class={gridTwoStyles}>
-                                        <NumberField
-                                            variant="outlined"
-                                            label="Min length"
-                                            min={0}
-                                            step={1}
-                                            value={
-                                                d().minLength !== undefined
-                                                    ? String(d().minLength)
-                                                    : ""
-                                            }
-                                            onValueChange={(ev) =>
-                                                commit({
-                                                    minLength:
-                                                        parseOptionalNumber(ev),
-                                                })
-                                            }
-                                        />
-                                        <NumberField
-                                            variant="outlined"
-                                            label="Max length"
-                                            min={0}
-                                            step={1}
-                                            value={
-                                                d().maxLength !== undefined
-                                                    ? String(d().maxLength)
-                                                    : ""
-                                            }
-                                            onValueChange={(ev) =>
-                                                commit({
-                                                    maxLength:
-                                                        parseOptionalNumber(ev),
-                                                })
-                                            }
-                                        />
-                                    </div>
+                                    <OptionalNumberSlider
+                                        label="Min length"
+                                        value={d().minLength}
+                                        min={0}
+                                        max={500}
+                                        allowAboveMax
+                                        onChange={(minLength) =>
+                                            commit({ minLength })
+                                        }
+                                    />
+                                    <OptionalNumberSlider
+                                        label="Max length"
+                                        value={d().maxLength}
+                                        min={0}
+                                        max={500}
+                                        allowAboveMax
+                                        onChange={(maxLength) =>
+                                            commit({ maxLength })
+                                        }
+                                    />
                                 </>
                             )}
                         </Show>
                         <Show when={d().fieldType === "number"}>
                             {(_isNum) => (
-                                <div class={gridTwoStyles}>
+                                <div class={stackStyles}>
                                     <NumberField
                                         variant="outlined"
                                         label="Min"
@@ -639,22 +835,13 @@ export function FieldInspector(props: {
                                             })
                                         }
                                     />
-                                    <NumberField
-                                        variant="outlined"
-                                        label="Precision"
+                                    <OptionalNumberSlider
+                                        label="Precision (decimals)"
+                                        value={d().precision}
                                         min={0}
                                         max={10}
-                                        step={1}
-                                        value={
-                                            d().precision !== undefined
-                                                ? String(d().precision)
-                                                : ""
-                                        }
-                                        onValueChange={(ev) =>
-                                            commit({
-                                                precision:
-                                                    parseOptionalNumber(ev),
-                                            })
+                                        onChange={(precision) =>
+                                            commit({ precision })
                                         }
                                     />
                                 </div>
@@ -695,6 +882,18 @@ export function GroupInspector(props: {
 }): SolidElement {
     const draft = createMemo(() => nodeToGroupDraft(props.node));
 
+    const behaviorValue = createMemo(
+        () => {
+            const current = draft();
+            if (!current) return [];
+            return [
+                ...(current.step ? ["step"] : []),
+                ...(current.dataScope ? ["dataScope"] : []),
+            ];
+        },
+        { equals: arraysShallowEqual },
+    );
+
     const commit = (patch: Partial<BuilderGroupDraft>) => {
         const current = draft();
         if (!current) return;
@@ -718,25 +917,42 @@ export function GroupInspector(props: {
                         value={d().label}
                         onValueChange={(ev) => commit({ label: ev.value })}
                     />
-                    <div class={chipRowStyles}>
-                        <Chip
-                            type="button"
-                            density="-1"
-                            label="Wizard step"
-                            selected={d().step}
-                            onSelectedChange={(ev) =>
-                                commit({ step: ev.selected })
-                            }
-                        />
-                        <Chip
-                            type="button"
-                            density="-1"
-                            label="Nested data scope"
-                            selected={d().dataScope}
-                            onSelectedChange={(ev) =>
-                                commit({ dataScope: ev.selected })
-                            }
-                        />
+                    <div class={fieldGroupStyles}>
+                        <Text
+                            as="span"
+                            textStyle="labelSmall"
+                            class={mutedLabelStyles}
+                        >
+                            Behavior
+                        </Text>
+                        <ButtonGroup.Root
+                            connected
+                            selectable="multiple"
+                            size="xsmall"
+                            variant="outlined"
+                            color="secondary"
+                            aria-label="Group behavior options"
+                            class={buttonGroupFullStyles}
+                            value={behaviorValue()}
+                            onValueChange={(ev) => {
+                                const set = new Set(ev.value);
+                                commit({
+                                    step: set.has("step"),
+                                    dataScope: set.has("dataScope"),
+                                });
+                            }}
+                        >
+                            <ButtonGroup.Button
+                                value="step"
+                                position="first"
+                                label="Wizard step"
+                            />
+                            <ButtonGroup.Button
+                                value="dataScope"
+                                position="last"
+                                label="Nested data scope"
+                            />
+                        </ButtonGroup.Root>
                     </div>
                     <LayoutSection
                         layout={d().layout}
@@ -789,6 +1005,10 @@ export function ContentInspector(props: {
 }): SolidElement {
     const draft = createMemo(() => nodeToContentDraft(props.node));
 
+    const toneValue = createMemo(() => [draft()?.tone ?? "info"], {
+        equals: arraysShallowEqual,
+    });
+
     const commit = (patch: Partial<BuilderContentDraft>) => {
         const current = draft();
         if (!current) return;
@@ -814,7 +1034,7 @@ export function ContentInspector(props: {
                         value={d().label}
                         onValueChange={(ev) => commit({ label: ev.value })}
                     />
-                    <div class={rowBetweenStyles}>
+                    <div class={fieldGroupStyles}>
                         <Text
                             as="span"
                             textStyle="labelSmall"
@@ -822,21 +1042,34 @@ export function ContentInspector(props: {
                         >
                             Tone
                         </Text>
-                        <div class={chipRowStyles}>
-                            <For each={TONE_ITEMS} keyed={(t) => t.value}>
-                                {(t) => (
-                                    <Chip
-                                        type="button"
-                                        density="-2"
-                                        label={t().label}
-                                        selected={d().tone === t().value}
-                                        onSelectedChange={() =>
-                                            commit({ tone: t().value })
-                                        }
-                                    />
-                                )}
-                            </For>
-                        </div>
+                        <ButtonGroup.Root
+                            connected
+                            selectable="single"
+                            size="xsmall"
+                            variant="outlined"
+                            color="secondary"
+                            aria-label="Callout tone"
+                            class={buttonGroupFullStyles}
+                            value={toneValue()}
+                            onValueChange={(ev) => {
+                                const next = ev.value[0];
+                                if (!next) return;
+                                commit({
+                                    tone: next as BuilderContentDraft["tone"],
+                                });
+                            }}
+                        >
+                            {TONE_ITEMS.map((t, idx) => (
+                                <ButtonGroup.Button
+                                    value={t.value}
+                                    position={connectedPosition(
+                                        idx,
+                                        TONE_ITEMS.length,
+                                    )}
+                                    label={t.label}
+                                />
+                            ))}
+                        </ButtonGroup.Root>
                     </div>
                     <TextArea
                         variant="outlined"
@@ -920,40 +1153,22 @@ export function ArrayInspector(props: {
                         icon={SlidersHorizontal}
                         summary={boundsSummary()}
                     >
-                        <div class={gridTwoStyles}>
-                            <NumberField
-                                variant="outlined"
-                                label="Min items"
-                                min={0}
-                                step={1}
-                                value={
-                                    d().minItems !== undefined
-                                        ? String(d().minItems)
-                                        : ""
-                                }
-                                onValueChange={(ev) =>
-                                    commit({
-                                        minItems: parseOptionalNumber(ev),
-                                    })
-                                }
-                            />
-                            <NumberField
-                                variant="outlined"
-                                label="Max items"
-                                min={0}
-                                step={1}
-                                value={
-                                    d().maxItems !== undefined
-                                        ? String(d().maxItems)
-                                        : ""
-                                }
-                                onValueChange={(ev) =>
-                                    commit({
-                                        maxItems: parseOptionalNumber(ev),
-                                    })
-                                }
-                            />
-                        </div>
+                        <OptionalNumberSlider
+                            label="Min items"
+                            value={d().minItems}
+                            min={0}
+                            max={50}
+                            allowAboveMax
+                            onChange={(minItems) => commit({ minItems })}
+                        />
+                        <OptionalNumberSlider
+                            label="Max items"
+                            value={d().maxItems}
+                            min={0}
+                            max={50}
+                            allowAboveMax
+                            onChange={(maxItems) => commit({ maxItems })}
+                        />
                     </InspectorSection>
                     <LayoutSection
                         layout={d().layout}

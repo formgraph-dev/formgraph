@@ -8,7 +8,9 @@ import type {
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { IconButton } from "@pureform/solid-web/icon-button";
 import {
+    ArrowDown,
     ArrowLeftRight,
+    ArrowUp,
     Copy,
     EyeOff,
     GripVertical,
@@ -46,8 +48,14 @@ export type PreviewDragState = CanvasDropPayload;
 
 export const PALETTE_DRAG_MIME = "application/x-formgraph-palette";
 
+export interface NodeMoveCapabilities {
+    readonly canMoveUp: boolean;
+    readonly canMoveDown: boolean;
+}
+
 export interface PreviewLinkValue {
     readonly mode: () => BuilderMode;
+    readonly compact: () => boolean;
     readonly activeBreakpoint: () => LayoutBreakpoint;
     readonly activePath: () => readonly string[] | null;
     readonly conditionalPaths: () => ReadonlySet<string>;
@@ -60,6 +68,13 @@ export interface PreviewLinkValue {
     readonly animateLayoutChange: () => void;
     readonly onEditNode: (path: readonly string[]) => void;
     readonly onExitEdit?: () => void;
+    readonly getNodeMoveCapabilities?: (
+        path: readonly string[],
+    ) => NodeMoveCapabilities;
+    readonly onMoveNode?: (
+        path: readonly string[],
+        direction: "up" | "down",
+    ) => void;
     readonly onDuplicateNode?: (path: readonly string[]) => void;
     readonly onDeleteNode?: (path: readonly string[]) => void;
     readonly onDropOnNode?: (
@@ -181,6 +196,7 @@ export function PreviewLinkProvider(props: {
     readonly resetKey?: string;
     readonly engineKey?: unknown;
     readonly mode?: () => BuilderMode;
+    readonly compact?: () => boolean;
     readonly activeBreakpoint?: () => LayoutBreakpoint;
     readonly conditionalPaths?: () => ReadonlySet<string>;
     readonly dragging?: () => PreviewDragState | null;
@@ -188,6 +204,13 @@ export function PreviewLinkProvider(props: {
     readonly activePath: () => readonly string[] | null;
     readonly onEditNode: (path: readonly string[]) => void;
     readonly onExitEdit?: () => void;
+    readonly getNodeMoveCapabilities?: (
+        path: readonly string[],
+    ) => NodeMoveCapabilities;
+    readonly onMoveNode?: (
+        path: readonly string[],
+        direction: "up" | "down",
+    ) => void;
     readonly onDuplicateNode?: (path: readonly string[]) => void;
     readonly onDeleteNode?: (path: readonly string[]) => void;
     readonly onDropOnNode?: (
@@ -577,6 +600,7 @@ export function PreviewLinkProvider(props: {
         <PreviewLinkContext
             value={{
                 mode: () => props.mode?.() ?? "live",
+                compact: () => props.compact?.() ?? false,
                 activePath: () => props.activePath(),
                 conditionalPaths: () =>
                     props.conditionalPaths?.() ?? emptyConditional,
@@ -592,6 +616,23 @@ export function PreviewLinkProvider(props: {
                 },
                 onEditNode: (path) => props.onEditNode(path),
                 onExitEdit: () => props.onExitEdit?.(),
+                getNodeMoveCapabilities: props.getNodeMoveCapabilities
+                    ? (path) =>
+                          props.getNodeMoveCapabilities?.(path) ?? {
+                              canMoveUp: false,
+                              canMoveDown: false,
+                          }
+                    : undefined,
+                onMoveNode: props.onMoveNode
+                    ? (path, direction) => {
+                          suppressExitGhosts = true;
+                          snapshotRects();
+                          if (typeof window !== "undefined") {
+                              preservedScrollY = window.scrollY;
+                          }
+                          props.onMoveNode?.(path, direction);
+                      }
+                    : undefined,
                 onDuplicateNode: (path) => {
                     suppressExitGhosts = true;
                     snapshotRects();
@@ -782,7 +823,7 @@ const shellStyles = cva({
         "& > [data-preview-controls]": {
             transform: "scale(0.92)",
         },
-        "&:hover:not(:has([data-preview-node]:hover)) > [data-preview-controls], &:focus-within:not(:has([data-preview-node]:focus-within)) > [data-preview-controls], &[data-preview-active='true'] > [data-preview-controls]":
+        "&:hover:not(:has([data-preview-node]:hover)) > [data-preview-controls], &:has(:focus-visible):not(:has([data-preview-node]:focus-within)) > [data-preview-controls], &[data-preview-active='true'] > [data-preview-controls]":
             {
                 opacity: 1,
                 pointerEvents: "auto",
@@ -2039,136 +2080,245 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                             : null
                     }
                 >
-                    {(ctx) => (
-                        <>
-                            <div
-                                class={floatingControlsStyles}
-                                data-preview-controls=""
-                                onClick={(e) => e.stopPropagation()}
-                            >
-                                <Show when={isEditMode()}>
-                                    {(_edit) => (
-                                        <span
-                                            class={dragGripStyles}
-                                            draggable="true"
-                                            role="button"
-                                            tabindex={-1}
-                                            title={`Drag to move ${props.nodeId}`}
-                                            aria-label={`Drag ${props.nodeId} to move`}
-                                            onDragStart={beginNodeDrag}
-                                            onDragEnd={endNodeDrag}
-                                        >
-                                            <LucideIcon
-                                                icon={GripVertical}
-                                                size={13}
-                                            />
-                                        </span>
-                                    )}
-                                </Show>
-                                <ActionTooltip
-                                    text={
-                                        isActive()
-                                            ? "Deselect node"
-                                            : `Inspect ${props.nodeId}`
-                                    }
-                                >
-                                    <IconButton
-                                        type="button"
-                                        size="xsmall"
-                                        variant={
-                                            isActive() ? "filled" : "tonal"
-                                        }
-                                        aria-label={
-                                            isActive()
-                                                ? `Deselect ${props.nodeId}`
-                                                : `Inspect ${props.nodeId}`
-                                        }
-                                        icon={
-                                            <LucideIcon
-                                                icon={isActive() ? X : Pencil}
-                                                size={13}
-                                            />
-                                        }
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (isActive()) {
-                                                ctx().onExitEdit?.();
-                                            } else {
-                                                ctx().onEditNode(schemaPath());
+                    {(ctx) => {
+                        const moveCaps = createMemo(
+                            () =>
+                                ctx().getNodeMoveCapabilities?.(
+                                    schemaPath(),
+                                ) ?? {
+                                    canMoveUp: false,
+                                    canMoveDown: false,
+                                },
+                        );
+                        return (
+                            <>
+                                <Show when={!ctx().compact()}>
+                                    <div
+                                        class={floatingControlsStyles}
+                                        data-preview-controls=""
+                                        onClick={(e) => e.stopPropagation()}
+                                    >
+                                        <Show when={isEditMode()}>
+                                            {(_edit) => (
+                                                <span
+                                                    class={dragGripStyles}
+                                                    draggable="true"
+                                                    role="button"
+                                                    tabindex={-1}
+                                                    title={`Drag to move ${props.nodeId}`}
+                                                    aria-label={`Drag ${props.nodeId} to move`}
+                                                    onDragStart={beginNodeDrag}
+                                                    onDragEnd={endNodeDrag}
+                                                >
+                                                    <LucideIcon
+                                                        icon={GripVertical}
+                                                        size={13}
+                                                    />
+                                                </span>
+                                            )}
+                                        </Show>
+                                        <ActionTooltip
+                                            text={
+                                                isActive()
+                                                    ? "Deselect node"
+                                                    : `Inspect ${props.nodeId}`
                                             }
-                                        }}
-                                    />
-                                </ActionTooltip>
-                                <Show
-                                    when={isEditMode() && ctx().onDuplicateNode}
-                                >
-                                    {(_canDup) => (
-                                        <ActionTooltip text="Duplicate">
+                                        >
                                             <IconButton
                                                 type="button"
                                                 size="xsmall"
-                                                variant="standard"
-                                                aria-label={`Duplicate ${props.nodeId}`}
+                                                variant={
+                                                    isActive()
+                                                        ? "filled"
+                                                        : "tonal"
+                                                }
+                                                aria-label={
+                                                    isActive()
+                                                        ? `Deselect ${props.nodeId}`
+                                                        : `Inspect ${props.nodeId}`
+                                                }
                                                 icon={
                                                     <LucideIcon
-                                                        icon={Copy}
+                                                        icon={
+                                                            isActive()
+                                                                ? X
+                                                                : Pencil
+                                                        }
                                                         size={13}
                                                     />
                                                 }
                                                 onClick={(e) => {
                                                     e.stopPropagation();
-                                                    ctx().onDuplicateNode?.(
-                                                        schemaPath(),
-                                                    );
+                                                    if (isActive()) {
+                                                        (
+                                                            e.currentTarget as HTMLElement
+                                                        ).blur();
+                                                        ctx().onExitEdit?.();
+                                                    } else {
+                                                        ctx().onEditNode(
+                                                            schemaPath(),
+                                                        );
+                                                    }
                                                 }}
                                             />
                                         </ActionTooltip>
-                                    )}
-                                </Show>
-                                <Show when={isEditMode() && ctx().onDeleteNode}>
-                                    {(_canDel) => (
-                                        <ActionTooltip text="Delete">
-                                            <IconButton
-                                                type="button"
-                                                size="xsmall"
-                                                variant="standard"
-                                                color="error"
-                                                aria-label={`Delete ${props.nodeId}`}
-                                                icon={
-                                                    <LucideIcon
-                                                        icon={Trash2}
-                                                        size={13}
+                                        <Show
+                                            when={
+                                                isEditMode() && ctx().onMoveNode
+                                            }
+                                        >
+                                            {(_canMove) => (
+                                                <>
+                                                    <ActionTooltip
+                                                        text={
+                                                            moveCaps().canMoveUp
+                                                                ? "Move up"
+                                                                : "Already first"
+                                                        }
+                                                    >
+                                                        <IconButton
+                                                            type="button"
+                                                            size="xsmall"
+                                                            variant="standard"
+                                                            disabled={
+                                                                !moveCaps()
+                                                                    .canMoveUp
+                                                            }
+                                                            aria-label={`Move ${props.nodeId} up`}
+                                                            icon={
+                                                                <LucideIcon
+                                                                    icon={
+                                                                        ArrowUp
+                                                                    }
+                                                                    size={13}
+                                                                />
+                                                            }
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                ctx().onMoveNode?.(
+                                                                    schemaPath(),
+                                                                    "up",
+                                                                );
+                                                            }}
+                                                        />
+                                                    </ActionTooltip>
+                                                    <ActionTooltip
+                                                        text={
+                                                            moveCaps()
+                                                                .canMoveDown
+                                                                ? "Move down"
+                                                                : "Already last"
+                                                        }
+                                                    >
+                                                        <IconButton
+                                                            type="button"
+                                                            size="xsmall"
+                                                            variant="standard"
+                                                            disabled={
+                                                                !moveCaps()
+                                                                    .canMoveDown
+                                                            }
+                                                            aria-label={`Move ${props.nodeId} down`}
+                                                            icon={
+                                                                <LucideIcon
+                                                                    icon={
+                                                                        ArrowDown
+                                                                    }
+                                                                    size={13}
+                                                                />
+                                                            }
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                ctx().onMoveNode?.(
+                                                                    schemaPath(),
+                                                                    "down",
+                                                                );
+                                                            }}
+                                                        />
+                                                    </ActionTooltip>
+                                                </>
+                                            )}
+                                        </Show>
+                                        <Show
+                                            when={
+                                                isEditMode() &&
+                                                ctx().onDuplicateNode
+                                            }
+                                        >
+                                            {(_canDup) => (
+                                                <ActionTooltip text="Duplicate">
+                                                    <IconButton
+                                                        type="button"
+                                                        size="xsmall"
+                                                        variant="standard"
+                                                        aria-label={`Duplicate ${props.nodeId}`}
+                                                        icon={
+                                                            <LucideIcon
+                                                                icon={Copy}
+                                                                size={13}
+                                                            />
+                                                        }
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            ctx().onDuplicateNode?.(
+                                                                schemaPath(),
+                                                            );
+                                                        }}
                                                     />
-                                                }
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    ctx().onDeleteNode?.(
-                                                        schemaPath(),
-                                                    );
-                                                }}
-                                            />
-                                        </ActionTooltip>
-                                    )}
+                                                </ActionTooltip>
+                                            )}
+                                        </Show>
+                                        <Show
+                                            when={
+                                                isEditMode() &&
+                                                ctx().onDeleteNode
+                                            }
+                                        >
+                                            {(_canDel) => (
+                                                <ActionTooltip text="Delete">
+                                                    <IconButton
+                                                        type="button"
+                                                        size="xsmall"
+                                                        variant="standard"
+                                                        color="error"
+                                                        aria-label={`Delete ${props.nodeId}`}
+                                                        icon={
+                                                            <LucideIcon
+                                                                icon={Trash2}
+                                                                size={13}
+                                                            />
+                                                        }
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            ctx().onDeleteNode?.(
+                                                                schemaPath(),
+                                                            );
+                                                        }}
+                                                    />
+                                                </ActionTooltip>
+                                            )}
+                                        </Show>
+                                    </div>
                                 </Show>
-                            </div>
-                            <Show when={isEditMode()}>
-                                {(_editResize) => {
-                                    onCleanup(() => cancelActiveResize?.());
-                                    return (
-                                        <div
-                                            class={resizeHandleStyles}
-                                            data-preview-resize=""
-                                            role="separator"
-                                            aria-orientation="vertical"
-                                            aria-label={`Resize ${props.nodeId} width`}
-                                            title={`Drag to resize column span (1–${containerTracks()})`}
-                                            onPointerDown={startResize}
-                                        />
-                                    );
-                                }}
-                            </Show>
-                        </>
-                    )}
+                                <Show when={isEditMode()}>
+                                    {(_editResize) => {
+                                        onCleanup(() => cancelActiveResize?.());
+                                        return (
+                                            <div
+                                                class={resizeHandleStyles}
+                                                data-preview-resize=""
+                                                role="separator"
+                                                aria-orientation="vertical"
+                                                aria-label={`Resize ${props.nodeId} width`}
+                                                title={`Drag to resize column span (1–${containerTracks()})`}
+                                                onPointerDown={startResize}
+                                            />
+                                        );
+                                    }}
+                                </Show>
+                            </>
+                        );
+                    }}
                 </Show>
             </div>
         </>
