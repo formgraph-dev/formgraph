@@ -1315,6 +1315,191 @@ function FormBuilderPage(): SolidElement {
                                         return [100 - r, r];
                                     },
                                 );
+                                // Splitter reads `props.panes` twice (panels + orderedPanes),
+                                // so wrap each pane in a lazy fragment to avoid double
+                                // instantiation and SSR hydration key drift.
+                                const lazyPane = (
+                                    render: () => SolidElement,
+                                ): SolidElement => <>{render}</>;
+                                const panes = createMemo(() => [
+                                    ...(hasLeft()
+                                        ? [
+                                              {
+                                                  id: "palette",
+                                                  minSize: 15,
+                                                  content: lazyPane(() => (
+                                                      <BuilderPalette
+                                                          tab={paletteTab()}
+                                                          onChangeTab={
+                                                              setPaletteTab
+                                                          }
+                                                          nodes={
+                                                              parsedBuilderState()
+                                                                  ?.nodes ?? []
+                                                          }
+                                                          activePath={activeNodePath()}
+                                                          dragging={dragging}
+                                                          onAddKind={
+                                                              handleAddKind
+                                                          }
+                                                          onAddKindInto={
+                                                              handleAddKindInto
+                                                          }
+                                                          onDragStateChange={
+                                                              setDragging
+                                                          }
+                                                          onDropOnNode={
+                                                              handleDropOnNode
+                                                          }
+                                                          onDropOnContainer={
+                                                              handleDropOnContainer
+                                                          }
+                                                          onReorderNode={
+                                                              handleReorderNode
+                                                          }
+                                                          onSelectNode={
+                                                              handleSelectNode
+                                                          }
+                                                          onDuplicateNode={
+                                                              handleDuplicateNode
+                                                          }
+                                                          onDeleteNode={
+                                                              handleDeleteNode
+                                                          }
+                                                          nodeNotices={nodeNoticeMap()}
+                                                          onOpenNodeNotices={(
+                                                              nodePathKey,
+                                                          ) =>
+                                                              openNoticesDialog(
+                                                                  nodePathKey,
+                                                              )
+                                                          }
+                                                      />
+                                                  )),
+                                              },
+                                          ]
+                                        : []),
+                                    {
+                                        id: "viewport",
+                                        minSize: 20,
+                                        content: lazyPane(() => (
+                                            <BuilderViewport
+                                                compact={false}
+                                                engine={activeEngine()}
+                                                targetId={detectedTargetId()}
+                                                presetId={presetId()}
+                                                mode={mode()}
+                                                breakpoint={breakpoint()}
+                                                customWidth={customWidth()}
+                                                onCustomWidthChange={
+                                                    setCustomWidth
+                                                }
+                                                zoom={zoom()}
+                                                resetViewSeq={resetViewSeq()}
+                                                focusNodeRequest={focusNodeRequest()}
+                                                hasSchemaErrors={
+                                                    !validation().ok
+                                                }
+                                                conditionalPaths={
+                                                    designSchemaResult()
+                                                        .conditionalPaths
+                                                }
+                                                dragging={dragging}
+                                                setDragging={setDragging}
+                                                activeNodePath={activeNodePath()}
+                                                onViewportMetricsChange={(
+                                                    next,
+                                                ) => {
+                                                    viewportMetrics = next;
+                                                }}
+                                                onZoomChange={setZoom}
+                                                onSelectNode={handleSelectNode}
+                                                onClearSelection={
+                                                    handleClearSelection
+                                                }
+                                                getNodeMoveCapabilities={
+                                                    getNodeMoveCapabilities
+                                                }
+                                                onMoveNode={handleMoveNode}
+                                                onDuplicateNode={
+                                                    handleDuplicateNode
+                                                }
+                                                onDeleteNode={handleDeleteNode}
+                                                onDropOnNode={handleDropOnNode}
+                                                onDropOnContainer={
+                                                    handleDropOnContainer
+                                                }
+                                                onReorderNode={
+                                                    handleReorderNode
+                                                }
+                                                onResizeNode={handleResizeNode}
+                                                trackGuidePath={
+                                                    activeTrackGuidePath
+                                                }
+                                                nodeNotices={nodeNoticeMap()}
+                                                onOpenNotices={() =>
+                                                    openNoticesDialog(null)
+                                                }
+                                            />
+                                        )),
+                                    },
+                                    ...(hasRight()
+                                        ? [
+                                              {
+                                                  id: "inspector",
+                                                  minSize: 20,
+                                                  content: lazyPane(() => (
+                                                      <BuilderInspector
+                                                          tab={inspectorTab()}
+                                                          onChangeTab={
+                                                              setInspectorTab
+                                                          }
+                                                          presetId={presetId()}
+                                                          schemaText={schemaText()}
+                                                          parsedState={parsedBuilderState()}
+                                                          validation={validation()}
+                                                          activePath={activeNodePath()}
+                                                          onChangeSchemaText={(
+                                                              text,
+                                                          ) => {
+                                                              immediateCanvasUpdate = false;
+                                                              session().textBridge.setText(
+                                                                  text,
+                                                              );
+                                                          }}
+                                                          onFormatSchema={
+                                                              handleFormat
+                                                          }
+                                                          onResetSchema={
+                                                              handleReset
+                                                          }
+                                                          onUpdateFormMetadata={
+                                                              handleUpdateFormMetadata
+                                                          }
+                                                          onUpdateNode={
+                                                              handleUpdateNode
+                                                          }
+                                                          onDuplicateNode={
+                                                              handleDuplicateNode
+                                                          }
+                                                          onDeleteNode={
+                                                              handleDeleteNode
+                                                          }
+                                                          onClearSelection={
+                                                              handleClearSelection
+                                                          }
+                                                          onTracksChange={
+                                                              triggerTrackGuide
+                                                          }
+                                                          onTracksHoldChange={
+                                                              handleTracksHoldChange
+                                                          }
+                                                      />
+                                                  )),
+                                              },
+                                          ]
+                                        : []),
+                                ]);
                                 return (
                                     <Splitter
                                         orientation="horizontal"
@@ -1354,203 +1539,7 @@ function FormBuilderPage(): SolidElement {
                                             resizeTriggerIndicator:
                                                 splitterIndicatorStyles,
                                         }}
-                                        panes={[
-                                            ...(hasLeft()
-                                                ? [
-                                                      {
-                                                          id: "palette",
-                                                          minSize: 15,
-                                                          content: (
-                                                              <BuilderPalette
-                                                                  tab={paletteTab()}
-                                                                  onChangeTab={
-                                                                      setPaletteTab
-                                                                  }
-                                                                  nodes={
-                                                                      parsedBuilderState()
-                                                                          ?.nodes ??
-                                                                      []
-                                                                  }
-                                                                  activePath={activeNodePath()}
-                                                                  dragging={
-                                                                      dragging
-                                                                  }
-                                                                  onAddKind={
-                                                                      handleAddKind
-                                                                  }
-                                                                  onAddKindInto={
-                                                                      handleAddKindInto
-                                                                  }
-                                                                  onDragStateChange={
-                                                                      setDragging
-                                                                  }
-                                                                  onDropOnNode={
-                                                                      handleDropOnNode
-                                                                  }
-                                                                  onDropOnContainer={
-                                                                      handleDropOnContainer
-                                                                  }
-                                                                  onReorderNode={
-                                                                      handleReorderNode
-                                                                  }
-                                                                  onSelectNode={
-                                                                      handleSelectNode
-                                                                  }
-                                                                  onDuplicateNode={
-                                                                      handleDuplicateNode
-                                                                  }
-                                                                  onDeleteNode={
-                                                                      handleDeleteNode
-                                                                  }
-                                                                  nodeNotices={nodeNoticeMap()}
-                                                                  onOpenNodeNotices={(
-                                                                      nodePathKey,
-                                                                  ) =>
-                                                                      openNoticesDialog(
-                                                                          nodePathKey,
-                                                                      )
-                                                                  }
-                                                              />
-                                                          ),
-                                                      },
-                                                  ]
-                                                : []),
-                                            {
-                                                id: "viewport",
-                                                minSize: 20,
-                                                content: (
-                                                    <BuilderViewport
-                                                        compact={false}
-                                                        engine={activeEngine()}
-                                                        targetId={detectedTargetId()}
-                                                        presetId={presetId()}
-                                                        mode={mode()}
-                                                        breakpoint={breakpoint()}
-                                                        customWidth={customWidth()}
-                                                        onCustomWidthChange={
-                                                            setCustomWidth
-                                                        }
-                                                        zoom={zoom()}
-                                                        resetViewSeq={resetViewSeq()}
-                                                        focusNodeRequest={focusNodeRequest()}
-                                                        hasSchemaErrors={
-                                                            !validation().ok
-                                                        }
-                                                        conditionalPaths={
-                                                            designSchemaResult()
-                                                                .conditionalPaths
-                                                        }
-                                                        dragging={dragging}
-                                                        setDragging={
-                                                            setDragging
-                                                        }
-                                                        activeNodePath={activeNodePath()}
-                                                        onViewportMetricsChange={(
-                                                            next,
-                                                        ) => {
-                                                            viewportMetrics =
-                                                                next;
-                                                        }}
-                                                        onZoomChange={setZoom}
-                                                        onSelectNode={
-                                                            handleSelectNode
-                                                        }
-                                                        onClearSelection={
-                                                            handleClearSelection
-                                                        }
-                                                        getNodeMoveCapabilities={
-                                                            getNodeMoveCapabilities
-                                                        }
-                                                        onMoveNode={
-                                                            handleMoveNode
-                                                        }
-                                                        onDuplicateNode={
-                                                            handleDuplicateNode
-                                                        }
-                                                        onDeleteNode={
-                                                            handleDeleteNode
-                                                        }
-                                                        onDropOnNode={
-                                                            handleDropOnNode
-                                                        }
-                                                        onDropOnContainer={
-                                                            handleDropOnContainer
-                                                        }
-                                                        onReorderNode={
-                                                            handleReorderNode
-                                                        }
-                                                        onResizeNode={
-                                                            handleResizeNode
-                                                        }
-                                                        trackGuidePath={
-                                                            activeTrackGuidePath
-                                                        }
-                                                        nodeNotices={nodeNoticeMap()}
-                                                        onOpenNotices={() =>
-                                                            openNoticesDialog(
-                                                                null,
-                                                            )
-                                                        }
-                                                    />
-                                                ),
-                                            },
-                                            ...(hasRight()
-                                                ? [
-                                                      {
-                                                          id: "inspector",
-                                                          minSize: 20,
-                                                          content: (
-                                                              <BuilderInspector
-                                                                  tab={inspectorTab()}
-                                                                  onChangeTab={
-                                                                      setInspectorTab
-                                                                  }
-                                                                  presetId={presetId()}
-                                                                  schemaText={schemaText()}
-                                                                  parsedState={parsedBuilderState()}
-                                                                  validation={validation()}
-                                                                  activePath={activeNodePath()}
-                                                                  onChangeSchemaText={(
-                                                                      text,
-                                                                  ) => {
-                                                                      immediateCanvasUpdate = false;
-                                                                      session().textBridge.setText(
-                                                                          text,
-                                                                      );
-                                                                  }}
-                                                                  onFormatSchema={
-                                                                      handleFormat
-                                                                  }
-                                                                  onResetSchema={
-                                                                      handleReset
-                                                                  }
-                                                                  onUpdateFormMetadata={
-                                                                      handleUpdateFormMetadata
-                                                                  }
-                                                                  onUpdateNode={
-                                                                      handleUpdateNode
-                                                                  }
-                                                                  onDuplicateNode={
-                                                                      handleDuplicateNode
-                                                                  }
-                                                                  onDeleteNode={
-                                                                      handleDeleteNode
-                                                                  }
-                                                                  onClearSelection={
-                                                                      handleClearSelection
-                                                                  }
-                                                                  onTracksChange={
-                                                                      triggerTrackGuide
-                                                                  }
-                                                                  onTracksHoldChange={
-                                                                      handleTracksHoldChange
-                                                                  }
-                                                              />
-                                                          ),
-                                                      },
-                                                  ]
-                                                : []),
-                                        ]}
+                                        panes={panes()}
                                     />
                                 );
                             }}
