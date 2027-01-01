@@ -76,10 +76,12 @@ import {
     type MobileTouchDragTarget,
 } from "../playground/components/MobileBuilderChrome";
 import { NoticesPanel } from "../playground/components/NoticesPanel";
+import { PresetsDialog } from "../playground/components/PresetsDialog";
 import type {
     BuilderMode,
     PreviewDragState,
 } from "../playground/components/PreviewLinkContext";
+import { ShareDialog } from "../playground/components/ShareDialog";
 import { SubmissionsInspector } from "../playground/components/SubmissionsInspector";
 import {
     buildPlaygroundRegistry,
@@ -97,6 +99,11 @@ import {
     summarizeNoticesByNode,
 } from "../playground/notices";
 import { getPresetById, PLAYGROUND_PRESETS } from "../playground/presets";
+import {
+    clearShareQueryParam,
+    decodeShareState,
+    readShareQueryParam,
+} from "../playground/shareState";
 import {
     extractSubmitTargetId,
     validatePlaygroundSchema,
@@ -431,6 +438,11 @@ function FormBuilderPage(): SolidElement {
     const [noticesDialogOpen, setNoticesDialogOpen] = createSignal(false);
     const [submissionsDialogOpen, setSubmissionsDialogOpen] =
         createSignal(false);
+    const [presetsDialogOpen, setPresetsDialogOpen] = createSignal(false);
+    const [shareDialogOpen, setShareDialogOpen] = createSignal(false);
+    const [shareLoadError, setShareLoadError] = createSignal<string | null>(
+        null,
+    );
     const [noticesFilterNodeKey, setNoticesFilterNodeKey] = createSignal<
         string | null
     >(null);
@@ -753,6 +765,47 @@ function FormBuilderPage(): SolidElement {
         prev.textBridge.dispose();
         prev.store.dispose();
     };
+
+    createEffect(
+        () => undefined,
+        () => {
+            const encoded = readShareQueryParam();
+            if (!encoded) return;
+            let cancelled = false;
+            const loadShared = async () => {
+                try {
+                    const restored = await decodeShareState(encoded);
+                    if (cancelled) return;
+                    clearShareQueryParam();
+                    setShareLoadError(null);
+                    setProviders(restored.providers);
+                    setValidationSources(restored.validationSources);
+                    setSubmitConfig(restored.submitConfig);
+                    setSubmissions([]);
+                    const prev = untrack(session);
+                    const next = createBuilderSession(restored.schema);
+                    immediateCanvasUpdate = true;
+                    prevValidSchema = restored.schema;
+                    setSession(next);
+                    setDebouncedSchemaText(next.textBridge.text.get());
+                    prev.textBridge.dispose();
+                    prev.store.dispose();
+                } catch (err) {
+                    if (cancelled) return;
+                    clearShareQueryParam();
+                    setShareLoadError(
+                        err instanceof Error
+                            ? err.message
+                            : "Unable to decode shared link.",
+                    );
+                }
+            };
+            void loadShared();
+            return () => {
+                cancelled = true;
+            };
+        },
+    );
 
     const handleFormat = () => {
         session().textBridge.format();
@@ -1192,7 +1245,6 @@ function FormBuilderPage(): SolidElement {
                 <main class={studioShellStyles}>
                     <BuilderToolbar
                         compact={isMobile()}
-                        presetId={presetId()}
                         mode={mode()}
                         breakpoint={breakpoint()}
                         isCustomWidth={customWidth() !== null}
@@ -1206,7 +1258,6 @@ function FormBuilderPage(): SolidElement {
                         noticeCount={schemaNotices().length}
                         highestNoticeSeverity={highestNoticeSeverity()}
                         submissionCount={submissions().length}
-                        onSelectPreset={handleSelectPreset}
                         onChangeMode={setMode}
                         onChangeBreakpoint={handleChangeBreakpoint}
                         onZoomChange={(z) => setZoom(clampZoom(z))}
@@ -1216,13 +1267,47 @@ function FormBuilderPage(): SolidElement {
                         onFitZoom={handleFitZoom}
                         onUndoSchema={handleUndoSchema}
                         onRedoSchema={handleRedoSchema}
+                        onOpenPresets={() => setPresetsDialogOpen(true)}
                         onOpenNotices={() => openNoticesDialog(null)}
                         onOpenSubmissions={() => setSubmissionsDialogOpen(true)}
                         onOpenDataSources={() => setDataSourcesDialogOpen(true)}
                         onOpenDebugger={() => setDebuggerDialogOpen(true)}
+                        onOpenShare={() => setShareDialogOpen(true)}
                         onToggleLeftPanel={() => setLeftPanelOpen((o) => !o)}
                         onToggleRightPanel={() => setRightPanelOpen((o) => !o)}
                     />
+
+                    <Show when={shareLoadError()}>
+                        {(err) => (
+                            <div
+                                role="alert"
+                                class={css({
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    gap: "0.75rem",
+                                    paddingBlock: "0.5rem",
+                                    paddingInline: "0.85rem",
+                                    backgroundColor: "errorContainer",
+                                    color: "onErrorContainer",
+                                    borderBlockEndWidth: "1px",
+                                    borderBlockEndStyle: "solid",
+                                    borderBlockEndColor: "outlineVariant",
+                                })}
+                            >
+                                <Text as="p" textStyle="bodySmall">
+                                    Could not load shared link: {err()}
+                                </Text>
+                                <IconButton
+                                    type="button"
+                                    size="xsmall"
+                                    aria-label="Dismiss share link error"
+                                    icon={<LucideIcon icon={X} size={15} />}
+                                    onClick={() => setShareLoadError(null)}
+                                />
+                            </div>
+                        )}
+                    </Show>
 
                     <div class={workspaceStyles}>
                         <Show
@@ -1863,6 +1948,12 @@ function FormBuilderPage(): SolidElement {
                                                         handleResetZoom
                                                     }
                                                     onFitZoom={handleFitZoom}
+                                                    onOpenPresets={() => {
+                                                        setMobileSheet(null);
+                                                        setPresetsDialogOpen(
+                                                            true,
+                                                        );
+                                                    }}
                                                     onOpenNotices={() => {
                                                         setMobileSheet(null);
                                                         openNoticesDialog(null);
@@ -1882,6 +1973,12 @@ function FormBuilderPage(): SolidElement {
                                                     onOpenDebugger={() => {
                                                         setMobileSheet(null);
                                                         setDebuggerDialogOpen(
+                                                            true,
+                                                        );
+                                                    }}
+                                                    onOpenShare={() => {
+                                                        setMobileSheet(null);
+                                                        setShareDialogOpen(
                                                             true,
                                                         );
                                                     }}
@@ -2043,6 +2140,22 @@ function FormBuilderPage(): SolidElement {
                         onClick={() => setSubmissionsDialogOpen(false)}
                     />
                 }
+            />
+
+            <PresetsDialog
+                open={presetsDialogOpen()}
+                currentPresetId={presetId()}
+                onLoadPreset={handleSelectPreset}
+                onClose={() => setPresetsDialogOpen(false)}
+            />
+
+            <ShareDialog
+                open={shareDialogOpen()}
+                schema={storeSchema()}
+                providers={providers()}
+                validationSources={validationSources()}
+                submitConfig={submitConfig()}
+                onClose={() => setShareDialogOpen(false)}
             />
         </>
     );

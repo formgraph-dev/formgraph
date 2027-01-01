@@ -44,6 +44,7 @@
         "@pureform/theme": "catalog:",
         "@solidjs/web": "catalog:",
         "@tanstack/solid-router": "catalog:",
+        "fflate": "catalog:",
         "lucide": "catalog:",
         "solid-js": "catalog:"
     },
