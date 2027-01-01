@@ -165,6 +165,11 @@ export function FormErrorSummary(props: FormErrorSummaryProps): SolidElement {
                     continue;
                 }
                 inputId = ctrl.ids.input;
+            } else if (node?.kind === "array") {
+                const arrayState = eng.array(notice.path).get();
+                if (!showAll && arrayState.feedback.length === 0) {
+                    continue;
+                }
             } else if (!showAll) {
                 continue;
             }

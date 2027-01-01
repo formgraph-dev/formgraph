@@ -194,13 +194,14 @@ const PRODUCTION_DECORATOR: ResolvedRendererDecorator = {
 };
 
 function isWizardStepNode(node: Node): boolean {
+    if (node.kind !== "group") return false;
+    const raw = (node.pluginOptions as Record<string, unknown> | undefined)?.[
+        "wizard@1"
+    ];
     return (
-        node.kind === "group" &&
-        Boolean(
-            (node.pluginOptions as Record<string, unknown> | undefined)?.[
-                "wizard@1"
-            ],
-        )
+        typeof raw === "object" &&
+        raw !== null &&
+        (raw as Record<string, unknown>)["step"] === true
     );
 }
 

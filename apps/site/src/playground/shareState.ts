@@ -18,6 +18,9 @@ const CODEC_RAW_V1 = 0x00;
 const CODEC_DEFLATE_RAW_V1 = 0x01;
 const CODEC_DEFLATE_DICT_V1 = 0x02;
 const MAX_DECOMPRESSED_BYTES = 2 * 1024 * 1024;
+const MAX_ENCODED_CHARS = Math.ceil(((MAX_DECOMPRESSED_BYTES + 1) * 4) / 3);
+const INFLATE_CHUNK_BYTES = 1024;
+const MAX_NODE_DEPTH = 64;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 
 /**
@@ -117,7 +120,15 @@ function inflateWithLimit(
         }
         chunks.push(chunk);
     };
-    inflator.push(input, true);
+
+    for (
+        let offset = 0;
+        offset < input.byteLength;
+        offset += INFLATE_CHUNK_BYTES
+    ) {
+        const end = Math.min(offset + INFLATE_CHUNK_BYTES, input.byteLength);
+        inflator.push(input.subarray(offset, end), end === input.byteLength);
+    }
 
     const out = new Uint8Array(total);
     let offset = 0;
@@ -130,6 +141,33 @@ function inflateWithLimit(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isValidShareNode(raw: unknown, depth = 0): boolean {
+    if (depth > MAX_NODE_DEPTH) return false;
+    if (
+        !isRecord(raw) ||
+        typeof raw["kind"] !== "string" ||
+        typeof raw["id"] !== "string"
+    ) {
+        return false;
+    }
+    if (raw["kind"] === "group") {
+        return (
+            Array.isArray(raw["nodes"]) &&
+            raw["nodes"].every((child) => isValidShareNode(child, depth + 1))
+        );
+    }
+    if (raw["kind"] === "array") {
+        return isValidShareNode(raw["item"], depth + 1);
+    }
+    if (raw["nodes"] !== undefined) {
+        return (
+            Array.isArray(raw["nodes"]) &&
+            raw["nodes"].every((child) => isValidShareNode(child, depth + 1))
+        );
+    }
+    return true;
 }
 
 function parseOptionItems(raw: unknown): readonly MockOptionItem[] {
@@ -280,6 +318,11 @@ export async function encodeShareState(
 
     const rawJson = JSON.stringify(envelope);
     const rawBytes = new TextEncoder().encode(rawJson);
+    if (rawBytes.byteLength > MAX_DECOMPRESSED_BYTES) {
+        throw new Error(
+            "Shared state exceeds maximum allowed size for a share link.",
+        );
+    }
     const dictCompressed = deflateSync(rawBytes, {
         level: 9,
         dictionary: FORMGRAPH_SHARE_DICT_V1,
@@ -314,6 +357,9 @@ export async function decodeShareState(
     encoded: string,
 ): Promise<RestoredShareState> {
     const trimmed = encoded.trim();
+    if (trimmed.length > MAX_ENCODED_CHARS) {
+        throw new Error("Shared payload exceeds maximum allowed encoded size.");
+    }
     const bytes = base64UrlToBytes(trimmed);
     if (bytes.byteLength < 2) {
         throw new Error("Shared payload is truncated.");
@@ -328,6 +374,11 @@ export async function decodeShareState(
     } else if (header === CODEC_DEFLATE_RAW_V1) {
         jsonBytes = inflateWithLimit(body);
     } else if (header === CODEC_RAW_V1) {
+        if (body.byteLength > MAX_DECOMPRESSED_BYTES) {
+            throw new Error(
+                "Shared payload exceeds maximum allowed decompressed size.",
+            );
+        }
         jsonBytes = body;
     } else {
         throw new Error(`Unsupported share payload version (${header}).`);
@@ -345,8 +396,11 @@ export async function decodeShareState(
     }
 
     const rawSchema = parsed["s"];
-    if (!Array.isArray(rawSchema["nodes"])) {
-        throw new Error("Shared schema is missing its nodes array.");
+    if (
+        !Array.isArray(rawSchema["nodes"]) ||
+        !rawSchema["nodes"].every((node) => isValidShareNode(node))
+    ) {
+        throw new Error("Shared schema contains invalid node definitions.");
     }
 
     const envelope = parsed as unknown as ShareEnvelope;

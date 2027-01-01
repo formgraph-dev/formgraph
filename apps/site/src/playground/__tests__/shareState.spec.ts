@@ -1,3 +1,4 @@
+import { deflateSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -112,6 +113,105 @@ describe("shareState", () => {
         );
         await expect(decodeShareState("AQ")).rejects.toThrow(/truncated/i);
         await expect(decodeShareState("AQAAAA")).rejects.toThrow(Error);
+    });
+
+    it("rejects oversized state on encode and oversized raw/deflate/encoded payloads on decode", async () => {
+        const preset = PLAYGROUND_PRESETS[0]!;
+        const oversizedProviders: readonly MockProviderConfig[] = [
+            {
+                id: "huge",
+                label: "Huge",
+                delayMs: 0,
+                options: [
+                    {
+                        value: "v",
+                        label: "x".repeat(2 * 1024 * 1024 + 1),
+                    },
+                ],
+            },
+        ];
+        await expect(
+            encodeShareState({
+                schema: preset.schema,
+                providers: oversizedProviders,
+            }),
+        ).rejects.toThrow(/maximum allowed size/i);
+
+        // Oversized encoded string rejected before base64 decoding.
+        await expect(decodeShareState("A".repeat(2_800_000))).rejects.toThrow(
+            /maximum allowed encoded size/i,
+        );
+
+        // Oversized raw codec (0x00) payload rejected before JSON.parse.
+        const oversizedRawJson = new TextEncoder().encode(
+            JSON.stringify({
+                s: { schemaVersion: "1.0", formId: "x", nodes: [] },
+                pad: "a".repeat(2 * 1024 * 1024 + 16),
+            }),
+        );
+        const rawPayload = new Uint8Array(1 + oversizedRawJson.byteLength);
+        rawPayload[0] = 0x00;
+        rawPayload.set(oversizedRawJson, 1);
+        const rawToken = Buffer.from(rawPayload).toString("base64url");
+        await expect(decodeShareState(rawToken)).rejects.toThrow(
+            /maximum allowed (decompressed|encoded) size/i,
+        );
+
+        // Oversized deflate payload rejected during chunked inflation.
+        const compressedBomb = deflateSync(new Uint8Array(4 * 1024 * 1024), {
+            level: 9,
+        });
+        const bombPayload = new Uint8Array(1 + compressedBomb.byteLength);
+        bombPayload[0] = 0x01;
+        bombPayload.set(compressedBomb, 1);
+        const bombToken = Buffer.from(bombPayload).toString("base64url");
+        await expect(decodeShareState(bombToken)).rejects.toThrow(
+            /maximum allowed decompressed size/i,
+        );
+    });
+
+    it("rejects malformed schema node lists in decoded payloads", async () => {
+        const makeRawToken = (envelope: unknown): string => {
+            const jsonBytes = new TextEncoder().encode(
+                JSON.stringify(envelope),
+            );
+            const payload = new Uint8Array(1 + jsonBytes.byteLength);
+            payload[0] = 0x00;
+            payload.set(jsonBytes, 1);
+            return Buffer.from(payload).toString("base64url");
+        };
+
+        await expect(
+            decodeShareState(
+                makeRawToken({
+                    s: { schemaVersion: "1.0", formId: "x", nodes: [null] },
+                }),
+            ),
+        ).rejects.toThrow(/invalid node definitions/i);
+
+        await expect(
+            decodeShareState(
+                makeRawToken({
+                    s: {
+                        schemaVersion: "1.0",
+                        formId: "x",
+                        nodes: [{ kind: "group", id: "g", nodes: [null] }],
+                    },
+                }),
+            ),
+        ).rejects.toThrow(/invalid node definitions/i);
+
+        await expect(
+            decodeShareState(
+                makeRawToken({
+                    s: {
+                        schemaVersion: "1.0",
+                        formId: "x",
+                        nodes: [{ kind: "array", id: "a", item: null }],
+                    },
+                }),
+            ),
+        ).rejects.toThrow(/invalid node definitions/i);
     });
 
     it("builds builder and form URLs and reads/clears ?s= query param", () => {

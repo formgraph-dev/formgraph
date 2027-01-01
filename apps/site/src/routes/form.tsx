@@ -270,18 +270,22 @@ type LoadState =
 
 function InteractiveFormPage(): SolidElement {
     const search = Route.useSearch();
-    const initialEncoded = search().s ?? readShareQueryParam();
-    const [loadState, setLoadState] = createSignal<LoadState>(
-        initialEncoded ? { kind: "loading" } : { kind: "idle" },
-    );
+    const [loadState, setLoadState] = createSignal<LoadState>({
+        kind: "loading",
+    });
     const [lastSubmission, setLastSubmission] =
         createSignal<SubmissionRecord | null>(null);
 
     createEffect(
         () => search().s ?? readShareQueryParam(),
         (encoded) => {
-            if (!encoded) return;
+            if (!encoded) {
+                setLastSubmission(null);
+                setLoadState({ kind: "idle" });
+                return;
+            }
             let cancelled = false;
+            setLastSubmission(null);
             setLoadState({ kind: "loading" });
             void decodeShareState(encoded)
                 .then((restored) => {
