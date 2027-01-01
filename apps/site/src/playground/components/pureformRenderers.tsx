@@ -13,13 +13,23 @@ import {
     resolveContainerColumnsStyle,
     resolveNodeLayoutStyle,
 } from "@formgraph/layout-web";
-import type { Json, LayoutHints } from "@formgraph/schema";
+import type {
+    DraftRowHandle,
+    DraftRowsMembers,
+} from "@formgraph/plugins/draft-rows";
+import type { DataPath, Field, Json, LayoutHints } from "@formgraph/schema";
 import {
+    and,
+    FormProvider,
+    FormRenderer,
+    hasPluginOption,
+    hasVariant,
     isFieldType,
     isKind,
     rankWith,
     useFormArray,
     useFormContent,
+    useFormEngineAccessor,
     useFormField,
     useFormState,
     useFormWizard,
@@ -33,11 +43,13 @@ import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Button } from "@pureform/solid-web/button";
 import { Card } from "@pureform/solid-web/card";
 import { Checkbox } from "@pureform/solid-web/checkbox";
+import { Dialog } from "@pureform/solid-web/dialog";
 import { DockedDatePicker } from "@pureform/solid-web/docked-date-picker";
 import { IconButton } from "@pureform/solid-web/icon-button";
 import { NumberField } from "@pureform/solid-web/number-field";
 import { Select } from "@pureform/solid-web/select";
 import { Separator } from "@pureform/solid-web/separator";
+import { SideSheet } from "@pureform/solid-web/side-sheet";
 import { Switch } from "@pureform/solid-web/switch";
 import { Text } from "@pureform/solid-web/text";
 import { TextArea } from "@pureform/solid-web/text-area";
@@ -49,14 +61,27 @@ import {
     createMemo,
     createSignal,
     For,
+    Match,
     Show,
+    Switch as SolidSwitch,
     untrack,
     useContext,
     type Element as SolidElement,
 } from "solid-js";
 
 import { isWizardStepNode } from "../builderModel";
+import { extractArrayDataGridFields } from "../dataGrid";
+import { ActionTooltip } from "./ActionTooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
+import {
+    dataGridCellCheckboxWrapStyles,
+    dataGridCellInputStyles,
+    dataGridCellReadonlyStyles,
+    dataGridCellSelectStyles,
+    EditableDataGrid,
+    type DataGridColumn,
+    type DataGridCustomCellContext,
+} from "./EditableDataGrid";
 import { createFlipAnimator } from "./flip";
 import {
     CanvasDropZone,
@@ -1430,6 +1455,953 @@ function PureformContentRenderer(props: ContentRendererProps): SolidElement {
     );
 }
 
+function formatReadonlyCellValue(value: unknown): string {
+    if (value == null) return "";
+    if (
+        typeof value === "string" ||
+        typeof value === "number" ||
+        typeof value === "boolean"
+    ) {
+        return String(value);
+    }
+    return JSON.stringify(value);
+}
+
+function FormGridFieldCell(props: {
+    readonly field: Field;
+    readonly dataPath: DataPath;
+    readonly rowNumber: number;
+    readonly locked: boolean;
+    readonly registerCell: (el: HTMLElement | null) => void;
+    readonly onKeyDown: (event: KeyboardEvent) => void;
+}): SolidElement {
+    const engineAccessor = useFormEngineAccessor();
+    const { state, controller, setValue, onFocus, onBlur, registerElement } =
+        useFormField(() => engineAccessor().field(props.dataPath));
+    const submitting = useFormState("submitting");
+
+    const err = createMemo(() => firstErrorMessage(state().feedback));
+    const isInvalid = createMemo(() => Boolean(err()));
+    const isDisabled = createMemo(
+        () => props.locked || state().disabled || submitting(),
+    );
+    const isReadOnly = createMemo(() => state().readOnly);
+    const ariaLabel = createMemo(
+        () => `${state().label ?? props.field.id}, row ${props.rowNumber}`,
+    );
+
+    const bindRef = (el: HTMLElement | null) => {
+        props.registerCell(el);
+        if (el) registerElement(el);
+    };
+
+    return (
+        <Show
+            when={state().visible}
+            fallback={
+                <span
+                    class={dataGridCellReadonlyStyles({
+                        density: "comfortable",
+                        align: "start",
+                    })}
+                    aria-hidden="true"
+                >
+                    —
+                </span>
+            }
+        >
+            <ActionTooltip text={err() ?? ""} disabled={!err()} fullWidth>
+                <SolidSwitch
+                    fallback={
+                        <span
+                            class={dataGridCellReadonlyStyles({
+                                density: "comfortable",
+                                align: "start",
+                            })}
+                        >
+                            {formatReadonlyCellValue(state().value)}
+                        </span>
+                    }
+                >
+                    <Match when={props.field.fieldType === "text"}>
+                        <input
+                            type="text"
+                            ref={bindRef}
+                            class={dataGridCellInputStyles({
+                                density: "comfortable",
+                                align: "start",
+                                invalid: isInvalid(),
+                            })}
+                            aria-label={ariaLabel()}
+                            aria-invalid={isInvalid() ? "true" : undefined}
+                            title={err()}
+                            placeholder={state().placeholder}
+                            disabled={isDisabled()}
+                            readonly={isReadOnly()}
+                            required={state().required}
+                            value={
+                                typeof state().value === "string"
+                                    ? (state().value as string)
+                                    : ""
+                            }
+                            onInput={(e) => {
+                                if (isReadOnly() || isDisabled()) return;
+                                setValue(e.currentTarget.value);
+                            }}
+                            onFocus={onFocus}
+                            onBlur={onBlur}
+                            onKeyDown={props.onKeyDown}
+                        />
+                    </Match>
+
+                    <Match when={props.field.fieldType === "number"}>
+                        <input
+                            type="number"
+                            ref={bindRef}
+                            class={dataGridCellInputStyles({
+                                density: "comfortable",
+                                align: "end",
+                                invalid: isInvalid(),
+                            })}
+                            aria-label={ariaLabel()}
+                            aria-invalid={isInvalid() ? "true" : undefined}
+                            title={err()}
+                            placeholder={state().placeholder}
+                            disabled={isDisabled()}
+                            readonly={isReadOnly()}
+                            required={state().required}
+                            value={
+                                typeof state().value === "number"
+                                    ? String(state().value as number)
+                                    : ""
+                            }
+                            onInput={(e) => {
+                                if (isReadOnly() || isDisabled()) return;
+                                const raw = e.currentTarget.value.trim();
+                                if (raw === "") {
+                                    setValue(null);
+                                    return;
+                                }
+                                const parsed = Number(raw);
+                                if (Number.isFinite(parsed)) {
+                                    setValue(parsed);
+                                }
+                            }}
+                            onFocus={onFocus}
+                            onBlur={onBlur}
+                            onKeyDown={props.onKeyDown}
+                        />
+                    </Match>
+
+                    <Match when={props.field.fieldType === "boolean"}>
+                        <div
+                            class={dataGridCellCheckboxWrapStyles({
+                                density: "comfortable",
+                            })}
+                        >
+                            <Checkbox
+                                checked={Boolean(state().value)}
+                                disabled={isDisabled()}
+                                readOnly={isReadOnly()}
+                                required={state().required}
+                                invalid={isInvalid()}
+                                aria-label={ariaLabel()}
+                                onCheckedChange={(d) => {
+                                    if (isReadOnly() || isDisabled()) return;
+                                    setValue(d.checked === true);
+                                }}
+                                slotProps={{
+                                    input: {
+                                        ref: bindRef,
+                                        onFocus,
+                                        onBlur,
+                                    },
+                                }}
+                            />
+                        </div>
+                    </Match>
+
+                    <Match when={props.field.fieldType === "date-time"}>
+                        <input
+                            type={resolveDateInputType(props.field)}
+                            ref={bindRef}
+                            class={dataGridCellInputStyles({
+                                density: "comfortable",
+                                align: "start",
+                                invalid: isInvalid(),
+                            })}
+                            aria-label={ariaLabel()}
+                            aria-invalid={isInvalid() ? "true" : undefined}
+                            title={err()}
+                            disabled={isDisabled()}
+                            readonly={isReadOnly()}
+                            required={state().required}
+                            value={
+                                typeof state().value === "string"
+                                    ? formatDateInputValue(
+                                          state().value as string,
+                                          props.field,
+                                      )
+                                    : ""
+                            }
+                            onInput={(e) => {
+                                if (isReadOnly() || isDisabled()) return;
+                                const raw = e.currentTarget.value;
+                                if (raw === "") {
+                                    controller().setInputError(null);
+                                    setValue(null);
+                                    return;
+                                }
+                                const parsed = parseDateInputValue(
+                                    raw,
+                                    props.field,
+                                );
+                                if (parsed === null) {
+                                    controller().setInputError(
+                                        "Invalid date or time value",
+                                    );
+                                    return;
+                                }
+                                controller().setInputError(null);
+                                setValue(parsed);
+                            }}
+                            onFocus={onFocus}
+                            onBlur={onBlur}
+                            onKeyDown={props.onKeyDown}
+                        />
+                    </Match>
+
+                    <Match when={props.field.fieldType === "choice"}>
+                        {(_isChoice) => {
+                            const options = createMemo<
+                                readonly ResolvedOption[]
+                            >(() => state().options ?? []);
+                            const currentToken = createMemo(() => {
+                                const token = encodeSelectOptionToken(
+                                    state().value as Json,
+                                    options(),
+                                );
+                                return token === CLEAR_OPTION_TOKEN
+                                    ? ""
+                                    : token;
+                            });
+                            return (
+                                <select
+                                    ref={bindRef}
+                                    class={dataGridCellSelectStyles({
+                                        density: "comfortable",
+                                        invalid: isInvalid(),
+                                    })}
+                                    aria-label={ariaLabel()}
+                                    aria-invalid={
+                                        isInvalid() ? "true" : undefined
+                                    }
+                                    title={err()}
+                                    disabled={isDisabled() || isReadOnly()}
+                                    value={currentToken()}
+                                    onChange={(e) => {
+                                        if (isReadOnly() || isDisabled())
+                                            return;
+                                        const token = e.currentTarget.value;
+                                        if (!token) {
+                                            setValue(null);
+                                            return;
+                                        }
+                                        const decoded = decodeSelectOptionToken(
+                                            token,
+                                            options(),
+                                        );
+                                        setValue(
+                                            decoded.matched
+                                                ? decoded.value
+                                                : null,
+                                        );
+                                    }}
+                                    onFocus={onFocus}
+                                    onBlur={onBlur}
+                                >
+                                    <option value="">—</option>
+                                    <For
+                                        each={options()}
+                                        keyed={(opt) =>
+                                            `${String(opt.value)}:${opt.label}`
+                                        }
+                                    >
+                                        {(opt, optIdx) => (
+                                            <option
+                                                value={String(optIdx())}
+                                                disabled={opt().disabled}
+                                            >
+                                                {opt().label}
+                                            </option>
+                                        )}
+                                    </For>
+                                </select>
+                            );
+                        }}
+                    </Match>
+                </SolidSwitch>
+            </ActionTooltip>
+        </Show>
+    );
+}
+
+const gridNoticeListStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "{spacing.1}",
+    "&:empty": {
+        display: "none",
+    },
+});
+
+const gridNoticeBtnStyles = css({
+    display: "inline-flex",
+    alignItems: "baseline",
+    gap: "{spacing.1.5}",
+    padding: "0",
+    border: "none",
+    background: "transparent",
+    color: "{colors.error}",
+    fontSize: "0.75rem",
+    lineHeight: 1.4,
+    textAlign: "start",
+    cursor: "pointer",
+    _hover: {
+        textDecoration: "underline",
+    },
+});
+
+const gridNoticeLocStyles = css({
+    fontWeight: 600,
+    whiteSpace: "nowrap",
+});
+
+function DataGridCellNoticeItem(props: {
+    readonly dataPath: DataPath;
+    readonly rowNumber: number;
+    readonly columnLabel: string;
+}): SolidElement {
+    const { state, controller } = useFormField(() => props.dataPath);
+    const msg = createMemo(() => firstErrorMessage(state().feedback));
+    return (
+        <Show when={msg()}>
+            {(text) => (
+                <button
+                    type="button"
+                    class={gridNoticeBtnStyles}
+                    onClick={() => {
+                        void controller().focus();
+                    }}
+                >
+                    <span class={gridNoticeLocStyles}>
+                        Row {props.rowNumber} · {props.columnLabel}:
+                    </span>
+                    <span>{text()}</span>
+                </button>
+            )}
+        </Show>
+    );
+}
+
+interface ArrayGridRowItem {
+    readonly key: string;
+}
+
+const INLINE_TABLE_FIELD_TYPES = new Set<Field["fieldType"]>([
+    "text",
+    "number",
+    "boolean",
+    "date-time",
+    "choice",
+]);
+
+function PureformArrayDataGridRenderer(
+    props: ArrayRendererProps,
+): SolidElement {
+    const fieldColumns = createMemo(() =>
+        extractArrayDataGridFields(props.node),
+    );
+
+    const canRenderGrid = createMemo(() => {
+        const cols = fieldColumns();
+        return (
+            cols !== null &&
+            cols.length > 0 &&
+            cols.every((c) => INLINE_TABLE_FIELD_TYPES.has(c.field.fieldType))
+        );
+    });
+
+    return (
+        <Show
+            when={canRenderGrid()}
+            fallback={<PureformArrayRenderer {...props} />}
+        >
+            {(_gridReady) => {
+                const { state, append, remove, move } = useFormArray(
+                    () => props.controller,
+                );
+                const submitting = useFormState("submitting");
+                const isEditMode = useBuilderEditMode();
+                const [pendingRemove, setPendingRemove] = createSignal<{
+                    readonly index: number;
+                } | null>(null);
+
+                const label = createMemo(() => {
+                    const raw = props.node.label;
+                    return typeof raw === "string" ? raw : props.node.id;
+                });
+                const err = createMemo(() =>
+                    firstErrorMessage(state().feedback),
+                );
+                const isLocked = createMemo(
+                    () =>
+                        isEditMode() ||
+                        state().disabled ||
+                        state().readOnly ||
+                        submitting(),
+                );
+                const minItems = createMemo(() => props.node.minItems ?? 0);
+                const maxItems = createMemo(() => props.node.maxItems);
+
+                const gridColumns = createMemo<
+                    readonly DataGridColumn<ArrayGridRowItem>[]
+                >(() => {
+                    const cols = fieldColumns() ?? [];
+                    return cols.map((col) => {
+                        const headerLabel =
+                            typeof col.field.label === "string" &&
+                            col.field.label.trim()
+                                ? col.field.label
+                                : col.field.id;
+                        return {
+                            id: col.field.id,
+                            header: headerLabel,
+                            kind: "custom" as const,
+                            align:
+                                col.field.fieldType === "number"
+                                    ? ("end" as const)
+                                    : col.field.fieldType === "boolean"
+                                      ? ("center" as const)
+                                      : ("start" as const),
+                            renderCell: (
+                                ctx: DataGridCustomCellContext<ArrayGridRowItem>,
+                            ) => (
+                                <FormGridFieldCell
+                                    field={col.field}
+                                    dataPath={
+                                        `${props.controller.row(ctx.index()).path}${col.pathSuffix}` as DataPath
+                                    }
+                                    rowNumber={ctx.index() + 1}
+                                    locked={isLocked()}
+                                    registerCell={ctx.registerCell}
+                                    onKeyDown={ctx.onKeyDown}
+                                />
+                            ),
+                        };
+                    });
+                });
+
+                const gridRows = createMemo<readonly ArrayGridRowItem[]>(() =>
+                    state().rows.map((r) => ({ key: r.key })),
+                );
+
+                return (
+                    <PreviewNodeShell
+                        nodeId={props.node.id}
+                        class={layoutItemStyles}
+                        style={nodeLayoutStyle(props.node)}
+                        newRow={nodeNeedsRowBreak(props.node)}
+                        isContainer
+                    >
+                        <PreviewNodePathProvider segment={props.node.id}>
+                            <Card.Root variant="outlined">
+                                <div class={arrayCardStyles}>
+                                    <div class={arrayHeaderStyles}>
+                                        <div class={arrayTitleGroupStyles}>
+                                            <Text
+                                                as="h3"
+                                                textStyle="titleSmall"
+                                            >
+                                                {label()}
+                                            </Text>
+                                            <span class={arrayCountPillStyles}>
+                                                {state().rows.length}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <EditableDataGrid
+                                        ariaLabel={label()}
+                                        columns={gridColumns()}
+                                        rows={gridRows()}
+                                        getRowKey={(row) => row.key}
+                                        showRowNumbers
+                                        density="comfortable"
+                                        disabled={isLocked()}
+                                        minRows={minItems()}
+                                        maxRows={maxItems()}
+                                        addLabel="Add item"
+                                        emptyText="No items yet. Click “Add item” to add one."
+                                        onAddRow={() => append()}
+                                        onMoveRow={(from, to) => move(from, to)}
+                                        onRemoveRow={(idx) =>
+                                            setPendingRemove({ index: idx })
+                                        }
+                                    />
+                                    <div
+                                        class={gridNoticeListStyles}
+                                        role="status"
+                                        aria-live="polite"
+                                    >
+                                        <For
+                                            each={state().rows}
+                                            keyed={(r) => r.key}
+                                        >
+                                            {(_row, rowIdx) => (
+                                                <For
+                                                    each={fieldColumns() ?? []}
+                                                >
+                                                    {(col) => (
+                                                        <DataGridCellNoticeItem
+                                                            dataPath={
+                                                                `${props.controller.row(rowIdx()).path}${col.pathSuffix}` as DataPath
+                                                            }
+                                                            rowNumber={
+                                                                rowIdx() + 1
+                                                            }
+                                                            columnLabel={
+                                                                typeof col.field
+                                                                    .label ===
+                                                                    "string" &&
+                                                                col.field.label.trim()
+                                                                    ? col.field
+                                                                          .label
+                                                                    : col.field
+                                                                          .id
+                                                            }
+                                                        />
+                                                    )}
+                                                </For>
+                                            )}
+                                        </For>
+                                    </div>
+                                    <Show when={err()}>
+                                        {(msg) => (
+                                            <Text
+                                                as="p"
+                                                textStyle="bodySmall"
+                                                class={errorTextStyles}
+                                            >
+                                                {msg()}
+                                            </Text>
+                                        )}
+                                    </Show>
+                                </div>
+                                <ConfirmDialog
+                                    open={pendingRemove() !== null}
+                                    headline="Remove item?"
+                                    body={`Remove item #${(pendingRemove()?.index ?? 0) + 1} from ${label()}?`}
+                                    confirmLabel="Remove"
+                                    onCancel={() => setPendingRemove(null)}
+                                    onConfirm={() => {
+                                        const target = pendingRemove();
+                                        setPendingRemove(null);
+                                        if (target) {
+                                            remove(target.index);
+                                        }
+                                    }}
+                                />
+                            </Card.Root>
+                        </PreviewNodePathProvider>
+                    </PreviewNodeShell>
+                );
+            }}
+        </Show>
+    );
+}
+
+const draftCellValueStyles = css({
+    display: "flex",
+    alignItems: "center",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    _hover: {
+        backgroundColor: "transparent",
+    },
+});
+
+const draftDialogBodyStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "{spacing.3}",
+    width: "100%",
+    minWidth: "min(28rem, 80vw)",
+    paddingBlock: "{spacing.1}",
+});
+
+const draftSideSheetBodyStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "{spacing.3}",
+    width: "100%",
+    minWidth: 0,
+    paddingBlock: "{spacing.1}",
+});
+
+function DraftSummaryCellValue(props: {
+    readonly dataPath: DataPath;
+    readonly align: "start" | "center" | "end";
+}): SolidElement {
+    const { state } = useFormField(() => props.dataPath);
+    const formatted = createMemo(() => {
+        if (!state().visible) return "—";
+        const val = state().value;
+        if (val === null || val === undefined || val === "") return "—";
+        if (typeof val === "boolean") return val ? "Yes" : "No";
+        if (Array.isArray(val)) return val.map(String).join(", ");
+        if (typeof val === "object") return JSON.stringify(val);
+        return String(val);
+    });
+    return (
+        <span
+            class={cx(
+                dataGridCellInputStyles({
+                    density: "comfortable",
+                    align: props.align,
+                }),
+                draftCellValueStyles,
+            )}
+            style={{
+                "justify-content":
+                    props.align === "end"
+                        ? "flex-end"
+                        : props.align === "center"
+                          ? "center"
+                          : "flex-start",
+            }}
+        >
+            {formatted()}
+        </span>
+    );
+}
+
+function PureformArrayDraftRowsRenderer(
+    props: ArrayRendererProps,
+): SolidElement {
+    const engineAccessor = useFormEngineAccessor();
+    const draftCtrl = createMemo(() => {
+        const eng = engineAccessor();
+        return (
+            (eng as unknown as Partial<DraftRowsMembers>).draftRows?.() ?? null
+        );
+    });
+
+    const { state, remove, move } = useFormArray(() => props.controller);
+    const submitting = useFormState("submitting");
+    const isEditMode = useBuilderEditMode();
+    const [activeDraft, setActiveDraft] = createSignal<DraftRowHandle | null>(
+        null,
+    );
+    const [commitError, setCommitError] = createSignal<string | null>(null);
+    const [saving, setSaving] = createSignal(false);
+    const [pendingRemove, setPendingRemove] = createSignal<{
+        readonly index: number;
+    } | null>(null);
+
+    createEffect(
+        () => draftCtrl(),
+        (ctrl) => {
+            if (!ctrl) {
+                setActiveDraft(null);
+                return;
+            }
+            setActiveDraft(ctrl.active.get());
+            const unsub = ctrl.active.subscribe(() => {
+                setActiveDraft(ctrl.active.get());
+                setCommitError(null);
+            });
+            return unsub;
+        },
+    );
+
+    const myDraft = createMemo(() => {
+        const d = activeDraft();
+        return d && d.arrayPath === props.controller.path ? d : null;
+    });
+
+    const summaryCols = createMemo(() => {
+        const extracted = extractArrayDataGridFields(props.node);
+        if (!extracted || extracted.length === 0) return [];
+        const rawOpts = (
+            props.node.pluginOptions as
+                | Readonly<Record<string, unknown>>
+                | undefined
+        )?.["draft-rows@1"] as
+            | { readonly summaryFields?: readonly string[] }
+            | undefined;
+        if (rawOpts?.summaryFields && rawOpts.summaryFields.length > 0) {
+            const picked = rawOpts.summaryFields
+                .map((id) => extracted.find((c) => c.field.id === id))
+                .filter((c): c is NonNullable<typeof c> => c !== undefined);
+            if (picked.length > 0) return picked;
+        }
+        return extracted.slice(0, 4);
+    });
+
+    const label = createMemo(() => {
+        const raw = props.node.label;
+        return typeof raw === "string" ? raw : props.node.id;
+    });
+    const err = createMemo(() => firstErrorMessage(state().feedback));
+    const isLocked = createMemo(
+        () =>
+            isEditMode() ||
+            state().disabled ||
+            state().readOnly ||
+            submitting(),
+    );
+    const minItems = createMemo(() => props.node.minItems ?? 0);
+    const maxItems = createMemo(() => props.node.maxItems);
+
+    const gridColumns = createMemo<readonly DataGridColumn<ArrayGridRowItem>[]>(
+        () =>
+            summaryCols().map((col) => {
+                const headerLabel =
+                    typeof col.field.label === "string" &&
+                    col.field.label.trim()
+                        ? col.field.label
+                        : col.field.id;
+                const align =
+                    col.field.fieldType === "number"
+                        ? ("end" as const)
+                        : col.field.fieldType === "boolean"
+                          ? ("center" as const)
+                          : ("start" as const);
+                return {
+                    id: col.field.id,
+                    header: headerLabel,
+                    kind: "custom" as const,
+                    align,
+                    renderCell: (
+                        ctx: DataGridCustomCellContext<ArrayGridRowItem>,
+                    ) => (
+                        <DraftSummaryCellValue
+                            dataPath={
+                                `${props.controller.row(ctx.index()).path}${col.pathSuffix}` as DataPath
+                            }
+                            align={align}
+                        />
+                    ),
+                };
+            }),
+    );
+
+    const gridRows = createMemo<readonly ArrayGridRowItem[]>(() =>
+        state().rows.map((r) => ({ key: r.key })),
+    );
+
+    const openDraft = async (editIndex: number | null) => {
+        const ctrl = draftCtrl();
+        if (!ctrl) return;
+        setCommitError(null);
+        try {
+            await ctrl.open(props.controller.path, editIndex);
+        } catch (err) {
+            setCommitError(
+                err instanceof Error
+                    ? err.message
+                    : "Failed to open draft row.",
+            );
+        }
+    };
+
+    const handleCommit = async () => {
+        const d = myDraft();
+        if (!d || saving()) return;
+        setSaving(true);
+        setCommitError(null);
+        try {
+            const res = await d.commit();
+            if (!res.ok) {
+                if (res.reason === "conflict") {
+                    setCommitError(
+                        "This row was modified elsewhere while editing. Cancel and reopen to get the latest values.",
+                    );
+                } else if (res.reason === "removed") {
+                    setCommitError(
+                        "This row was removed while editing and can no longer be saved.",
+                    );
+                } else if (res.reason === "invalid") {
+                    setCommitError(
+                        "Fix the highlighted validation errors before saving.",
+                    );
+                }
+            }
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <PreviewNodeShell
+            nodeId={props.node.id}
+            class={layoutItemStyles}
+            style={nodeLayoutStyle(props.node)}
+            newRow={nodeNeedsRowBreak(props.node)}
+            isContainer
+        >
+            <PreviewNodePathProvider segment={props.node.id}>
+                <Card.Root variant="outlined">
+                    <div class={arrayCardStyles}>
+                        <div class={arrayHeaderStyles}>
+                            <div class={arrayTitleGroupStyles}>
+                                <Text as="h3" textStyle="titleSmall">
+                                    {label()}
+                                </Text>
+                                <span class={arrayCountPillStyles}>
+                                    {state().rows.length}
+                                </span>
+                            </div>
+                        </div>
+
+                        <EditableDataGrid
+                            ariaLabel={label()}
+                            columns={gridColumns()}
+                            rows={gridRows()}
+                            getRowKey={(row) => row.key}
+                            showRowNumbers
+                            density="comfortable"
+                            disabled={isLocked()}
+                            minRows={minItems()}
+                            maxRows={maxItems()}
+                            addLabel="Add item"
+                            emptyText="No items yet. Click “Add item” to add one."
+                            onAddRow={() => {
+                                void openDraft(null);
+                            }}
+                            onEditRow={(idx) => {
+                                void openDraft(idx);
+                            }}
+                            onMoveRow={(from, to) => move(from, to)}
+                            onRemoveRow={(idx) =>
+                                setPendingRemove({ index: idx })
+                            }
+                        />
+
+                        <Show when={err()}>
+                            {(msg) => (
+                                <Text
+                                    as="p"
+                                    textStyle="bodySmall"
+                                    class={errorTextStyles}
+                                >
+                                    {msg()}
+                                </Text>
+                            )}
+                        </Show>
+                    </div>
+
+                    <Show when={myDraft()}>
+                        {(draft) => {
+                            const title = () =>
+                                draft().isNew
+                                    ? `Add ${label()} item`
+                                    : `Edit ${label()} item`;
+                            const bodyContent = (
+                                <div
+                                    class={
+                                        draft().surface === "sidesheet"
+                                            ? draftSideSheetBodyStyles
+                                            : draftDialogBodyStyles
+                                    }
+                                >
+                                    <FormProvider engine={draft().engine}>
+                                        <FormRenderer
+                                            renderers={playgroundRenderers}
+                                        />
+                                    </FormProvider>
+                                    <Show when={commitError()}>
+                                        {(msg) => (
+                                            <Text
+                                                as="p"
+                                                textStyle="bodySmall"
+                                                class={errorTextStyles}
+                                            >
+                                                {msg()}
+                                            </Text>
+                                        )}
+                                    </Show>
+                                </div>
+                            );
+                            const actionButtons = (
+                                <>
+                                    <Button
+                                        type="button"
+                                        variant="text"
+                                        label="Cancel"
+                                        onClick={() => draft().cancel()}
+                                    />
+                                    <Button
+                                        type="button"
+                                        variant="filled"
+                                        label={saving() ? "Saving…" : "Save"}
+                                        disabled={saving()}
+                                        onClick={() => {
+                                            void handleCommit();
+                                        }}
+                                    />
+                                </>
+                            );
+                            return (
+                                <Show
+                                    when={draft().surface === "sidesheet"}
+                                    fallback={
+                                        <Dialog
+                                            defaultOpen
+                                            onOpenChange={(d) => {
+                                                if (!d.open) draft().cancel();
+                                            }}
+                                            headline={title()}
+                                            body={bodyContent}
+                                            actions={actionButtons}
+                                        />
+                                    }
+                                >
+                                    <SideSheet
+                                        defaultOpen
+                                        onOpenChange={(d) => {
+                                            if (!d.open) draft().cancel();
+                                        }}
+                                        headline={title()}
+                                        body={bodyContent}
+                                        actions={actionButtons}
+                                    />
+                                </Show>
+                            );
+                        }}
+                    </Show>
+
+                    <ConfirmDialog
+                        open={pendingRemove() !== null}
+                        headline="Remove item?"
+                        body={`Remove item #${(pendingRemove()?.index ?? 0) + 1} from ${label()}?`}
+                        confirmLabel="Remove"
+                        onCancel={() => setPendingRemove(null)}
+                        onConfirm={() => {
+                            const target = pendingRemove();
+                            setPendingRemove(null);
+                            if (target) {
+                                remove(target.index);
+                            }
+                        }}
+                    />
+                </Card.Root>
+            </PreviewNodePathProvider>
+        </PreviewNodeShell>
+    );
+}
+
 export const playgroundRenderers = referenceRenderers
     .extend({})
     .register(PureformTextRenderer, rankWith(10, isFieldType("text")))
@@ -1448,6 +2420,21 @@ export const playgroundRenderers = referenceRenderers
             (node, ctx) =>
                 node.kind === "group" && ctx.parent?.kind === "array",
         ),
+    )
+    .register(
+        PureformArrayDraftRowsRenderer,
+        rankWith(
+            20,
+            and(
+                isKind("array"),
+                hasVariant("table"),
+                hasPluginOption("draft-rows@1"),
+            ),
+        ),
+    )
+    .register(
+        PureformArrayDataGridRenderer,
+        rankWith(15, and(isKind("array"), hasVariant("table"))),
     )
     .register(PureformGroupRenderer, rankWith(10, isKind("group")))
     .register(PureformArrayRenderer, rankWith(10, isKind("array")))

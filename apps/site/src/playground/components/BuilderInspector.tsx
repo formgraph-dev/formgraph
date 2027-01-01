@@ -53,14 +53,9 @@ const railStyles = cva({
     variants: {
         surface: {
             rail: {
-                width: { base: "100%", lg: "25rem" },
-                flexShrink: 0,
-                borderInlineStartWidth: { base: "0", lg: "1px" },
-                borderInlineStartStyle: "solid",
-                borderInlineStartColor: "outlineVariant",
-                borderBlockStartWidth: { base: "1px", lg: "0" },
-                borderBlockStartStyle: "solid",
-                borderBlockStartColor: "outlineVariant",
+                width: "100%",
+                height: "100%",
+                flex: "1 1 0",
                 backgroundColor: "surfaceContainerLowest",
             },
             sheet: {

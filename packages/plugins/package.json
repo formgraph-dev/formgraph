@@ -37,6 +37,16 @@
                 "types": "./dist/wizard/index.d.cts",
                 "default": "./dist/wizard.cjs"
             }
+        },
+        "./draft-rows": {
+            "import": {
+                "types": "./dist/draft-rows/index.d.ts",
+                "default": "./dist/draft-rows.mjs"
+            },
+            "require": {
+                "types": "./dist/draft-rows/index.d.cts",
+                "default": "./dist/draft-rows.cjs"
+            }
         }
     },
     "publishConfig": {

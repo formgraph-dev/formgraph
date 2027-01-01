@@ -1,7 +1,6 @@
 import { css } from "$css";
 import type { Node } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
-import { Button } from "@pureform/solid-web/button";
 import { ButtonGroup } from "@pureform/solid-web/button-group";
 import { IconButton } from "@pureform/solid-web/icon-button";
 import { NumberField } from "@pureform/solid-web/number-field";
@@ -10,26 +9,25 @@ import { Slider } from "@pureform/solid-web/slider";
 import { Text } from "@pureform/solid-web/text";
 import { TextArea } from "@pureform/solid-web/text-area";
 import { TextField } from "@pureform/solid-web/text-field";
-import {
-    List,
-    Minus,
-    Plus,
-    RotateCcw,
-    SlidersHorizontal,
-    Trash2,
-} from "lucide";
-import { createMemo, For, Show, type Element as SolidElement } from "solid-js";
+import { List, Minus, Plus, RotateCcw, SlidersHorizontal } from "lucide";
+import { createMemo, Show, type Element as SolidElement } from "solid-js";
 
 import {
     arrayDraftToNode,
     builderDraftToNode,
     contentDraftToNode,
+    getArrayDisplayVariant,
+    getArrayDraftRowsMode,
     groupDraftToNode,
     isProviderBackedChoice,
     nodeToArrayDraft,
     nodeToBuilderDraft,
     nodeToContentDraft,
     nodeToGroupDraft,
+    withArrayDisplayVariant,
+    withArrayDraftRowsMode,
+    type ArrayDisplayVariant,
+    type ArrayDraftRowsMode,
     type BuilderArrayDraft,
     type BuilderContentDraft,
     type BuilderFieldDraft,
@@ -37,7 +35,9 @@ import {
     type BuilderGroupDraft,
     type BuilderOption,
 } from "../builderModel";
+import { moveArrayItem } from "../dataGrid";
 import { ActionTooltip } from "./ActionTooltip";
+import { EditableDataGrid, type DataGridColumn } from "./EditableDataGrid";
 import {
     arraysShallowEqual,
     buttonGroupFullStyles,
@@ -111,19 +111,6 @@ const rowBetweenStyles = css({
     flexWrap: "wrap",
 });
 
-const optionsListStyles = css({
-    display: "flex",
-    flexDirection: "column",
-    gap: "0.5rem",
-});
-
-const optionRowStyles = css({
-    display: "grid",
-    gridTemplateColumns: "1fr 1fr auto",
-    alignItems: "center",
-    gap: "0.5rem",
-});
-
 const mutedInfoStyles = css({
     padding: "0.5rem 0.75rem",
     borderRadius: "small",
@@ -156,6 +143,41 @@ const BOOLEAN_VARIANTS = [
     { value: "", label: "Checkbox" },
     { value: "switch", label: "Switch" },
 ] as const;
+
+const ARRAY_VARIANTS: readonly {
+    readonly value: ArrayDisplayVariant;
+    readonly label: string;
+}[] = [
+    { value: "cards", label: "Cards" },
+    { value: "table", label: "Data grid" },
+];
+
+const STATIC_OPTION_COLUMNS: readonly DataGridColumn<BuilderOption>[] = [
+    {
+        id: "label",
+        header: "Label",
+        kind: "text",
+        placeholder: "Option label",
+        getValue: (row) => row.label,
+        setValue: (_row, label) => ({ label }),
+    },
+    {
+        id: "value",
+        header: "Value",
+        kind: "text",
+        placeholder: "option-value",
+        getValue: (row) => row.value,
+        setValue: (_row, value) => ({ value }),
+        validate: (row, rowIdx, rows) => {
+            const v = row.value.trim();
+            if (!v) return "Option value is required.";
+            const duplicate = rows.some(
+                (other, i) => i !== rowIdx && other.value.trim() === v,
+            );
+            return duplicate ? `Duplicate value "${v}".` : undefined;
+        },
+    },
+];
 
 const GRANULARITY_ITEMS = [
     { value: "date", label: "Date" },
@@ -345,6 +367,14 @@ export function FieldInspector(props: {
         if (!current) return;
         commit({
             options: current.options.filter((_, i) => i !== optIndex),
+        });
+    };
+
+    const moveOption = (from: number, to: number) => {
+        const current = draft();
+        if (!current) return;
+        commit({
+            options: moveArrayItem(current.options, from, to),
         });
     };
 
@@ -642,99 +672,27 @@ export function FieldInspector(props: {
                                     }
                                 >
                                     {(_isStatic) => (
-                                        <div class={optionsListStyles}>
-                                            <For
-                                                each={d().options}
-                                                keyed={false}
-                                            >
-                                                {(opt, optIdx) => (
-                                                    <div
-                                                        class={optionRowStyles}
-                                                    >
-                                                        <TextField
-                                                            variant="outlined"
-                                                            label="Label"
-                                                            value={opt().label}
-                                                            onValueChange={(
-                                                                ev,
-                                                            ) =>
-                                                                updateOption(
-                                                                    optIdx,
-                                                                    {
-                                                                        label: ev.value,
-                                                                    },
-                                                                )
-                                                            }
-                                                        />
-                                                        <TextField
-                                                            variant="outlined"
-                                                            label="Value"
-                                                            value={opt().value}
-                                                            onValueChange={(
-                                                                ev,
-                                                            ) =>
-                                                                updateOption(
-                                                                    optIdx,
-                                                                    {
-                                                                        value: ev.value,
-                                                                    },
-                                                                )
-                                                            }
-                                                        />
-                                                        <ActionTooltip
-                                                            text={
-                                                                d().options
-                                                                    .length <= 1
-                                                                    ? "At least one option required"
-                                                                    : "Remove option"
-                                                            }
-                                                        >
-                                                            <IconButton
-                                                                type="button"
-                                                                size="small"
-                                                                color="error"
-                                                                aria-label={`Remove option ${opt().label || optIdx + 1}`}
-                                                                disabled={
-                                                                    d().options
-                                                                        .length <=
-                                                                    1
-                                                                }
-                                                                icon={
-                                                                    <LucideIcon
-                                                                        icon={
-                                                                            Trash2
-                                                                        }
-                                                                        size={
-                                                                            16
-                                                                        }
-                                                                    />
-                                                                }
-                                                                onClick={() =>
-                                                                    removeOption(
-                                                                        optIdx,
-                                                                    )
-                                                                }
-                                                            />
-                                                        </ActionTooltip>
-                                                    </div>
-                                                )}
-                                            </For>
-                                            <div>
-                                                <Button
-                                                    type="button"
-                                                    variant="tonal"
-                                                    size="small"
-                                                    label="Add option"
-                                                    icon={
-                                                        <LucideIcon
-                                                            icon={Plus}
-                                                            size={16}
-                                                        />
-                                                    }
-                                                    onClick={addOption}
-                                                />
-                                            </div>
-                                        </div>
+                                        <EditableDataGrid
+                                            ariaLabel="Static choice options"
+                                            columns={STATIC_OPTION_COLUMNS}
+                                            rows={d().options}
+                                            minRows={1}
+                                            addLabel="Add option"
+                                            removeDisabledReason="At least one option required"
+                                            onUpdateRow={updateOption}
+                                            onReplaceRows={(nextRows) =>
+                                                commit({
+                                                    options: [...nextRows],
+                                                })
+                                            }
+                                            createEmptyRow={(nextIdx) => ({
+                                                value: `option-${nextIdx + 1}`,
+                                                label: `Option ${nextIdx + 1}`,
+                                            })}
+                                            onAddRow={addOption}
+                                            onRemoveRow={removeOption}
+                                            onMoveRow={moveOption}
+                                        />
                                     )}
                                 </Show>
                             </InspectorSection>
@@ -1111,11 +1069,31 @@ export function ArrayInspector(props: {
     readonly itemChildrenEditor?: SolidElement;
 }): SolidElement {
     const draft = createMemo(() => nodeToArrayDraft(props.node));
+    const displayVariant = createMemo(() => getArrayDisplayVariant(props.node));
+    const displayVariantValue = createMemo(() => [displayVariant()], {
+        equals: arraysShallowEqual,
+    });
+    const draftRowsMode = createMemo(() => getArrayDraftRowsMode(props.node));
+    const draftRowsModeValue = createMemo(() => [draftRowsMode()], {
+        equals: arraysShallowEqual,
+    });
 
     const commit = (patch: Partial<BuilderArrayDraft>) => {
         const current = draft();
         if (!current) return;
         props.onUpdate(arrayDraftToNode({ ...current, ...patch }, props.node));
+    };
+
+    const setDisplayVariant = (next: ArrayDisplayVariant) => {
+        let updated = withArrayDisplayVariant(props.node, next);
+        if (next === "cards" && getArrayDraftRowsMode(updated) !== "inline") {
+            updated = withArrayDraftRowsMode(updated, "inline");
+        }
+        props.onUpdate(updated);
+    };
+
+    const setDraftRowsMode = (next: ArrayDraftRowsMode) => {
+        props.onUpdate(withArrayDraftRowsMode(props.node, next));
     };
 
     const boundsSummary = createMemo(() => {
@@ -1148,6 +1126,90 @@ export function ArrayInspector(props: {
                         value={d().label}
                         onValueChange={(ev) => commit({ label: ev.value })}
                     />
+                    <div class={fieldGroupStyles}>
+                        <Text
+                            as="span"
+                            textStyle="labelSmall"
+                            class={mutedLabelStyles}
+                        >
+                            Display
+                        </Text>
+                        <ButtonGroup.Root
+                            connected
+                            selectable="single"
+                            size="xsmall"
+                            variant="outlined"
+                            color="secondary"
+                            aria-label="Array display variant"
+                            class={buttonGroupFullStyles}
+                            value={displayVariantValue()}
+                            onValueChange={(ev) => {
+                                const next = ev.value[0];
+                                if (next === "cards" || next === "table") {
+                                    setDisplayVariant(next);
+                                }
+                            }}
+                        >
+                            {ARRAY_VARIANTS.map((v, idx) => (
+                                <ButtonGroup.Button
+                                    value={v.value}
+                                    position={connectedPosition(
+                                        idx,
+                                        ARRAY_VARIANTS.length,
+                                    )}
+                                    label={v.label}
+                                />
+                            ))}
+                        </ButtonGroup.Root>
+                    </div>
+                    <Show when={displayVariant() === "table"}>
+                        <div class={fieldGroupStyles}>
+                            <Text
+                                as="span"
+                                textStyle="labelSmall"
+                                class={mutedLabelStyles}
+                            >
+                                Row editor
+                            </Text>
+                            <ButtonGroup.Root
+                                connected
+                                selectable="single"
+                                size="xsmall"
+                                variant="outlined"
+                                color="secondary"
+                                aria-label="Draft row editor surface"
+                                class={buttonGroupFullStyles}
+                                value={draftRowsModeValue()}
+                                onValueChange={(ev) => {
+                                    const next = ev.value[0];
+                                    if (
+                                        next === "inline" ||
+                                        next === "dialog" ||
+                                        next === "sidesheet"
+                                    ) {
+                                        setDraftRowsMode(next);
+                                    }
+                                }}
+                            >
+                                {(
+                                    [
+                                        { value: "inline", label: "Inline" },
+                                        { value: "dialog", label: "Dialog" },
+                                        {
+                                            value: "sidesheet",
+                                            label: "Side sheet",
+                                        },
+                                    ] as const
+                                ).map((v, idx) => (
+                                    <ButtonGroup.Button
+                                        value={v.value}
+                                        position={connectedPosition(idx, 3)}
+                                        label={v.label}
+                                    />
+                                ))}
+                            </ButtonGroup.Root>
+                        </div>
+                    </Show>
                     <InspectorSection
                         title="Item limits"
                         icon={SlidersHorizontal}

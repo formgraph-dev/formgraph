@@ -29,7 +29,7 @@ import {
     type ScopeController,
     type ScopeState,
 } from "@formgraph/engine/core";
-import type { DataPath, Json } from "@formgraph/schema";
+import type { DataPath, Json, RowKey } from "@formgraph/schema";
 import { untrack } from "svelte";
 import { createSubscriber } from "svelte/reactivity";
 
@@ -540,6 +540,13 @@ export function useFormScopeController<T = ScopeState>(
 export interface UseFormArrayResult<T = ArrayState> {
     readonly state: SvelteReadable<T>;
     readonly controller: () => ArrayController;
+    readonly keyAt: (index: number) => RowKey | undefined;
+    readonly indexOf: (key: RowKey) => number;
+    readonly set: (
+        target: number | RowKey,
+        value: Json,
+        opts?: ArrayMutationOptions,
+    ) => void;
     readonly append: (value?: Json, opts?: ArrayMutationOptions) => void;
     readonly insert: (
         index: number,
@@ -626,6 +633,15 @@ export function useFormArray<T = ArrayState>(
     return {
         state,
         controller: () => controller,
+        keyAt: (index: number) => controller.keyAt(index),
+        indexOf: (key: RowKey) => controller.indexOf(key),
+        set: (
+            target: number | RowKey,
+            value: Json,
+            opts?: ArrayMutationOptions,
+        ) => {
+            controller.set(target, value, opts);
+        },
         append: (value?: Json, opts?: ArrayMutationOptions) => {
             controller.append(value, opts);
         },

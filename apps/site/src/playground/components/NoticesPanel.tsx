@@ -59,28 +59,11 @@ const listStyles = css({
     gap: "0.5rem",
 });
 
-const noticeCardInnerStyles = cva({
-    base: {
-        display: "flex",
-        flexDirection: "column",
-        gap: "0.3rem",
-        padding: "0.6rem 0.75rem",
-        borderInlineStartWidth: "3px",
-        borderInlineStartStyle: "solid",
-    },
-    variants: {
-        severity: {
-            error: {
-                borderInlineStartColor: "error",
-            },
-            warning: {
-                borderInlineStartColor: "warning",
-            },
-            info: {
-                borderInlineStartColor: "info",
-            },
-        },
-    },
+const noticeCardInnerStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.3rem",
+    padding: "0.6rem 0.75rem",
 });
 
 const noticeHeaderStyles = css({
@@ -426,11 +409,7 @@ export function NoticesPanel(props: NoticesPanelProps): SolidElement {
                     <For each={filteredNotices()} keyed={(notice) => notice.id}>
                         {(notice) => (
                             <Card.Root variant="outlined" padded={false}>
-                                <div
-                                    class={noticeCardInnerStyles({
-                                        severity: notice().severity,
-                                    })}
-                                >
+                                <div class={noticeCardInnerStyles}>
                                     <div class={noticeHeaderStyles}>
                                         <div class={noticeMetaStyles}>
                                             <span

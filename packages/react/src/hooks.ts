@@ -28,7 +28,7 @@ import {
     type ScopeController,
     type ScopeState,
 } from "@formgraph/engine/core";
-import type { DataPath, Json } from "@formgraph/schema";
+import type { DataPath, Json, RowKey } from "@formgraph/schema";
 import {
     useCallback,
     useEffect,
@@ -354,6 +354,13 @@ export function useFormState<T = FormState>(
 export interface UseFormArrayResult<T = ArrayState> {
     readonly state: T;
     readonly controller: ArrayController;
+    readonly keyAt: (index: number) => RowKey | undefined;
+    readonly indexOf: (key: RowKey) => number;
+    readonly set: (
+        target: number | RowKey,
+        value: Json,
+        opts?: ArrayMutationOptions,
+    ) => void;
     readonly append: (row?: Json, opts?: ArrayMutationOptions) => void;
     readonly insert: (
         index: number,
@@ -429,6 +436,13 @@ export function useFormArray<T = ArrayState>(
     const getSnapshot = useCallback(() => controller.get(), [controller]);
     const actions = useMemo(
         () => ({
+            keyAt: (index: number) => controller.keyAt(index),
+            indexOf: (key: RowKey) => controller.indexOf(key),
+            set: (
+                target: number | RowKey,
+                value: Json,
+                opts?: ArrayMutationOptions,
+            ) => controller.set(target, value, opts),
             append: (value?: Json, opts?: ArrayMutationOptions) =>
                 controller.append(value, opts),
             insert: (

@@ -63,6 +63,7 @@ import {
     type RegistryInit,
     type TextFormat,
 } from "./core.js";
+import { getEngineSourceRegistry } from "./engine.js";
 import type { RequiredPluginNames } from "./plugins.js";
 import { assetsPlugin } from "./plugins/assets.js";
 import { drafts, type DraftsMembers } from "./plugins/drafts.js";
@@ -316,8 +317,13 @@ export function createFormEngine<
 export function createFormEngine(
     options: CreateFormEngineOptions,
 ): FormEngine & DefaultBuiltInMembers {
+    const baseRegistry =
+        options.registry ??
+        (options.parentScope
+            ? getEngineSourceRegistry(options.parentScope.parent)
+            : undefined);
     const registry = withDefaultPlugins(
-        options.registry,
+        baseRegistry,
         options.plugins as Readonly<Record<string, unknown>> | undefined,
     );
     return coreCreateFormEngine({
@@ -401,8 +407,13 @@ export function createFormEngineFrom(
         readonly allow?: AllowList;
     },
 ): Promise<FormEngine & DefaultBuiltInMembers> {
+    const baseRegistry =
+        options?.registry ??
+        (options?.parentScope
+            ? getEngineSourceRegistry(options.parentScope.parent)
+            : undefined);
     const registry = withDefaultPlugins(
-        options?.registry,
+        baseRegistry,
         options?.plugins as Readonly<Record<string, unknown>> | undefined,
     );
     if (isCompiledSchemaInput(input)) {
