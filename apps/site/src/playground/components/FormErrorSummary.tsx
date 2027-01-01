@@ -55,6 +55,23 @@ const summaryLabelStyles = css({
     fontWeight: "600",
 });
 
+const toggleMoreBtnStyles = css({
+    alignSelf: "flex-start",
+    padding: "0",
+    border: "none",
+    background: "transparent",
+    color: "inherit",
+    textStyle: "labelMedium",
+    textDecoration: "underline",
+    textUnderlineOffset: "2px",
+    cursor: "pointer",
+    _hover: {
+        opacity: 0.85,
+    },
+});
+
+const DEFAULT_VISIBLE_ERRORS = 5;
+
 interface FormErrorEntry {
     readonly key: string;
     readonly path: DataPath;
@@ -89,10 +106,12 @@ export interface FormErrorSummaryProps {
 
 export function FormErrorSummary(props: FormErrorSummaryProps): SolidElement {
     const [tick, setTick] = createSignal(0);
+    const [expanded, setExpanded] = createSignal(false);
 
     createEffect(
         () => props.engine,
         (eng) => {
+            setExpanded(false);
             setTick((t) => t + 1);
             const bump = () => setTick((t) => t + 1);
             const unsubForm = eng.subscribeForm(bump);
@@ -144,6 +163,16 @@ export function FormErrorSummary(props: FormErrorSummaryProps): SolidElement {
         return entries;
     });
 
+    const displayedErrors = createMemo(() => {
+        const all = visibleErrors();
+        if (expanded() || all.length <= DEFAULT_VISIBLE_ERRORS) return all;
+        return all.slice(0, DEFAULT_VISIBLE_ERRORS);
+    });
+
+    const hiddenCount = createMemo(() =>
+        Math.max(0, visibleErrors().length - DEFAULT_VISIBLE_ERRORS),
+    );
+
     const focusField = (entry: FormErrorEntry) => {
         const eng = props.engine;
         const node = eng.resolveNode(entry.path);
@@ -178,7 +207,7 @@ export function FormErrorSummary(props: FormErrorSummaryProps): SolidElement {
                     </Text>
                 </div>
                 <ul class={summaryListStyles}>
-                    <For each={visibleErrors()}>
+                    <For each={displayedErrors()}>
                         {(entry) => (
                             <li>
                                 <a
@@ -202,6 +231,17 @@ export function FormErrorSummary(props: FormErrorSummaryProps): SolidElement {
                         )}
                     </For>
                 </ul>
+                <Show when={hiddenCount() > 0}>
+                    <button
+                        type="button"
+                        class={toggleMoreBtnStyles}
+                        onClick={() => setExpanded((prev) => !prev)}
+                    >
+                        {expanded()
+                            ? "Show fewer"
+                            : `Show ${hiddenCount()} more`}
+                    </button>
+                </Show>
             </div>
         </Show>
     );
