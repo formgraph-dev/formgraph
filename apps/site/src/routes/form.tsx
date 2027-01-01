@@ -30,7 +30,6 @@ import {
 } from "../playground/dataSources";
 import {
     buildShareUrl,
-    clearShareQueryParam,
     decodeShareState,
     readShareQueryParam,
     type RestoredShareState,
@@ -287,12 +286,10 @@ function InteractiveFormPage(): SolidElement {
             void decodeShareState(encoded)
                 .then((restored) => {
                     if (cancelled) return;
-                    clearShareQueryParam();
                     setLoadState({ kind: "ready", data: restored, encoded });
                 })
                 .catch((err) => {
                     if (cancelled) return;
-                    clearShareQueryParam();
                     setLoadState({
                         kind: "error",
                         message:

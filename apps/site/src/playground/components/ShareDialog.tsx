@@ -242,8 +242,9 @@ export function ShareDialog(props: ShareDialogProps): SolidElement {
                     <Text as="p" textStyle="bodySmall" class={introStyles}>
                         Links encode the current schema, options providers,
                         async validators, and submit configuration directly in
-                        the URL. Opening a link loads the state and removes the{" "}
-                        <code>s</code> query parameter automatically.
+                        the URL. Builder links clear the <code>s</code> query
+                        parameter after loading; Interactive Form links keep it
+                        so the page stays reloadable.
                     </Text>
 
                     <Show when={encodeError()}>
