@@ -406,6 +406,7 @@ export type ReservedKey = z.infer<typeof ReservedKeySchema>;
 export const BUILTIN_PLUGIN_NAMES: ReadonlySet<string> = new Set([
     "history",
     "drafts",
+    "draft-rows",
     "wizard",
     "assets",
     "icu",
@@ -415,6 +416,7 @@ export const BUILTIN_PLUGIN_NAMES: ReadonlySet<string> = new Set([
 export type BuiltinPluginName =
     | "history"
     | "drafts"
+    | "draft-rows"
     | "wizard"
     | "assets"
     | "icu"

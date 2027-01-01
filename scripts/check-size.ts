@@ -48,6 +48,11 @@ const BUDGETS: readonly SizeBudget[] = [
         maxBytes: 3 * KB,
     },
     {
+        name: "@formgraph/plugins/draft-rows",
+        file: "packages/plugins/dist/draft-rows.mjs",
+        maxBytes: 3 * KB,
+    },
+    {
         name: "@formgraph/expr-jsonlogic",
         file: "packages/expr-jsonlogic/dist/index.mjs",
         maxBytes: 4 * KB,

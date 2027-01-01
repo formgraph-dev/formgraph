@@ -14,6 +14,7 @@ import {
     getLocaleFallbackChain,
     isErrorDiagnostic,
     isValidBcp47Tag,
+    joinSchemaPath,
     normalizeBcp47Tag,
     parsePathRef,
     resolveLimits,
@@ -349,6 +350,15 @@ export interface EngineState {
     readonly localeBundles?: Readonly<Record<LocaleTag, LocaleBundle>>;
 }
 
+export interface ParentScopeOptions {
+    /** Parent FormEngine whose root values and commit lifecycle back this child engine. */
+    readonly parent: FormEngine;
+    /** Concrete DataPath of the array in `parent` (e.g. `"items"` or `"sections[0].items"`). */
+    readonly arrayPath: DataPath | string;
+    /** Stable RowKey of the row being edited, or `null` when drafting a new row to append. */
+    readonly rowKey: RowKey | null;
+}
+
 export interface CreateFormEngineOptions<
     R extends AnyRegistry | EngineRegistry = AnyRegistry | EngineRegistry,
     C = unknown,
@@ -374,6 +384,7 @@ export interface CreateFormEngineOptions<
     readonly idPrefix?: string;
     readonly testIds?: TestIdsOptions | false;
     readonly storeOptions?: Omit<FormStoreOptions, "limits" | "inspection">;
+    readonly parentScope?: ParentScopeOptions;
 }
 
 export interface FieldState<V = Json> {
@@ -519,6 +530,13 @@ export interface ArrayController {
     readonly path: DataPath;
     get(): ArrayState;
     subscribe(listener: EngineListener): EngineUnsubscribe;
+    keyAt(index: number): RowKey | undefined;
+    indexOf(key: RowKey): number;
+    set(
+        target: number | RowKey,
+        value: Json,
+        opts?: ArrayMutationOptions,
+    ): void;
     append(row?: Json, opts?: ArrayMutationOptions): void;
     insert(index: number, row?: Json, opts?: ArrayMutationOptions): void;
     remove(index: number, opts?: ArrayMutationOptions): void;
@@ -559,6 +577,11 @@ function isCompiledSchema(
     );
 }
 
+const engineSourceRegistries = new WeakMap<
+    object,
+    AnyRegistry | EngineRegistry
+>();
+
 function readPathFromObject(root: Json, path: DataPath): Json {
     if (path === "") {
         return root;
@@ -577,6 +600,86 @@ function readPathFromObject(root: Json, path: DataPath): Json {
         }
     }
     return cur as Json;
+}
+
+function readWildcardPathFromObject(root: Json, schemaPath: SchemaPath): Json {
+    if (schemaPath === "") return root;
+    const rawSegs = schemaPath.replace(/\[\*\]/g, ".*").split(".");
+    const walk = (cur: unknown, idx: number): unknown => {
+        if (idx >= rawSegs.length) return cur;
+        if (cur === null || cur === undefined || typeof cur !== "object") {
+            return undefined;
+        }
+        const seg = rawSegs[idx]!;
+        if (seg === "*") {
+            if (!Array.isArray(cur)) return [];
+            const out: unknown[] = [];
+            const hasMoreWildcards = rawSegs.slice(idx + 1).includes("*");
+            for (const item of cur) {
+                const sub = walk(item, idx + 1);
+                if (hasMoreWildcards) {
+                    if (Array.isArray(sub)) out.push(...sub);
+                } else {
+                    out.push(sub);
+                }
+            }
+            return out;
+        }
+        return walk((cur as Record<string, unknown>)[seg], idx + 1);
+    };
+    return walk(root, 0) as Json;
+}
+
+function overlayArrayRow(
+    root: Json,
+    arrayPath: DataPath,
+    index: number | null,
+    draftRow: Json,
+): { readonly values: Json; readonly resolvedIndex: number } {
+    const rawSegs = arrayPath.replace(/\[(\d+)\]/g, ".$1").split(".");
+    let resolvedIndex = 0;
+
+    const cloneAt = (cur: unknown, segIdx: number): unknown => {
+        const seg = rawSegs[segIdx]!;
+        if (segIdx === rawSegs.length - 1) {
+            const container =
+                cur !== null && typeof cur === "object" && !Array.isArray(cur)
+                    ? { ...(cur as Record<string, unknown>) }
+                    : Array.isArray(cur)
+                      ? cur.slice()
+                      : {};
+            const existing = (container as Record<string, unknown>)[seg];
+            const nextArr = Array.isArray(existing) ? existing.slice() : [];
+            if (index !== null && index >= 0 && index < nextArr.length) {
+                nextArr[index] = draftRow;
+                resolvedIndex = index;
+            } else {
+                resolvedIndex = nextArr.length;
+                nextArr.push(draftRow);
+            }
+            (container as Record<string, unknown>)[seg] = nextArr;
+            return container;
+        }
+        const nextCur =
+            cur !== null && typeof cur === "object"
+                ? (cur as Record<string, unknown>)[seg]
+                : undefined;
+        const replaced = cloneAt(nextCur, segIdx + 1);
+        if (Array.isArray(cur)) {
+            const copy = cur.slice();
+            copy[Number(seg)] = replaced;
+            return copy;
+        }
+        const copy =
+            cur !== null && typeof cur === "object"
+                ? { ...(cur as Record<string, unknown>) }
+                : {};
+        copy[seg] = replaced;
+        return copy;
+    };
+
+    const values = cloneAt(root, 0) as Json;
+    return { values, resolvedIndex };
 }
 
 function isDescendantOrSelf(path: DataPath, prefix: DataPath): boolean {
@@ -903,8 +1006,20 @@ export class FormEngine<
     private readonly _arraySnapshots = new Map<DataPath, ArrayState>();
     private _formSnapshot: FormState | null = null;
     private readonly _contentById = new Map<string, CompiledNode<Content>>();
+    private readonly _parentScope?: {
+        readonly parent: FormEngine;
+        readonly arrayPath: DataPath;
+        readonly rowKey: RowKey | null;
+    };
 
     constructor(options: CreateFormEngineOptions) {
+        if (options.parentScope) {
+            this._parentScope = {
+                parent: options.parentScope.parent,
+                arrayPath: asDataPath(options.parentScope.arrayPath),
+                rowKey: options.parentScope.rowKey,
+            };
+        }
         const resolvedLimits = resolveLimits(options.limits);
         this.limits = resolvedLimits;
         this._platform = resolvePlatform(options.platform);
@@ -916,7 +1031,14 @@ export class FormEngine<
         this._idPrefix = options.idPrefix ?? "fg";
         this._testIds = options.testIds;
 
-        const reg = options.registry;
+        const reg =
+            options.registry ??
+            (options.parentScope
+                ? engineSourceRegistries.get(options.parentScope.parent)
+                : undefined);
+        if (reg !== undefined) {
+            engineSourceRegistries.set(this, reg);
+        }
         const typedReg = isRegistry(reg) ? reg : undefined;
         const plainReg = typedReg
             ? undefined
@@ -1240,6 +1362,11 @@ export class FormEngine<
                 ...(options.onMissingPlugin !== undefined
                     ? { onMissingPlugin: options.onMissingPlugin }
                     : {}),
+                ...(this._parentScope
+                    ? {
+                          subtree: this._resolveRootSubtreeMount(),
+                      }
+                    : {}),
             });
             diags.push(...compiled.diagnostics);
             if (!compiled.ok) {
@@ -1304,7 +1431,12 @@ export class FormEngine<
             this._severities,
             Object.keys(mergedGates).length > 0 ? mergedGates : undefined,
         );
-        this._context = { ...options.context };
+        this._context = {
+            ...(this._parentScope
+                ? this._parentScope.parent.getContext()
+                : undefined),
+            ...options.context,
+        };
 
         const vc = this.schema.schema.validation;
         this._validationConfig = {
@@ -1614,6 +1746,10 @@ export class FormEngine<
             this.ready = Promise.all([baseReady, initialLocalePromise]).then(
                 () => undefined,
             );
+        }
+
+        if (this._parentScope) {
+            this._attachParentScopeSync(this._parentScope);
         }
     }
 
@@ -2507,6 +2643,29 @@ export class FormEngine<
     }
 
     // ─── Array Operations ─────────────────────────────────────────────
+
+    setRow(
+        path: DataPath | string,
+        target: number | RowKey,
+        value: Json,
+        opts?: ArrayMutationOptions,
+    ): void {
+        if (this._disposed) return;
+        this._assertNotSubmitLocked();
+        const dp = asDataPath(path);
+        const handle = this.store.array(dp);
+        const index =
+            typeof target === "string" ? handle.indexOf(target) : target;
+        if (index < 0) {
+            throw new EngineDiagnosticError(
+                "E_UNKNOWN_PATH",
+                `Array row '${String(target)}' not found in '${dp}'.`,
+                { path: dp, target },
+            );
+        }
+        handle.set(index, value);
+        this._afterArrayChange(dp, true, opts?.runEffects !== false);
+    }
 
     appendRow(
         path: DataPath | string,
@@ -3722,6 +3881,15 @@ export class FormEngine<
                     if (set!.size === 0) this._arraySubs.delete(dp);
                 };
             },
+            keyAt: (index) => {
+                trackRead(ctrl!);
+                return this.store.array(dp).keyAt(index);
+            },
+            indexOf: (key) => {
+                trackRead(ctrl!);
+                return this.store.array(dp).indexOf(key);
+            },
+            set: (target, value, opts) => this.setRow(dp, target, value, opts),
             append: (row, opts) => this.appendRow(dp, row, opts),
             insert: (index, row, opts) => this.insertRow(dp, index, row, opts),
             remove: (index, opts) => this.removeRow(dp, index, opts),
@@ -4247,11 +4415,17 @@ export class FormEngine<
                     (t) => `${t.dataPath}::${t.schemaPath}::${t.facet}`,
                 ),
             );
-            for (const t of deferred) {
-                const k = `${t.dataPath}::${t.schemaPath}::${t.facet}`;
-                if (!seen.has(k)) {
-                    seen.add(k);
-                    dirtyTargets.push(t);
+            if (deferred.length > 0) {
+                const deferredTransitive = this.graph.collectReachable(
+                    deferred,
+                    getRowCount,
+                );
+                for (const t of [...deferred, ...deferredTransitive]) {
+                    const k = `${t.dataPath}::${t.schemaPath}::${t.facet}`;
+                    if (!seen.has(k)) {
+                        seen.add(k);
+                        dirtyTargets.push(t);
+                    }
                 }
             }
             if (contextKeys.length > 0) {
@@ -5185,12 +5359,19 @@ export class FormEngine<
                 }
             }
 
-            const targets = resolveEffectTargets(
-                sourceDp,
-                sourceNode.scopeAncestors,
-                effect.target,
-                getRowCount,
-            );
+            const targets = this._parentScope
+                ? this._resolveSubtreeEffectTargets(
+                      sourceDp,
+                      sourceNode,
+                      effect.target,
+                      getRowCount,
+                  )
+                : resolveEffectTargets(
+                      sourceDp,
+                      sourceNode.scopeAncestors,
+                      effect.target,
+                      getRowCount,
+                  );
             for (const targetDp of targets) {
                 const targetNode = this._getEffectiveNodeForDataPath(targetDp);
                 if (effect.action === "clear") {
@@ -5960,9 +6141,218 @@ export class FormEngine<
         return this._fromRowKeyPath(rkPrefix) ?? dp;
     }
 
+    private _attachParentScopeSync(scope: {
+        readonly parent: FormEngine;
+        readonly arrayPath: DataPath;
+        readonly rowKey: RowKey | null;
+    }): void {
+        const externalEdges = this.schema.externalEdges;
+        if (!externalEdges || externalEdges.length === 0) return;
+
+        const matchesSchemaPath = (
+            changedSp: SchemaPath,
+            depSp: SchemaPath,
+        ): boolean => {
+            if (changedSp === depSp || changedSp === "") return true;
+            return (
+                changedSp.startsWith(`${depSp}.`) ||
+                changedSp.startsWith(`${depSp}[`) ||
+                depSp.startsWith(`${changedSp}.`) ||
+                depSp.startsWith(`${changedSp}[`)
+            );
+        };
+
+        const unsub = scope.parent.store.addCommitHook({
+            onAfterCommit: (entries) => {
+                if (this._disposed || entries.length === 0) return;
+                const changedSps: SchemaPath[] = [];
+                for (const entry of entries) {
+                    changedSps.push(dataPathToSchemaPath(entry.path));
+                }
+                const getRowCount = (arrPath: DataPath): number =>
+                    this.store.getRows(arrPath).length;
+                let queued = false;
+                for (const edge of externalEdges) {
+                    let hit = false;
+                    for (const sp of changedSps) {
+                        if (matchesSchemaPath(sp, edge.from)) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    if (!hit) continue;
+                    for (const localDp of expandSchemaPath(
+                        edge.to,
+                        [],
+                        getRowCount,
+                    )) {
+                        this._deferredTargets.push({
+                            dataPath: localDp,
+                            schemaPath: edge.to,
+                            facet: edge.toFacet,
+                            topoIndex: 0,
+                        });
+                        if (edge.toFacet === "validation") {
+                            this._pendingValidatePaths.add(localDp);
+                        }
+                        queued = true;
+                    }
+                }
+                if (queued) {
+                    this._flushIfNotBatched();
+                }
+            },
+        });
+        this._disposeHooks.push(unsub);
+    }
+
+    private _getOverlayState(): {
+        readonly values: Json;
+        readonly rowPrefix: DataPath;
+    } {
+        const localValues = this.store.getValue(ROOT_DATA_PATH) as Json;
+        if (!this._parentScope) {
+            return { values: localValues, rowPrefix: asDataPath("") };
+        }
+        const { parent, arrayPath, rowKey } = this._parentScope;
+        const parentOverlay = parent._getOverlayState();
+        const fullArrayPath = parentOverlay.rowPrefix
+            ? asDataPath(`${parentOverlay.rowPrefix}.${arrayPath}`)
+            : arrayPath;
+        const liveIndex =
+            rowKey !== null
+                ? parent.store.array(arrayPath).indexOf(rowKey)
+                : -1;
+        const scalarItemPath = this.schema.subtreeMount?.scalarItemPath;
+        const draftRow =
+            scalarItemPath !== undefined &&
+            localValues !== null &&
+            typeof localValues === "object" &&
+            !Array.isArray(localValues)
+                ? ((localValues as Record<string, Json>)[scalarItemPath] ??
+                  null)
+                : localValues;
+        const { values, resolvedIndex } = overlayArrayRow(
+            parentOverlay.values,
+            fullArrayPath,
+            liveIndex >= 0 ? liveIndex : null,
+            draftRow,
+        );
+        return {
+            values,
+            rowPrefix: asDataPath(`${fullArrayPath}[${String(resolvedIndex)}]`),
+        };
+    }
+
+    private _resolveRootSubtreeMount(): {
+        readonly parent: CompiledSchema;
+        readonly mountPath: SchemaPath;
+    } {
+        const ps = this._parentScope!;
+        const localMount = dataPathToSchemaPath(ps.arrayPath);
+        if (ps.parent._parentScope) {
+            const upper = ps.parent._resolveRootSubtreeMount();
+            return {
+                parent: upper.parent,
+                mountPath: joinSchemaPath(
+                    joinSchemaPath(upper.mountPath, "[*]"),
+                    localMount,
+                ),
+            };
+        }
+        return {
+            parent: ps.parent.schema,
+            mountPath: localMount,
+        };
+    }
+
+    private _getSubtreeEffectiveAncestors(
+        node: CompiledNode,
+    ): readonly SchemaPath[] {
+        const mount = this.schema.subtreeMount;
+        if (!this._parentScope || !mount) {
+            return node.scopeAncestors;
+        }
+        const rootMount = this._resolveRootSubtreeMount();
+        const parentNode = rootMount.parent.nodes.get(mount.mountPath);
+        const baseAncestors: SchemaPath[] = parentNode
+            ? [...parentNode.scopeAncestors, mount.rowScope]
+            : [asDataPath("") as unknown as SchemaPath, mount.rowScope];
+        if (node.scopeAncestors.length <= 1) {
+            return baseAncestors;
+        }
+        return [
+            ...baseAncestors,
+            ...node.scopeAncestors
+                .slice(1)
+                .map((anc) => joinSchemaPath(mount.rowScope, anc)),
+        ];
+    }
+
+    private _resolveSubtreeEffectTargets(
+        sourceDp: DataPath,
+        sourceNode: CompiledNode,
+        targetRef: PathRef,
+        getRowCount: (arrPath: DataPath) => number,
+    ): readonly DataPath[] {
+        const mount = this.schema.subtreeMount;
+        if (!mount) {
+            return resolveEffectTargets(
+                sourceDp,
+                sourceNode.scopeAncestors,
+                targetRef,
+                getRowCount,
+            );
+        }
+        const parsed = parsePathRef(targetRef);
+        if (!parsed.ok) return [];
+        const ancestors = this._getSubtreeEffectiveAncestors(sourceNode);
+        const resolved = resolvePathRef(parsed.parsed, ancestors, {
+            mode: "write",
+            allowWildcardWrite: true,
+        });
+        if (!resolved.ok || resolved.resolved.kind !== "node") {
+            return [];
+        }
+        const sp = resolved.resolved.schemaPath;
+        let localSp: SchemaPath | null = null;
+        if (sp === mount.rowScope) {
+            localSp = mount.scalarItemPath ?? null;
+        } else if (sp.startsWith(`${mount.rowScope}.`)) {
+            localSp = sp.slice(mount.rowScope.length + 1) as SchemaPath;
+        }
+        if (localSp === null || !this.schema.dataPaths.has(localSp)) {
+            return [];
+        }
+        return expandSchemaPath(
+            localSp,
+            extractArrayIndices(sourceDp),
+            getRowCount,
+        );
+    }
+
     private _buildEvalScope(dp: DataPath, node: CompiledNode): EvalScope {
-        const values = this.store.getValue(ROOT_DATA_PATH) as Json;
-        const evalDp = this._resolveEvalDataPath(dp);
+        const localEvalDp = this._resolveEvalDataPath(dp);
+        let values: Json;
+        let evalDp: DataPath;
+        if (this._parentScope) {
+            const overlay = this._getOverlayState();
+            values = overlay.values;
+            const scalarItemPath = this.schema.subtreeMount?.scalarItemPath;
+            if (
+                scalarItemPath !== undefined &&
+                (localEvalDp as string) === (scalarItemPath as string)
+            ) {
+                evalDp = overlay.rowPrefix;
+            } else if (localEvalDp === "") {
+                evalDp = overlay.rowPrefix;
+            } else {
+                evalDp = asDataPath(`${overlay.rowPrefix}.${localEvalDp}`);
+            }
+        } else {
+            values = this.store.getValue(ROOT_DATA_PATH) as Json;
+            evalDp = localEvalDp;
+        }
         const indices = extractArrayIndices(evalDp);
         let row: Json | undefined;
         let index: number | undefined;
@@ -5977,14 +6367,20 @@ export class FormEngine<
         }
         let scopePath: DataPath;
         if (node.kind === "field") {
-            const dotIdx = evalDp.lastIndexOf(".");
-            scopePath =
-                dotIdx > 0
-                    ? asDataPath(evalDp.slice(0, dotIdx))
-                    : asDataPath("");
+            if (evalDp.endsWith("]")) {
+                scopePath = evalDp;
+            } else {
+                const dotIdx = evalDp.lastIndexOf(".");
+                scopePath =
+                    dotIdx > 0
+                        ? asDataPath(evalDp.slice(0, dotIdx))
+                        : asDataPath("");
+            }
         } else if (!node.isDataNode) {
-            const nearestScope =
-                node.scopeAncestors[node.scopeAncestors.length - 1] ?? "";
+            const effectiveAncs = this._parentScope
+                ? this._getSubtreeEffectiveAncestors(node)
+                : node.scopeAncestors;
+            const nearestScope = effectiveAncs[effectiveAncs.length - 1] ?? "";
             if (nearestScope === "") {
                 scopePath = asDataPath("");
             } else {
@@ -6020,6 +6416,38 @@ export class FormEngine<
         node: CompiledNode,
         ref: PathRef,
     ): Json {
+        if (this._parentScope) {
+            const parsed = parsePathRef(ref);
+            if (!parsed.ok) return undefined as unknown as Json;
+            const ancestors = this._getSubtreeEffectiveAncestors(node);
+            const resolved = resolvePathRef(parsed.parsed, ancestors);
+            if (!resolved.ok || resolved.resolved.kind !== "node") {
+                return undefined as unknown as Json;
+            }
+            const overlay = this._getOverlayState();
+            const sp = resolved.resolved.schemaPath;
+            if (
+                parsed.parsed.kind === "absolute" &&
+                parsed.parsed.hasWildcard
+            ) {
+                return readWildcardPathFromObject(overlay.values, sp);
+            }
+            const scalarItemPath = this.schema.subtreeMount?.scalarItemPath;
+            const fullDp =
+                scalarItemPath !== undefined &&
+                (currentDp as string) === (scalarItemPath as string)
+                    ? overlay.rowPrefix
+                    : currentDp === ""
+                      ? overlay.rowPrefix
+                      : asDataPath(`${overlay.rowPrefix}.${currentDp}`);
+            const indices = extractArrayIndices(fullDp);
+            let idx = 0;
+            const concrete = sp.replace(/\[\*\]/g, () => {
+                const i = indices[idx++];
+                return `[${String(i ?? 0)}]`;
+            });
+            return readPathFromObject(overlay.values, asDataPath(concrete));
+        }
         const targetDp = this._resolveChildRef(currentDp, node, ref);
         if (targetDp === null) return undefined as unknown as Json;
         return this.store.getValue(targetDp) as Json;

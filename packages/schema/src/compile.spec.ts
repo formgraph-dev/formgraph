@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { compileSchema, type Evaluator } from "./compile.js";
 import type { Json } from "./diagnostics.js";
+import { BUILTIN_PLUGIN_NAMES, parsePluginOptionKey } from "./enums.js";
 import { asSchemaPath } from "./paths.js";
 import type { ArrayNode, FormSchema, Group } from "./types.js";
 
@@ -1520,6 +1521,280 @@ describe("compileSchema — CompiledSchema, scoping, rules, limits & cycles", ()
             expect(res.diagnostics[0]?.location?.source?.pointer).toBe(
                 "/nodes/0",
             );
+        });
+    });
+
+    describe("subtree compilation & draft-rows plugin name", () => {
+        it("reserves 'draft-rows' in BUILTIN_PLUGIN_NAMES", () => {
+            expect(BUILTIN_PLUGIN_NAMES.has("draft-rows")).toBe(true);
+            expect(parsePluginOptionKey("draft-rows@1")).toEqual({
+                name: "draft-rows",
+                version: 1,
+                key: "draft-rows@1",
+            });
+        });
+
+        it("compiles a mounted array item subtree with externalDeps, wildcards, externalEffects, and no local name collisions", () => {
+            const parentSchema: FormSchema = {
+                schemaVersion: "1.0",
+                formId: "order",
+                nodes: [
+                    { kind: "field", id: "taxRate", fieldType: "number" },
+                    { kind: "field", id: "discount", fieldType: "number" },
+                    { kind: "field", id: "summary", fieldType: "text" },
+                    {
+                        kind: "array",
+                        id: "items",
+                        item: {
+                            kind: "group",
+                            id: "row",
+                            nodes: [
+                                {
+                                    kind: "field",
+                                    id: "sku",
+                                    fieldType: "text",
+                                    validations: [
+                                        {
+                                            type: "expr",
+                                            value: {
+                                                lang: "json-logic",
+                                                expr: {
+                                                    "!=": [
+                                                        { var: "$row.sku" },
+                                                        {
+                                                            var: "/items[*].sku",
+                                                        },
+                                                    ],
+                                                },
+                                            },
+                                        },
+                                    ],
+                                    asyncValidations: [
+                                        {
+                                            sourceId: "checkSku",
+                                            include: ["$row.sku", "/taxRate"],
+                                        },
+                                    ],
+                                },
+                                // Local field with the same name as parent `discount` must not collide.
+                                {
+                                    kind: "field",
+                                    id: "discount",
+                                    fieldType: "number",
+                                },
+                                {
+                                    kind: "field",
+                                    id: "qty",
+                                    fieldType: "number",
+                                    effects: [
+                                        {
+                                            on: "change",
+                                            action: "set",
+                                            target: "/summary",
+                                            value: "dirty",
+                                        },
+                                        {
+                                            on: "change",
+                                            action: "set",
+                                            target: "$row.sku",
+                                            value: "auto",
+                                        },
+                                    ],
+                                },
+                                {
+                                    kind: "field",
+                                    id: "total",
+                                    fieldType: "number",
+                                    computed: {
+                                        expr: {
+                                            lang: "json-logic",
+                                            expr: {
+                                                "+": [
+                                                    { var: "$row.qty" },
+                                                    { var: "$index" },
+                                                    { var: "../discount" },
+                                                    { var: "$row.discount" },
+                                                    { var: "/taxRate" },
+                                                ],
+                                            },
+                                        },
+                                    },
+                                },
+                                {
+                                    kind: "field",
+                                    id: "category",
+                                    fieldType: "choice",
+                                    options: {
+                                        source: "provider",
+                                        providerId: "cats",
+                                        dependsOn: ["/taxRate", "$row.sku"],
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                ],
+            };
+
+            const registry = {
+                evaluators: new Map([["json-logic", stubJsonLogic]]),
+                validationSources: new Set(["checkSku"]),
+                optionsProviders: new Set(["cats"]),
+            };
+
+            const parentRes = compileSchema(parentSchema, { registry });
+            expect(parentRes.ok).toBe(true);
+            if (!parentRes.ok) return;
+
+            const arrayNode = parentSchema.nodes[3] as ArrayNode;
+            const itemGroup = arrayNode.item as Group;
+            const childRes = compileSchema(
+                {
+                    schemaVersion: "1.0",
+                    formId: "order:items-draft",
+                    nodes: itemGroup.nodes,
+                },
+                {
+                    registry,
+                    subtree: {
+                        parent: parentRes.schema,
+                        mountPath: asSchemaPath("items"),
+                    },
+                },
+            );
+
+            expect(childRes.ok).toBe(true);
+            if (!childRes.ok) return;
+
+            expect(childRes.schema.subtreeMount).toEqual({
+                mountPath: asSchemaPath("items"),
+                rowScope: asSchemaPath("items[*]"),
+            });
+            expect(childRes.schema.externalDeps).toEqual(
+                new Set([
+                    asSchemaPath("items[*].sku"),
+                    asSchemaPath("taxRate"),
+                    asSchemaPath("discount"),
+                ]),
+            );
+            // External effect targeting `/summary` is captured and suppressed from local edges;
+            // local effect targeting `$row.sku` stays in local edges.
+            expect(childRes.schema.externalEffects).toEqual([
+                {
+                    source: asSchemaPath("qty"),
+                    target: asSchemaPath("summary"),
+                    action: "set",
+                    on: "change",
+                    isOnSelect: false,
+                },
+            ]);
+            expect(
+                childRes.schema.edges.some(
+                    (e) => e.from === "qty" && e.to === "sku",
+                ),
+            ).toBe(true);
+            expect(childRes.schema.edges.some((e) => e.to === "summary")).toBe(
+                false,
+            );
+            // Local `discount` edge exists for `$row.discount` while parent `../discount` is external.
+            expect(
+                childRes.schema.edges.some(
+                    (e) =>
+                        e.from === "discount" &&
+                        e.to === "total" &&
+                        e.toFacet === "computed",
+                ),
+            ).toBe(true);
+            expect(
+                childRes.schema.externalEdges?.some(
+                    (e) =>
+                        e.from === "discount" &&
+                        e.to === "total" &&
+                        e.toFacet === "computed",
+                ),
+            ).toBe(true);
+        });
+
+        it("compiles a scalar array item subtree and rejects non-array mountPath", () => {
+            const parentSchema: FormSchema = {
+                schemaVersion: "1.0",
+                formId: "scalar-test",
+                nodes: [
+                    { kind: "field", id: "prefix", fieldType: "text" },
+                    {
+                        kind: "array",
+                        id: "tags",
+                        item: {
+                            kind: "field",
+                            id: "tag",
+                            fieldType: "text",
+                            validations: [
+                                {
+                                    type: "expr",
+                                    value: {
+                                        lang: "json-logic",
+                                        expr: {
+                                            "!=": [
+                                                { var: "." },
+                                                { var: "../prefix" },
+                                            ],
+                                        },
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                ],
+            };
+            const registry = {
+                evaluators: new Map([["json-logic", stubJsonLogic]]),
+            };
+            const parentRes = compileSchema(parentSchema, { registry });
+            expect(parentRes.ok).toBe(true);
+            if (!parentRes.ok) return;
+
+            const tagsArray = parentSchema.nodes[1] as ArrayNode;
+            const childRes = compileSchema(
+                {
+                    schemaVersion: "1.0",
+                    formId: "scalar-test:tags-draft",
+                    nodes: [tagsArray.item],
+                },
+                {
+                    registry,
+                    subtree: {
+                        parent: parentRes.schema,
+                        mountPath: asSchemaPath("tags"),
+                    },
+                },
+            );
+            expect(childRes.ok).toBe(true);
+            if (!childRes.ok) return;
+            expect(childRes.schema.subtreeMount).toEqual({
+                mountPath: asSchemaPath("tags"),
+                rowScope: asSchemaPath("tags[*]"),
+                scalarItemPath: asSchemaPath("tag"),
+            });
+            expect(childRes.schema.externalDeps).toEqual(
+                new Set([asSchemaPath("prefix")]),
+            );
+
+            const badRes = compileSchema(
+                {
+                    schemaVersion: "1.0",
+                    formId: "bad",
+                    nodes: [],
+                },
+                {
+                    registry,
+                    subtree: {
+                        parent: parentRes.schema,
+                        mountPath: asSchemaPath("prefix"),
+                    },
+                },
+            );
+            expect(badRes.ok).toBe(false);
+            expect(badRes.diagnostics[0]?.code).toBe("E_UNKNOWN_PATH");
         });
     });
 });

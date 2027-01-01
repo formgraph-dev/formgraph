@@ -454,3 +454,77 @@ export function applyDropOnContainer(
           }
         : null;
 }
+
+export type ArrayDisplayVariant = "cards" | "table";
+
+export function getArrayDisplayVariant(node: Node): ArrayDisplayVariant {
+    if (node.kind !== "array") return "cards";
+    const ui = node.ui as { readonly variant?: unknown } | undefined;
+    return ui?.variant === "table" ? "table" : "cards";
+}
+
+export function withArrayDisplayVariant(
+    node: Node,
+    variant: ArrayDisplayVariant,
+): Node {
+    if (node.kind !== "array") return node;
+    const prevUi =
+        node.ui && typeof node.ui === "object" && !Array.isArray(node.ui)
+            ? { ...(node.ui as Record<string, unknown>) }
+            : {};
+    if (variant === "table") {
+        prevUi["variant"] = "table";
+    } else {
+        delete prevUi["variant"];
+    }
+    const next = { ...node } as Record<string, unknown>;
+    if (Object.keys(prevUi).length > 0) {
+        next["ui"] = prevUi;
+    } else {
+        delete next["ui"];
+    }
+    return next as unknown as Node;
+}
+
+export type ArrayDraftRowsMode = "inline" | "dialog" | "sidesheet";
+
+export function getArrayDraftRowsMode(node: Node): ArrayDraftRowsMode {
+    if (node.kind !== "array") return "inline";
+    const opts = (
+        node.pluginOptions as Readonly<Record<string, unknown>> | undefined
+    )?.["draft-rows@1"] as { readonly surface?: unknown } | undefined;
+    if (!opts) return "inline";
+    return opts.surface === "sidesheet" ? "sidesheet" : "dialog";
+}
+
+export function withArrayDraftRowsMode(
+    node: Node,
+    mode: ArrayDraftRowsMode,
+): Node {
+    if (node.kind !== "array") return node;
+    const prevOpts =
+        node.pluginOptions &&
+        typeof node.pluginOptions === "object" &&
+        !Array.isArray(node.pluginOptions)
+            ? { ...(node.pluginOptions as Record<string, unknown>) }
+            : {};
+    if (mode === "inline") {
+        delete prevOpts["draft-rows@1"];
+    } else {
+        const existing =
+            prevOpts["draft-rows@1"] &&
+            typeof prevOpts["draft-rows@1"] === "object" &&
+            !Array.isArray(prevOpts["draft-rows@1"])
+                ? { ...(prevOpts["draft-rows@1"] as Record<string, unknown>) }
+                : {};
+        existing["surface"] = mode;
+        prevOpts["draft-rows@1"] = existing;
+    }
+    const next = { ...node } as Record<string, unknown>;
+    if (Object.keys(prevOpts).length > 0) {
+        next["pluginOptions"] = prevOpts;
+    } else {
+        delete next["pluginOptions"];
+    }
+    return next as unknown as Node;
+}

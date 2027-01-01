@@ -29,7 +29,7 @@ import {
     type ScopeState,
 } from "@formgraph/engine/core";
 import type { FormEngine } from "@formgraph/engine/core";
-import type { DataPath, Json } from "@formgraph/schema";
+import type { DataPath, Json, RowKey } from "@formgraph/schema";
 import {
     computed,
     getCurrentScope,
@@ -470,6 +470,13 @@ export function useFormScopeController<T = ScopeState>(
 export interface UseFormArrayResult<T = ArrayState> {
     readonly state: Readonly<ShallowRef<T>>;
     readonly controller: ComputedRef<ArrayController>;
+    readonly keyAt: (index: number) => RowKey | undefined;
+    readonly indexOf: (key: RowKey) => number;
+    readonly set: (
+        target: number | RowKey,
+        value: Json,
+        opts?: ArrayMutationOptions,
+    ) => void;
     readonly append: (value?: Json, opts?: ArrayMutationOptions) => void;
     readonly insert: (
         index: number,
@@ -552,6 +559,15 @@ export function useFormArray<T = ArrayState>(
     return {
         state,
         controller,
+        keyAt: (index: number) => controller.value.keyAt(index),
+        indexOf: (key: RowKey) => controller.value.indexOf(key),
+        set: (
+            target: number | RowKey,
+            value: Json,
+            opts?: ArrayMutationOptions,
+        ) => {
+            controller.value.set(target, value, opts);
+        },
         append: (value?: Json, opts?: ArrayMutationOptions) => {
             controller.value.append(value, opts);
         },

@@ -178,49 +178,74 @@ Macro: `reset-when` lets you declare it on the target instead.
 
 ## 7. Draft rows (edit, then save or cancel)
 
-Edit the row in a **separate engine instance** seeded with the row's value, then write it back:
+Use the unprivileged first-party **`@formgraph/plugins/draft-rows`** plugin to edit an array row in an isolated child `FormEngine` mounted against the parent engine via `parentScope`, then commit atomically or cancel:
 
 ```ts
-// host code: buildRowSchema wraps the array's `item` node in a FormSchema with the same
-// formId suffix and schemaVersion, and no serializeAs / inbound transformer, so the row's
-// form values load unchanged.
-const rowSchema = buildRowSchema(contract, "/addresses");
-const rows = engine.array("/addresses");
-const key = rows.keyAt(index); // capture identity and value together, before any await
-if (!key) throw new Error("Row no longer exists");
-const rowValue = engine.getValues(`addresses[${index}]` as DataPath);
-const loadedRow = await loadSchema(rowSchema, { registry });
-if (!loadedRow.ok) throw new SchemaLoadError(loadedRow.diagnostics);
-const rowEngine = createFormEngine({
-    schema: loadedRow.schema,
-    registry,
-    context: { parent: engine.getValues() }, // whatever the row's expressions read as $context.parent
+import { createFormEngineFrom, createRegistry } from "@formgraph/engine";
+import { draftRows } from "@formgraph/plugins/draft-rows";
+import { defineSchema } from "@formgraph/schema";
+
+const registry = createRegistry({
+    plugins: [draftRows],
 });
-try {
-    await rowEngine.ready;
-    await rowEngine.reload({ entity: rowValue }); // row value becomes `loaded`, so dirty works
-    // … show editor and await the user's save decision …
-    if ((await rowEngine.validate()).ok) {
-        const currentIndex = rows.rows.get().indexOf(key);
-        if (currentIndex < 0) throw new Error("Row was removed while editing");
-        const currentRow = engine.getValues(
-            `addresses[${currentIndex}]` as DataPath,
-        );
-        if (!deepEqual(currentRow, rowValue))
-            throw new Error(
-                "Row changed while editing: reopen or merge before saving",
-            );
-        rows.set(key, rowEngine.getValues()); // same row after reorders; values, not serialized payload
-    }
-} finally {
-    rowEngine.dispose();
-}
-// on cancel: rowEngine.dispose()
+
+const schema = defineSchema(registry, {
+    schemaVersion: "1.0",
+    formId: "order",
+    nodes: [
+        { kind: "field", id: "discount", fieldType: "number" },
+        {
+            kind: "array",
+            id: "items",
+            pluginOptions: {
+                "draft-rows@1": {
+                    surface: "sidesheet",      // or "dialog" (default)
+                    conflictPolicy: "reject",  // or "overwrite"
+                    summaryFields: ["sku", "qty", "total"],
+                },
+            },
+            item: {
+                kind: "group",
+                id: "row",
+                nodes: [
+                    { kind: "field", id: "sku", fieldType: "text" },
+                    { kind: "field", id: "qty", fieldType: "number" },
+                    {
+                        kind: "field",
+                        id: "total",
+                        fieldType: "number",
+                        computed: {
+                            expr: {
+                                lang: "json-logic",
+                                expr: {
+                                    "*": [
+                                        { var: "$row.qty" },
+                                        { "-": [1, { var: "../discount" }] },
+                                    ],
+                                },
+                            },
+                        },
+                    },
+                ],
+            },
+        },
+    ],
+});
+
+const engine = await createFormEngineFrom(schema, { registry });
+const handle = await engine.draftRows().open("items", 0); // or `null` to draft a new row
+// Render `handle.engine` inside a Dialog, SideSheet, or route.
+const result = await handle.commit(); // validates (including async), checks conflicts, and writes atomically by RowKey
+// On cancel: handle.cancel()
 ```
 
-**Limitation:** `../` and `/` references inside the row can't reach the parent form. Pass the parent values the row needs through `context` (and refer to them as `$context.parent.x`), or use inline editing.
+Under the hood, `@formgraph/plugins/draft-rows` composes three headless core primitives:
 
-`deepEqual` is a host equality helper (for example `dequal`, as in §17). A changed row is an explicit conflict: this example refuses to overwrite it; the host must reopen the editor on the new row or merge and validate the result. Identity lookup, comparison and `rows.set` have no intervening await.
+1. **`compileSchema(..., { subtree: { parent, mountPath } })`** (`@formgraph/schema`): compiles the array item subtree with its original `scopeAncestors` (`$row`, `$index`, `../`, `/`, and `[*]` wildcards) without AST rewriting, partitioning external reads into `externalDeps` / `externalEdges` and suppressing out-of-subtree `externalEffects`.
+2. **`createFormEngine({ ..., parentScope: { parent, arrayPath, rowKey } })`** (`@formgraph/engine`): evaluates expressions and `ValidatorContext.getValue` against a shallow-copied parent spine with the draft row overlaid at live `indexOf(rowKey)`, inherits the parent's registry and context, and subscribes to targeted parent commits for `externalDeps` only.
+3. **`ArrayController.keyAt` / `indexOf` / `set(rowKey, value)`** (`@formgraph/engine`): commits the validated draft back to the parent row atomically while preserving its `RowKey` identity across reorders.
+
+Custom hosts can also compose those three primitives directly when they need custom orchestration (such as multi-row simultaneous drafts or custom merge policies).
 
 ## 8. View mode / read-only review page
 

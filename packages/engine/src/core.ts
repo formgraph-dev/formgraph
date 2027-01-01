@@ -59,6 +59,7 @@ export {
     type ContentState,
     createFormEngine,
     type CreateFormEngineOptions,
+    type ParentScopeOptions,
     type EngineRegistry,
     type EngineState,
     type ExportStateOptions,

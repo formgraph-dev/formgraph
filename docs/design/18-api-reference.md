@@ -69,8 +69,15 @@ interface FormEngineOptions<R extends Registry = Registry, C = unknown, O extend
   server?: boolean;                               // explicit server-safe mode, default false; no window detection (09 §9)
   idPrefix?: string;                              // FieldIds prefix (11 §8)
   testIds?: { prefix?: string; format?: (path: DataPath) => string } | false;   // e2e selectors, state.testId (11 §8.1)
+  parentScope?: ParentScopeOptions;               // mount child engine against a parent array row (16 §7)
   onSubmitFailed?(result: SubmitResult & { ok: false }): void;   // every failed submit; adapters install a default (11 §8)
   onDiagnostic?(d: Diagnostic): void;             // runtime diagnostics (17 §1)
+}
+
+interface ParentScopeOptions {
+  parent: FormEngine;                             // parent engine (composable recursively for nested drafts)
+  arrayPath: DataPath | string;                   // concrete array DataPath in `parent`
+  rowKey: RowKey | null;                          // live RowKey being edited, or `null` for a new draft row
 }
 ```
 
@@ -176,9 +183,10 @@ interface ArrayHandle {                                         // engine.array(
   insert(at?: number, row?: Json): RowKey;                      // position; default append; returns the new key
   remove(key: RowKey): void;
   move(key: RowKey, to: number): void;                          // which row by key, where by position
-  set(key: RowKey, row: Json): void;
+  set(target: number | RowKey, row: Json): void;
   replace(rows: Json[]): void;                                  // keys matched by identityKey if configured, else new
   keyAt(index: number): RowKey | undefined;
+  indexOf(key: RowKey): number;
 }
 
 interface FieldController<V = Json> {                           // 11 §2
@@ -271,6 +279,7 @@ drafts: PluginFactory<'drafts', void, {                                         
   restore(snapshot: Snapshot, opts?: { onStale?: 'conflict' | 'keep-draft' | 'drop' }): Promise<RestoreResult>;
 }>;
 wizard: PluginFactory<'wizard', void, { wizard(): WizardController }>;                                       // 11 §5
+draftRows: PluginFactory<'draft-rows', void, { draftRows(): DraftRowsController }>;                          // opt-in, `@formgraph/plugins/draft-rows` (16 §7)
 assets: PluginFactory<'assets', void>; icu: PluginFactory<'icu', void>;
 debug: PluginFactory<'debug', DebugOptions | void, { debug: DebugApi }>;   // opt-in, `@formgraph/engine/plugins/debug`; never installed by either entry (22 §4)
 

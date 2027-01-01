@@ -12,6 +12,7 @@ export default createConfig({
                 entry: {
                     index: "src/index.ts",
                     wizard: "src/wizard/index.ts",
+                    "draft-rows": "src/draft-rows/index.ts",
                 },
                 formats: ["es", "cjs"],
                 fileName: (format, entryName) =>

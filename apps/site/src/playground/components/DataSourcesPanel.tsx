@@ -17,6 +17,7 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
+import { moveArrayItem } from "../dataGrid";
 import type {
     MockOptionItem,
     MockProviderConfig,
@@ -24,6 +25,7 @@ import type {
 } from "../dataSources";
 import { ActionTooltip } from "./ActionTooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { EditableDataGrid, type DataGridColumn } from "./EditableDataGrid";
 import { InspectorSection } from "./InspectorSection";
 
 const panelStyles = css({
@@ -65,26 +67,6 @@ const listStyles = css({
     display: "flex",
     flexDirection: "column",
     gap: "0.65rem",
-});
-
-const optionsListStyles = css({
-    display: "flex",
-    flexDirection: "column",
-    gap: "0.45rem",
-});
-
-const optionRowStyles = css({
-    display: "grid",
-    gridTemplateColumns: "1fr 1fr auto",
-    alignItems: "center",
-    gap: "0.45rem",
-});
-
-const optionRowWithParentStyles = css({
-    display: "grid",
-    gridTemplateColumns: "1fr 1fr 0.85fr auto",
-    alignItems: "center",
-    gap: "0.45rem",
 });
 
 const sectionLabelStyles = css({
@@ -362,6 +344,82 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                                         }));
                                     };
 
+                                    const moveOption = (
+                                        from: number,
+                                        to: number,
+                                    ) => {
+                                        updateProvider(idx(), (cur) => ({
+                                            ...cur,
+                                            options: moveArrayItem(
+                                                cur.options,
+                                                from,
+                                                to,
+                                            ),
+                                        }));
+                                    };
+
+                                    const optionColumns =
+                                        (): readonly DataGridColumn<MockOptionItem>[] => [
+                                            {
+                                                id: "label",
+                                                header: "Label",
+                                                kind: "text",
+                                                placeholder: "Option label",
+                                                getValue: (row) => row.label,
+                                                setValue: (_row, label) => ({
+                                                    label,
+                                                }),
+                                            },
+                                            {
+                                                id: "value",
+                                                header: "Value",
+                                                kind: "text",
+                                                placeholder: "option-value",
+                                                getValue: (row) => row.value,
+                                                setValue: (_row, value) => ({
+                                                    value,
+                                                }),
+                                                validate: (
+                                                    row,
+                                                    rowIdx,
+                                                    rows,
+                                                ) => {
+                                                    const v = row.value.trim();
+                                                    if (!v) {
+                                                        return "Option value is required.";
+                                                    }
+                                                    const duplicate = rows.some(
+                                                        (other, i) =>
+                                                            i !== rowIdx &&
+                                                            other.value.trim() ===
+                                                                v &&
+                                                            (other.parent ??
+                                                                "") ===
+                                                                (row.parent ??
+                                                                    ""),
+                                                    );
+                                                    return duplicate
+                                                        ? `Duplicate value "${v}".`
+                                                        : undefined;
+                                                },
+                                            },
+                                            {
+                                                id: "parent",
+                                                header: "Parent",
+                                                kind: "text",
+                                                width: "26%",
+                                                placeholder: "us",
+                                                hidden: !hasParent(),
+                                                getValue: (row) =>
+                                                    row.parent ?? "",
+                                                setValue: (_row, parent) => ({
+                                                    parent:
+                                                        parent.trim() ||
+                                                        undefined,
+                                                }),
+                                            },
+                                        ];
+
                                     return (
                                         <InspectorSection
                                             title={provider().id}
@@ -465,121 +523,17 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                                             >
                                                 Options
                                             </Text>
-                                            <div class={optionsListStyles}>
-                                                <For
-                                                    each={provider().options}
-                                                    keyed={false}
-                                                >
-                                                    {(opt, optIdx) => (
-                                                        <div
-                                                            class={
-                                                                hasParent()
-                                                                    ? optionRowWithParentStyles
-                                                                    : optionRowStyles
-                                                            }
-                                                        >
-                                                            <TextField
-                                                                variant="outlined"
-                                                                label="Label"
-                                                                value={
-                                                                    opt().label
-                                                                }
-                                                                onValueChange={(
-                                                                    d,
-                                                                ) =>
-                                                                    updateOption(
-                                                                        optIdx,
-                                                                        {
-                                                                            label: d.value,
-                                                                        },
-                                                                    )
-                                                                }
-                                                            />
-                                                            <TextField
-                                                                variant="outlined"
-                                                                label="Value"
-                                                                value={
-                                                                    opt().value
-                                                                }
-                                                                onValueChange={(
-                                                                    d,
-                                                                ) =>
-                                                                    updateOption(
-                                                                        optIdx,
-                                                                        {
-                                                                            value: d.value,
-                                                                        },
-                                                                    )
-                                                                }
-                                                            />
-                                                            <Show
-                                                                when={hasParent()}
-                                                            >
-                                                                <TextField
-                                                                    variant="outlined"
-                                                                    label="Parent"
-                                                                    placeholder="us"
-                                                                    value={
-                                                                        opt()
-                                                                            .parent ??
-                                                                        ""
-                                                                    }
-                                                                    onValueChange={(
-                                                                        d,
-                                                                    ) =>
-                                                                        updateOption(
-                                                                            optIdx,
-                                                                            {
-                                                                                parent:
-                                                                                    d.value.trim() ||
-                                                                                    undefined,
-                                                                            },
-                                                                        )
-                                                                    }
-                                                                />
-                                                            </Show>
-                                                            <ActionTooltip text="Remove option">
-                                                                <IconButton
-                                                                    type="button"
-                                                                    size="xsmall"
-                                                                    color="error"
-                                                                    aria-label={`Remove option ${opt().label || optIdx + 1}`}
-                                                                    icon={
-                                                                        <LucideIcon
-                                                                            icon={
-                                                                                Trash2
-                                                                            }
-                                                                            size={
-                                                                                15
-                                                                            }
-                                                                        />
-                                                                    }
-                                                                    onClick={() =>
-                                                                        removeOption(
-                                                                            optIdx,
-                                                                        )
-                                                                    }
-                                                                />
-                                                            </ActionTooltip>
-                                                        </div>
-                                                    )}
-                                                </For>
-                                                <div>
-                                                    <Button
-                                                        type="button"
-                                                        variant="tonal"
-                                                        size="small"
-                                                        label="Add option"
-                                                        icon={
-                                                            <LucideIcon
-                                                                icon={Plus}
-                                                                size={15}
-                                                            />
-                                                        }
-                                                        onClick={addOption}
-                                                    />
-                                                </div>
-                                            </div>
+                                            <EditableDataGrid
+                                                ariaLabel={`${provider().id} options`}
+                                                columns={optionColumns()}
+                                                rows={provider().options}
+                                                addLabel="Add option"
+                                                emptyText="No options yet. Click “Add option” to add one."
+                                                onUpdateRow={updateOption}
+                                                onAddRow={addOption}
+                                                onRemoveRow={removeOption}
+                                                onMoveRow={moveOption}
+                                            />
                                         </InspectorSection>
                                     );
                                 }}

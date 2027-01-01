@@ -1,6 +1,11 @@
-import { asDataPath, type RowKey } from "@formgraph/schema";
+import {
+    asDataPath,
+    type FormSchemaInput,
+    type RowKey,
+} from "@formgraph/schema";
 import { describe, expect, it } from "vitest";
 
+import { createFormEngine } from "./engine.js";
 import { EngineDiagnosticError } from "./origins.js";
 import { FormStore } from "./store.js";
 
@@ -478,5 +483,97 @@ describe("ArrayHandle and atomic array row keys", () => {
             unsubRows();
             unsub();
         }
+    });
+});
+
+describe("ArrayController keyAt, indexOf, and set", () => {
+    it("exposes keyAt, indexOf, and atomic set preserving RowKey across scalar, group, and nested-array rows", () => {
+        const schema: FormSchemaInput = {
+            formId: "array-ctrl-test",
+            schemaVersion: "1.0",
+            nodes: [
+                {
+                    kind: "array",
+                    id: "tags",
+                    item: { kind: "field", id: "tag", fieldType: "text" },
+                },
+                {
+                    kind: "array",
+                    id: "items",
+                    item: {
+                        kind: "group",
+                        id: "row",
+                        nodes: [
+                            { kind: "field", id: "name", fieldType: "text" },
+                            { kind: "field", id: "qty", fieldType: "number" },
+                            {
+                                kind: "array",
+                                id: "sub",
+                                item: {
+                                    kind: "field",
+                                    id: "label",
+                                    fieldType: "text",
+                                },
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+
+        const engine = createFormEngine({
+            schema,
+            values: {
+                tags: ["alpha", "beta"],
+                items: [
+                    { name: "Widget", qty: 2, sub: ["a", "b"] },
+                    { name: "Gadget", qty: 5, sub: ["c"] },
+                ],
+            },
+        });
+
+        const tagsCtrl = engine.array("tags");
+        const tagKey0 = tagsCtrl.keyAt(0);
+        expect(tagKey0).toBeDefined();
+        expect(tagsCtrl.indexOf(tagKey0!)).toBe(0);
+        expect(tagsCtrl.keyAt(99)).toBeUndefined();
+        expect(tagsCtrl.indexOf("#k99999" as RowKey)).toBe(-1);
+
+        tagsCtrl.set(0, "alpha-updated");
+        expect(engine.getValue("tags[0]")).toBe("alpha-updated");
+        expect(tagsCtrl.keyAt(0)).toBe(tagKey0);
+
+        const itemsCtrl = engine.array("items");
+        const rowKey0 = itemsCtrl.keyAt(0)!;
+        const rowKey1 = itemsCtrl.keyAt(1)!;
+        expect(itemsCtrl.indexOf(rowKey0)).toBe(0);
+        expect(itemsCtrl.indexOf(rowKey1)).toBe(1);
+
+        // Move row 0 to index 1, then replace it by RowKey.
+        itemsCtrl.move(0, 1);
+        expect(itemsCtrl.indexOf(rowKey0)).toBe(1);
+        itemsCtrl.set(rowKey0, {
+            name: "Widget Pro",
+            qty: 10,
+            sub: ["x", "y", "z"],
+        });
+
+        expect(itemsCtrl.keyAt(1)).toBe(rowKey0);
+        expect(engine.getValue("items[1]")).toEqual({
+            name: "Widget Pro",
+            qty: 10,
+            sub: ["x", "y", "z"],
+        });
+        expect(engine.getValue("items[0].name")).toBe("Gadget");
+
+        // Unknown RowKey and out-of-bounds index throw E_UNKNOWN_PATH.
+        expect(() =>
+            itemsCtrl.set("#k99999" as RowKey, { name: "x", qty: 1, sub: [] }),
+        ).toThrow(EngineDiagnosticError);
+        expect(() => itemsCtrl.set(99, { name: "x", qty: 1, sub: [] })).toThrow(
+            EngineDiagnosticError,
+        );
+
+        engine.dispose();
     });
 });

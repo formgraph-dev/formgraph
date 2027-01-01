@@ -180,6 +180,35 @@ export interface CompiledEdge {
 
 export type GraphNodeKey = `${string}::${Facet}`;
 
+export interface SubtreeCompileOptions {
+    /** Compiled parent schema containing the mounted array node. */
+    readonly parent: CompiledSchema;
+    /** SchemaPath of the array node in `parent` (e.g. `"items"` or `"sections[*].items"`). */
+    readonly mountPath: SchemaPath;
+}
+
+export interface CompiledSubtreeMount {
+    readonly mountPath: SchemaPath;
+    readonly rowScope: SchemaPath;
+    /** Local root field SchemaPath when the mounted array item is a scalar field. */
+    readonly scalarItemPath?: SchemaPath;
+}
+
+export interface CompiledExternalEdge {
+    readonly from: SchemaPath;
+    readonly to: SchemaPath;
+    readonly toFacet: Facet;
+    readonly aggregate?: boolean;
+}
+
+export interface CompiledExternalEffect {
+    readonly source: SchemaPath;
+    readonly target: SchemaPath;
+    readonly action: Effect["action"];
+    readonly on?: Effect["on"];
+    readonly isOnSelect: boolean;
+}
+
 export interface CompiledSchema<C = unknown> {
     readonly [schemaTypes]?: C;
     readonly formId: string;
@@ -195,6 +224,10 @@ export interface CompiledSchema<C = unknown> {
     readonly pointers: ReadonlyMap<string, string>;
     readonly textFormat?: unknown;
     readonly textFormatCustom?: boolean;
+    readonly subtreeMount?: CompiledSubtreeMount;
+    readonly externalDeps?: ReadonlySet<SchemaPath>;
+    readonly externalEdges?: readonly CompiledExternalEdge[];
+    readonly externalEffects?: readonly CompiledExternalEffect[];
 }
 
 export interface CompileSchemaOptions {
@@ -208,6 +241,8 @@ export interface CompileSchemaOptions {
     readonly sources?: ReadonlyMap<string, MacroSource>;
     readonly textFormat?: unknown;
     readonly textFormatCustom?: boolean;
+    /** Compile as an array-item subtree mounted against a parent CompiledSchema. */
+    readonly subtree?: SubtreeCompileOptions;
 }
 
 export type CompileSchemaResult =
@@ -815,7 +850,52 @@ export function compileSchema(
     const allow = opts.allow;
     const pointers = opts.pointers;
     const sources = opts.sources;
+    const subtree = opts.subtree;
     const diagnostics: Diagnostic[] = [];
+
+    const EXT_PREFIX = "\0ext:";
+    let subtreeMount: CompiledSubtreeMount | undefined;
+    let subtreeParentAncestors: readonly SchemaPath[] | undefined;
+    let subtreeRowScope: SchemaPath | undefined;
+    let subtreeScalarItemPath: SchemaPath | undefined;
+    const externalDeps = new Set<SchemaPath>();
+    const externalEdges: CompiledExternalEdge[] = [];
+    const externalEffects: CompiledExternalEffect[] = [];
+
+    if (subtree !== undefined) {
+        const mountNode = subtree.parent.nodes.get(subtree.mountPath);
+        if (!mountNode || mountNode.kind !== "array") {
+            diagnostics.push(
+                createDiagnostic(
+                    "E_UNKNOWN_PATH",
+                    "compile",
+                    `Subtree mountPath '${subtree.mountPath}' does not match an array node in the parent schema.`,
+                    {
+                        location: {
+                            pointer: "/nodes",
+                            schemaPath: subtree.mountPath,
+                        },
+                    },
+                ),
+            );
+            return { ok: false, diagnostics };
+        }
+        subtreeRowScope = joinSchemaPath(subtree.mountPath, "[*]");
+        subtreeParentAncestors = [...mountNode.scopeAncestors, subtreeRowScope];
+        if (
+            mountNode.node.kind === "array" &&
+            mountNode.node.item.kind === "field"
+        ) {
+            subtreeScalarItemPath = mountNode.node.item.id as SchemaPath;
+        }
+        subtreeMount = {
+            mountPath: subtree.mountPath,
+            rowScope: subtreeRowScope,
+            ...(subtreeScalarItemPath !== undefined
+                ? { scalarItemPath: subtreeScalarItemPath }
+                : {}),
+        };
+    }
 
     const nodes = new Map<SchemaPath, MutableCompiledNode>();
     const dataPaths = new Set<SchemaPath>();
@@ -1324,6 +1404,54 @@ export function compileSchema(
     }
 
     // Pass 2: Resolve expressions, paths, implied rules, registry IDs, ranges, regexes, and build edges.
+    const knownPathsForResolve: ReadonlySet<SchemaPath> = (() => {
+        if (!subtree || !subtreeRowScope) {
+            return dataPaths;
+        }
+        const merged = new Set<SchemaPath>(subtree.parent.dataPaths);
+        merged.add(subtreeRowScope);
+        for (const dp of dataPaths) {
+            if (dp === ROOT_SCHEMA_PATH || dp === subtreeScalarItemPath) {
+                merged.add(subtreeRowScope);
+            } else {
+                merged.add(joinSchemaPath(subtreeRowScope, dp));
+            }
+        }
+        return merged;
+    })();
+
+    function effectiveAncestors(
+        compiledNode: MutableCompiledNode,
+    ): readonly SchemaPath[] {
+        if (!subtreeParentAncestors || !subtreeRowScope) {
+            return compiledNode.scopeAncestors;
+        }
+        if (compiledNode.scopeAncestors.length <= 1) {
+            return subtreeParentAncestors;
+        }
+        return [
+            ...subtreeParentAncestors,
+            ...compiledNode.scopeAncestors
+                .slice(1)
+                .map((anc) => joinSchemaPath(subtreeRowScope!, anc)),
+        ];
+    }
+
+    function toLocalSubtreePath(parentPath: SchemaPath): SchemaPath | null {
+        if (!subtreeRowScope) {
+            return parentPath;
+        }
+        if (parentPath === subtreeRowScope) {
+            return subtreeScalarItemPath ?? ROOT_SCHEMA_PATH;
+        }
+        const prefix = `${subtreeRowScope}.`;
+        if (parentPath.startsWith(prefix)) {
+            const local = parentPath.slice(prefix.length) as SchemaPath;
+            return dataPaths.has(local) ? local : null;
+        }
+        return null;
+    }
+
     const edges: CompiledEdge[] = [];
     const optionsDepsByNode = new Map<SchemaPath, Set<SchemaPath>>();
     const onSelectTargets: Array<{
@@ -1545,12 +1673,12 @@ export function compileSchema(
                     }
                     const resolved = resolvePathRef(
                         parsed.parsed,
-                        ctx.compiledNode.scopeAncestors,
+                        effectiveAncestors(ctx.compiledNode),
                         {
                             mode: "read",
                             pointer: mappedPtr,
                             schemaPath: ctx.compiledNode.schemaPath,
-                            knownPaths: dataPaths,
+                            knownPaths: knownPathsForResolve,
                         },
                     );
                     if (!resolved.ok) {
@@ -1558,12 +1686,33 @@ export function compileSchema(
                         continue;
                     }
                     if (resolved.resolved.kind === "node") {
-                        resolvedDeps.push(resolved.resolved.schemaPath);
-                        if (
+                        const isAggregate =
                             parsed.parsed.kind === "absolute" &&
-                            parsed.parsed.hasWildcard
-                        ) {
-                            aggregateDeps.add(resolved.resolved.schemaPath);
+                            parsed.parsed.hasWildcard;
+                        if (subtree) {
+                            const local = toLocalSubtreePath(
+                                resolved.resolved.schemaPath,
+                            );
+                            if (local !== null) {
+                                resolvedDeps.push(local);
+                                if (isAggregate) {
+                                    aggregateDeps.add(local);
+                                    const extToken = `${EXT_PREFIX}${resolved.resolved.schemaPath}`;
+                                    resolvedDeps.push(extToken);
+                                    aggregateDeps.add(extToken);
+                                }
+                            } else {
+                                const extToken = `${EXT_PREFIX}${resolved.resolved.schemaPath}`;
+                                resolvedDeps.push(extToken);
+                                if (isAggregate) {
+                                    aggregateDeps.add(extToken);
+                                }
+                            }
+                        } else {
+                            resolvedDeps.push(resolved.resolved.schemaPath);
+                            if (isAggregate) {
+                                aggregateDeps.add(resolved.resolved.schemaPath);
+                            }
                         }
                     } else if (resolved.resolved.root === "context") {
                         resolvedDeps.push(resolved.resolved.target);
@@ -1633,7 +1782,7 @@ export function compileSchema(
         }
         const resolved = resolvePathRef(
             parsed.parsed,
-            compiledNode.scopeAncestors,
+            effectiveAncestors(compiledNode),
             {
                 mode,
                 ...(extra?.allowWildcardWrite
@@ -1641,16 +1790,24 @@ export function compileSchema(
                     : {}),
                 pointer: mappedPtr,
                 schemaPath: compiledNode.schemaPath,
-                knownPaths: dataPaths,
+                knownPaths: knownPathsForResolve,
             },
         );
         if (!resolved.ok) {
             diagnostics.push(resolved.diagnostic);
             return null;
         }
-        return resolved.resolved.kind === "node"
-            ? resolved.resolved.schemaPath
-            : resolved.resolved.target;
+        if (resolved.resolved.kind !== "node") {
+            return resolved.resolved.target;
+        }
+        if (subtree) {
+            const local = toLocalSubtreePath(resolved.resolved.schemaPath);
+            if (local === null) {
+                return `${EXT_PREFIX}${resolved.resolved.schemaPath}`;
+            }
+            return local;
+        }
+        return resolved.resolved.schemaPath;
     }
 
     function compileTextParams(
@@ -1750,7 +1907,11 @@ export function compileSchema(
                     if (dataPaths.has(resolved as SchemaPath)) {
                         addOptionsDep(target, resolved as SchemaPath);
                     }
-                    const parentNode = nodes.get(resolved as SchemaPath);
+                    const parentNode = resolved.startsWith(EXT_PREFIX)
+                        ? subtree?.parent.nodes.get(
+                              resolved.slice(EXT_PREFIX.length) as SchemaPath,
+                          )
+                        : nodes.get(resolved as SchemaPath);
                     if (
                         parentNode?.kind === "field" &&
                         parentNode.fieldType === "multi-choice"
@@ -1821,18 +1982,27 @@ export function compileSchema(
                         if (!parsed.ok) continue;
                         const resolved = resolvePathRef(
                             parsed.parsed,
-                            compiledNode.scopeAncestors,
+                            effectiveAncestors(compiledNode),
                             {
                                 mode: "read",
                                 pointer: mapPointer(`${pointer}/key`, pointers),
                                 schemaPath: target,
-                                knownPaths: dataPaths,
+                                knownPaths: knownPathsForResolve,
                             },
                         );
                         if (!resolved.ok || resolved.resolved.kind !== "node") {
                             continue;
                         }
-                        const depNode = nodes.get(resolved.resolved.schemaPath);
+                        const depNode = subtree
+                            ? (subtree.parent.nodes.get(
+                                  resolved.resolved.schemaPath,
+                              ) ??
+                              nodes.get(
+                                  toLocalSubtreePath(
+                                      resolved.resolved.schemaPath,
+                                  ) ?? resolved.resolved.schemaPath,
+                              ))
+                            : nodes.get(resolved.resolved.schemaPath);
                         if (
                             depNode?.kind === "field" &&
                             depNode.fieldType === "multi-choice"
@@ -2172,7 +2342,9 @@ export function compileSchema(
                         "read",
                     );
                     if (resolved !== null) {
-                        compiledParam = resolved;
+                        compiledParam = resolved.startsWith(EXT_PREFIX)
+                            ? resolved.slice(EXT_PREFIX.length)
+                            : resolved;
                         edges.push({
                             from: resolved,
                             fromFacet: "value",
@@ -2262,17 +2434,41 @@ export function compileSchema(
                         "read",
                     );
                     if (resolved !== null) {
+                        const isAgg =
+                            depRef.startsWith("/") &&
+                            (resolved.includes("[*]") ||
+                                depRef.includes("[*]"));
                         edges.push({
                             from: resolved,
                             fromFacet: "value",
                             to: compiledNode.schemaPath,
                             toFacet: "validation",
                             kind: "read",
-                            ...(depRef.startsWith("/") &&
-                            resolved.includes("[*]")
-                                ? { aggregate: true }
-                                : {}),
+                            ...(isAgg ? { aggregate: true } : {}),
                         });
+                        if (
+                            subtree &&
+                            isAgg &&
+                            !resolved.startsWith(EXT_PREFIX) &&
+                            subtreeRowScope
+                        ) {
+                            const parentPath =
+                                resolved === subtreeScalarItemPath ||
+                                resolved === ROOT_SCHEMA_PATH
+                                    ? subtreeRowScope
+                                    : joinSchemaPath(
+                                          subtreeRowScope,
+                                          resolved as SchemaPath,
+                                      );
+                            edges.push({
+                                from: `${EXT_PREFIX}${parentPath}`,
+                                fromFacet: "value",
+                                to: compiledNode.schemaPath,
+                                toFacet: "validation",
+                                kind: "read",
+                                aggregate: true,
+                            });
+                        }
                     }
                 }
             }
@@ -2342,6 +2538,17 @@ export function compileSchema(
                     ...(isOnSelect ? { allowSelectedRoot: true } : {}),
                 });
                 extraDeps.push(...res.resolvedDeps);
+            }
+
+            if (target !== null && target.startsWith(EXT_PREFIX)) {
+                externalEffects.push({
+                    source: compiledNode.schemaPath,
+                    target: target.slice(EXT_PREFIX.length) as SchemaPath,
+                    action: eff.action,
+                    ...(eff.on !== undefined ? { on: eff.on } : {}),
+                    isOnSelect,
+                });
+                continue;
             }
 
             const isValueWriting =
@@ -3137,13 +3344,31 @@ export function compileSchema(
         }
     }
 
+    // Partition external dependency edges out of the local propagation graph
+    // when compiling a mounted subtree.
+    const localEdges: CompiledEdge[] = [];
+    for (const edge of edges) {
+        if (edge.from.startsWith(EXT_PREFIX)) {
+            const extPath = edge.from.slice(EXT_PREFIX.length) as SchemaPath;
+            externalDeps.add(extPath);
+            externalEdges.push({
+                from: extPath,
+                to: edge.to,
+                toFacet: edge.toFacet,
+                ...(edge.aggregate ? { aggregate: true } : {}),
+            });
+        } else {
+            localEdges.push(edge);
+        }
+    }
+
     // Run Tarjan's SCC on the propagation graph (all non-`event-only` edges).
     const allGraphNodes = new Set<GraphNodeKey>();
     const propagationEdges: Array<{
         readonly from: GraphNodeKey;
         readonly to: GraphNodeKey;
     }> = [];
-    for (const edge of edges) {
+    for (const edge of localEdges) {
         if (edge.kind === "event-only") {
             continue;
         }
@@ -3335,7 +3560,7 @@ export function compileSchema(
         nodes: compiledNodes,
         dataPaths,
         rootChildren,
-        edges,
+        edges: localEdges,
         topoOrder,
         stats: {
             nodes: totalNodes,
@@ -3350,6 +3575,14 @@ export function compileSchema(
             : {}),
         ...(opts.textFormatCustom !== undefined
             ? { textFormatCustom: opts.textFormatCustom }
+            : {}),
+        ...(subtreeMount !== undefined
+            ? {
+                  subtreeMount,
+                  externalDeps,
+                  externalEdges,
+                  externalEffects,
+              }
             : {}),
     };
 
