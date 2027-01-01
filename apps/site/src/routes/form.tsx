@@ -3,6 +3,8 @@ import { createSolidWebFormEngine } from "@formgraph/solid-web";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Button } from "@pureform/solid-web/button";
 import { Card } from "@pureform/solid-web/card";
+import { Separator } from "@pureform/solid-web/separator";
+import { Skeleton } from "@pureform/solid-web/skeleton";
 import { Text } from "@pureform/solid-web/text";
 import { createFileRoute, Link } from "@tanstack/solid-router";
 import { PencilRuler } from "lucide";
@@ -79,7 +81,178 @@ const linkWrapStyles = css({
     textDecoration: "none",
 });
 
+const skeletonStackStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "1rem",
+    width: "100%",
+});
+
+const skeletonStatusBarStyles = css({
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "0.5rem",
+    padding: "0.75rem 1rem",
+    borderRadius: "medium",
+    backgroundColor: "surfaceContainerLow",
+});
+
+const skeletonGroupStyles = css({
+    display: "flex",
+    alignItems: "center",
+    gap: "0.5rem",
+});
+
+const skeletonCardBodyStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "1rem",
+});
+
+const skeletonFieldsGridStyles = css({
+    display: "grid",
+    gridTemplateColumns: { base: "1fr", sm: "repeat(2, minmax(0, 1fr))" },
+    gap: "1rem",
+});
+
+const skeletonFullSpanStyles = css({
+    gridColumn: "1 / -1",
+});
+
+function FormLoadingSkeleton(): SolidElement {
+    return (
+        <div
+            class={skeletonStackStyles}
+            aria-busy="true"
+            aria-label="Loading shared form"
+        >
+            <div class={headerStyles}>
+                <Skeleton
+                    shape="text"
+                    animation="shimmer"
+                    style={{ root: { width: "14rem", height: "2rem" } }}
+                />
+                <Skeleton
+                    shape="rectangle"
+                    animation="shimmer"
+                    style={{
+                        root: {
+                            width: "10.5rem",
+                            height: "2.25rem",
+                            "border-radius": "9999px",
+                        },
+                    }}
+                />
+            </div>
+
+            <div class={skeletonStatusBarStyles}>
+                <div class={skeletonGroupStyles}>
+                    <Skeleton
+                        shape="rectangle"
+                        animation="shimmer"
+                        style={{
+                            root: { width: "4rem" },
+                            placeholder: {
+                                height: "1.5rem",
+                                "border-radius": "9999px",
+                            },
+                        }}
+                    />
+                    <Skeleton
+                        shape="rectangle"
+                        animation="shimmer"
+                        style={{
+                            root: { width: "3.75rem" },
+                            placeholder: {
+                                height: "1.5rem",
+                                "border-radius": "9999px",
+                            },
+                        }}
+                    />
+                </div>
+                <div class={skeletonGroupStyles}>
+                    <Skeleton
+                        shape="circle"
+                        animation="shimmer"
+                        style={{
+                            root: { width: "2rem" },
+                            placeholder: { width: "2rem", height: "2rem" },
+                        }}
+                    />
+                    <Skeleton
+                        shape="circle"
+                        animation="shimmer"
+                        style={{
+                            root: { width: "2rem" },
+                            placeholder: { width: "2rem", height: "2rem" },
+                        }}
+                    />
+                </div>
+            </div>
+
+            <Card.Root variant="outlined">
+                <div class={skeletonCardBodyStyles}>
+                    <div class={skeletonFieldsGridStyles}>
+                        <Skeleton
+                            shape="rectangle"
+                            animation="shimmer"
+                            style={{ placeholder: { height: "3.5rem" } }}
+                        />
+                        <Skeleton
+                            shape="rectangle"
+                            animation="shimmer"
+                            style={{ placeholder: { height: "3.5rem" } }}
+                        />
+                        <Skeleton
+                            shape="rectangle"
+                            animation="shimmer"
+                            class={{ root: skeletonFullSpanStyles }}
+                            style={{ root: { height: "3.5rem" } }}
+                        />
+                        <Skeleton
+                            shape="rectangle"
+                            animation="shimmer"
+                            class={{ root: skeletonFullSpanStyles }}
+                            style={{ root: { height: "6rem" } }}
+                        />
+                    </div>
+                    <Separator />
+                    <div class={skeletonGroupStyles}>
+                        <Skeleton
+                            shape="rectangle"
+                            animation="shimmer"
+                            style={{
+                                root: {
+                                    width: "5.5rem",
+                                    height: "2.5rem",
+                                    "border-radius": "9999px",
+                                },
+                            }}
+                        />
+                        <Skeleton
+                            shape="rectangle"
+                            animation="shimmer"
+                            style={{
+                                root: {
+                                    width: "5rem",
+                                    height: "2.5rem",
+                                    "border-radius": "9999px",
+                                },
+                            }}
+                        />
+                    </div>
+                </div>
+            </Card.Root>
+        </div>
+    );
+}
+
 export const Route = createFileRoute("/form")({
+    validateSearch: (search: Record<string, unknown>): { s?: string } => {
+        const raw = search["s"];
+        return typeof raw === "string" && raw.trim() ? { s: raw.trim() } : {};
+    },
     head: () => ({
         meta: [{ title: "Interactive Form — FormGraph" }],
     }),
@@ -97,14 +270,17 @@ type LoadState =
     | { readonly kind: "error"; readonly message: string };
 
 function InteractiveFormPage(): SolidElement {
-    const [loadState, setLoadState] = createSignal<LoadState>({ kind: "idle" });
+    const search = Route.useSearch();
+    const initialEncoded = search().s ?? readShareQueryParam();
+    const [loadState, setLoadState] = createSignal<LoadState>(
+        initialEncoded ? { kind: "loading" } : { kind: "idle" },
+    );
     const [lastSubmission, setLastSubmission] =
         createSignal<SubmissionRecord | null>(null);
 
     createEffect(
-        () => undefined,
-        () => {
-            const encoded = readShareQueryParam();
+        () => search().s ?? readShareQueryParam(),
+        (encoded) => {
             if (!encoded) return;
             let cancelled = false;
             setLoadState({ kind: "loading" });
@@ -199,13 +375,7 @@ function InteractiveFormPage(): SolidElement {
             <main class={mainStyles}>
                 <Switch>
                     <Match when={loadState().kind === "loading"}>
-                        <Card.Root variant="outlined">
-                            <div class={emptyCardStyles}>
-                                <Text as="p" textStyle="bodyMedium">
-                                    Loading shared form…
-                                </Text>
-                            </div>
-                        </Card.Root>
+                        <FormLoadingSkeleton />
                     </Match>
 
                     <Match when={loadState().kind === "error"}>
