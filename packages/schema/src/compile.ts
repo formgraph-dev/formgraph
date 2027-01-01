@@ -1716,6 +1716,8 @@ export function compileSchema(
                         }
                     } else if (resolved.resolved.root === "context") {
                         resolvedDeps.push(resolved.resolved.target);
+                    } else if (subtree && resolved.resolved.root === "index") {
+                        resolvedDeps.push(`${EXT_PREFIX}$index`);
                     }
                 }
             } catch (err) {
@@ -3350,7 +3352,9 @@ export function compileSchema(
     for (const edge of edges) {
         if (edge.from.startsWith(EXT_PREFIX)) {
             const extPath = edge.from.slice(EXT_PREFIX.length) as SchemaPath;
-            externalDeps.add(extPath);
+            if (extPath !== ("$index" as SchemaPath)) {
+                externalDeps.add(extPath);
+            }
             externalEdges.push({
                 from: extPath,
                 to: edge.to,

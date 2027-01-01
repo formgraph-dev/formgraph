@@ -253,4 +253,60 @@ describe("@formgraph/plugins/draft-rows", () => {
 
         engine.dispose();
     });
+
+    it("invalidates in-flight open() on close() and reports aborted parent commits", async () => {
+        const registry = makeRegistry();
+        const schema = defineSchema(registry, {
+            schemaVersion: "1.0",
+            formId: "race-and-abort",
+            nodes: [
+                {
+                    kind: "array",
+                    id: "items",
+                    pluginOptions: { "draft-rows@1": {} },
+                    item: {
+                        kind: "group",
+                        id: "row",
+                        nodes: [
+                            { kind: "field", id: "sku", fieldType: "text" },
+                        ],
+                    },
+                },
+            ],
+        });
+
+        const engine = await createFormEngineFrom(schema, {
+            registry,
+            values: { items: [{ sku: "A1" }] },
+        });
+
+        // 1. Concurrent close() while open() is awaiting childEngine.ready.
+        const pendingOpen = engine.draftRows().open("items", 0);
+        engine.draftRows().close();
+        const staleHandle = await pendingOpen;
+        expect(engine.draftRows().active.get()).toBeNull();
+        const staleCommit = await staleHandle.commit();
+        expect(staleCommit.ok).toBe(false);
+        expect(staleCommit.reason).toBe("disposed");
+
+        // 2. Parent onBeforeCommit abort returns reason: "aborted" and keeps draft open.
+        const unsubAbort = engine.store.addCommitHook({
+            onBeforeCommit: () => "abort",
+        });
+        const handle = await engine.draftRows().open("items", 0);
+        handle.engine.field("sku").set("BLOCKED");
+        const abortedRes = await handle.commit();
+        expect(abortedRes.ok).toBe(false);
+        expect(abortedRes.reason).toBe("aborted");
+        expect(engine.draftRows().active.get()).toBe(handle);
+        expect(engine.getValue("items[0].sku")).toBe("A1");
+
+        // Once abort hook is removed, the same draft can still commit cleanly.
+        unsubAbort();
+        const okRes = await handle.commit();
+        expect(okRes.ok).toBe(true);
+        expect(engine.getValue("items[0].sku")).toBe("BLOCKED");
+
+        engine.dispose();
+    });
 });

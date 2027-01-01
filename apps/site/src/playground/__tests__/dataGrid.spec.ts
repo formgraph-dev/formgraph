@@ -9,6 +9,7 @@ import {
     withArrayDraftRowsMode,
 } from "../builderModel";
 import {
+    applyDelimitedGridPaste,
     computeNextGridCell,
     extractArrayDataGridFields,
     gridCellKey,
@@ -52,6 +53,44 @@ describe("EditableDataGrid utilities", () => {
             ["Beta", "b"],
         ]);
         expect(parseDelimitedGridPaste("")).toEqual([]);
+    });
+
+    it("applies multi-row paste atomically across existing and newly appended rows", () => {
+        interface Row {
+            readonly label: string;
+            readonly value: string;
+        }
+        const cols = [
+            {
+                kind: "text" as const,
+                setValue: (_row: Row, label: string) => ({ label }),
+            },
+            {
+                kind: "text" as const,
+                setValue: (_row: Row, value: string) => ({ value }),
+            },
+        ];
+        const initial: readonly Row[] = [
+            { label: "Old 1", value: "o1" },
+            { label: "Old 2", value: "o2" },
+        ];
+        const matrix = parseDelimitedGridPaste(
+            "New 1\tn1\nNew 2\tn2\nNew 3\tn3",
+        );
+        const res = applyDelimitedGridPaste(initial, cols, matrix, 0, 0, {
+            createEmptyRow: () => ({ label: "", value: "" }),
+        });
+        expect(res.changed).toBe(true);
+        expect(res.rows).toEqual([
+            { label: "New 1", value: "n1" },
+            { label: "New 2", value: "n2" },
+            { label: "New 3", value: "n3" },
+        ]);
+        // Original array is untouched.
+        expect(initial).toEqual([
+            { label: "Old 1", value: "o1" },
+            { label: "Old 2", value: "o2" },
+        ]);
     });
 
     it("validates visible columns and skips hidden columns", () => {
@@ -147,7 +186,7 @@ describe("EditableDataGrid utilities", () => {
                 c.field.id,
                 c.pathSuffix,
             ]),
-        ).toEqual([["name", ".entry.name"]]);
+        ).toEqual([["name", ".name"]]);
 
         expect(
             extractArrayDataGridFields(tagsNode)?.map((c) => [

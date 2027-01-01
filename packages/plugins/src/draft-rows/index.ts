@@ -46,7 +46,12 @@ export type DraftRowsNodeOptions = Readonly<
 
 export interface DraftRowCommitResult {
     readonly ok: boolean;
-    readonly reason?: "invalid" | "conflict" | "removed" | "disposed";
+    readonly reason?:
+        | "invalid"
+        | "conflict"
+        | "removed"
+        | "disposed"
+        | "aborted";
     readonly index?: number;
     readonly rowKey?: RowKey;
     readonly notices?: readonly (Notice & { readonly path: DataPath })[];
@@ -148,6 +153,8 @@ export const draftRows = definePlugin("draft-rows", {
     nodeOptions: draftRowsNodeOptionsSchema,
     setup(ctx) {
         let activeHandle: DraftRowHandle | null = null;
+        let openEpoch = 0;
+        const pendingEngines = new Set<FormEngine>();
         const activeSignal = createSignal<DraftRowHandle | null>(
             () => activeHandle,
         );
@@ -158,6 +165,13 @@ export const draftRows = definePlugin("draft-rows", {
         };
 
         const close = (): void => {
+            openEpoch += 1;
+            if (pendingEngines.size > 0) {
+                for (const engine of Array.from(pendingEngines)) {
+                    engine.dispose();
+                }
+                pendingEngines.clear();
+            }
             if (activeHandle !== null) {
                 const prev = activeHandle;
                 activeHandle = null;
@@ -203,8 +217,9 @@ export const draftRows = definePlugin("draft-rows", {
                     rawNodeOpts?.conflictPolicy ??
                     "reject";
 
-                // Close any prior active draft before opening a new one.
+                // Close any prior active or pending draft before opening a new one.
                 close();
+                const myEpoch = openEpoch;
 
                 const arrayCtrl = ctx.engine.array(dp);
                 const isNew = editIndex === null;
@@ -280,9 +295,18 @@ export const draftRows = definePlugin("draft-rows", {
                         rowKey,
                     },
                 });
-                await childEngine.ready;
+                pendingEngines.add(childEngine);
+                try {
+                    await childEngine.ready;
+                } finally {
+                    pendingEngines.delete(childEngine);
+                }
 
-                let disposed = false;
+                const invalidated = myEpoch !== openEpoch || ctx.isDisposed();
+                let disposed = invalidated;
+                if (invalidated) {
+                    childEngine.dispose();
+                }
 
                 const dispose = (): void => {
                     if (disposed) return;
@@ -291,6 +315,24 @@ export const draftRows = definePlugin("draft-rows", {
                     if (activeHandle === handle) {
                         setActive(null);
                     }
+                };
+
+                const runParentArrayWrite = (write: () => void): boolean => {
+                    let parentCommitted = false;
+                    const unsubCommit = ctx.engine.store.addCommitHook({
+                        onAfterCommit: () => {
+                            parentCommitted = true;
+                        },
+                    });
+                    try {
+                        write();
+                    } finally {
+                        unsubCommit();
+                    }
+                    return (
+                        parentCommitted ||
+                        !ctx.engine.store.lastTransactionAborted
+                    );
                 };
 
                 const handle: DraftRowHandle = {
@@ -338,7 +380,12 @@ export const draftRows = definePlugin("draft-rows", {
                                 : rawValues;
 
                         if (isNew) {
-                            arrayCtrl.append(committedValue);
+                            const ok = runParentArrayWrite(() => {
+                                arrayCtrl.append(committedValue);
+                            });
+                            if (!ok) {
+                                return { ok: false, reason: "aborted" };
+                            }
                             const nextIdx = arrayCtrl.get().rows.length - 1;
                             const nextKey = arrayCtrl.keyAt(nextIdx);
                             dispose();
@@ -376,7 +423,17 @@ export const draftRows = definePlugin("draft-rows", {
                             }
                         }
 
-                        arrayCtrl.set(rowKey!, committedValue);
+                        const ok = runParentArrayWrite(() => {
+                            arrayCtrl.set(rowKey!, committedValue);
+                        });
+                        if (!ok) {
+                            return {
+                                ok: false,
+                                reason: "aborted",
+                                index: liveIdx,
+                                rowKey: rowKey!,
+                            };
+                        }
                         dispose();
                         return {
                             ok: true,
@@ -386,7 +443,9 @@ export const draftRows = definePlugin("draft-rows", {
                     },
                 };
 
-                setActive(handle);
+                if (!invalidated) {
+                    setActive(handle);
+                }
                 return handle;
             },
         };

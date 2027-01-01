@@ -445,4 +445,147 @@ describe("FormEngine parentScope overlay", () => {
         draft.dispose();
         parent.dispose();
     });
+
+    it("inherits parent registry and gates, enforces item-group rules, and syncs $index and ancestor mutations", () => {
+        const registry = makeRegistry();
+        const subItemNodes: FormSchema["nodes"] = [
+            {
+                kind: "field",
+                id: "label",
+                fieldType: "text",
+                computed: {
+                    expr: {
+                        lang: "json-logic",
+                        expr: { var: "../../prefix" },
+                    },
+                },
+            },
+        ];
+        const itemNodes: FormSchema["nodes"] = [
+            { kind: "field", id: "minVal", fieldType: "number" },
+            { kind: "field", id: "maxVal", fieldType: "number" },
+            {
+                kind: "field",
+                id: "posLabel",
+                fieldType: "number",
+                computed: {
+                    expr: {
+                        lang: "json-logic",
+                        expr: { "+": [{ var: "$index" }, 1] },
+                    },
+                },
+            },
+            {
+                kind: "array",
+                id: "sub",
+                item: { kind: "group", id: "subRow", nodes: subItemNodes },
+            },
+        ];
+
+        const parentSchema: FormSchema = {
+            schemaVersion: "1.0",
+            formId: "inherit-sync",
+            nodes: [
+                { kind: "field", id: "prefix", fieldType: "text" },
+                {
+                    kind: "array",
+                    id: "tags",
+                    item: { kind: "field", id: "tag", fieldType: "text" },
+                },
+                {
+                    kind: "array",
+                    id: "items",
+                    item: {
+                        kind: "group",
+                        id: "row",
+                        validations: [
+                            {
+                                type: "expr",
+                                value: {
+                                    lang: "json-logic",
+                                    expr: {
+                                        "<=": [
+                                            { var: "$row.minVal" },
+                                            { var: "$row.maxVal" },
+                                        ],
+                                    },
+                                },
+                                message: "minVal must be <= maxVal",
+                            },
+                        ],
+                        nodes: itemNodes,
+                    },
+                },
+            ],
+        };
+
+        const parent = createFormEngine({
+            schema: parentSchema,
+            registry,
+            gates: { warning: "block" },
+            values: {
+                prefix: "P1",
+                tags: ["a"],
+                items: [
+                    { minVal: 1, maxVal: 5, sub: [{ label: "" }] },
+                    { minVal: 2, maxVal: 6, sub: [{ label: "" }] },
+                ],
+            },
+        });
+
+        // Omit registry and gates on child — both inherit from parent.
+        const rowKey0 = parent.array("items").keyAt(0)!;
+        const draft = createFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "inherit-sync:draft",
+                nodes: itemNodes,
+            },
+            values: parent.getValue("items[0]") as Record<string, Json>,
+            parentScope: { parent, arrayPath: "items", rowKey: rowKey0 },
+        });
+
+        // 1. Item-group validation rule runs on draft.validate().
+        expect(draft.validate().valid).toBe(true);
+        draft.field("minVal").set(10);
+        const invalidRes = draft.validate();
+        expect(invalidRes.valid).toBe(false);
+        expect(
+            invalidRes.notices.some(
+                (n) => n.message === "minVal must be <= maxVal",
+            ),
+        ).toBe(true);
+        draft.field("minVal").set(1);
+        expect(draft.validate().valid).toBe(true);
+
+        // 2. $index computed updates reactively when parent reorders rows.
+        expect(draft.getValue("posLabel")).toBe(1);
+        parent.array("items").move(0, 1);
+        expect(draft.getValue("posLabel")).toBe(2);
+
+        // 3. 2-level nested draft reacts to root ancestor mutation.
+        const subKey = draft.array("sub").keyAt(0)!;
+        const subDraft = createFormEngine({
+            schema: {
+                schemaVersion: "1.0",
+                formId: "inherit-sync:sub-draft",
+                nodes: subItemNodes,
+            },
+            values: draft.getValue("sub[0]") as Record<string, Json>,
+            parentScope: { parent: draft, arrayPath: "sub", rowKey: subKey },
+        });
+        expect(subDraft.getValue("label")).toBe("P1");
+        parent.field("prefix").set("P2");
+        expect(subDraft.getValue("label")).toBe("P2");
+
+        // 4. appendRow(null) / insertRow(null) preserve explicit null on scalar arrays.
+        parent.array("tags").append(null);
+        expect(parent.getValue("tags[1]")).toBeNull();
+        parent.array("tags").insert(0, null);
+        expect(parent.getValue("tags[0]")).toBeNull();
+
+        subDraft.dispose();
+        draft.dispose();
+        parent.dispose();
+    });
 });

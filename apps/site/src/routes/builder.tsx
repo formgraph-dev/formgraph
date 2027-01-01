@@ -1284,33 +1284,50 @@ function FormBuilderPage(): SolidElement {
                                 const paneSizes = createMemo<readonly number[]>(
                                     () => {
                                         if (hasLeft() && hasRight()) {
+                                            const minL = 15;
+                                            const minC = 20;
+                                            const minR = 20;
+                                            const maxSides = 100 - minC;
                                             const rawL = Math.max(
-                                                10,
+                                                minL,
                                                 leftPaneSize(),
                                             );
                                             const rawR = Math.max(
-                                                12,
+                                                minR,
                                                 rightPaneSize(),
                                             );
-                                            const totalSides = rawL + rawR;
+                                            if (rawL + rawR <= maxSides) {
+                                                return [
+                                                    rawL,
+                                                    100 - rawL - rawR,
+                                                    rawR,
+                                                ];
+                                            }
+                                            const excessL = rawL - minL;
+                                            const excessR = rawR - minR;
+                                            const availableExcess =
+                                                maxSides - minL - minR;
+                                            const totalExcess =
+                                                excessL + excessR;
                                             const scale =
-                                                totalSides > 85
-                                                    ? 85 / totalSides
-                                                    : 1;
-                                            const l = rawL * scale;
-                                            const r = rawR * scale;
+                                                totalExcess > 0
+                                                    ? availableExcess /
+                                                      totalExcess
+                                                    : 0;
+                                            const l = minL + excessL * scale;
+                                            const r = minR + excessR * scale;
                                             return [l, 100 - l - r, r];
                                         }
                                         if (hasLeft()) {
                                             const l = Math.min(
-                                                85,
-                                                Math.max(10, leftPaneSize()),
+                                                80,
+                                                Math.max(15, leftPaneSize()),
                                             );
                                             return [l, 100 - l];
                                         }
                                         const r = Math.min(
-                                            85,
-                                            Math.max(12, rightPaneSize()),
+                                            80,
+                                            Math.max(20, rightPaneSize()),
                                         );
                                         return [100 - r, r];
                                     },

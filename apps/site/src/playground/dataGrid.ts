@@ -133,6 +133,119 @@ export interface ArrayDataGridFieldColumn {
     readonly pathSuffix: string;
 }
 
+export interface DelimitedPasteColumn<Row> {
+    readonly kind:
+        | "text"
+        | "number"
+        | "select"
+        | "checkbox"
+        | "readonly"
+        | "custom";
+    readonly readOnly?: boolean;
+    readonly items?: ReadonlyArray<{
+        readonly value: string;
+        readonly label: string;
+    }>;
+    readonly setValue?: (row: Row, value: never) => Partial<Row>;
+}
+
+export function applyDelimitedGridPaste<Row>(
+    rows: readonly Row[],
+    columns: readonly DelimitedPasteColumn<Row>[],
+    matrix: readonly (readonly string[])[],
+    startRowIndex: number,
+    startColIndex: number,
+    options?: {
+        readonly maxRows?: number;
+        readonly createEmptyRow?: (nextIndex: number) => Row;
+    },
+): { readonly rows: readonly Row[]; readonly changed: boolean } {
+    if (matrix.length === 0) {
+        return { rows, changed: false };
+    }
+
+    const nextRows = [...rows];
+    let changed = false;
+
+    for (let rOffset = 0; rOffset < matrix.length; rOffset += 1) {
+        const targetRowIndex = startRowIndex + rOffset;
+        const cells = matrix[rOffset];
+        if (!cells) continue;
+
+        if (targetRowIndex >= nextRows.length) {
+            if (
+                !options?.createEmptyRow ||
+                (options.maxRows !== undefined &&
+                    nextRows.length >= options.maxRows)
+            ) {
+                break;
+            }
+            nextRows.push(options.createEmptyRow(nextRows.length));
+            changed = true;
+        }
+
+        const currentRow = nextRows[targetRowIndex];
+        if (currentRow === undefined) continue;
+
+        let patch: Partial<Row> = {};
+        for (let cOffset = 0; cOffset < cells.length; cOffset += 1) {
+            const col = columns[startColIndex + cOffset];
+            const raw = cells[cOffset];
+            if (!col || col.readOnly || raw === undefined || !col.setValue) {
+                continue;
+            }
+
+            if (col.kind === "text") {
+                patch = {
+                    ...patch,
+                    ...(
+                        col.setValue as (
+                            row: Row,
+                            value: string,
+                        ) => Partial<Row>
+                    )(currentRow, raw),
+                };
+            } else if (col.kind === "number") {
+                const trimmed = raw.trim();
+                const parsed = trimmed === "" ? undefined : Number(trimmed);
+                if (parsed === undefined || Number.isFinite(parsed)) {
+                    patch = {
+                        ...patch,
+                        ...(
+                            col.setValue as (
+                                row: Row,
+                                value: number | undefined,
+                            ) => Partial<Row>
+                        )(currentRow, parsed),
+                    };
+                }
+            } else if (col.kind === "select" && col.items) {
+                const matched = col.items.find(
+                    (item) => item.value === raw || item.label === raw,
+                );
+                if (matched) {
+                    patch = {
+                        ...patch,
+                        ...(
+                            col.setValue as (
+                                row: Row,
+                                value: string,
+                            ) => Partial<Row>
+                        )(currentRow, matched.value),
+                    };
+                }
+            }
+        }
+
+        if (Object.keys(patch).length > 0) {
+            nextRows[targetRowIndex] = { ...currentRow, ...patch };
+            changed = true;
+        }
+    }
+
+    return { rows: changed ? nextRows : rows, changed };
+}
+
 /**
  * Extracts flat field columns from an ArrayNode when its item template is a
  * single field or a group of direct scalar fields. Returns `null` when the item
@@ -155,7 +268,6 @@ export function extractArrayDataGridFields(
     }
 
     const columns: ArrayDataGridFieldColumn[] = [];
-    const itemPrefix = item.dataScope === true ? `.${item.id}` : "";
 
     for (const child of item.nodes) {
         if (child.kind !== "field") {
@@ -163,7 +275,7 @@ export function extractArrayDataGridFields(
         }
         columns.push({
             field: child,
-            pathSuffix: `${itemPrefix}.${child.id}`,
+            pathSuffix: `.${child.id}`,
         });
     }
 

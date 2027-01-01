@@ -10,16 +10,19 @@ import {
     createMemo,
     For,
     Match,
+    onCleanup,
     Show,
     Switch,
     type Element as SolidElement,
 } from "solid-js";
 
 import {
+    applyDelimitedGridPaste,
     computeNextGridCell,
     gridCellKey,
     parseDelimitedGridPaste,
     validateGridRows,
+    type DelimitedPasteColumn,
     type GridMoveDirection,
 } from "../dataGrid";
 import { ActionTooltip } from "./ActionTooltip";
@@ -101,6 +104,8 @@ export interface EditableDataGridProps<Row> {
     readonly rows: readonly Row[];
     readonly getRowKey?: (row: Row) => string;
     readonly onUpdateRow?: (index: number, patch: Partial<Row>) => void;
+    readonly onReplaceRows?: (rows: readonly Row[]) => void;
+    readonly createEmptyRow?: (nextIndex: number) => Row;
     readonly onAddRow?: () => void;
     readonly onEditRow?: (index: number) => void;
     readonly onRemoveRow?: (index: number) => void;
@@ -571,21 +576,14 @@ export function EditableDataGrid<Row>(
 
     const cellRefs = new Map<string, HTMLElement>();
 
-    const registerCellRef = (
-        rowIndex: number,
-        colIndex: number,
-        el: HTMLElement | null,
-    ) => {
-        const key = `${rowIndex}:${colIndex}`;
-        if (el) {
-            cellRefs.set(key, el);
-        } else {
-            cellRefs.delete(key);
-        }
-    };
-
     const focusCell = (rowIndex: number, colIndex: number) => {
-        const target = cellRefs.get(`${rowIndex}:${colIndex}`);
+        const row = props.rows[rowIndex];
+        const col = visibleColumns()[colIndex];
+        if (row === undefined || !col) return;
+        const rowKey = props.getRowKey
+            ? props.getRowKey(row)
+            : String(rowIndex);
+        const target = cellRefs.get(`${rowKey}:${col.id}`);
         if (target) {
             target.focus();
             if (
@@ -648,7 +646,9 @@ export function EditableDataGrid<Row>(
         startRowIndex: number,
         startColIndex: number,
     ) => {
-        if (props.disabled || !props.onUpdateRow) return;
+        if (props.disabled || (!props.onReplaceRows && !props.onUpdateRow)) {
+            return;
+        }
         const text = event.clipboardData?.getData("text/plain");
         if (!text || (!text.includes("\t") && !text.includes("\n"))) {
             return;
@@ -660,52 +660,40 @@ export function EditableDataGrid<Row>(
         event.preventDefault();
         const cols = visibleColumns();
 
-        for (let rOffset = 0; rOffset < matrix.length; rOffset += 1) {
-            const targetRowIndex = startRowIndex + rOffset;
-            const cells = matrix[rOffset];
-            if (!cells) continue;
-
-            if (targetRowIndex >= props.rows.length) {
-                if (!canAdd() || !props.onAddRow) break;
-                props.onAddRow();
+        if (props.onReplaceRows) {
+            const result = applyDelimitedGridPaste(
+                props.rows,
+                cols as readonly DelimitedPasteColumn<Row>[],
+                matrix,
+                startRowIndex,
+                startColIndex,
+                {
+                    ...(props.maxRows !== undefined
+                        ? { maxRows: props.maxRows }
+                        : {}),
+                    ...(props.createEmptyRow
+                        ? { createEmptyRow: props.createEmptyRow }
+                        : {}),
+                },
+            );
+            if (result.changed) {
+                props.onReplaceRows(result.rows);
             }
+            return;
+        }
 
-            const currentRow = props.rows[targetRowIndex];
-            if (currentRow === undefined) continue;
-
-            let patch: Partial<Row> = {};
-            for (let cOffset = 0; cOffset < cells.length; cOffset += 1) {
-                const col = cols[startColIndex + cOffset];
-                const raw = cells[cOffset];
-                if (!col || col.readOnly || raw === undefined) continue;
-
-                if (col.kind === "text") {
-                    patch = { ...patch, ...col.setValue(currentRow, raw) };
-                } else if (col.kind === "number") {
-                    const trimmed = raw.trim();
-                    const parsed = trimmed === "" ? undefined : Number(trimmed);
-                    if (parsed === undefined || Number.isFinite(parsed)) {
-                        patch = {
-                            ...patch,
-                            ...col.setValue(currentRow, parsed),
-                        };
-                    }
-                } else if (col.kind === "select") {
-                    const matched = col.items.find(
-                        (item) => item.value === raw || item.label === raw,
-                    );
-                    if (matched) {
-                        patch = {
-                            ...patch,
-                            ...col.setValue(currentRow, matched.value),
-                        };
-                    }
-                }
-            }
-
-            if (Object.keys(patch).length > 0) {
-                props.onUpdateRow(targetRowIndex, patch);
-            }
+        const currentRow = props.rows[startRowIndex];
+        const firstCells = matrix[0];
+        if (currentRow === undefined || !firstCells) return;
+        const singleRowRes = applyDelimitedGridPaste(
+            [currentRow],
+            cols as readonly DelimitedPasteColumn<Row>[],
+            [firstCells],
+            0,
+            startColIndex,
+        );
+        if (singleRowRes.changed && singleRowRes.rows[0] !== undefined) {
+            props.onUpdateRow?.(startRowIndex, singleRowRes.rows[0]);
         }
     };
 
@@ -742,6 +730,32 @@ export function EditableDataGrid<Row>(
                     const isCellDisabled = () =>
                         Boolean(props.disabled) || Boolean(col().readOnly);
 
+                    let registeredKey: string | null = null;
+                    let registeredEl: HTMLElement | null = null;
+                    const bindCellRef = (el: HTMLElement | null) => {
+                        if (registeredKey !== null && registeredEl !== null) {
+                            if (cellRefs.get(registeredKey) === registeredEl) {
+                                cellRefs.delete(registeredKey);
+                            }
+                        }
+                        if (el) {
+                            const key = `${rowValue()}:${col().id}`;
+                            cellRefs.set(key, el);
+                            registeredKey = key;
+                            registeredEl = el;
+                        } else {
+                            registeredKey = null;
+                            registeredEl = null;
+                        }
+                    };
+                    onCleanup(() => {
+                        if (registeredKey !== null && registeredEl !== null) {
+                            if (cellRefs.get(registeredKey) === registeredEl) {
+                                cellRefs.delete(registeredKey);
+                            }
+                        }
+                    });
+
                     return (
                         <Table.Cell
                             class={bodyCellStyles({ invalid: isInvalid() })}
@@ -761,13 +775,7 @@ export function EditableDataGrid<Row>(
                                         return (
                                             <input
                                                 type="text"
-                                                ref={(el) =>
-                                                    registerCellRef(
-                                                        indexAccessor(),
-                                                        colIndex(),
-                                                        el,
-                                                    )
-                                                }
+                                                ref={bindCellRef}
                                                 class={dataGridCellInputStyles({
                                                     density: density(),
                                                     align: align(),
@@ -839,13 +847,7 @@ export function EditableDataGrid<Row>(
                                         return (
                                             <input
                                                 type="number"
-                                                ref={(el) =>
-                                                    registerCellRef(
-                                                        indexAccessor(),
-                                                        colIndex(),
-                                                        el,
-                                                    )
-                                                }
+                                                ref={bindCellRef}
                                                 class={dataGridCellInputStyles({
                                                     density: density(),
                                                     align: align(),
@@ -917,13 +919,7 @@ export function EditableDataGrid<Row>(
                                             >;
                                         return (
                                             <select
-                                                ref={(el) =>
-                                                    registerCellRef(
-                                                        indexAccessor(),
-                                                        colIndex(),
-                                                        el,
-                                                    )
-                                                }
+                                                ref={bindCellRef}
                                                 class={dataGridCellSelectStyles(
                                                     {
                                                         density: density(),
@@ -1051,12 +1047,7 @@ export function EditableDataGrid<Row>(
                                                     patch,
                                                 ),
                                             disabled: Boolean(props.disabled),
-                                            registerCell: (el) =>
-                                                registerCellRef(
-                                                    indexAccessor(),
-                                                    colIndex(),
-                                                    el,
-                                                ),
+                                            registerCell: bindCellRef,
                                             onKeyDown: (e) =>
                                                 handleCellKeyDown(
                                                     e,

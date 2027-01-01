@@ -680,6 +680,15 @@ export function FieldInspector(props: {
                                             addLabel="Add option"
                                             removeDisabledReason="At least one option required"
                                             onUpdateRow={updateOption}
+                                            onReplaceRows={(nextRows) =>
+                                                commit({
+                                                    options: [...nextRows],
+                                                })
+                                            }
+                                            createEmptyRow={(nextIdx) => ({
+                                                value: `option-${nextIdx + 1}`,
+                                                label: `Option ${nextIdx + 1}`,
+                                            })}
                                             onAddRow={addOption}
                                             onRemoveRow={removeOption}
                                             onMoveRow={moveOption}

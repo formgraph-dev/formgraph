@@ -29,7 +29,6 @@ import {
     rankWith,
     useFormArray,
     useFormContent,
-    useFormEngine,
     useFormEngineAccessor,
     useFormField,
     useFormState,
@@ -1476,10 +1475,9 @@ function FormGridFieldCell(props: {
     readonly registerCell: (el: HTMLElement | null) => void;
     readonly onKeyDown: (event: KeyboardEvent) => void;
 }): SolidElement {
-    const engine = useFormEngine();
-    const { state, setValue, onFocus, onBlur, registerElement } = useFormField(
-        () => engine.field(props.dataPath),
-    );
+    const engineAccessor = useFormEngineAccessor();
+    const { state, controller, setValue, onFocus, onBlur, registerElement } =
+        useFormField(() => engineAccessor().field(props.dataPath));
     const submitting = useFormState("submitting");
 
     const err = createMemo(() => firstErrorMessage(state().feedback));
@@ -1498,225 +1496,253 @@ function FormGridFieldCell(props: {
     };
 
     return (
-        <ActionTooltip text={err() ?? ""} disabled={!err()} fullWidth>
-            <SolidSwitch
-                fallback={
-                    <span
-                        class={dataGridCellReadonlyStyles({
-                            density: "comfortable",
-                            align: "start",
-                        })}
-                    >
-                        {formatReadonlyCellValue(state().value)}
-                    </span>
-                }
-            >
-                <Match when={props.field.fieldType === "text"}>
-                    <input
-                        type="text"
-                        ref={bindRef}
-                        class={dataGridCellInputStyles({
-                            density: "comfortable",
-                            align: "start",
-                            invalid: isInvalid(),
-                        })}
-                        aria-label={ariaLabel()}
-                        aria-invalid={isInvalid() ? "true" : undefined}
-                        title={err()}
-                        placeholder={state().placeholder}
-                        disabled={isDisabled()}
-                        readonly={isReadOnly()}
-                        required={state().required}
-                        value={
-                            typeof state().value === "string"
-                                ? (state().value as string)
-                                : ""
-                        }
-                        onInput={(e) => {
-                            if (isReadOnly() || isDisabled()) return;
-                            setValue(e.currentTarget.value);
-                        }}
-                        onFocus={onFocus}
-                        onBlur={onBlur}
-                        onKeyDown={props.onKeyDown}
-                    />
-                </Match>
-
-                <Match when={props.field.fieldType === "number"}>
-                    <input
-                        type="number"
-                        ref={bindRef}
-                        class={dataGridCellInputStyles({
-                            density: "comfortable",
-                            align: "end",
-                            invalid: isInvalid(),
-                        })}
-                        aria-label={ariaLabel()}
-                        aria-invalid={isInvalid() ? "true" : undefined}
-                        title={err()}
-                        placeholder={state().placeholder}
-                        disabled={isDisabled()}
-                        readonly={isReadOnly()}
-                        required={state().required}
-                        value={
-                            typeof state().value === "number"
-                                ? String(state().value as number)
-                                : ""
-                        }
-                        onInput={(e) => {
-                            if (isReadOnly() || isDisabled()) return;
-                            const raw = e.currentTarget.value.trim();
-                            if (raw === "") {
-                                setValue(null);
-                                return;
-                            }
-                            const parsed = Number(raw);
-                            if (Number.isFinite(parsed)) {
-                                setValue(parsed);
-                            }
-                        }}
-                        onFocus={onFocus}
-                        onBlur={onBlur}
-                        onKeyDown={props.onKeyDown}
-                    />
-                </Match>
-
-                <Match when={props.field.fieldType === "boolean"}>
-                    <div
-                        class={dataGridCellCheckboxWrapStyles({
-                            density: "comfortable",
-                        })}
-                    >
-                        <Checkbox
-                            checked={Boolean(state().value)}
-                            disabled={isDisabled()}
-                            readOnly={isReadOnly()}
-                            required={state().required}
-                            invalid={isInvalid()}
+        <Show
+            when={state().visible}
+            fallback={
+                <span
+                    class={dataGridCellReadonlyStyles({
+                        density: "comfortable",
+                        align: "start",
+                    })}
+                    aria-hidden="true"
+                >
+                    —
+                </span>
+            }
+        >
+            <ActionTooltip text={err() ?? ""} disabled={!err()} fullWidth>
+                <SolidSwitch
+                    fallback={
+                        <span
+                            class={dataGridCellReadonlyStyles({
+                                density: "comfortable",
+                                align: "start",
+                            })}
+                        >
+                            {formatReadonlyCellValue(state().value)}
+                        </span>
+                    }
+                >
+                    <Match when={props.field.fieldType === "text"}>
+                        <input
+                            type="text"
+                            ref={bindRef}
+                            class={dataGridCellInputStyles({
+                                density: "comfortable",
+                                align: "start",
+                                invalid: isInvalid(),
+                            })}
                             aria-label={ariaLabel()}
-                            onCheckedChange={(d) => {
+                            aria-invalid={isInvalid() ? "true" : undefined}
+                            title={err()}
+                            placeholder={state().placeholder}
+                            disabled={isDisabled()}
+                            readonly={isReadOnly()}
+                            required={state().required}
+                            value={
+                                typeof state().value === "string"
+                                    ? (state().value as string)
+                                    : ""
+                            }
+                            onInput={(e) => {
                                 if (isReadOnly() || isDisabled()) return;
-                                setValue(d.checked === true);
+                                setValue(e.currentTarget.value);
                             }}
-                            slotProps={{
-                                input: {
-                                    ref: bindRef,
-                                    onFocus,
-                                    onBlur,
-                                },
-                            }}
+                            onFocus={onFocus}
+                            onBlur={onBlur}
+                            onKeyDown={props.onKeyDown}
                         />
-                    </div>
-                </Match>
+                    </Match>
 
-                <Match when={props.field.fieldType === "date-time"}>
-                    <input
-                        type={resolveDateInputType(props.field)}
-                        ref={bindRef}
-                        class={dataGridCellInputStyles({
-                            density: "comfortable",
-                            align: "start",
-                            invalid: isInvalid(),
-                        })}
-                        aria-label={ariaLabel()}
-                        aria-invalid={isInvalid() ? "true" : undefined}
-                        title={err()}
-                        disabled={isDisabled()}
-                        readonly={isReadOnly()}
-                        required={state().required}
-                        value={
-                            typeof state().value === "string"
-                                ? formatDateInputValue(
-                                      state().value as string,
-                                      props.field,
-                                  )
-                                : ""
-                        }
-                        onInput={(e) => {
-                            if (isReadOnly() || isDisabled()) return;
-                            const raw = e.currentTarget.value;
-                            if (raw === "") {
-                                setValue(null);
-                                return;
+                    <Match when={props.field.fieldType === "number"}>
+                        <input
+                            type="number"
+                            ref={bindRef}
+                            class={dataGridCellInputStyles({
+                                density: "comfortable",
+                                align: "end",
+                                invalid: isInvalid(),
+                            })}
+                            aria-label={ariaLabel()}
+                            aria-invalid={isInvalid() ? "true" : undefined}
+                            title={err()}
+                            placeholder={state().placeholder}
+                            disabled={isDisabled()}
+                            readonly={isReadOnly()}
+                            required={state().required}
+                            value={
+                                typeof state().value === "number"
+                                    ? String(state().value as number)
+                                    : ""
                             }
-                            const parsed = parseDateInputValue(
-                                raw,
-                                props.field,
-                            );
-                            if (parsed !== null) {
-                                setValue(parsed);
-                            }
-                        }}
-                        onFocus={onFocus}
-                        onBlur={onBlur}
-                        onKeyDown={props.onKeyDown}
-                    />
-                </Match>
+                            onInput={(e) => {
+                                if (isReadOnly() || isDisabled()) return;
+                                const raw = e.currentTarget.value.trim();
+                                if (raw === "") {
+                                    setValue(null);
+                                    return;
+                                }
+                                const parsed = Number(raw);
+                                if (Number.isFinite(parsed)) {
+                                    setValue(parsed);
+                                }
+                            }}
+                            onFocus={onFocus}
+                            onBlur={onBlur}
+                            onKeyDown={props.onKeyDown}
+                        />
+                    </Match>
 
-                <Match when={props.field.fieldType === "choice"}>
-                    {(_isChoice) => {
-                        const options = createMemo<readonly ResolvedOption[]>(
-                            () => state().options ?? [],
-                        );
-                        const currentToken = createMemo(() => {
-                            const token = encodeSelectOptionToken(
-                                state().value as Json,
-                                options(),
-                            );
-                            return token === CLEAR_OPTION_TOKEN ? "" : token;
-                        });
-                        return (
-                            <select
-                                ref={bindRef}
-                                class={dataGridCellSelectStyles({
-                                    density: "comfortable",
-                                    invalid: isInvalid(),
-                                })}
+                    <Match when={props.field.fieldType === "boolean"}>
+                        <div
+                            class={dataGridCellCheckboxWrapStyles({
+                                density: "comfortable",
+                            })}
+                        >
+                            <Checkbox
+                                checked={Boolean(state().value)}
+                                disabled={isDisabled()}
+                                readOnly={isReadOnly()}
+                                required={state().required}
+                                invalid={isInvalid()}
                                 aria-label={ariaLabel()}
-                                aria-invalid={isInvalid() ? "true" : undefined}
-                                title={err()}
-                                disabled={isDisabled() || isReadOnly()}
-                                value={currentToken()}
-                                onChange={(e) => {
+                                onCheckedChange={(d) => {
                                     if (isReadOnly() || isDisabled()) return;
-                                    const token = e.currentTarget.value;
-                                    if (!token) {
-                                        setValue(null);
-                                        return;
-                                    }
-                                    const decoded = decodeSelectOptionToken(
-                                        token,
-                                        options(),
-                                    );
-                                    setValue(
-                                        decoded.matched ? decoded.value : null,
-                                    );
+                                    setValue(d.checked === true);
                                 }}
-                                onFocus={onFocus}
-                                onBlur={onBlur}
-                            >
-                                <option value="">—</option>
-                                <For
-                                    each={options()}
-                                    keyed={(opt) =>
-                                        `${String(opt.value)}:${opt.label}`
+                                slotProps={{
+                                    input: {
+                                        ref: bindRef,
+                                        onFocus,
+                                        onBlur,
+                                    },
+                                }}
+                            />
+                        </div>
+                    </Match>
+
+                    <Match when={props.field.fieldType === "date-time"}>
+                        <input
+                            type={resolveDateInputType(props.field)}
+                            ref={bindRef}
+                            class={dataGridCellInputStyles({
+                                density: "comfortable",
+                                align: "start",
+                                invalid: isInvalid(),
+                            })}
+                            aria-label={ariaLabel()}
+                            aria-invalid={isInvalid() ? "true" : undefined}
+                            title={err()}
+                            disabled={isDisabled()}
+                            readonly={isReadOnly()}
+                            required={state().required}
+                            value={
+                                typeof state().value === "string"
+                                    ? formatDateInputValue(
+                                          state().value as string,
+                                          props.field,
+                                      )
+                                    : ""
+                            }
+                            onInput={(e) => {
+                                if (isReadOnly() || isDisabled()) return;
+                                const raw = e.currentTarget.value;
+                                if (raw === "") {
+                                    controller().setInputError(null);
+                                    setValue(null);
+                                    return;
+                                }
+                                const parsed = parseDateInputValue(
+                                    raw,
+                                    props.field,
+                                );
+                                if (parsed === null) {
+                                    controller().setInputError(
+                                        "Invalid date or time value",
+                                    );
+                                    return;
+                                }
+                                controller().setInputError(null);
+                                setValue(parsed);
+                            }}
+                            onFocus={onFocus}
+                            onBlur={onBlur}
+                            onKeyDown={props.onKeyDown}
+                        />
+                    </Match>
+
+                    <Match when={props.field.fieldType === "choice"}>
+                        {(_isChoice) => {
+                            const options = createMemo<
+                                readonly ResolvedOption[]
+                            >(() => state().options ?? []);
+                            const currentToken = createMemo(() => {
+                                const token = encodeSelectOptionToken(
+                                    state().value as Json,
+                                    options(),
+                                );
+                                return token === CLEAR_OPTION_TOKEN
+                                    ? ""
+                                    : token;
+                            });
+                            return (
+                                <select
+                                    ref={bindRef}
+                                    class={dataGridCellSelectStyles({
+                                        density: "comfortable",
+                                        invalid: isInvalid(),
+                                    })}
+                                    aria-label={ariaLabel()}
+                                    aria-invalid={
+                                        isInvalid() ? "true" : undefined
                                     }
+                                    title={err()}
+                                    disabled={isDisabled() || isReadOnly()}
+                                    value={currentToken()}
+                                    onChange={(e) => {
+                                        if (isReadOnly() || isDisabled())
+                                            return;
+                                        const token = e.currentTarget.value;
+                                        if (!token) {
+                                            setValue(null);
+                                            return;
+                                        }
+                                        const decoded = decodeSelectOptionToken(
+                                            token,
+                                            options(),
+                                        );
+                                        setValue(
+                                            decoded.matched
+                                                ? decoded.value
+                                                : null,
+                                        );
+                                    }}
+                                    onFocus={onFocus}
+                                    onBlur={onBlur}
                                 >
-                                    {(opt, optIdx) => (
-                                        <option
-                                            value={String(optIdx())}
-                                            disabled={opt().disabled}
-                                        >
-                                            {opt().label}
-                                        </option>
-                                    )}
-                                </For>
-                            </select>
-                        );
-                    }}
-                </Match>
-            </SolidSwitch>
-        </ActionTooltip>
+                                    <option value="">—</option>
+                                    <For
+                                        each={options()}
+                                        keyed={(opt) =>
+                                            `${String(opt.value)}:${opt.label}`
+                                        }
+                                    >
+                                        {(opt, optIdx) => (
+                                            <option
+                                                value={String(optIdx())}
+                                                disabled={opt().disabled}
+                                            >
+                                                {opt().label}
+                                            </option>
+                                        )}
+                                    </For>
+                                </select>
+                            );
+                        }}
+                    </Match>
+                </SolidSwitch>
+            </ActionTooltip>
+        </Show>
     );
 }
 
@@ -1782,6 +1808,14 @@ interface ArrayGridRowItem {
     readonly key: string;
 }
 
+const INLINE_TABLE_FIELD_TYPES = new Set<Field["fieldType"]>([
+    "text",
+    "number",
+    "boolean",
+    "date-time",
+    "choice",
+]);
+
 function PureformArrayDataGridRenderer(
     props: ArrayRendererProps,
 ): SolidElement {
@@ -1791,7 +1825,11 @@ function PureformArrayDataGridRenderer(
 
     const canRenderGrid = createMemo(() => {
         const cols = fieldColumns();
-        return cols !== null && cols.length > 0;
+        return (
+            cols !== null &&
+            cols.length > 0 &&
+            cols.every((c) => INLINE_TABLE_FIELD_TYPES.has(c.field.fieldType))
+        );
     });
 
     return (
@@ -2017,6 +2055,7 @@ function DraftSummaryCellValue(props: {
 }): SolidElement {
     const { state } = useFormField(() => props.dataPath);
     const formatted = createMemo(() => {
+        if (!state().visible) return "—";
         const val = state().value;
         if (val === null || val === undefined || val === "") return "—";
         if (typeof val === "boolean") return val ? "Yes" : "No";

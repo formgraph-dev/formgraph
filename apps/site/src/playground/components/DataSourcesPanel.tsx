@@ -530,6 +530,21 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                                                 addLabel="Add option"
                                                 emptyText="No options yet. Click “Add option” to add one."
                                                 onUpdateRow={updateOption}
+                                                onReplaceRows={(nextRows) =>
+                                                    updateProvider(
+                                                        idx(),
+                                                        (cur) => ({
+                                                            ...cur,
+                                                            options: [
+                                                                ...nextRows,
+                                                            ],
+                                                        }),
+                                                    )
+                                                }
+                                                createEmptyRow={(nextIdx) => ({
+                                                    label: `Option ${nextIdx + 1}`,
+                                                    value: `option-${nextIdx + 1}`,
+                                                })}
                                                 onAddRow={addOption}
                                                 onRemoveRow={removeOption}
                                                 onMoveRow={moveOption}

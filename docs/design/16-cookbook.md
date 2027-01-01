@@ -182,10 +182,12 @@ Use the unprivileged first-party **`@formgraph/plugins/draft-rows`** plugin to e
 
 ```ts
 import { createFormEngineFrom, createRegistry } from "@formgraph/engine";
+import { createJsonLogicEvaluator } from "@formgraph/expr-jsonlogic";
 import { draftRows } from "@formgraph/plugins/draft-rows";
 import { defineSchema } from "@formgraph/schema";
 
 const registry = createRegistry({
+    evaluators: { "json-logic": createJsonLogicEvaluator() },
     plugins: [draftRows],
 });
 
@@ -232,7 +234,10 @@ const schema = defineSchema(registry, {
     ],
 });
 
-const engine = await createFormEngineFrom(schema, { registry });
+const engine = await createFormEngineFrom(schema, {
+    registry,
+    values: { discount: 0.1, items: [{ sku: "A1", qty: 2 }] },
+});
 const handle = await engine.draftRows().open("items", 0); // or `null` to draft a new row
 // Render `handle.engine` inside a Dialog, SideSheet, or route.
 const result = await handle.commit(); // validates (including async), checks conflicts, and writes atomically by RowKey

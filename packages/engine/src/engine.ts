@@ -81,6 +81,7 @@ import {
     expandSchemaPath,
     extractArrayIndices,
     RuntimeGraph,
+    sharedWildcardPrefixCount,
     type DirtyTarget,
 } from "./graph.js";
 import { CoreInspectionHost, type CoreProbeEvent } from "./inspection.js";
@@ -582,6 +583,12 @@ const engineSourceRegistries = new WeakMap<
     AnyRegistry | EngineRegistry
 >();
 
+export function getEngineSourceRegistry(
+    engine: object,
+): AnyRegistry | EngineRegistry | undefined {
+    return engineSourceRegistries.get(engine);
+}
+
 function readPathFromObject(root: Json, path: DataPath): Json {
     if (path === "") {
         return root;
@@ -783,6 +790,9 @@ export class FormEngine<
     private readonly _baseSchema: CompiledSchema;
     private readonly _schemaHash: string;
     private readonly _diagnosticsMut: Diagnostic[];
+    /** @internal */
+    readonly _effectiveGates: Readonly<Record<string, GatePolicy>>;
+    private readonly _subtreeRootGroupNode: CompiledNode | undefined;
     private readonly _compileRegistry: ReturnType<typeof buildCompileRegistry>;
     private readonly _allow: AllowList | undefined;
     private readonly _serverMode: boolean;
@@ -1423,14 +1433,36 @@ export class FormEngine<
         this._diagnosticsMut = diags;
         this.diagnostics = diags;
         this.graph = new RuntimeGraph(this.schema);
-        const mergedGates = {
+        const mergedGates: Readonly<Record<string, GatePolicy>> = {
+            ...(this._parentScope
+                ? this._parentScope.parent._effectiveGates
+                : undefined),
             ...this.schema.schema.submission?.gates,
             ...options.gates,
         };
+        this._effectiveGates = mergedGates;
         this._notices = new NoticeStore(
             this._severities,
             Object.keys(mergedGates).length > 0 ? mergedGates : undefined,
         );
+        if (this._parentScope && this.schema.subtreeMount) {
+            const rootMount = this._resolveRootSubtreeMount();
+            const parentRowNode = rootMount.parent.nodes.get(
+                this.schema.subtreeMount.rowScope,
+            );
+            if (
+                parentRowNode?.kind === "group" &&
+                parentRowNode.rules.length > 0
+            ) {
+                this._subtreeRootGroupNode = {
+                    ...parentRowNode,
+                    schemaPath: "" as SchemaPath,
+                    isDataNode: true,
+                    dataScope: "" as SchemaPath,
+                    scopeAncestors: ["" as SchemaPath],
+                };
+            }
+        }
         this._context = {
             ...(this._parentScope
                 ? this._parentScope.parent.getContext()
@@ -2664,7 +2696,18 @@ export class FormEngine<
             );
         }
         handle.set(index, value);
-        this._afterArrayChange(dp, true, opts?.runEffects !== false);
+        if (this.store.lastTransactionAborted) return;
+        const runEffects = opts?.runEffects !== false;
+        const rowDp = asDataPath(`${dp}[${String(index)}]`);
+        const prevDepth = this._batchDepth;
+        this._batchDepth += 1;
+        try {
+            this._afterArrayChange(dp, true, runEffects);
+            this._afterDataWrite(rowDp, "user", null, runEffects);
+        } finally {
+            this._batchDepth = prevDepth;
+        }
+        this._flushIfNotBatched();
     }
 
     appendRow(
@@ -2676,7 +2719,8 @@ export class FormEngine<
         this._assertNotSubmitLocked();
         const dp = asDataPath(path);
         const handle = this.store.array(dp);
-        handle.insert(handle.rows().length, row ?? {});
+        handle.insert(handle.rows().length, row !== undefined ? row : {});
+        if (this.store.lastTransactionAborted) return;
         this._afterArrayChange(dp, true, opts?.runEffects !== false);
     }
 
@@ -2689,7 +2733,8 @@ export class FormEngine<
         if (this._disposed) return;
         this._assertNotSubmitLocked();
         const dp = asDataPath(path);
-        this.store.array(dp).insert(index, row ?? {});
+        this.store.array(dp).insert(index, row !== undefined ? row : {});
+        if (this.store.lastTransactionAborted) return;
         this._afterArrayChange(dp, true, opts?.runEffects !== false);
     }
 
@@ -5913,6 +5958,8 @@ export class FormEngine<
             };
 
             let wroteAny = false;
+            const getRowCount = (arrPath: DataPath): number =>
+                this.store.getRows(arrPath).length;
             for (const eff of effects) {
                 if (eff.when !== undefined) {
                     const cond =
@@ -5926,48 +5973,66 @@ export class FormEngine<
                               );
                     if (!cond) continue;
                 }
-                const targetDp = this._resolveChildRef(dp, node, eff.target);
-                if (targetDp === null) continue;
-                const targetNode = this.graph.getNode(
-                    dataPathToSchemaPath(targetDp),
-                );
-                let nextTargetVal: Json;
-                if (eff.action === "set") {
-                    const rawVal = eff.value;
-                    if (isExpressionValue(rawVal)) {
-                        nextTargetVal = this._evalExpr(
-                            rawVal as Expression,
-                            selectedScope,
-                        );
-                    } else {
-                        nextTargetVal = (rawVal ?? null) as Json;
-                    }
-                } else if (eff.action === "clear") {
-                    nextTargetVal = emptyValueForFieldType(
-                        targetNode?.fieldType,
+                const targetDps: readonly DataPath[] = this._parentScope
+                    ? this._resolveSubtreeEffectTargets(
+                          dp,
+                          node,
+                          eff.target,
+                          getRowCount,
+                      )
+                    : (() => {
+                          const single = this._resolveChildRef(
+                              dp,
+                              node,
+                              eff.target,
+                          );
+                          return single === null ? [] : [single];
+                      })();
+                for (const targetDp of targetDps) {
+                    const targetNode = this.graph.getNode(
+                        dataPathToSchemaPath(targetDp),
                     );
-                } else if (eff.action === "reset") {
-                    const def = this.store.getLayerValue("default", targetDp);
-                    nextTargetVal =
-                        def !== undefined
-                            ? (def as Json)
+                    let nextTargetVal: Json;
+                    if (eff.action === "set") {
+                        const rawVal = eff.value;
+                        if (isExpressionValue(rawVal)) {
+                            nextTargetVal = this._evalExpr(
+                                rawVal as Expression,
+                                selectedScope,
+                            );
+                        } else {
+                            nextTargetVal = (rawVal ?? null) as Json;
+                        }
+                    } else if (eff.action === "clear") {
+                        nextTargetVal = emptyValueForFieldType(
+                            targetNode?.fieldType,
+                        );
+                    } else if (eff.action === "reset") {
+                        const def = this.store.getLayerValue(
+                            "default",
+                            targetDp,
+                        );
+                        nextTargetVal =
+                            def !== undefined
+                                ? (def as Json)
+                                : emptyValueForFieldType(targetNode?.fieldType);
+                    } else if (eff.action === "revert") {
+                        const baseline =
+                            this.store.getRevertBaselineValue(targetDp);
+                        nextTargetVal = baseline.present
+                            ? (baseline.value as Json)
                             : emptyValueForFieldType(targetNode?.fieldType);
-                } else if (eff.action === "revert") {
-                    const baseline =
-                        this.store.getRevertBaselineValue(targetDp);
-                    nextTargetVal = baseline.present
-                        ? (baseline.value as Json)
-                        : emptyValueForFieldType(targetNode?.fieldType);
-                } else {
-                    continue;
-                }
+                    } else {
+                        continue;
+                    }
 
-                const targetPrev = this.store.getValue(targetDp);
-                this.store.setValue(targetDp, nextTargetVal, "effect");
-                protectedPaths.add(this._toRowKeyPath(targetDp));
-                if (targetPrev !== this.store.getValue(targetDp)) {
-                    wroteAny = true;
-                    this._afterDataWrite(targetDp, "effect", batchId);
+                    const targetPrev = this.store.getValue(targetDp);
+                    this.store.setValue(targetDp, nextTargetVal, "effect");
+                    protectedPaths.add(this._toRowKeyPath(targetDp));
+                    if (targetPrev !== this.store.getValue(targetDp)) {
+                        wroteAny = true;
+                        this._afterDataWrite(targetDp, "effect", batchId);
+                    }
                 }
             }
 
@@ -6146,8 +6211,14 @@ export class FormEngine<
         readonly arrayPath: DataPath;
         readonly rowKey: RowKey | null;
     }): void {
-        const externalEdges = this.schema.externalEdges;
-        if (!externalEdges || externalEdges.length === 0) return;
+        const externalEdges = this.schema.externalEdges ?? [];
+        const pathEdges = externalEdges.filter(
+            (edge) => edge.from !== "$index",
+        );
+        const indexEdges = externalEdges.filter(
+            (edge) => edge.from === "$index",
+        );
+        if (pathEdges.length === 0 && indexEdges.length === 0) return;
 
         const matchesSchemaPath = (
             changedSp: SchemaPath,
@@ -6162,48 +6233,123 @@ export class FormEngine<
             );
         };
 
-        const unsub = scope.parent.store.addCommitHook({
-            onAfterCommit: (entries) => {
-                if (this._disposed || entries.length === 0) return;
-                const changedSps: SchemaPath[] = [];
-                for (const entry of entries) {
-                    changedSps.push(dataPathToSchemaPath(entry.path));
+        const resolveMountedRowIndex = (): number =>
+            scope.rowKey !== null
+                ? scope.parent.store
+                      .array(scope.arrayPath)
+                      .indexOf(scope.rowKey)
+                : scope.parent.store.getRows(scope.arrayPath).length;
+
+        let lastRowIndex = resolveMountedRowIndex();
+
+        const queueTarget = (
+            to: SchemaPath,
+            toFacet: DirtyTarget["facet"],
+            getRowCount: (arrPath: DataPath) => number,
+        ): boolean => {
+            let queued = false;
+            const topoIndex = this.graph.getTopoIndex(to, toFacet);
+            for (const localDp of expandSchemaPath(to, [], getRowCount)) {
+                this._deferredTargets.push({
+                    dataPath: localDp,
+                    schemaPath: to,
+                    facet: toFacet,
+                    topoIndex,
+                });
+                if (toFacet === "validation") {
+                    this._pendingValidatePaths.add(localDp);
                 }
-                const getRowCount = (arrPath: DataPath): number =>
-                    this.store.getRows(arrPath).length;
-                let queued = false;
-                for (const edge of externalEdges) {
-                    let hit = false;
-                    for (const sp of changedSps) {
-                        if (matchesSchemaPath(sp, edge.from)) {
-                            hit = true;
-                            break;
+                queued = true;
+            }
+            return queued;
+        };
+
+        // Observe the immediate parent and every enclosing ancestor engine so
+        // nested drafts receive updates translated into root-qualified paths.
+        const ancestors: FormEngine[] = [];
+        let cursor: FormEngine | undefined = scope.parent;
+        while (cursor !== undefined) {
+            ancestors.push(cursor);
+            cursor = cursor._parentScope?.parent;
+        }
+
+        const translateToRootSchemaPath = (
+            ancestor: FormEngine,
+            localDp: DataPath,
+        ): SchemaPath => {
+            const localSp = dataPathToSchemaPath(localDp);
+            const mount = ancestor.schema.subtreeMount;
+            if (!mount) {
+                return localSp;
+            }
+            if (
+                localSp === "" ||
+                (mount.scalarItemPath !== undefined &&
+                    localSp === mount.scalarItemPath)
+            ) {
+                return mount.rowScope;
+            }
+            return joinSchemaPath(mount.rowScope, localSp);
+        };
+
+        for (const ancestor of ancestors) {
+            const isImmediateParent = ancestor === scope.parent;
+            const unsub = ancestor.store.addCommitHook({
+                onAfterCommit: (entries) => {
+                    if (this._disposed || entries.length === 0) return;
+                    const getRowCount = (arrPath: DataPath): number =>
+                        this.store.getRows(arrPath).length;
+                    let queued = false;
+
+                    if (pathEdges.length > 0) {
+                        const changedSps: SchemaPath[] = [];
+                        for (const entry of entries) {
+                            changedSps.push(
+                                translateToRootSchemaPath(ancestor, entry.path),
+                            );
+                        }
+                        for (const edge of pathEdges) {
+                            let hit = false;
+                            for (const sp of changedSps) {
+                                if (matchesSchemaPath(sp, edge.from)) {
+                                    hit = true;
+                                    break;
+                                }
+                            }
+                            if (!hit) continue;
+                            if (
+                                queueTarget(edge.to, edge.toFacet, getRowCount)
+                            ) {
+                                queued = true;
+                            }
                         }
                     }
-                    if (!hit) continue;
-                    for (const localDp of expandSchemaPath(
-                        edge.to,
-                        [],
-                        getRowCount,
-                    )) {
-                        this._deferredTargets.push({
-                            dataPath: localDp,
-                            schemaPath: edge.to,
-                            facet: edge.toFacet,
-                            topoIndex: 0,
-                        });
-                        if (edge.toFacet === "validation") {
-                            this._pendingValidatePaths.add(localDp);
+
+                    if (isImmediateParent && indexEdges.length > 0) {
+                        const nextRowIndex = resolveMountedRowIndex();
+                        if (nextRowIndex !== lastRowIndex) {
+                            lastRowIndex = nextRowIndex;
+                            for (const edge of indexEdges) {
+                                if (
+                                    queueTarget(
+                                        edge.to,
+                                        edge.toFacet,
+                                        getRowCount,
+                                    )
+                                ) {
+                                    queued = true;
+                                }
+                            }
                         }
-                        queued = true;
                     }
-                }
-                if (queued) {
-                    this._flushIfNotBatched();
-                }
-            },
-        });
-        this._disposeHooks.push(unsub);
+
+                    if (queued) {
+                        this._flushIfNotBatched();
+                    }
+                },
+            });
+            this._disposeHooks.push(unsub);
+        }
     }
 
     private _getOverlayState(): {
@@ -6324,11 +6470,19 @@ export class FormEngine<
         if (localSp === null || !this.schema.dataPaths.has(localSp)) {
             return [];
         }
-        return expandSchemaPath(
-            localSp,
-            extractArrayIndices(sourceDp),
-            getRowCount,
-        );
+        const isAbsoluteWildcard =
+            targetRef.startsWith("/") && localSp.includes("[*]");
+        let boundIndices: readonly number[];
+        if (isAbsoluteWildcard) {
+            boundIndices = [];
+        } else {
+            const shared = sharedWildcardPrefixCount(
+                dataPathToSchemaPath(sourceDp),
+                localSp,
+            );
+            boundIndices = extractArrayIndices(sourceDp).slice(0, shared);
+        }
+        return expandSchemaPath(localSp, boundIndices, getRowCount);
     }
 
     private _buildEvalScope(dp: DataPath, node: CompiledNode): EvalScope {
@@ -6532,6 +6686,9 @@ export class FormEngine<
     private _getEffectiveNodeForDataPath(
         dp: DataPath,
     ): CompiledNode | undefined {
+        if (dp === ROOT_DATA_PATH && this._subtreeRootGroupNode !== undefined) {
+            return this._subtreeRootGroupNode;
+        }
         const sp = dataPathToSchemaPath(dp);
         const baseNode = this._baseSchema.nodes.get(sp);
         if (baseNode) return baseNode;
@@ -6563,6 +6720,9 @@ export class FormEngine<
         const getRowCount = (arrPath: DataPath): number =>
             this.store.getRows(arrPath).length;
         const out: DataPath[] = [];
+        if (this._subtreeRootGroupNode !== undefined) {
+            out.push(ROOT_DATA_PATH);
+        }
         for (const sp of this.graph.nodeOrder) {
             const node = this.graph.getNode(sp);
             if (!node || !node.isDataNode) continue;
