@@ -173,18 +173,51 @@ export function FormErrorSummary(props: FormErrorSummaryProps): SolidElement {
         Math.max(0, visibleErrors().length - DEFAULT_VISIBLE_ERRORS),
     );
 
-    const focusField = (entry: FormErrorEntry) => {
+    const focusField = async (entry: FormErrorEntry) => {
+        if (typeof document === "undefined") return;
+        const existing = entry.inputId
+            ? document.getElementById(entry.inputId)
+            : null;
+        if (existing && existing.getClientRects().length > 0) {
+            const scrollTarget =
+                existing.closest<HTMLElement>("[data-part='root']") ?? existing;
+            scrollTarget.scrollIntoView({
+                behavior: "smooth",
+                block: "center",
+                inline: "nearest",
+            });
+            existing.focus({ preventScroll: true });
+            return;
+        }
+
         const eng = props.engine;
         const node = eng.resolveNode(entry.path);
         if (node?.kind === "field") {
-            void eng.field(entry.path).focus();
-            return;
+            await eng.field(entry.path).focus();
         }
-        if (entry.inputId && typeof document !== "undefined") {
-            const el = document.getElementById(entry.inputId);
-            el?.scrollIntoView({ behavior: "smooth", block: "center" });
-            el?.focus();
-        }
+        if (typeof requestAnimationFrame === "undefined") return;
+        await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => resolve());
+            });
+        });
+        const byId = entry.inputId
+            ? document.getElementById(entry.inputId)
+            : null;
+        const target =
+            byId ??
+            (document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : null);
+        if (!target) return;
+        const scrollTarget =
+            target.closest<HTMLElement>("[data-part='root']") ?? target;
+        scrollTarget.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+            inline: "nearest",
+        });
+        target.focus({ preventScroll: true });
     };
 
     return (
@@ -217,9 +250,10 @@ export function FormErrorSummary(props: FormErrorSummaryProps): SolidElement {
                                             : "#"
                                     }
                                     class={summaryLinkStyles}
+                                    onMouseDown={(e) => e.preventDefault()}
                                     onClick={(e) => {
                                         e.preventDefault();
-                                        focusField(entry);
+                                        void focusField(entry);
                                     }}
                                 >
                                     <span class={summaryLabelStyles}>
