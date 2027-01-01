@@ -34,6 +34,7 @@ import type { NodeNoticeSummary } from "../notices";
 import { ActionTooltip } from "./ActionTooltip";
 import { builderRenderers } from "./builderRenderers";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { FormErrorSummary } from "./FormErrorSummary";
 import {
     CanvasDropZone,
     ContainerTracksProvider,
@@ -515,6 +516,10 @@ function PreviewInner(props: {
                     </Show>
                 </form>
             </Card.Root>
+
+            <Show when={!isEditMode()}>
+                <FormErrorSummary engine={props.engine} />
+            </Show>
 
             <ConfirmDialog
                 open={confirmResetOpen()}

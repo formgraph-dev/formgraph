@@ -27,6 +27,7 @@ import {
 import type { SubmissionRecord } from "../dataSources";
 import { ActionTooltip } from "./ActionTooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { FormErrorSummary } from "./FormErrorSummary";
 import { ContainerTracksProvider } from "./formLayoutContext";
 import { pureformRenderers } from "./pureformRenderers";
 
@@ -452,6 +453,8 @@ function InteractiveFormInner(props: {
                     </Show>
                 </form>
             </Card.Root>
+
+            <FormErrorSummary engine={props.engine} />
 
             <ConfirmDialog
                 open={confirmResetOpen()}

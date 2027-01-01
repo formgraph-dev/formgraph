@@ -1,0 +1,208 @@
+import { css } from "$css";
+import type { FormEngine } from "@formgraph/engine";
+import type { DataPath } from "@formgraph/schema";
+import { LucideIcon } from "@pureform/icons-lucide/solid";
+import { Text } from "@pureform/solid-web/text";
+import { CircleAlert } from "lucide";
+import {
+    createEffect,
+    createMemo,
+    createSignal,
+    For,
+    Show,
+    type Element as SolidElement,
+} from "solid-js";
+
+const summaryCardStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.5rem",
+    padding: "0.85rem 1rem",
+    borderRadius: "medium",
+    borderWidth: "1px",
+    borderStyle: "solid",
+    borderColor: "error",
+    backgroundColor: "errorContainer",
+    color: "onErrorContainer",
+});
+
+const summaryHeaderStyles = css({
+    display: "flex",
+    alignItems: "center",
+    gap: "0.45rem",
+});
+
+const summaryListStyles = css({
+    display: "flex",
+    flexDirection: "column",
+    gap: "0.35rem",
+    margin: "0",
+    paddingInlineStart: "1.25rem",
+});
+
+const summaryLinkStyles = css({
+    color: "inherit",
+    textDecoration: "underline",
+    textUnderlineOffset: "2px",
+    textStyle: "bodySmall",
+    cursor: "pointer",
+    _hover: {
+        opacity: 0.85,
+    },
+});
+
+const summaryLabelStyles = css({
+    fontWeight: "600",
+});
+
+interface FormErrorEntry {
+    readonly key: string;
+    readonly path: DataPath;
+    readonly inputId: string;
+    readonly fieldLabel: string;
+    readonly message: string;
+}
+
+const ARRAY_INDEX_RE = /\[(\d+)\]/g;
+
+function formatFieldLabel(engine: FormEngine, path: DataPath): string {
+    const node = engine.resolveNode(path);
+    const rawNodeLabel = node
+        ? (node.node as { readonly label?: unknown }).label
+        : undefined;
+    const rawLabel =
+        node?.kind === "field"
+            ? engine.field(path).get().label
+            : typeof rawNodeLabel === "string"
+              ? rawNodeLabel
+              : "";
+    const base = rawLabel.trim() || String(path);
+    const matches = [...String(path).matchAll(ARRAY_INDEX_RE)];
+    if (matches.length === 0) return base;
+    const rowSuffix = matches.map((m) => `Row ${Number(m[1]) + 1}`).join(" · ");
+    return `${base} (${rowSuffix})`;
+}
+
+export interface FormErrorSummaryProps {
+    readonly engine: FormEngine;
+}
+
+export function FormErrorSummary(props: FormErrorSummaryProps): SolidElement {
+    const [tick, setTick] = createSignal(0);
+
+    createEffect(
+        () => props.engine,
+        (eng) => {
+            setTick((t) => t + 1);
+            const bump = () => setTick((t) => t + 1);
+            const unsubForm = eng.subscribeForm(bump);
+            const unsubScope = eng.scope("/").subscribe(bump);
+            return () => {
+                unsubForm();
+                unsubScope();
+            };
+        },
+    );
+
+    const visibleErrors = createMemo<readonly FormErrorEntry[]>(() => {
+        tick();
+        const eng = props.engine;
+        const formState = eng.getFormState();
+        const showAll = formState.submitted || formState.submitCount > 0;
+        const all = eng.summary();
+        const entries: FormErrorEntry[] = [];
+        const seen = new Set<string>();
+
+        for (const notice of all) {
+            if (notice.severity !== "error") continue;
+            const node = eng.resolveNode(notice.path);
+            let inputId = "";
+            if (node?.kind === "field") {
+                const ctrl = eng.field(notice.path);
+                const fieldState = ctrl.get();
+                if (!showAll && fieldState.feedback.length === 0) {
+                    continue;
+                }
+                inputId = ctrl.ids.input;
+            } else if (!showAll) {
+                continue;
+            }
+
+            const dedupKey = `${notice.path}::${notice.message}`;
+            if (seen.has(dedupKey)) continue;
+            seen.add(dedupKey);
+
+            entries.push({
+                key: dedupKey,
+                path: notice.path,
+                inputId,
+                fieldLabel: formatFieldLabel(eng, notice.path),
+                message: notice.message,
+            });
+        }
+
+        return entries;
+    });
+
+    const focusField = (entry: FormErrorEntry) => {
+        const eng = props.engine;
+        const node = eng.resolveNode(entry.path);
+        if (node?.kind === "field") {
+            void eng.field(entry.path).focus();
+            return;
+        }
+        if (entry.inputId && typeof document !== "undefined") {
+            const el = document.getElementById(entry.inputId);
+            el?.scrollIntoView({ behavior: "smooth", block: "center" });
+            el?.focus();
+        }
+    };
+
+    return (
+        <Show when={visibleErrors().length > 0}>
+            <div
+                class={summaryCardStyles}
+                role="alert"
+                aria-labelledby="fg-error-summary-heading"
+            >
+                <div class={summaryHeaderStyles}>
+                    <LucideIcon icon={CircleAlert} size={17} />
+                    <Text
+                        as="h2"
+                        id="fg-error-summary-heading"
+                        textStyle="titleSmall"
+                    >
+                        {visibleErrors().length === 1
+                            ? "1 error needs attention"
+                            : `${visibleErrors().length} errors need attention`}
+                    </Text>
+                </div>
+                <ul class={summaryListStyles}>
+                    <For each={visibleErrors()}>
+                        {(entry) => (
+                            <li>
+                                <a
+                                    href={
+                                        entry.inputId
+                                            ? `#${entry.inputId}`
+                                            : "#"
+                                    }
+                                    class={summaryLinkStyles}
+                                    onClick={(e) => {
+                                        e.preventDefault();
+                                        focusField(entry);
+                                    }}
+                                >
+                                    <span class={summaryLabelStyles}>
+                                        {entry.fieldLabel}:
+                                    </span>{" "}
+                                    {entry.message}
+                                </a>
+                            </li>
+                        )}
+                    </For>
+                </ul>
+            </div>
+        </Show>
+    );
+}
