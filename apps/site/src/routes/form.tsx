@@ -1,9 +1,11 @@
 import { css } from "$css";
 import { createSolidWebFormEngine } from "@formgraph/solid-web";
+import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Button } from "@pureform/solid-web/button";
 import { Card } from "@pureform/solid-web/card";
 import { Text } from "@pureform/solid-web/text";
 import { createFileRoute, Link } from "@tanstack/solid-router";
+import { PencilRuler } from "lucide";
 import {
     createEffect,
     createMemo,
@@ -25,6 +27,7 @@ import {
     type SubmissionRecord,
 } from "../playground/dataSources";
 import {
+    buildShareUrl,
     clearShareQueryParam,
     decodeShareState,
     readShareQueryParam,
@@ -53,8 +56,10 @@ const mainStyles = css({
 
 const headerStyles = css({
     display: "flex",
-    flexDirection: "column",
-    gap: "0.25rem",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "0.75rem",
 });
 
 const descriptionStyles = css({
@@ -84,7 +89,11 @@ export const Route = createFileRoute("/form")({
 type LoadState =
     | { readonly kind: "idle" }
     | { readonly kind: "loading" }
-    | { readonly kind: "ready"; readonly data: RestoredShareState }
+    | {
+          readonly kind: "ready";
+          readonly data: RestoredShareState;
+          readonly encoded: string;
+      }
     | { readonly kind: "error"; readonly message: string };
 
 function InteractiveFormPage(): SolidElement {
@@ -103,7 +112,7 @@ function InteractiveFormPage(): SolidElement {
                 .then((restored) => {
                     if (cancelled) return;
                     clearShareQueryParam();
-                    setLoadState({ kind: "ready", data: restored });
+                    setLoadState({ kind: "ready", data: restored, encoded });
                 })
                 .catch((err) => {
                     if (cancelled) return;
@@ -178,6 +187,12 @@ function InteractiveFormPage(): SolidElement {
         return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
     });
 
+    const editInBuilderHref = createMemo(() => {
+        const state = loadState();
+        if (state.kind !== "ready") return "/builder";
+        return buildShareUrl("builder", state.encoded);
+    });
+
     return (
         <div class={pageShellStyles}>
             <SiteAppBar showNav />
@@ -223,15 +238,32 @@ function InteractiveFormPage(): SolidElement {
                     </Match>
 
                     <Match when={loadState().kind === "ready"}>
-                        <Show when={formTitle()}>
-                            {(title) => (
-                                <header class={headerStyles}>
+                        <header class={headerStyles}>
+                            <Show when={formTitle()} fallback={<span />}>
+                                {(title) => (
                                     <Text as="h1" textStyle="headlineSmall">
                                         {title()}
                                     </Text>
-                                </header>
-                            )}
-                        </Show>
+                                )}
+                            </Show>
+                            <a
+                                href={editInBuilderHref()}
+                                class={linkWrapStyles}
+                            >
+                                <Button
+                                    type="button"
+                                    variant="outlined"
+                                    size="small"
+                                    icon={
+                                        <LucideIcon
+                                            icon={PencilRuler}
+                                            size={15}
+                                        />
+                                    }
+                                    label="Edit in Form Builder"
+                                />
+                            </a>
+                        </header>
 
                         <Show
                             when={engineResult().engine}
@@ -249,15 +281,15 @@ function InteractiveFormPage(): SolidElement {
                                             {engineResult().error ??
                                                 "The shared schema could not be compiled."}
                                         </Text>
-                                        <Link
-                                            to="/builder"
+                                        <a
+                                            href={editInBuilderHref()}
                                             class={linkWrapStyles}
                                         >
                                             <Button
                                                 variant="filled"
-                                                label="Open Form Builder"
+                                                label="Edit in Form Builder"
                                             />
-                                        </Link>
+                                        </a>
                                     </div>
                                 </Card.Root>
                             }
