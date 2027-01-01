@@ -32,7 +32,9 @@ import {
 } from "../builderModel";
 import type { NodeNoticeSummary } from "../notices";
 import { ActionTooltip } from "./ActionTooltip";
+import { builderRenderers } from "./builderRenderers";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { FormErrorSummary } from "./FormErrorSummary";
 import {
     CanvasDropZone,
     ContainerTracksProvider,
@@ -43,7 +45,7 @@ import {
     type NodeMoveCapabilities,
     type PreviewDragState,
 } from "./PreviewLinkContext";
-import { playgroundRenderers } from "./pureformRenderers";
+import { pureformRenderers } from "./pureformRenderers";
 
 const previewWrapStyles = css({
     display: "flex",
@@ -359,7 +361,13 @@ function PreviewInner(props: {
                                 }
                                 gap="1rem"
                             />
-                            <FormRenderer renderers={playgroundRenderers} />
+                            <FormRenderer
+                                renderers={
+                                    isEditMode()
+                                        ? builderRenderers
+                                        : pureformRenderers
+                                }
+                            />
                         </ContainerTracksProvider>
                         <CanvasDropZone
                             parentPath={[]}
@@ -411,6 +419,7 @@ function PreviewInner(props: {
                                         <Button
                                             type="button"
                                             variant="outlined"
+                                            color="error"
                                             label="Reset"
                                             disabled={
                                                 isSubmitting() || !isDirty()
@@ -507,6 +516,10 @@ function PreviewInner(props: {
                     </Show>
                 </form>
             </Card.Root>
+
+            <Show when={!isEditMode()}>
+                <FormErrorSummary engine={props.engine} />
+            </Show>
 
             <ConfirmDialog
                 open={confirmResetOpen()}

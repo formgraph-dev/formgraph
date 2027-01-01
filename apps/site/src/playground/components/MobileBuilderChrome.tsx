@@ -14,9 +14,11 @@ import {
     Copy,
     Database,
     Info,
+    LayoutTemplate,
     ListTree,
     Plus,
     Send,
+    Share2,
     SlidersHorizontal,
     Trash2,
     Wrench,
@@ -529,10 +531,12 @@ export interface MobileToolsSheetContentProps {
     readonly onZoomOut: () => void;
     readonly onResetZoom: () => void;
     readonly onFitZoom: () => void;
+    readonly onOpenPresets: () => void;
     readonly onOpenNotices: () => void;
     readonly onOpenDataSources: () => void;
     readonly onOpenSubmissions: () => void;
     readonly onOpenDebugger: () => void;
+    readonly onOpenShare: () => void;
 }
 
 export function MobileToolsSheetContent(
@@ -591,6 +595,28 @@ export function MobileToolsSheetContent(
                     Workbench Panels
                 </Text>
                 <div class={toolsGridStyles}>
+                    <button
+                        type="button"
+                        class={toolCardStyles}
+                        onClick={() => props.onOpenPresets()}
+                    >
+                        <div class={toolCardTopStyles}>
+                            <span class={toolCardIconStyles}>
+                                <LucideIcon icon={LayoutTemplate} size={16} />
+                                <Text as="span" textStyle="labelLarge">
+                                    Presets
+                                </Text>
+                            </span>
+                        </div>
+                        <Text
+                            as="span"
+                            textStyle="bodySmall"
+                            class={toolCardDescStyles}
+                        >
+                            Load a built-in form template
+                        </Text>
+                    </button>
+
                     <button
                         type="button"
                         class={toolCardStyles}
@@ -711,6 +737,28 @@ export function MobileToolsSheetContent(
                             class={toolCardDescStyles}
                         >
                             Engine DAG state &amp; events
+                        </Text>
+                    </button>
+
+                    <button
+                        type="button"
+                        class={toolCardStyles}
+                        onClick={() => props.onOpenShare()}
+                    >
+                        <div class={toolCardTopStyles}>
+                            <span class={toolCardIconStyles}>
+                                <LucideIcon icon={Share2} size={16} />
+                                <Text as="span" textStyle="labelLarge">
+                                    Share
+                                </Text>
+                            </span>
+                        </div>
+                        <Text
+                            as="span"
+                            textStyle="bodySmall"
+                            class={toolCardDescStyles}
+                        >
+                            Builder &amp; interactive form links
                         </Text>
                     </button>
                 </div>

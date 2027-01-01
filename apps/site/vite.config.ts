@@ -64,6 +64,7 @@ export default defineConfig(({ mode }) => {
             }),
             prerender({
                 mode: "static",
+                pages: ["/", "/form"],
                 integrations: [serverFunctions()],
             }),
         ],

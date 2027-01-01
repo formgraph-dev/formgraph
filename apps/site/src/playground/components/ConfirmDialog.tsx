@@ -29,6 +29,7 @@ export function ConfirmDialog(props: ConfirmDialogProps): SolidElement {
                             <Button
                                 type="button"
                                 variant="text"
+                                color="error"
                                 label={props.cancelLabel ?? "Cancel"}
                                 onClick={() => props.onCancel()}
                             />

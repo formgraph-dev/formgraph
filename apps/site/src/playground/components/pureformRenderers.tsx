@@ -17,7 +17,14 @@ import type {
     DraftRowHandle,
     DraftRowsMembers,
 } from "@formgraph/plugins/draft-rows";
-import type { DataPath, Field, Json, LayoutHints } from "@formgraph/schema";
+import type {
+    ContainerColumns,
+    DataPath,
+    Field,
+    Json,
+    LayoutHints,
+    Node,
+} from "@formgraph/schema";
 import {
     and,
     FormProvider,
@@ -69,7 +76,6 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
-import { isWizardStepNode } from "../builderModel";
 import { extractArrayDataGridFields } from "../dataGrid";
 import { ActionTooltip } from "./ActionTooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -84,14 +90,120 @@ import {
 } from "./EditableDataGrid";
 import { createFlipAnimator } from "./flip";
 import {
-    CanvasDropZone,
     ContainerTracksProvider,
-    PreviewNodePathProvider,
-    PreviewNodeShell,
-    TrackGuideOverlay,
-    useBuilderEditMode,
     useContainerTracks,
-} from "./PreviewLinkContext";
+} from "./formLayoutContext";
+
+export interface PureformNodeShellProps {
+    readonly nodeId: string;
+    readonly class?: string;
+    readonly style?: Record<string, string | number>;
+    readonly newRow?: boolean;
+    readonly isContainer?: boolean;
+    readonly children: SolidElement;
+}
+
+export interface PureformContainerOverlayProps {
+    readonly empty: boolean;
+    readonly label: string;
+    readonly nodes: readonly Node[];
+    readonly tracks?: number;
+    readonly columns?: ContainerColumns;
+    readonly defaultSpan?: number;
+    readonly gap: string;
+    readonly children: SolidElement;
+}
+
+export interface PureformRendererDecorator {
+    readonly NodeShell?: (props: PureformNodeShellProps) => SolidElement;
+    readonly NodePathProvider?: (props: {
+        readonly segment: string;
+        readonly children: SolidElement;
+    }) => SolidElement;
+    readonly ContainerOverlay?: (
+        props: PureformContainerOverlayProps,
+    ) => SolidElement;
+    readonly useIsEditMode?: () => () => boolean;
+}
+
+interface ResolvedRendererDecorator {
+    readonly NodeShell: (props: PureformNodeShellProps) => SolidElement;
+    readonly NodePathProvider: (props: {
+        readonly segment: string;
+        readonly children: SolidElement;
+    }) => SolidElement;
+    readonly ContainerOverlay: (
+        props: PureformContainerOverlayProps,
+    ) => SolidElement;
+    readonly useIsEditMode: () => () => boolean;
+}
+
+const rowBreakStyles = css({
+    gridColumn: "1 / -1",
+    height: "0",
+    overflow: "hidden",
+    pointerEvents: "none",
+});
+
+function ProductionNodeShell(props: PureformNodeShellProps): SolidElement {
+    return (
+        <>
+            <Show when={props.newRow}>
+                <div
+                    class={rowBreakStyles}
+                    style={
+                        props.style?.["order"] !== undefined
+                            ? { order: props.style["order"] }
+                            : undefined
+                    }
+                    aria-hidden="true"
+                    data-fg-row-break=""
+                />
+            </Show>
+            <div class={props.class} style={props.style}>
+                {props.children}
+            </div>
+        </>
+    );
+}
+
+function PassthroughPathProvider(props: {
+    readonly segment: string;
+    readonly children: SolidElement;
+}): SolidElement {
+    return props.children;
+}
+
+function PassthroughContainerOverlay(
+    props: PureformContainerOverlayProps,
+): SolidElement {
+    return props.children;
+}
+
+const NEVER_EDIT_MODE = () => false;
+
+function useNeverEditMode(): () => boolean {
+    return NEVER_EDIT_MODE;
+}
+
+const PRODUCTION_DECORATOR: ResolvedRendererDecorator = {
+    NodeShell: ProductionNodeShell,
+    NodePathProvider: PassthroughPathProvider,
+    ContainerOverlay: PassthroughContainerOverlay,
+    useIsEditMode: useNeverEditMode,
+};
+
+function isWizardStepNode(node: Node): boolean {
+    if (node.kind !== "group") return false;
+    const raw = (node.pluginOptions as Record<string, unknown> | undefined)?.[
+        "wizard@1"
+    ];
+    return (
+        typeof raw === "object" &&
+        raw !== null &&
+        (raw as Record<string, unknown>)["step"] === true
+    );
+}
 
 const layoutItemStyles = css({
     minWidth: "0",
@@ -410,7 +522,9 @@ function firstSupportingMessage(
 
 function PureformTextRenderer(
     props: FieldRendererProps<string | null>,
+    decorator: ResolvedRendererDecorator,
 ): SolidElement {
+    const NodeShell = decorator.NodeShell;
     const { state, setValue, onFocus, onBlur, registerElement, ids } =
         useFormField<string | null>(() => props.controller);
     const submitting = useFormState("submitting");
@@ -443,7 +557,7 @@ function PureformTextRenderer(
     const isDisabled = createMemo(() => state().disabled || submitting());
 
     return (
-        <PreviewNodeShell
+        <NodeShell
             nodeId={props.node.id}
             class={fieldWrapStyles}
             style={nodeLayoutStyle(props.node)}
@@ -503,13 +617,15 @@ function PureformTextRenderer(
                     />
                 )}
             </Show>
-        </PreviewNodeShell>
+        </NodeShell>
     );
 }
 
 function PureformNumberRenderer(
     props: FieldRendererProps<number | null>,
+    decorator: ResolvedRendererDecorator,
 ): SolidElement {
+    const NodeShell = decorator.NodeShell;
     const { state, setValue, onFocus, onBlur, registerElement, ids } =
         useFormField<number | null>(() => props.controller);
     const submitting = useFormState("submitting");
@@ -537,7 +653,7 @@ function PureformNumberRenderer(
     );
 
     return (
-        <PreviewNodeShell
+        <NodeShell
             nodeId={props.node.id}
             class={fieldWrapStyles}
             style={nodeLayoutStyle(props.node)}
@@ -579,13 +695,15 @@ function PureformNumberRenderer(
                     },
                 }}
             />
-        </PreviewNodeShell>
+        </NodeShell>
     );
 }
 
 function PureformBooleanRenderer(
     props: FieldRendererProps<boolean | null>,
+    decorator: ResolvedRendererDecorator,
 ): SolidElement {
+    const NodeShell = decorator.NodeShell;
     const { state, setValue, onFocus, onBlur, registerElement, ids } =
         useFormField<boolean | null>(() => props.controller);
     const submitting = useFormState("submitting");
@@ -599,7 +717,7 @@ function PureformBooleanRenderer(
     const isDisabled = createMemo(() => state().disabled || submitting());
 
     return (
-        <PreviewNodeShell
+        <NodeShell
             nodeId={props.node.id}
             class={fieldWrapStyles}
             style={nodeLayoutStyle(props.node)}
@@ -686,7 +804,7 @@ function PureformBooleanRenderer(
                     </Text>
                 )}
             </Show>
-        </PreviewNodeShell>
+        </NodeShell>
     );
 }
 
@@ -702,11 +820,13 @@ function toIsoDateOrUndefined(raw: unknown): string | undefined {
 
 function PureformDateRenderer(
     props: FieldRendererProps<string | null>,
+    decorator: ResolvedRendererDecorator,
 ): SolidElement {
+    const NodeShell = decorator.NodeShell;
     const { state, setValue, onFocus, onBlur, registerElement, ids } =
         useFormField<string | null>(() => props.controller);
     const submitting = useFormState("submitting");
-    const isEditMode = useBuilderEditMode();
+    const isEditMode = decorator.useIsEditMode();
     const isStepActive = useContext(StepActiveContext);
 
     const inputType = createMemo(() => resolveDateInputType(props.node));
@@ -752,7 +872,7 @@ function PureformDateRenderer(
     );
 
     return (
-        <PreviewNodeShell
+        <NodeShell
             nodeId={props.node.id}
             class={fieldWrapStyles}
             style={nodeLayoutStyle(props.node)}
@@ -852,13 +972,15 @@ function PureformDateRenderer(
                     />
                 )}
             </Show>
-        </PreviewNodeShell>
+        </NodeShell>
     );
 }
 
 function PureformChoiceRenderer(
     props: FieldRendererProps<Json | null>,
+    decorator: ResolvedRendererDecorator,
 ): SolidElement {
+    const NodeShell = decorator.NodeShell;
     const { state, setValue, onFocus, onBlur, registerElement, ids } =
         useFormField<Json | null>(() => props.controller);
     const submitting = useFormState("submitting");
@@ -891,7 +1013,7 @@ function PureformChoiceRenderer(
     });
 
     return (
-        <PreviewNodeShell
+        <NodeShell
             nodeId={props.node.id}
             class={fieldWrapStyles}
             style={nodeLayoutStyle(props.node)}
@@ -931,13 +1053,15 @@ function PureformChoiceRenderer(
                     },
                 }}
             />
-        </PreviewNodeShell>
+        </NodeShell>
     );
 }
 
 function PureformMultiChoiceRenderer(
     props: FieldRendererProps<Json>,
+    decorator: ResolvedRendererDecorator,
 ): SolidElement {
+    const NodeShell = decorator.NodeShell;
     const { state, setValue, onFocus, onBlur, registerElement } =
         useFormField<Json>(() => props.controller);
     const submitting = useFormState("submitting");
@@ -962,7 +1086,7 @@ function PureformMultiChoiceRenderer(
     };
 
     return (
-        <PreviewNodeShell
+        <NodeShell
             nodeId={props.node.id}
             class={fieldWrapStyles}
             style={nodeLayoutStyle(props.node)}
@@ -1043,11 +1167,17 @@ function PureformMultiChoiceRenderer(
                     </Text>
                 )}
             </Show>
-        </PreviewNodeShell>
+        </NodeShell>
     );
 }
 
-function PureformGroupCard(props: GroupRendererProps): SolidElement {
+function PureformGroupCard(
+    props: GroupRendererProps,
+    decorator: ResolvedRendererDecorator,
+): SolidElement {
+    const NodeShell = decorator.NodeShell;
+    const NodePathProvider = decorator.NodePathProvider;
+    const ContainerOverlay = decorator.ContainerOverlay;
     const label = createMemo(() => {
         const raw = props.node.label;
         return typeof raw === "string" ? raw : undefined;
@@ -1057,7 +1187,7 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
     );
 
     return (
-        <PreviewNodeShell
+        <NodeShell
             nodeId={props.node.id}
             class={layoutItemStyles}
             style={nodeLayoutStyle(props.node)}
@@ -1076,33 +1206,34 @@ function PureformGroupCard(props: GroupRendererProps): SolidElement {
                             </>
                         )}
                     </Show>
-                    <PreviewNodePathProvider segment={props.node.id}>
+                    <NodePathProvider segment={props.node.id}>
                         <ContainerTracksProvider
                             tracks={() => props.node.layout?.tracks ?? 12}
                         >
                             <div class={groupGridStyles} style={gridStyle()}>
-                                <TrackGuideOverlay
-                                    tracks={props.node.layout?.tracks ?? 12}
-                                    gap="0.75rem"
-                                />
-                                {props.children}
-                                <CanvasDropZone
+                                <ContainerOverlay
                                     empty={props.node.nodes.length === 0}
                                     label={`Drop into ${label() ?? props.node.id}`}
                                     nodes={props.node.nodes}
                                     tracks={props.node.layout?.tracks}
                                     columns={props.node.layout?.columns}
-                                />
+                                    gap="0.75rem"
+                                >
+                                    {props.children}
+                                </ContainerOverlay>
                             </div>
                         </ContainerTracksProvider>
-                    </PreviewNodePathProvider>
+                    </NodePathProvider>
                 </div>
             </Card.Root>
-        </PreviewNodeShell>
+        </NodeShell>
     );
 }
 
-function PureformStepGroupView(props: GroupRendererProps): SolidElement {
+function PureformStepGroupView(
+    props: GroupRendererProps,
+    decorator: ResolvedRendererDecorator,
+): SolidElement {
     const wiz = useFormWizard();
     const isActive = createMemo(() => {
         const steps = wiz.steps();
@@ -1125,7 +1256,7 @@ function PureformStepGroupView(props: GroupRendererProps): SolidElement {
             {(_mounted) => (
                 <StepActiveContext value={isActive}>
                     <div style={{ display: isActive() ? "contents" : "none" }}>
-                        <PureformGroupCard {...props} />
+                        {PureformGroupCard(props, decorator)}
                     </div>
                 </StepActiveContext>
             )}
@@ -1133,20 +1264,25 @@ function PureformStepGroupView(props: GroupRendererProps): SolidElement {
     );
 }
 
-function PureformGroupRenderer(props: GroupRendererProps): SolidElement {
+function PureformGroupRenderer(
+    props: GroupRendererProps,
+    decorator: ResolvedRendererDecorator,
+): SolidElement {
     return (
         <Show
             when={isWizardStepNode(props.node)}
-            fallback={<PureformGroupCard {...props} />}
+            fallback={PureformGroupCard(props, decorator)}
         >
-            {(_shown) => <PureformStepGroupView {...props} />}
+            {(_shown) => PureformStepGroupView(props, decorator)}
         </Show>
     );
 }
 
 function PureformArrayItemGroupRenderer(
     props: GroupRendererProps,
+    decorator: ResolvedRendererDecorator,
 ): SolidElement {
+    const ContainerOverlay = decorator.ContainerOverlay;
     const autoSpan = createMemo(() => {
         const tracks = props.node.layout?.tracks ?? 12;
         const childCount = props.node.nodes.length;
@@ -1165,30 +1301,33 @@ function PureformArrayItemGroupRenderer(
     return (
         <ContainerTracksProvider tracks={() => props.node.layout?.tracks ?? 12}>
             <div class={arrayItemGridStyles} style={gridStyle()}>
-                <TrackGuideOverlay
-                    tracks={props.node.layout?.tracks ?? 12}
-                    gap="0.75rem"
-                />
-                {props.children}
-                <CanvasDropZone
+                <ContainerOverlay
                     empty={props.node.nodes.length === 0}
                     label="Drop field into item template"
                     nodes={props.node.nodes}
                     tracks={props.node.layout?.tracks}
                     columns={props.node.layout?.columns}
                     defaultSpan={autoSpan()}
-                />
+                    gap="0.75rem"
+                >
+                    {props.children}
+                </ContainerOverlay>
             </div>
         </ContainerTracksProvider>
     );
 }
 
-function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
+function PureformArrayRenderer(
+    props: ArrayRendererProps,
+    decorator: ResolvedRendererDecorator,
+): SolidElement {
+    const NodeShell = decorator.NodeShell;
+    const NodePathProvider = decorator.NodePathProvider;
     const { state, append, remove, move } = useFormArray(
         () => props.controller,
     );
     const submitting = useFormState("submitting");
-    const isEditMode = useBuilderEditMode();
+    const isEditMode = decorator.useIsEditMode();
     const flip = createFlipAnimator();
     const [pendingRemove, setPendingRemove] = createSignal<{
         readonly index: number;
@@ -1219,14 +1358,14 @@ function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
     );
 
     return (
-        <PreviewNodeShell
+        <NodeShell
             nodeId={props.node.id}
             class={layoutItemStyles}
             style={nodeLayoutStyle(props.node)}
             newRow={nodeNeedsRowBreak(props.node)}
             isContainer
         >
-            <PreviewNodePathProvider segment={props.node.id}>
+            <NodePathProvider segment={props.node.id}>
                 <Card.Root variant="outlined">
                     <div class={arrayCardStyles}>
                         <div class={arrayHeaderStyles}>
@@ -1395,8 +1534,8 @@ function PureformArrayRenderer(props: ArrayRendererProps): SolidElement {
                         }}
                     />
                 </Card.Root>
-            </PreviewNodePathProvider>
-        </PreviewNodeShell>
+            </NodePathProvider>
+        </NodeShell>
     );
 }
 
@@ -1410,7 +1549,11 @@ function resolveCalloutTone(raw: unknown): CalloutTone {
     return "neutral";
 }
 
-function PureformContentRenderer(props: ContentRendererProps): SolidElement {
+function PureformContentRenderer(
+    props: ContentRendererProps,
+    decorator: ResolvedRendererDecorator,
+): SolidElement {
+    const NodeShell = decorator.NodeShell;
     const { state } = useFormContent(() => props.controller);
     const tone = createMemo<CalloutTone>(() =>
         resolveCalloutTone(
@@ -1421,7 +1564,7 @@ function PureformContentRenderer(props: ContentRendererProps): SolidElement {
     return (
         <Show when={state().visible}>
             {(_shown) => (
-                <PreviewNodeShell
+                <NodeShell
                     nodeId={props.node.id}
                     class={cx(layoutItemStyles, bannerStyles({ tone: tone() }))}
                     style={nodeLayoutStyle(props.node)}
@@ -1449,7 +1592,7 @@ function PureformContentRenderer(props: ContentRendererProps): SolidElement {
                             </Text>
                         )}
                     </Show>
-                </PreviewNodeShell>
+                </NodeShell>
             )}
         </Show>
     );
@@ -1758,7 +1901,7 @@ const gridNoticeListStyles = css({
 const gridNoticeBtnStyles = css({
     display: "inline-flex",
     alignItems: "baseline",
-    gap: "{spacing.1.5}",
+    gap: "0.375rem",
     padding: "0",
     border: "none",
     background: "transparent",
@@ -1818,7 +1961,10 @@ const INLINE_TABLE_FIELD_TYPES = new Set<Field["fieldType"]>([
 
 function PureformArrayDataGridRenderer(
     props: ArrayRendererProps,
+    decorator: ResolvedRendererDecorator,
 ): SolidElement {
+    const NodeShell = decorator.NodeShell;
+    const NodePathProvider = decorator.NodePathProvider;
     const fieldColumns = createMemo(() =>
         extractArrayDataGridFields(props.node),
     );
@@ -1835,14 +1981,14 @@ function PureformArrayDataGridRenderer(
     return (
         <Show
             when={canRenderGrid()}
-            fallback={<PureformArrayRenderer {...props} />}
+            fallback={PureformArrayRenderer(props, decorator)}
         >
             {(_gridReady) => {
                 const { state, append, remove, move } = useFormArray(
                     () => props.controller,
                 );
                 const submitting = useFormState("submitting");
-                const isEditMode = useBuilderEditMode();
+                const isEditMode = decorator.useIsEditMode();
                 const [pendingRemove, setPendingRemove] = createSignal<{
                     readonly index: number;
                 } | null>(null);
@@ -1907,14 +2053,14 @@ function PureformArrayDataGridRenderer(
                 );
 
                 return (
-                    <PreviewNodeShell
+                    <NodeShell
                         nodeId={props.node.id}
                         class={layoutItemStyles}
                         style={nodeLayoutStyle(props.node)}
                         newRow={nodeNeedsRowBreak(props.node)}
                         isContainer
                     >
-                        <PreviewNodePathProvider segment={props.node.id}>
+                        <NodePathProvider segment={props.node.id}>
                             <Card.Root variant="outlined">
                                 <div class={arrayCardStyles}>
                                     <div class={arrayHeaderStyles}>
@@ -2012,8 +2158,8 @@ function PureformArrayDataGridRenderer(
                                     }}
                                 />
                             </Card.Root>
-                        </PreviewNodePathProvider>
-                    </PreviewNodeShell>
+                        </NodePathProvider>
+                    </NodeShell>
                 );
             }}
         </Show>
@@ -2088,7 +2234,10 @@ function DraftSummaryCellValue(props: {
 
 function PureformArrayDraftRowsRenderer(
     props: ArrayRendererProps,
+    decorator: ResolvedRendererDecorator,
 ): SolidElement {
+    const NodeShell = decorator.NodeShell;
+    const NodePathProvider = decorator.NodePathProvider;
     const engineAccessor = useFormEngineAccessor();
     const draftCtrl = createMemo(() => {
         const eng = engineAccessor();
@@ -2099,7 +2248,7 @@ function PureformArrayDraftRowsRenderer(
 
     const { state, remove, move } = useFormArray(() => props.controller);
     const submitting = useFormState("submitting");
-    const isEditMode = useBuilderEditMode();
+    const isEditMode = decorator.useIsEditMode();
     const [activeDraft, setActiveDraft] = createSignal<DraftRowHandle | null>(
         null,
     );
@@ -2244,14 +2393,14 @@ function PureformArrayDraftRowsRenderer(
     };
 
     return (
-        <PreviewNodeShell
+        <NodeShell
             nodeId={props.node.id}
             class={layoutItemStyles}
             style={nodeLayoutStyle(props.node)}
             newRow={nodeNeedsRowBreak(props.node)}
             isContainer
         >
-            <PreviewNodePathProvider segment={props.node.id}>
+            <NodePathProvider segment={props.node.id}>
                 <Card.Root variant="outlined">
                     <div class={arrayCardStyles}>
                         <div class={arrayHeaderStyles}>
@@ -2318,7 +2467,7 @@ function PureformArrayDraftRowsRenderer(
                                 >
                                     <FormProvider engine={draft().engine}>
                                         <FormRenderer
-                                            renderers={playgroundRenderers}
+                                            renderers={pureformRenderers}
                                         />
                                     </FormProvider>
                                     <Show when={commitError()}>
@@ -2339,6 +2488,7 @@ function PureformArrayDraftRowsRenderer(
                                     <Button
                                         type="button"
                                         variant="text"
+                                        color="error"
                                         label="Cancel"
                                         onClick={() => draft().cancel()}
                                     />
@@ -2397,45 +2547,88 @@ function PureformArrayDraftRowsRenderer(
                         }}
                     />
                 </Card.Root>
-            </PreviewNodePathProvider>
-        </PreviewNodeShell>
+            </NodePathProvider>
+        </NodeShell>
     );
 }
 
-export const playgroundRenderers = referenceRenderers
-    .extend({})
-    .register(PureformTextRenderer, rankWith(10, isFieldType("text")))
-    .register(PureformNumberRenderer, rankWith(10, isFieldType("number")))
-    .register(PureformBooleanRenderer, rankWith(10, isFieldType("boolean")))
-    .register(PureformDateRenderer, rankWith(10, isFieldType("date-time")))
-    .register(PureformChoiceRenderer, rankWith(10, isFieldType("choice")))
-    .register(
-        PureformMultiChoiceRenderer,
-        rankWith(10, isFieldType("multi-choice")),
-    )
-    .register(
-        PureformArrayItemGroupRenderer,
-        rankWith(
-            15,
-            (node, ctx) =>
-                node.kind === "group" && ctx.parent?.kind === "array",
-        ),
-    )
-    .register(
-        PureformArrayDraftRowsRenderer,
-        rankWith(
-            20,
-            and(
-                isKind("array"),
-                hasVariant("table"),
-                hasPluginOption("draft-rows@1"),
+export function createPureformRenderers(decorator?: PureformRendererDecorator) {
+    const resolved: ResolvedRendererDecorator = {
+        NodeShell: decorator?.NodeShell ?? PRODUCTION_DECORATOR.NodeShell,
+        NodePathProvider:
+            decorator?.NodePathProvider ??
+            PRODUCTION_DECORATOR.NodePathProvider,
+        ContainerOverlay:
+            decorator?.ContainerOverlay ??
+            PRODUCTION_DECORATOR.ContainerOverlay,
+        useIsEditMode:
+            decorator?.useIsEditMode ?? PRODUCTION_DECORATOR.useIsEditMode,
+    };
+
+    return referenceRenderers
+        .extend({})
+        .register(
+            (props) => PureformTextRenderer(props, resolved),
+            rankWith(10, isFieldType("text")),
+        )
+        .register(
+            (props) => PureformNumberRenderer(props, resolved),
+            rankWith(10, isFieldType("number")),
+        )
+        .register(
+            (props) => PureformBooleanRenderer(props, resolved),
+            rankWith(10, isFieldType("boolean")),
+        )
+        .register(
+            (props) => PureformDateRenderer(props, resolved),
+            rankWith(10, isFieldType("date-time")),
+        )
+        .register(
+            (props) => PureformChoiceRenderer(props, resolved),
+            rankWith(10, isFieldType("choice")),
+        )
+        .register(
+            (props) => PureformMultiChoiceRenderer(props, resolved),
+            rankWith(10, isFieldType("multi-choice")),
+        )
+        .register(
+            (props) => PureformArrayItemGroupRenderer(props, resolved),
+            rankWith(
+                15,
+                (node, ctx) =>
+                    node.kind === "group" && ctx.parent?.kind === "array",
             ),
-        ),
-    )
-    .register(
-        PureformArrayDataGridRenderer,
-        rankWith(15, and(isKind("array"), hasVariant("table"))),
-    )
-    .register(PureformGroupRenderer, rankWith(10, isKind("group")))
-    .register(PureformArrayRenderer, rankWith(10, isKind("array")))
-    .register(PureformContentRenderer, rankWith(10, isKind("content")));
+        )
+        .register(
+            (props) => PureformArrayDraftRowsRenderer(props, resolved),
+            rankWith(
+                20,
+                and(
+                    isKind("array"),
+                    hasVariant("table"),
+                    hasPluginOption("draft-rows@1"),
+                ),
+            ),
+        )
+        .register(
+            (props) => PureformArrayDataGridRenderer(props, resolved),
+            rankWith(15, and(isKind("array"), hasVariant("table"))),
+        )
+        .register(
+            (props) => PureformGroupRenderer(props, resolved),
+            rankWith(10, isKind("group")),
+        )
+        .register(
+            (props) => PureformArrayRenderer(props, resolved),
+            rankWith(10, isKind("array")),
+        )
+        .register(
+            (props) => PureformContentRenderer(props, resolved),
+            rankWith(10, isKind("content")),
+        );
+}
+
+/**
+ * Shared production Pureform renderers with zero Form Builder edit-mode overhead.
+ */
+export const pureformRenderers = createPureformRenderers();

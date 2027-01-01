@@ -41,6 +41,13 @@ import {
 } from "../builderModel";
 import type { NodeNoticeSummary } from "../notices";
 import { ActionTooltip } from "./ActionTooltip";
+import {
+    ContainerTracksContext,
+    ContainerTracksProvider,
+    useContainerTracks,
+} from "./formLayoutContext";
+
+export { ContainerTracksProvider, useContainerTracks };
 
 export type BuilderMode = "edit" | "live";
 
@@ -101,7 +108,6 @@ export interface PreviewLinkValue {
 
 const PreviewLinkContext = createContext<PreviewLinkValue | null>(null);
 const PreviewNodePathContext = createContext<() => readonly string[]>(() => []);
-const ContainerTracksContext = createContext<() => number>(() => 12);
 
 export function pathsEqual(
     a: readonly string[] | null | undefined,
@@ -721,21 +727,6 @@ export function PreviewNodePathProvider(props: {
             {props.children}
         </PreviewNodePathContext>
     );
-}
-
-export function ContainerTracksProvider(props: {
-    readonly tracks: () => number;
-    readonly children: SolidElement;
-}): SolidElement {
-    return (
-        <ContainerTracksContext value={props.tracks}>
-            {props.children}
-        </ContainerTracksContext>
-    );
-}
-
-export function useContainerTracks(): () => number {
-    return useContext(ContainerTracksContext);
 }
 
 const trackGuideOverlayStyles = css({

@@ -4,7 +4,6 @@ import { Badge } from "@pureform/solid-web/badge";
 import { Button } from "@pureform/solid-web/button";
 import { ButtonGroup } from "@pureform/solid-web/button-group";
 import { IconButton } from "@pureform/solid-web/icon-button";
-import { Select } from "@pureform/solid-web/select";
 import { Slider } from "@pureform/solid-web/slider";
 import {
     AlertTriangle,
@@ -12,6 +11,7 @@ import {
     CircleAlert,
     Database,
     Info,
+    LayoutTemplate,
     Maximize2,
     Monitor,
     PanelLeft,
@@ -21,6 +21,7 @@ import {
     Redo2,
     Scan,
     Send,
+    Share2,
     Smartphone,
     Tablet,
     Undo2,
@@ -30,7 +31,6 @@ import {
 import { createMemo, Show, type Element as SolidElement } from "solid-js";
 
 import type { NoticeSeverity } from "../notices";
-import { PLAYGROUND_PRESETS } from "../presets";
 import {
     clampZoom,
     MAX_ZOOM,
@@ -83,23 +83,6 @@ const compactSectionStyles = css({
     alignItems: "center",
     gap: "0.3rem",
     flexShrink: 0,
-});
-
-const presetWrapStyles = cva({
-    base: {
-        width: "12.5rem",
-    },
-    variants: {
-        compact: {
-            true: {
-                width: "auto",
-                flex: "1 1 0",
-                minWidth: "6.75rem",
-                maxWidth: "12rem",
-            },
-            false: {},
-        },
-    },
 });
 
 const breakpointFullWidthStyles = css({
@@ -381,7 +364,6 @@ export function ViewportZoomControl(
 
 export interface BuilderToolbarProps {
     readonly compact?: boolean;
-    readonly presetId: string;
     readonly mode: BuilderMode;
     readonly breakpoint: ViewportBreakpointId;
     readonly isCustomWidth?: boolean;
@@ -393,7 +375,6 @@ export interface BuilderToolbarProps {
     readonly noticeCount: number;
     readonly highestNoticeSeverity: NoticeSeverity | null;
     readonly submissionCount: number;
-    readonly onSelectPreset: (id: string) => void;
     readonly onChangeMode: (mode: BuilderMode) => void;
     readonly onChangeBreakpoint: (bp: ViewportBreakpointId) => void;
     readonly onZoomChange: (zoom: number) => void;
@@ -403,19 +384,17 @@ export interface BuilderToolbarProps {
     readonly onFitZoom: () => void;
     readonly onUndoSchema: () => void;
     readonly onRedoSchema: () => void;
+    readonly onOpenPresets: () => void;
     readonly onOpenNotices: () => void;
     readonly onOpenSubmissions: () => void;
     readonly onOpenDataSources: () => void;
     readonly onOpenDebugger: () => void;
+    readonly onOpenShare: () => void;
     readonly onToggleLeftPanel: () => void;
     readonly onToggleRightPanel: () => void;
 }
 
 export function BuilderToolbar(props: BuilderToolbarProps): SolidElement {
-    const presetItems = createMemo(() =>
-        PLAYGROUND_PRESETS.map((p) => ({ value: p.id, label: p.title })),
-    );
-
     const modeValue = createMemo(() => [props.mode], {
         equals: arraysShallowEqual,
     });
@@ -498,19 +477,10 @@ export function BuilderToolbar(props: BuilderToolbarProps): SolidElement {
                 when={!props.compact}
                 fallback={
                     <>
-                        <div class={presetWrapStyles({ compact: true })}>
-                            <Select
-                                variant="outlined"
-                                aria-label="Form preset"
-                                value={props.presetId}
-                                items={presetItems()}
-                                onValueChange={(d) => {
-                                    if (d.value) props.onSelectPreset(d.value);
-                                }}
-                            />
-                        </div>
                         <div class={compactSectionStyles}>
                             {renderModeToggle()}
+                        </div>
+                        <div class={compactSectionStyles}>
                             {renderHistoryButtons()}
                         </div>
                     </>
@@ -537,18 +507,6 @@ export function BuilderToolbar(props: BuilderToolbarProps): SolidElement {
                         />
                     </ActionTooltip>
 
-                    <div class={presetWrapStyles({ compact: false })}>
-                        <Select
-                            variant="outlined"
-                            aria-label="Form preset"
-                            value={props.presetId}
-                            items={presetItems()}
-                            onValueChange={(d) => {
-                                if (d.value) props.onSelectPreset(d.value);
-                            }}
-                        />
-                    </div>
-
                     <div class={dividerStyles} aria-hidden="true" />
 
                     {renderModeToggle()}
@@ -574,6 +532,18 @@ export function BuilderToolbar(props: BuilderToolbarProps): SolidElement {
                     {renderHistoryButtons()}
 
                     <div class={dividerStyles} aria-hidden="true" />
+
+                    <ActionTooltip text="Load preset — start from a built-in form template">
+                        <IconButton
+                            type="button"
+                            size="small"
+                            aria-label="Load preset"
+                            icon={
+                                <LucideIcon icon={LayoutTemplate} size={17} />
+                            }
+                            onClick={() => props.onOpenPresets()}
+                        />
+                    </ActionTooltip>
 
                     <ActionTooltip
                         text={
@@ -686,6 +656,16 @@ export function BuilderToolbar(props: BuilderToolbarProps): SolidElement {
                             aria-label="Visual Debugger"
                             icon={<LucideIcon icon={Bug} size={17} />}
                             onClick={() => props.onOpenDebugger()}
+                        />
+                    </ActionTooltip>
+
+                    <ActionTooltip text="Share — copy link to Builder or Interactive Form">
+                        <IconButton
+                            type="button"
+                            size="small"
+                            aria-label="Share form"
+                            icon={<LucideIcon icon={Share2} size={17} />}
+                            onClick={() => props.onOpenShare()}
                         />
                     </ActionTooltip>
 
