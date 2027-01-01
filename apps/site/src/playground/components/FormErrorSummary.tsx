@@ -80,6 +80,28 @@ interface FormErrorEntry {
     readonly message: string;
 }
 
+const FOCUSABLE_SELECTOR =
+    'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [data-part="trigger"]:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function resolveFocusableElement(el: HTMLElement): HTMLElement {
+    const isDirectControl =
+        (el instanceof HTMLInputElement && el.type !== "hidden") ||
+        el instanceof HTMLTextAreaElement ||
+        el instanceof HTMLSelectElement ||
+        el instanceof HTMLButtonElement;
+    if (isDirectControl && el.getClientRects().length > 0) {
+        return el;
+    }
+    const root = el.closest<HTMLElement>("[data-part='root']") ?? el;
+    const candidates = root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+    for (const candidate of candidates) {
+        if (candidate.getClientRects().length > 0) {
+            return candidate;
+        }
+    }
+    return root.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? el;
+}
+
 const ARRAY_INDEX_RE = /\[(\d+)\]/g;
 
 function formatFieldLabel(engine: FormEngine, path: DataPath): string {
@@ -181,12 +203,13 @@ export function FormErrorSummary(props: FormErrorSummaryProps): SolidElement {
         if (existing && existing.getClientRects().length > 0) {
             const scrollTarget =
                 existing.closest<HTMLElement>("[data-part='root']") ?? existing;
+            const focusTarget = resolveFocusableElement(existing);
             scrollTarget.scrollIntoView({
                 behavior: "smooth",
                 block: "center",
                 inline: "nearest",
             });
-            existing.focus({ preventScroll: true });
+            focusTarget.focus({ preventScroll: true });
             return;
         }
 
@@ -212,12 +235,13 @@ export function FormErrorSummary(props: FormErrorSummaryProps): SolidElement {
         if (!target) return;
         const scrollTarget =
             target.closest<HTMLElement>("[data-part='root']") ?? target;
+        const focusTarget = resolveFocusableElement(target);
         scrollTarget.scrollIntoView({
             behavior: "smooth",
             block: "center",
             inline: "nearest",
         });
-        target.focus({ preventScroll: true });
+        focusTarget.focus({ preventScroll: true });
     };
 
     return (
