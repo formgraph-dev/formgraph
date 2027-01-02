@@ -153,19 +153,18 @@ function DefaultValueSectionBody(props: {
     readonly ctx: InspectorContext;
 }): SolidElement {
     const info = createMemo(() => readDefaultValue(props.ctx.node()));
-    const savedRawJson = createMemo(() => info().rawJson);
+    const savedDefaultKey = createMemo(
+        () => `${props.ctx.node().id}\0${info().rawJson}`,
+    );
     const [raw, setRaw] = createSignal("");
     const [dirty, setDirty] = createSignal(false);
     const [err, setErr] = createSignal<string | null>(null);
 
-    createEffect(
-        () => [props.ctx.node().id, savedRawJson()] as const,
-        ([, nextRaw]) => {
-            setRaw(nextRaw);
-            setDirty(false);
-            setErr(null);
-        },
-    );
+    createEffect(savedDefaultKey, () => {
+        setRaw(info().rawJson);
+        setDirty(false);
+        setErr(null);
+    });
 
     const apply = () => {
         const trimmed = raw().trim();
@@ -506,30 +505,27 @@ function ComputedSectionBody(props: {
     const comp = createMemo(() => readComputed(props.ctx.node()));
     const savedCompKey = createMemo(() => {
         const c = comp();
-        return c ? `${c.overridable ? "1" : "0"}:${c.exprJson}` : "__none__";
+        return `${props.ctx.node().id}\0${c ? `${c.overridable ? "1" : "0"}:${c.exprJson}` : "__none__"}`;
     });
     const [exprJson, setExprJson] = createSignal("");
     const [overridable, setOverridable] = createSignal(false);
     const [dirty, setDirty] = createSignal(false);
     const [err, setErr] = createSignal<string | null>(null);
 
-    createEffect(
-        () => [props.ctx.node().id, savedCompKey()] as const,
-        () => {
-            const c = comp();
-            setExprJson(
-                c?.exprJson ??
-                    JSON.stringify(
-                        { lang: "json-logic", expr: { var: "/otherField" } },
-                        null,
-                        2,
-                    ),
-            );
-            setOverridable(c?.overridable ?? false);
-            setDirty(false);
-            setErr(null);
-        },
-    );
+    createEffect(savedCompKey, () => {
+        const c = comp();
+        setExprJson(
+            c?.exprJson ??
+                JSON.stringify(
+                    { lang: "json-logic", expr: { var: "/otherField" } },
+                    null,
+                    2,
+                ),
+        );
+        setOverridable(c?.overridable ?? false);
+        setDirty(false);
+        setErr(null);
+    });
 
     const apply = () => {
         try {

@@ -123,8 +123,8 @@ function OptionsSourceSectionBody(props: {
         readOptionsSourceKind(props.ctx.node()),
     );
     const mapInfo = createMemo(() => readMapOptions(props.ctx.node()));
-    const savedMapSignature = createMemo(
-        () => `${mapInfo().key}\0${mapInfo().mapJson}`,
+    const savedMapKey = createMemo(
+        () => `${props.ctx.node().id}\0${mapInfo().key}\0${mapInfo().mapJson}`,
     );
     const providerInfo = createMemo(() =>
         readProviderOptions(props.ctx.node()),
@@ -136,16 +136,13 @@ function OptionsSourceSectionBody(props: {
     const [mapErr, setMapErr] = createSignal<string | null>(null);
     const [mapDirty, setMapDirty] = createSignal(false);
 
-    createEffect(
-        () => [props.ctx.node().id, savedMapSignature()] as const,
-        () => {
-            const info = mapInfo();
-            setMapKey(info.key);
-            setMapJson(info.mapJson);
-            setMapErr(null);
-            setMapDirty(false);
-        },
-    );
+    createEffect(savedMapKey, () => {
+        const info = mapInfo();
+        setMapKey(info.key);
+        setMapJson(info.mapJson);
+        setMapErr(null);
+        setMapDirty(false);
+    });
 
     const switchSourceKind = (next: OptionSourceKind) => {
         if (next === sourceKind()) return;

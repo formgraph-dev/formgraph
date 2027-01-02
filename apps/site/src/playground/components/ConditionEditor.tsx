@@ -112,53 +112,60 @@ function ConditionEditorBody(props: {
         const raw = getRawConditionSlot(props.ctx.node(), activeSlot());
         return raw === undefined ? "__undefined__" : JSON.stringify(raw);
     });
-
-    createEffect(
-        () => [props.ctx.node().id, activeSlot(), slotSignature()] as const,
-        () => {
-            const p = parsed();
-            setModeOverride(null);
-            setRawError(null);
-            setRawDirty(false);
-            if (p.kind === "simple") {
-                setRulePath(p.rule.path);
-                setRuleOp(p.rule.operator);
-                setRuleValue(p.rule.value);
-                setRuleTypedValue({
-                    present: "typedValue" in p.rule,
-                    value: p.rule.typedValue,
-                });
-                setRawJson(
-                    JSON.stringify(
-                        getRawConditionSlot(props.ctx.node(), activeSlot()),
-                        null,
-                        2,
-                    ),
-                );
-            } else if (p.kind === "expression") {
-                setRuleTypedValue({ present: false, value: undefined });
-                setRawJson(p.rawJson);
-            } else if (p.kind === "boolean") {
-                setRuleTypedValue({ present: false, value: undefined });
-                setRawJson(JSON.stringify(p.value));
-            } else {
-                setRulePath("");
-                setRuleOp("==");
-                setRuleValue("true");
-                setRuleTypedValue({ present: false, value: undefined });
-                setRawJson(
-                    JSON.stringify(
-                        {
-                            lang: "json-logic",
-                            expr: { "==": [{ var: "/field" }, true] },
-                        },
-                        null,
-                        2,
-                    ),
-                );
-            }
-        },
+    const syncKey = createMemo(
+        () => `${props.ctx.node().id}\0${activeSlot()}\0${slotSignature()}`,
     );
+
+    let lastSelfCommittedKey: string | null = null;
+
+    createEffect(syncKey, (key) => {
+        if (key === lastSelfCommittedKey) {
+            lastSelfCommittedKey = null;
+            return;
+        }
+        lastSelfCommittedKey = null;
+        const p = parsed();
+        setModeOverride(null);
+        setRawError(null);
+        setRawDirty(false);
+        if (p.kind === "simple") {
+            setRulePath(p.rule.path);
+            setRuleOp(p.rule.operator);
+            setRuleValue(p.rule.value);
+            setRuleTypedValue({
+                present: "typedValue" in p.rule,
+                value: p.rule.typedValue,
+            });
+            setRawJson(
+                JSON.stringify(
+                    getRawConditionSlot(props.ctx.node(), activeSlot()),
+                    null,
+                    2,
+                ),
+            );
+        } else if (p.kind === "expression") {
+            setRuleTypedValue({ present: false, value: undefined });
+            setRawJson(p.rawJson);
+        } else if (p.kind === "boolean") {
+            setRuleTypedValue({ present: false, value: undefined });
+            setRawJson(JSON.stringify(p.value));
+        } else {
+            setRulePath("");
+            setRuleOp("==");
+            setRuleValue("true");
+            setRuleTypedValue({ present: false, value: undefined });
+            setRawJson(
+                JSON.stringify(
+                    {
+                        lang: "json-logic",
+                        expr: { "==": [{ var: "/field" }, true] },
+                    },
+                    null,
+                    2,
+                ),
+            );
+        }
+    });
 
     const mode = createMemo<ConditionMode>(
         () => modeOverride() ?? parsed().kind,
@@ -202,9 +209,14 @@ function ConditionEditorBody(props: {
             ...(preserved?.present ? { typedValue: preserved.value } : {}),
         });
         if (expr) {
+            const nextKey = `${props.ctx.node().id}\0${activeSlot()}\0${JSON.stringify(expr)}`;
+            lastSelfCommittedKey = nextKey === syncKey() ? null : nextKey;
             props.ctx.onUpdate(
                 withConditionSlot(props.ctx.node(), activeSlot(), expr),
             );
+            setRawJson(JSON.stringify(expr, null, 2));
+            setRawError(null);
+            setRawDirty(false);
         }
     };
 
