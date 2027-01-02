@@ -101,6 +101,7 @@ export interface PreviewLinkValue {
         toId: string,
     ) => void;
     readonly onResizeNode?: (nodePath: readonly string[], span: number) => void;
+    readonly onRequestAdd?: (parentPath: readonly string[]) => void;
     readonly trackGuidePath: () => readonly string[] | null;
     readonly setResizingContainer: (path: readonly string[] | null) => void;
     readonly clearResizingContainer: (owner: readonly string[]) => void;
@@ -236,6 +237,7 @@ export function PreviewLinkProvider(props: {
         toId: string,
     ) => void;
     readonly onResizeNode?: (nodePath: readonly string[], span: number) => void;
+    readonly onRequestAdd?: (parentPath: readonly string[]) => void;
     readonly trackGuidePath?: () => readonly string[] | null;
     readonly nodeNotices?: () => ReadonlyMap<string, NodeNoticeSummary>;
     readonly children: SolidElement;
@@ -622,6 +624,9 @@ export function PreviewLinkProvider(props: {
                 },
                 onEditNode: (path) => props.onEditNode(path),
                 onExitEdit: () => props.onExitEdit?.(),
+                get onRequestAdd() {
+                    return props.onRequestAdd;
+                },
                 getNodeMoveCapabilities: props.getNodeMoveCapabilities
                     ? (path) =>
                           props.getNodeMoveCapabilities?.(path) ?? {
@@ -1142,6 +1147,21 @@ const canvasDropZoneStyles = cva({
                 cursor: "not-allowed",
             },
         },
+        interactive: {
+            true: {
+                cursor: "pointer",
+                "&:hover": {
+                    borderColor: "primary",
+                    color: "primary",
+                    backgroundColor:
+                        "color-mix(in srgb, var(--colors-primary) 6%, transparent)",
+                },
+                "&:focus-visible": {
+                    outline: "2px solid var(--colors-primary)",
+                    outlineOffset: "2px",
+                },
+            },
+        },
     },
     defaultVariants: {
         placement: "full",
@@ -1265,6 +1285,7 @@ function DropZoneSlot(props: {
     readonly link: PreviewLinkValue | null;
     readonly targetParentPath: () => readonly string[];
     readonly dropOptions?: ContainerDropOptions;
+    readonly onEmptyClick?: () => void;
 }): SolidElement {
     const [hoverMode, setHoverMode] = createSignal<"default" | "fill" | null>(
         null,
@@ -1273,6 +1294,13 @@ function DropZoneSlot(props: {
     const isDisabled = () => Boolean(props.disabledReason);
     const isDefaultDisabled = () =>
         isDisabled() || Boolean(props.defaultDisabledReason);
+    const isClickable = () =>
+        Boolean(
+            props.empty &&
+            props.onEmptyClick &&
+            !props.isDraggingAny() &&
+            !isDisabled(),
+        );
 
     const resolveHoverMode = (
         e: DragEvent & { currentTarget: HTMLDivElement },
@@ -1324,11 +1352,27 @@ function DropZoneSlot(props: {
                     : undefined
             }
             aria-disabled={isDisabled() ? "true" : undefined}
+            role={isClickable() ? "button" : undefined}
+            tabindex={isClickable() ? 0 : undefined}
             class={canvasDropZoneStyles({
                 placement: props.placement,
                 state: visualState(),
+                interactive: isClickable() ? true : undefined,
             })}
             style={props.style}
+            onClick={(e) => {
+                if (!isClickable()) return;
+                e.stopPropagation();
+                props.onEmptyClick?.();
+            }}
+            onKeyDown={(e) => {
+                if (!isClickable()) return;
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    props.onEmptyClick?.();
+                }
+            }}
             onDragOver={(e) => {
                 if (isDisabled()) {
                     e.stopPropagation();
@@ -1656,6 +1700,11 @@ export function CanvasDropZone(props: CanvasDropZoneProps): SolidElement {
                         dropOptions={
                             hasLastRowTrailingSpace()
                                 ? { newRow: true }
+                                : undefined
+                        }
+                        onEmptyClick={
+                            link?.onRequestAdd
+                                ? () => link.onRequestAdd?.(targetParentPath())
                                 : undefined
                         }
                     />

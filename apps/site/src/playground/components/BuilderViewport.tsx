@@ -325,6 +325,7 @@ export interface BuilderViewportProps {
         toId: string,
     ) => void;
     readonly onResizeNode: (nodePath: readonly string[], span: number) => void;
+    readonly onRequestAdd?: (parentPath: readonly string[]) => void;
     readonly trackGuidePath?: () => readonly string[] | null;
     readonly nodeNotices?: ReadonlyMap<string, NodeNoticeSummary>;
     readonly onOpenNotices: () => void;
@@ -1178,6 +1179,7 @@ export function BuilderViewport(props: BuilderViewportProps): SolidElement {
                             onDropOnContainer={props.onDropOnContainer}
                             onReorderNode={props.onReorderNode}
                             onResizeNode={props.onResizeNode}
+                            onRequestAdd={props.onRequestAdd}
                             trackGuidePath={props.trackGuidePath}
                             nodeNotices={props.nodeNotices}
                         />

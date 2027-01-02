@@ -317,6 +317,14 @@ export const buttonGroupFullStyles = css({
     },
 });
 
+// Workaround for @pureform/preset menu capping maxWidth at 280px and omitting
+// maxHeight/overflowY scrolling when @pureform/binding-web drops fitViewport.
+export const selectMenuContentStyles = css({
+    maxWidth: "none",
+    maxHeight: "min(20rem, 55dvh)",
+    overflowY: "auto",
+});
+
 const layoutGroupStyles = css({
     display: "flex",
     flexDirection: "column",
@@ -1575,6 +1583,9 @@ export function LayoutSection(props: {
                                 label="Horizontal align"
                                 value={current().justify ?? "__auto__"}
                                 items={alignSelectItems}
+                                menuProps={{
+                                    class: { root: selectMenuContentStyles },
+                                }}
                                 onValueChange={(d) => {
                                     if (!d.value) return;
                                     setJustify(
@@ -1589,6 +1600,9 @@ export function LayoutSection(props: {
                                 label="Vertical align"
                                 value={current().align ?? "__auto__"}
                                 items={alignSelectItems}
+                                menuProps={{
+                                    class: { root: selectMenuContentStyles },
+                                }}
                                 onValueChange={(d) => {
                                     if (!d.value) return;
                                     setAlign(

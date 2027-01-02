@@ -44,6 +44,7 @@ import {
     connectedPosition,
     InspectorSection,
     LayoutSection,
+    selectMenuContentStyles,
     VisibilitySection,
 } from "./InspectorSection";
 
@@ -454,6 +455,9 @@ export function FieldInspector(props: {
                             value: item.value,
                             label: item.label,
                         }))}
+                        menuProps={{
+                            class: { root: selectMenuContentStyles },
+                        }}
                         onValueChange={(ev) => {
                             if (ev.value) {
                                 commit({
