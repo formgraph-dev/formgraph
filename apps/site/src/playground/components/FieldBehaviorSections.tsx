@@ -121,14 +121,17 @@ const EFFECT_ACTION_ITEMS = [
 function JsonDraftField(props: {
     readonly label: string;
     readonly savedValue: string;
+    readonly strictJson?: boolean;
     readonly onCommit: (raw: string) => void;
 }): SolidElement {
     const [draft, setDraft] = createSignal(props.savedValue);
+    const [err, setErr] = createSignal<string | null>(null);
 
     createEffect(
         () => props.savedValue,
         (next) => {
             setDraft(next);
+            setErr(null);
         },
     );
 
@@ -137,11 +140,35 @@ function JsonDraftField(props: {
             variant="outlined"
             label={props.label}
             value={draft()}
-            onValueChange={(d) => setDraft(d.value)}
+            invalid={Boolean(err())}
+            error={err() ?? undefined}
+            onValueChange={(d) => {
+                setDraft(d.value);
+                if (err()) setErr(null);
+            }}
             onBlur={() => {
-                if (draft() !== props.savedValue) {
-                    props.onCommit(draft());
+                const current = draft();
+                if (current === props.savedValue) {
+                    setErr(null);
+                    return;
                 }
+                if (props.strictJson) {
+                    const trimmed = current.trim();
+                    if (trimmed) {
+                        try {
+                            JSON.parse(trimmed);
+                        } catch (e) {
+                            setErr(
+                                e instanceof Error
+                                    ? e.message
+                                    : "Invalid JSON literal or expression.",
+                            );
+                            return;
+                        }
+                    }
+                }
+                setErr(null);
+                props.onCommit(current);
             }}
         />
     );
@@ -761,6 +788,7 @@ function EffectsSectionBody(props: {
                                 <JsonDraftField
                                     label="Value (JSON or expression)"
                                     savedValue={effect().valueJson ?? ""}
+                                    strictJson
                                     onCommit={(raw) =>
                                         updateEffect(index, {
                                             valueJson: raw,
