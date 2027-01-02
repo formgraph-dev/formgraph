@@ -21,6 +21,7 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
+import { createKeyedDraft } from "../draftState";
 import type {
     InspectorContext,
     InspectorSectionRegistration,
@@ -123,26 +124,25 @@ function OptionsSourceSectionBody(props: {
         readOptionsSourceKind(props.ctx.node()),
     );
     const mapInfo = createMemo(() => readMapOptions(props.ctx.node()));
-    const savedMapKey = createMemo(
-        () => `${props.ctx.node().id}\0${mapInfo().key}\0${mapInfo().mapJson}`,
-    );
+    const mapSyncKey = () =>
+        `${props.ctx.node().id}\0${mapInfo().key}\0${mapInfo().mapJson}`;
     const providerInfo = createMemo(() =>
         readProviderOptions(props.ctx.node()),
     );
     const cascade = createMemo(() => readCascadeConfig(props.ctx.node()));
 
-    const [mapKey, setMapKey] = createSignal("");
-    const [mapJson, setMapJson] = createSignal("");
-    const [mapErr, setMapErr] = createSignal<string | null>(null);
-    const [mapDirty, setMapDirty] = createSignal(false);
-
-    createEffect(savedMapKey, () => {
-        const info = mapInfo();
-        setMapKey(info.key);
-        setMapJson(info.mapJson);
-        setMapErr(null);
-        setMapDirty(false);
-    });
+    const { value: mapKey, setValue: setMapKey } = createKeyedDraft(
+        mapSyncKey,
+        () => mapInfo().key,
+    );
+    const {
+        value: mapJson,
+        setValue: setMapJson,
+        dirty: mapDirty,
+        setDirty: setMapDirty,
+        error: mapErr,
+        setError: setMapErr,
+    } = createKeyedDraft(mapSyncKey, () => mapInfo().mapJson);
 
     const switchSourceKind = (next: OptionSourceKind) => {
         if (next === sourceKind()) return;

@@ -25,6 +25,7 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
+import { createKeyedDraft } from "../draftState";
 import {
     COMMON_VALIDATION_TYPES,
     isFieldNode,
@@ -180,18 +181,17 @@ function DefaultValueSectionBody(props: {
     readonly ctx: InspectorContext;
 }): SolidElement {
     const info = createMemo(() => readDefaultValue(props.ctx.node()));
-    const savedDefaultKey = createMemo(
+    const {
+        value: raw,
+        setValue: setRaw,
+        dirty,
+        setDirty,
+        error: err,
+        setError: setErr,
+    } = createKeyedDraft(
         () => `${props.ctx.node().id}\0${info().rawJson}`,
+        () => info().rawJson,
     );
-    const [raw, setRaw] = createSignal("");
-    const [dirty, setDirty] = createSignal(false);
-    const [err, setErr] = createSignal<string | null>(null);
-
-    createEffect(savedDefaultKey, () => {
-        setRaw(info().rawJson);
-        setDirty(false);
-        setErr(null);
-    });
 
     const apply = () => {
         const trimmed = raw().trim();
@@ -530,29 +530,31 @@ function ComputedSectionBody(props: {
     readonly ctx: InspectorContext;
 }): SolidElement {
     const comp = createMemo(() => readComputed(props.ctx.node()));
-    const savedCompKey = createMemo(() => {
+    const compKey = () => {
         const c = comp();
         return `${props.ctx.node().id}\0${c ? `${c.overridable ? "1" : "0"}:${c.exprJson}` : "__none__"}`;
-    });
-    const [exprJson, setExprJson] = createSignal("");
-    const [overridable, setOverridable] = createSignal(false);
-    const [dirty, setDirty] = createSignal(false);
-    const [err, setErr] = createSignal<string | null>(null);
-
-    createEffect(savedCompKey, () => {
-        const c = comp();
-        setExprJson(
-            c?.exprJson ??
-                JSON.stringify(
-                    { lang: "json-logic", expr: { var: "/otherField" } },
-                    null,
-                    2,
-                ),
-        );
-        setOverridable(c?.overridable ?? false);
-        setDirty(false);
-        setErr(null);
-    });
+    };
+    const {
+        value: exprJson,
+        setValue: setExprJson,
+        dirty,
+        setDirty,
+        error: err,
+        setError: setErr,
+    } = createKeyedDraft(
+        compKey,
+        () =>
+            comp()?.exprJson ??
+            JSON.stringify(
+                { lang: "json-logic", expr: { var: "/otherField" } },
+                null,
+                2,
+            ),
+    );
+    const { value: overridable, setValue: setOverridable } = createKeyedDraft(
+        compKey,
+        () => comp()?.overridable ?? false,
+    );
 
     const apply = () => {
         try {
