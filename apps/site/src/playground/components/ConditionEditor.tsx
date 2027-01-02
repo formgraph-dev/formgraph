@@ -100,13 +100,23 @@ function ConditionEditorBody(props: {
     const [rulePath, setRulePath] = createSignal("");
     const [ruleOp, setRuleOp] = createSignal<ConditionOperator>("==");
     const [ruleValue, setRuleValue] = createSignal("true");
+    const [ruleTypedValue, setRuleTypedValue] = createSignal<{
+        readonly present: boolean;
+        readonly value: unknown;
+    }>({ present: false, value: undefined });
     const [rawJson, setRawJson] = createSignal("");
     const [rawError, setRawError] = createSignal<string | null>(null);
     const [rawDirty, setRawDirty] = createSignal(false);
 
+    const slotSignature = createMemo(() => {
+        const raw = getRawConditionSlot(props.ctx.node(), activeSlot());
+        return raw === undefined ? "__undefined__" : JSON.stringify(raw);
+    });
+
     createEffect(
-        () => [props.ctx.node().id, activeSlot(), parsed()] as const,
-        ([, , p]) => {
+        () => [props.ctx.node().id, activeSlot(), slotSignature()] as const,
+        () => {
+            const p = parsed();
             setModeOverride(null);
             setRawError(null);
             setRawDirty(false);
@@ -114,6 +124,10 @@ function ConditionEditorBody(props: {
                 setRulePath(p.rule.path);
                 setRuleOp(p.rule.operator);
                 setRuleValue(p.rule.value);
+                setRuleTypedValue({
+                    present: "typedValue" in p.rule,
+                    value: p.rule.typedValue,
+                });
                 setRawJson(
                     JSON.stringify(
                         getRawConditionSlot(props.ctx.node(), activeSlot()),
@@ -122,13 +136,16 @@ function ConditionEditorBody(props: {
                     ),
                 );
             } else if (p.kind === "expression") {
+                setRuleTypedValue({ present: false, value: undefined });
                 setRawJson(p.rawJson);
             } else if (p.kind === "boolean") {
+                setRuleTypedValue({ present: false, value: undefined });
                 setRawJson(JSON.stringify(p.value));
             } else {
                 setRulePath("");
                 setRuleOp("==");
                 setRuleValue("true");
+                setRuleTypedValue({ present: false, value: undefined });
                 setRawJson(
                     JSON.stringify(
                         {
@@ -169,11 +186,21 @@ function ConditionEditorBody(props: {
         path: string,
         operator: ConditionOperator,
         value: string,
+        preserveTypedValue = false,
     ) => {
         setRulePath(path);
         setRuleOp(operator);
         setRuleValue(value);
-        const expr = buildSimpleConditionExpr({ path, operator, value });
+        const preserved = preserveTypedValue ? ruleTypedValue() : null;
+        if (!preserveTypedValue) {
+            setRuleTypedValue({ present: false, value: undefined });
+        }
+        const expr = buildSimpleConditionExpr({
+            path,
+            operator,
+            value,
+            ...(preserved?.present ? { typedValue: preserved.value } : {}),
+        });
         if (expr) {
             props.ctx.onUpdate(
                 withConditionSlot(props.ctx.node(), activeSlot(), expr),
@@ -404,6 +431,7 @@ function ConditionEditorBody(props: {
                                         d.value,
                                         ruleOp(),
                                         ruleValue(),
+                                        true,
                                     );
                                 }
                             }}
@@ -415,7 +443,12 @@ function ConditionEditorBody(props: {
                         placeholder="/needsShipping"
                         value={rulePath()}
                         onValueChange={(d) =>
-                            commitSimpleRule(d.value, ruleOp(), ruleValue())
+                            commitSimpleRule(
+                                d.value,
+                                ruleOp(),
+                                ruleValue(),
+                                true,
+                            )
                         }
                     />
                     <Select
@@ -432,7 +465,12 @@ function ConditionEditorBody(props: {
                         onValueChange={(d) => {
                             const next = d.value as ConditionOperator | null;
                             if (next) {
-                                commitSimpleRule(rulePath(), next, ruleValue());
+                                commitSimpleRule(
+                                    rulePath(),
+                                    next,
+                                    ruleValue(),
+                                    true,
+                                );
                             }
                         }}
                     />

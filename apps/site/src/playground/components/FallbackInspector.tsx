@@ -58,7 +58,7 @@ export interface FallbackInspectorProps {
     readonly node: Node;
     readonly idError?: string | undefined;
     readonly containerTracks: number;
-    readonly onUpdate: (next: Node) => void;
+    readonly onUpdate: (next: Node) => boolean | void;
 }
 
 export function FallbackInspector(props: FallbackInspectorProps): SolidElement {
@@ -70,7 +70,7 @@ export function FallbackInspector(props: FallbackInspectorProps): SolidElement {
         return typeof l === "string" ? l : "";
     });
     const isLocalizedLabel = createMemo(() => isPlainObject(raw()["label"]));
-    const layoutDraft = createMemo(() => extractLayoutDraft(props.node));
+    const layoutDraft = createMemo(() => extractLayoutDraft(raw()["layout"]));
 
     const [jsonText, setJsonText] = createSignal(
         JSON.stringify(props.node, null, 2),
@@ -110,9 +110,15 @@ export function FallbackInspector(props: FallbackInspectorProps): SolidElement {
                 );
                 return;
             }
+            const accepted = props.onUpdate(parsed as unknown as Node);
+            if (accepted === false) {
+                setJsonError(
+                    "Update rejected (check for duplicate sibling ID or invalid schema state).",
+                );
+                return;
+            }
             setJsonError(null);
             setDirty(false);
-            props.onUpdate(parsed as unknown as Node);
         } catch (err) {
             setJsonError(
                 err instanceof Error ? err.message : "Invalid JSON syntax.",

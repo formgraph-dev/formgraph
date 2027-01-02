@@ -28,6 +28,7 @@ import type {
 import {
     isAssetFieldNode,
     isChoiceFieldNode,
+    parseMapKey,
     readAssetConfig,
     readCascadeConfig,
     readMapOptions,
@@ -84,6 +85,37 @@ const CASCADE_CHANGE_ITEMS = [
     { value: "keep", label: "Keep current value" },
 ];
 
+function CommaListField(props: {
+    readonly label: string;
+    readonly placeholder?: string;
+    readonly savedValue: string;
+    readonly onCommit: (raw: string) => void;
+}): SolidElement {
+    const [draft, setDraft] = createSignal(props.savedValue);
+
+    createEffect(
+        () => props.savedValue,
+        (next) => {
+            setDraft(next);
+        },
+    );
+
+    return (
+        <TextField
+            variant="outlined"
+            label={props.label}
+            placeholder={props.placeholder}
+            value={draft()}
+            onValueChange={(d) => setDraft(d.value)}
+            onBlur={() => {
+                if (draft() !== props.savedValue) {
+                    props.onCommit(draft());
+                }
+            }}
+        />
+    );
+}
+
 function OptionsSourceSectionBody(props: {
     readonly ctx: InspectorContext;
 }): SolidElement {
@@ -91,6 +123,9 @@ function OptionsSourceSectionBody(props: {
         readOptionsSourceKind(props.ctx.node()),
     );
     const mapInfo = createMemo(() => readMapOptions(props.ctx.node()));
+    const savedMapSignature = createMemo(
+        () => `${mapInfo().key}\0${mapInfo().mapJson}`,
+    );
     const providerInfo = createMemo(() =>
         readProviderOptions(props.ctx.node()),
     );
@@ -102,8 +137,9 @@ function OptionsSourceSectionBody(props: {
     const [mapDirty, setMapDirty] = createSignal(false);
 
     createEffect(
-        () => [props.ctx.node().id, mapInfo()] as const,
-        ([, info]) => {
+        () => [props.ctx.node().id, savedMapSignature()] as const,
+        () => {
+            const info = mapInfo();
             setMapKey(info.key);
             setMapJson(info.mapJson);
             setMapErr(null);
@@ -157,7 +193,7 @@ function OptionsSourceSectionBody(props: {
                 setMapErr("Map must be a JSON object of key -> options[].");
                 return;
             }
-            const key = mapKey().trim() || "/parentField";
+            const key = parseMapKey(mapKey());
             props.ctx.onUpdate(
                 withOptionsSource(props.ctx.node(), {
                     source: "map",
@@ -334,14 +370,11 @@ function OptionsSourceSectionBody(props: {
                             }
                         }}
                     />
-                    <TextField
-                        variant="outlined"
+                    <CommaListField
                         label="Depends on (comma-separated paths)"
                         placeholder="/country, /region"
-                        value={providerInfo().dependsOn}
-                        onValueChange={(d) =>
-                            updateProvider({ dependsOn: d.value })
-                        }
+                        savedValue={providerInfo().dependsOn}
+                        onCommit={(raw) => updateProvider({ dependsOn: raw })}
                     />
                     <NumberField
                         variant="outlined"
@@ -364,13 +397,12 @@ function OptionsSourceSectionBody(props: {
                     />
                 </Show>
 
-                <TextField
-                    variant="outlined"
+                <CommaListField
                     label="Cascade dependsOn (comma-separated)"
                     placeholder="/country"
-                    value={(cascade()?.dependsOn ?? []).join(", ")}
-                    onValueChange={(d) => {
-                        const deps = d.value
+                    savedValue={(cascade()?.dependsOn ?? []).join(", ")}
+                    onCommit={(raw) => {
+                        const deps = raw
                             .split(",")
                             .map((s) => s.trim())
                             .filter(Boolean);
@@ -434,15 +466,14 @@ function AssetFieldSectionBody(props: {
                         )
                     }
                 />
-                <TextField
-                    variant="outlined"
+                <CommaListField
                     label="Accepted types (comma-separated)"
                     placeholder="image/*, .pdf"
-                    value={cfg().accept}
-                    onValueChange={(d) =>
+                    savedValue={cfg().accept}
+                    onCommit={(raw) =>
                         props.ctx.onUpdate(
                             withAssetConfig(props.ctx.node(), {
-                                accept: d.value,
+                                accept: raw,
                             }),
                         )
                     }

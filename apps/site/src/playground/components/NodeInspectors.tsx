@@ -153,7 +153,6 @@ const CHOICE_VARIANTS = [
     { value: "", label: "Select" },
     { value: "radio", label: "Radio" },
     { value: "buttons", label: "Buttons" },
-    { value: "combobox", label: "Combobox" },
 ] as const;
 
 const BOOLEAN_VARIANTS = [

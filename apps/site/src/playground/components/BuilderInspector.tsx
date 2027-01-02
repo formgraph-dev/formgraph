@@ -143,7 +143,10 @@ export interface BuilderInspectorProps {
     readonly onFormatSchema: () => void;
     readonly onResetSchema: () => void;
     readonly onUpdateFormMetadata?: (patch: FormMetadataPatch) => void;
-    readonly onUpdateNode: (path: readonly string[], next: Node) => void;
+    readonly onUpdateNode: (
+        path: readonly string[],
+        next: Node,
+    ) => boolean | void;
     readonly onDuplicateNode: (path: readonly string[]) => void;
     readonly onDeleteNode: (path: readonly string[]) => void;
     readonly onClearSelection: () => void;
@@ -505,6 +508,7 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                         <Separator />
                                         <Show
                                             when={matchedInspector()}
+                                            keyed
                                             fallback={
                                                 <FallbackInspector
                                                     node={node()}
@@ -520,7 +524,7 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                             }
                                         >
                                             {(registration) =>
-                                                registration().render(ctx)
+                                                registration.render(ctx)
                                             }
                                         </Show>
                                         <For each={matchedSections()}>

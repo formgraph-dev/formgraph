@@ -40,17 +40,22 @@ export interface EditableEffect {
 }
 
 export const COMMON_VALIDATION_TYPES = [
-    "minLength",
-    "maxLength",
+    "required",
+    "min-length",
+    "max-length",
     "pattern",
     "email",
     "url",
     "min",
     "max",
-    "integer",
-    "minItems",
-    "maxItems",
-    "custom",
+    "step",
+    "min-items",
+    "max-items",
+    "in-options",
+    "accept",
+    "max-bytes",
+    "equals",
+    "expr",
 ] as const;
 
 export function isFieldNode(node: Node): boolean {

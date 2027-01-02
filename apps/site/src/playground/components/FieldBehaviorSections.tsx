@@ -118,20 +118,50 @@ const EFFECT_ACTION_ITEMS = [
     { value: "validate", label: "Trigger validation" },
 ];
 
+function JsonDraftField(props: {
+    readonly label: string;
+    readonly savedValue: string;
+    readonly onCommit: (raw: string) => void;
+}): SolidElement {
+    const [draft, setDraft] = createSignal(props.savedValue);
+
+    createEffect(
+        () => props.savedValue,
+        (next) => {
+            setDraft(next);
+        },
+    );
+
+    return (
+        <TextField
+            variant="outlined"
+            label={props.label}
+            value={draft()}
+            onValueChange={(d) => setDraft(d.value)}
+            onBlur={() => {
+                if (draft() !== props.savedValue) {
+                    props.onCommit(draft());
+                }
+            }}
+        />
+    );
+}
+
 // ── Default Value Section ────────────────────────────────────────────────────
 
 function DefaultValueSectionBody(props: {
     readonly ctx: InspectorContext;
 }): SolidElement {
     const info = createMemo(() => readDefaultValue(props.ctx.node()));
+    const savedRawJson = createMemo(() => info().rawJson);
     const [raw, setRaw] = createSignal("");
     const [dirty, setDirty] = createSignal(false);
     const [err, setErr] = createSignal<string | null>(null);
 
     createEffect(
-        () => [props.ctx.node().id, info()] as const,
-        ([, next]) => {
-            setRaw(next.rawJson);
+        () => [props.ctx.node().id, savedRawJson()] as const,
+        ([, nextRaw]) => {
+            setRaw(nextRaw);
             setDirty(false);
             setErr(null);
         },
@@ -235,7 +265,7 @@ function ValidationsSectionBody(props: {
     const addSync = () => {
         const next: EditableValidationRule[] = [
             ...syncRules(),
-            { type: "minLength", value: 3, message: "" },
+            { type: "min-length", value: 3, message: "" },
         ];
         props.ctx.onUpdate(withValidations(props.ctx.node(), next));
     };
@@ -318,18 +348,15 @@ function ValidationsSectionBody(props: {
                                     }
                                 }}
                             />
-                            <TextField
-                                variant="outlined"
-                                label="Rule parameter (JSON or text)"
-                                value={
+                            <JsonDraftField
+                                label='Rule parameter (JSON, e.g. 3 or "^[a-z]+$")'
+                                savedValue={
                                     rule().value === undefined
                                         ? ""
-                                        : typeof rule().value === "string"
-                                          ? (rule().value as string)
-                                          : JSON.stringify(rule().value)
+                                        : JSON.stringify(rule().value)
                                 }
-                                onValueChange={(d) => {
-                                    const raw = d.value.trim();
+                                onCommit={(text) => {
+                                    const raw = text.trim();
                                     if (!raw) {
                                         updateSync(index, {
                                             value: undefined,
@@ -341,7 +368,7 @@ function ValidationsSectionBody(props: {
                                             value: JSON.parse(raw),
                                         });
                                     } catch {
-                                        updateSync(index, { value: d.value });
+                                        updateSync(index, { value: text });
                                     }
                                 }}
                             />
@@ -477,14 +504,19 @@ function ComputedSectionBody(props: {
     readonly ctx: InspectorContext;
 }): SolidElement {
     const comp = createMemo(() => readComputed(props.ctx.node()));
+    const savedCompKey = createMemo(() => {
+        const c = comp();
+        return c ? `${c.overridable ? "1" : "0"}:${c.exprJson}` : "__none__";
+    });
     const [exprJson, setExprJson] = createSignal("");
     const [overridable, setOverridable] = createSignal(false);
     const [dirty, setDirty] = createSignal(false);
     const [err, setErr] = createSignal<string | null>(null);
 
     createEffect(
-        () => [props.ctx.node().id, comp()] as const,
-        ([, c]) => {
+        () => [props.ctx.node().id, savedCompKey()] as const,
+        () => {
+            const c = comp();
             setExprJson(
                 c?.exprJson ??
                     JSON.stringify(
@@ -730,13 +762,12 @@ function EffectsSectionBody(props: {
                                 }}
                             />
                             <Show when={effect().action === "set"}>
-                                <TextField
-                                    variant="outlined"
+                                <JsonDraftField
                                     label="Value (JSON or expression)"
-                                    value={effect().valueJson ?? ""}
-                                    onValueChange={(d) =>
+                                    savedValue={effect().valueJson ?? ""}
+                                    onCommit={(raw) =>
                                         updateEffect(index, {
-                                            valueJson: d.value,
+                                            valueJson: raw,
                                         })
                                     }
                                 />

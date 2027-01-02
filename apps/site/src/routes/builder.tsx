@@ -85,6 +85,7 @@ import { ShareDialog } from "../playground/components/ShareDialog";
 import { SubmissionsInspector } from "../playground/components/SubmissionsInspector";
 import {
     buildPlaygroundRegistry,
+    createPlaygroundAssetStore,
     DEFAULT_PROVIDERS,
     DEFAULT_SUBMIT_CONFIG,
     DEFAULT_VALIDATION_SOURCES,
@@ -271,7 +272,10 @@ function getNodeDisplayLabel(node: Node): string {
     return node.id;
 }
 
-const baseBuilderRegistry = createRegistry({ plugins: [wizard, draftRows] });
+const baseBuilderRegistry = createRegistry({
+    plugins: [wizard, draftRows],
+    assetStores: { default: createPlaygroundAssetStore() },
+});
 
 type BuilderEngine = FormEngine & {
     readonly history: HistoryApi;
@@ -1152,10 +1156,13 @@ function FormBuilderPage(): SolidElement {
         session().store.updateFormMetadata(patch);
     };
 
-    const handleUpdateNode = (path: readonly string[], nextNode: Node) => {
-        if (textParseError()) return;
+    const handleUpdateNode = (
+        path: readonly string[],
+        nextNode: Node,
+    ): boolean => {
+        if (textParseError()) return false;
         immediateCanvasUpdate = false;
-        session().store.updateNode(path, nextNode);
+        return session().store.updateNode(path, nextNode).ok;
     };
 
     const handleDuplicateNode = (path: readonly string[]) => {

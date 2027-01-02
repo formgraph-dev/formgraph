@@ -84,6 +84,25 @@ export function readMapOptions(node: Node): {
     };
 }
 
+export function parseMapKey(raw: string): string | Record<string, unknown> {
+    const trimmed = raw.trim();
+    if (!trimmed) return "/parentField";
+    if (trimmed.startsWith("{")) {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (
+            isPlainObject(parsed) &&
+            typeof parsed["lang"] === "string" &&
+            "expr" in parsed
+        ) {
+            return parsed;
+        }
+        throw new Error(
+            'Expression key must be { "lang": "json-logic", "expr": ... }.',
+        );
+    }
+    return trimmed;
+}
+
 export function readProviderOptions(node: Node): {
     readonly providerId: string;
     readonly trigger?: ProviderTrigger;

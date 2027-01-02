@@ -17,6 +17,7 @@ export interface SimpleConditionRule {
     readonly path: string;
     readonly operator: ConditionOperator;
     readonly value: string;
+    readonly typedValue?: unknown;
 }
 
 export type ParsedCondition =
@@ -79,7 +80,17 @@ function formatConditionLiteral(val: unknown): string {
 function normalizePath(path: string): string {
     const trimmed = path.trim();
     if (!trimmed) return "";
-    return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+    if (
+        trimmed.startsWith("/") ||
+        trimmed.startsWith("./") ||
+        trimmed.startsWith("../") ||
+        trimmed === "." ||
+        trimmed === ".." ||
+        trimmed.startsWith("$")
+    ) {
+        return trimmed;
+    }
+    return `/${trimmed}`;
 }
 
 export function buildSimpleConditionExpr(
@@ -104,7 +115,9 @@ export function buildSimpleConditionExpr(
                 expr: {
                     [rule.operator]: [
                         varRef,
-                        parseConditionLiteral(rule.value),
+                        "typedValue" in rule && rule.typedValue !== undefined
+                            ? rule.typedValue
+                            : parseConditionLiteral(rule.value),
                     ],
                 },
             };
@@ -155,6 +168,7 @@ function tryParseSimpleRule(expr: unknown): SimpleConditionRule | null {
             path,
             operator: op,
             value: formatConditionLiteral(rhs),
+            typedValue: rhs,
         };
     }
 

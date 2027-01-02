@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
     isAssetFieldNode,
     isChoiceFieldNode,
+    parseMapKey,
     readAssetConfig,
     readCascadeConfig,
     readMapOptions,
@@ -84,5 +85,15 @@ describe("optionsAndAssetHelpers", () => {
             maxFiles: 4,
             concurrency: 2,
         });
+    });
+
+    it("parses both string path keys and JSON expression keys for map options", () => {
+        expect(parseMapKey("/country")).toBe("/country");
+        expect(
+            parseMapKey(
+                JSON.stringify({ lang: "json-logic", expr: { var: "/tier" } }),
+            ),
+        ).toEqual({ lang: "json-logic", expr: { var: "/tier" } });
+        expect(() => parseMapKey('{"invalid":true}')).toThrow("Expression key");
     });
 });

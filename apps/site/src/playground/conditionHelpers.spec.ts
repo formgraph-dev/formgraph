@@ -64,6 +64,7 @@ describe("conditionHelpers", () => {
                 path: "/accountType",
                 operator: "==",
                 value: "business",
+                typedValue: "business",
             },
         });
         expect(parseConditionSlot(node, "required")).toEqual({
@@ -75,5 +76,39 @@ describe("conditionHelpers", () => {
         const cleared = withConditionSlot(node, "required", undefined);
         expect(countActiveConditions(cleared)).toBe(2);
         expect(parseConditionSlot(cleared, "visible").kind).toBe("simple");
+    });
+
+    it("preserves relative/$ paths and string-typed compare values", () => {
+        expect(
+            buildSimpleConditionExpr({
+                path: "./qty",
+                operator: ">",
+                value: "1",
+            }),
+        ).toEqual({
+            lang: "json-logic",
+            expr: { ">": [{ var: "./qty" }, 1] },
+        });
+        expect(
+            buildSimpleConditionExpr({
+                path: "$context.role",
+                operator: "==",
+                value: "admin",
+            }),
+        ).toEqual({
+            lang: "json-logic",
+            expr: { "==": [{ var: "$context.role" }, "admin"] },
+        });
+        expect(
+            buildSimpleConditionExpr({
+                path: "/zip",
+                operator: "==",
+                value: "01234",
+                typedValue: "01234",
+            }),
+        ).toEqual({
+            lang: "json-logic",
+            expr: { "==": [{ var: "/zip" }, "01234"] },
+        });
     });
 });

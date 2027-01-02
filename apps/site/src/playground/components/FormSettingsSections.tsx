@@ -114,8 +114,10 @@ export function FormSettingsSections(
     const [localesErr, setLocalesErr] = createSignal<string | null>(null);
     const [localesDirty, setLocalesDirty] = createSignal(false);
 
+    const savedLocalesJson = createMemo(() => settings().localesJson);
+
     createEffect(
-        () => settings().localesJson,
+        () => savedLocalesJson(),
         (json) => {
             setLocalesJson(json);
             setLocalesErr(null);
@@ -290,7 +292,7 @@ export function FormSettingsSections(
                         </Text>
                         <Switch
                             aria-label="Bail on first error"
-                            checked={settings().validation.bail === true}
+                            checked={settings().validation.bail ?? true}
                             onCheckedChange={(d) => {
                                 mutate((s) => {
                                     const cur = {
@@ -299,13 +301,8 @@ export function FormSettingsSections(
                                             unknown
                                         >) ?? {}),
                                     };
-                                    if (d.checked) cur["bail"] = true;
-                                    else delete cur["bail"];
-                                    if (Object.keys(cur).length > 0) {
-                                        s["validation"] = cur;
-                                    } else {
-                                        delete s["validation"];
-                                    }
+                                    cur["bail"] = d.checked;
+                                    s["validation"] = cur;
                                 });
                             }}
                         />
@@ -565,7 +562,7 @@ export function FormSettingsSections(
                                     </Text>
                                     <Switch
                                         aria-label="Await async validators"
-                                        checked={sub().awaitAsync === true}
+                                        checked={sub().awaitAsync ?? true}
                                         onCheckedChange={(d) =>
                                             mutate((s) => {
                                                 const cur = {
@@ -576,11 +573,7 @@ export function FormSettingsSections(
                                                         unknown
                                                     >) ?? {}),
                                                 };
-                                                if (d.checked) {
-                                                    cur["awaitAsync"] = true;
-                                                } else {
-                                                    delete cur["awaitAsync"];
-                                                }
+                                                cur["awaitAsync"] = d.checked;
                                                 s["submission"] = cur;
                                             })
                                         }
