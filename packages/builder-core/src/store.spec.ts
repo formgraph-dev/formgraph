@@ -6,7 +6,11 @@ import {
     createSchemaTextBridge,
     defineBuilderAction,
     defineBuilderPlugin,
+    fieldDraftToNode,
+    hasComplexVisibleCondition,
     insertNode,
+    nodeToFieldDraft,
+    type FieldNode,
     type NodePath,
 } from "./index";
 
@@ -424,5 +428,130 @@ describe("createBuilderStore & strongly-typed plugins", () => {
         expect(store.canUndo.get()).toBe(false);
 
         store.dispose();
+    });
+
+    it("enforces template canInsert guards across insertNode, dropOnContainer, and dropOnNode, and preserves meta", () => {
+        const metaToken = { customBadge: "ROOT" } as const;
+        const rootOnlyPlugin = defineBuilderPlugin({
+            id: "root-only",
+            templates: [
+                {
+                    kind: "root-banner",
+                    label: "Root Banner",
+                    description: "Allowed only at root level",
+                    category: "content",
+                    meta: metaToken,
+                    canInsert: ({ parentPath }) => parentPath.length === 0,
+                    create: ({ existingIds }) =>
+                        ({
+                            kind: "content",
+                            id: existingIds.includes("banner")
+                                ? "banner2"
+                                : "banner",
+                            label: "Banner",
+                            description: "Top-level notice",
+                        }) as unknown as FormSchema["nodes"][number],
+                },
+            ],
+        });
+
+        const store = createBuilderStore({
+            initialSchema: {
+                ...sampleSchema(),
+                nodes: [
+                    {
+                        kind: "group",
+                        id: "sec1",
+                        label: "Section 1",
+                        nodes: [
+                            {
+                                kind: "field",
+                                id: "inner",
+                                fieldType: "text",
+                                label: "Inner",
+                            },
+                        ],
+                    },
+                ],
+            },
+            plugins: [rootOnlyPlugin],
+        });
+
+        const tpl = store.catalog.get("root-banner");
+        expect(tpl?.description).toBe("Allowed only at root level");
+        expect(tpl?.meta).toBe(metaToken);
+
+        // Allowed at root
+        expect(store.insertNode([], "root-banner").ok).toBe(true);
+
+        // Blocked inside a group via insertNode, dropOnContainer, and dropOnNode
+        const nestedInsert = store.insertNode(["sec1"], "root-banner");
+        expect(nestedInsert).toMatchObject({
+            ok: false,
+            reason: "blocked-by-guard",
+        });
+
+        const nestedDropContainer = store.dropOnContainer(["sec1"], {
+            kind: "palette",
+            addKind: "root-banner",
+        });
+        expect(nestedDropContainer).toMatchObject({
+            ok: false,
+            reason: "blocked-by-guard",
+        });
+
+        const nestedDropNode = store.dropOnNode(["sec1"], "inner", "after", {
+            kind: "palette",
+            addKind: "root-banner",
+        });
+        expect(nestedDropNode).toMatchObject({
+            ok: false,
+            reason: "blocked-by-guard",
+        });
+
+        store.dispose();
+    });
+
+    it("detects complex visible conditions and preserves LocalizableString labels on draft round-trip", () => {
+        const complexNode = {
+            kind: "field",
+            id: "notes",
+            fieldType: "text",
+            label: { en: "Notes", fr: "Remarques" },
+            conditions: {
+                visible: {
+                    lang: "json-logic",
+                    expr: {
+                        and: [
+                            { "==": [{ var: "a" }, true] },
+                            { ">": [{ var: "b" }, 5] },
+                        ],
+                    },
+                },
+            },
+        } as unknown as FieldNode;
+
+        expect(hasComplexVisibleCondition(complexNode)).toBe(true);
+
+        const draft = nodeToFieldDraft(complexNode);
+        const updated = fieldDraftToNode(
+            { ...draft, required: true },
+            complexNode,
+        );
+        expect(updated.label).toEqual({ en: "Notes", fr: "Remarques" });
+        expect(hasComplexVisibleCondition(updated)).toBe(true);
+
+        const simpleNode = {
+            kind: "field",
+            id: "simple",
+            fieldType: "text",
+            conditions: {
+                visible: {
+                    lang: "json-logic",
+                    expr: { "==": [{ var: "flag" }, true] },
+                },
+            },
+        } as unknown as FieldNode;
+        expect(hasComplexVisibleCondition(simpleNode)).toBe(false);
     });
 });

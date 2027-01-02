@@ -43,6 +43,7 @@ import type { BuilderMode } from "./PreviewLinkContext";
 export type MobileSheetId = "add" | "outline" | "inspect" | "tools" | null;
 
 const MOBILE_MEDIA_QUERY = "(max-width: 1023px)";
+const COARSE_POINTER_MEDIA_QUERY = "(pointer: coarse)";
 
 export function useIsMobileBuilder(): Accessor<boolean> {
     const [isMobile, setIsMobile] = createSignal(false);
@@ -65,6 +66,29 @@ export function useIsMobileBuilder(): Accessor<boolean> {
     );
 
     return isMobile;
+}
+
+export function useIsCoarsePointer(): Accessor<boolean> {
+    const [isCoarse, setIsCoarse] = createSignal(false);
+
+    createEffect(
+        () => undefined,
+        () => {
+            if (
+                typeof window === "undefined" ||
+                typeof window.matchMedia !== "function"
+            ) {
+                return;
+            }
+            const mql = window.matchMedia(COARSE_POINTER_MEDIA_QUERY);
+            setIsCoarse(mql.matches);
+            const onChange = (e: MediaQueryListEvent) => setIsCoarse(e.matches);
+            mql.addEventListener("change", onChange);
+            return () => mql.removeEventListener("change", onChange);
+        },
+    );
+
+    return isCoarse;
 }
 
 export const mobileFloatingStackStyles = css({

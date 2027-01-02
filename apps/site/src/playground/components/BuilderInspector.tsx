@@ -1,6 +1,9 @@
 import { css, cva } from "$css";
-import type { FormMetadataPatch } from "@formgraph/builder-core";
-import type { ContainerColumns, Node } from "@formgraph/schema";
+import {
+    collectFieldDataPaths,
+    type FormMetadataPatch,
+} from "@formgraph/builder-core";
+import type { ContainerColumns, FormSchema, Node } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { IconButton } from "@pureform/solid-web/icon-button";
 import { Separator } from "@pureform/solid-web/separator";
@@ -10,6 +13,7 @@ import { TextField } from "@pureform/solid-web/text-field";
 import { Copy, SlidersHorizontal, Trash2, X } from "lucide";
 import {
     createMemo,
+    For,
     Match,
     Show,
     Switch,
@@ -26,19 +30,17 @@ import {
     validateBuilderId,
     type BuilderSchemaState,
 } from "../builderModel";
+import { createDefaultInspectorRegistry } from "../defaultInspectorRegistry";
+import type { InspectorContext, InspectorRegistry } from "../inspectorRegistry";
 import type { SchemaValidationResult } from "../validateSchema";
 import { ActionTooltip } from "./ActionTooltip";
+import { FallbackInspector } from "./FallbackInspector";
+import { FormSettingsSections } from "./FormSettingsSections";
 import {
     ContainerColumnsControl,
     formatContainerColumnsSummary,
     InspectorSection,
 } from "./InspectorSection";
-import {
-    ArrayInspector,
-    ContentInspector,
-    FieldInspector,
-    GroupInspector,
-} from "./NodeInspectors";
 import { SchemaEditor } from "./SchemaEditor";
 
 export type InspectorTabId = "inspector" | "json";
@@ -132,9 +134,11 @@ export interface BuilderInspectorProps {
     readonly onChangeTab: (tab: InspectorTabId) => void;
     readonly presetId: string;
     readonly schemaText: string;
+    readonly schema?: FormSchema | null;
     readonly parsedState?: BuilderSchemaState | null;
     readonly validation: SchemaValidationResult;
     readonly activePath: readonly string[] | null;
+    readonly inspectorRegistry?: InspectorRegistry;
     readonly onChangeSchemaText: (text: string) => void;
     readonly onFormatSchema: () => void;
     readonly onResetSchema: () => void;
@@ -149,12 +153,21 @@ export interface BuilderInspectorProps {
     ) => void;
 }
 
+const defaultInspectorRegistry = createDefaultInspectorRegistry();
+
 export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
+    const inspectorRegistry = () =>
+        props.inspectorRegistry ?? defaultInspectorRegistry;
     const parsed = createMemo(() =>
         props.parsedState !== undefined
             ? props.parsedState
             : parseSchemaForBuilder(props.schemaText),
     );
+
+    const fieldPaths = createMemo(() => {
+        const state = parsed();
+        return state ? collectFieldDataPaths(state.nodes) : [];
+    });
 
     const selectedInfo = createMemo(() => {
         const state = parsed();
@@ -364,6 +377,14 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                                         }
                                                     />
                                                 </InspectorSection>
+                                                <FormSettingsSections
+                                                    schemaText={
+                                                        props.schemaText
+                                                    }
+                                                    onChangeSchemaText={
+                                                        props.onChangeSchemaText
+                                                    }
+                                                />
                                             </div>
                                         )}
                                     </Show>
@@ -384,6 +405,32 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                         >
                             {(info) => {
                                 const currentPath = () => props.activePath!;
+                                const node = () => info().node;
+                                const matchedInspector = createMemo(() =>
+                                    inspectorRegistry().resolveNodeInspector(
+                                        node(),
+                                    ),
+                                );
+                                const matchedSections = createMemo(() =>
+                                    inspectorRegistry().resolveSections(node()),
+                                );
+                                const ctx: InspectorContext = {
+                                    node,
+                                    path: currentPath,
+                                    schema: () => props.schema ?? null,
+                                    fieldPaths,
+                                    idError: selectedIdError,
+                                    containerTracks: selectedContainerTracks,
+                                    surface: () => props.surface ?? "rail",
+                                    onUpdate: (next) =>
+                                        props.onUpdateNode(currentPath(), next),
+                                    onTracksChange: () =>
+                                        props.onTracksChange?.(currentPath()),
+                                    onTracksHoldChange: (holding) =>
+                                        props.onTracksHoldChange?.(
+                                            holding ? currentPath() : null,
+                                        ),
+                                };
                                 return (
                                     <>
                                         <div class={nodeHeaderStyles}>
@@ -392,11 +439,11 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                                     as="h2"
                                                     textStyle="titleSmall"
                                                 >
-                                                    {info().node.id}
+                                                    {node().id}
                                                 </Text>
                                                 <span class={breadcrumbStyles}>
                                                     {currentPath().join(" / ")}{" "}
-                                                    · {info().node.kind}
+                                                    · {node().kind}
                                                 </span>
                                             </div>
                                             <div class={headerActionsStyles}>
@@ -456,14 +503,11 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                             </div>
                                         </div>
                                         <Separator />
-                                        <Switch>
-                                            <Match
-                                                when={
-                                                    info().node.kind === "field"
-                                                }
-                                            >
-                                                <FieldInspector
-                                                    node={info().node}
+                                        <Show
+                                            when={matchedInspector()}
+                                            fallback={
+                                                <FallbackInspector
+                                                    node={node()}
                                                     idError={selectedIdError()}
                                                     containerTracks={selectedContainerTracks()}
                                                     onUpdate={(next) =>
@@ -473,88 +517,15 @@ export function BuilderInspector(props: BuilderInspectorProps): SolidElement {
                                                         )
                                                     }
                                                 />
-                                            </Match>
-                                            <Match
-                                                when={
-                                                    info().node.kind === "group"
-                                                }
-                                            >
-                                                <GroupInspector
-                                                    node={info().node}
-                                                    idError={selectedIdError()}
-                                                    containerTracks={selectedContainerTracks()}
-                                                    onTracksChange={() =>
-                                                        props.onTracksChange?.(
-                                                            currentPath(),
-                                                        )
-                                                    }
-                                                    onTracksHoldChange={(
-                                                        holding,
-                                                    ) =>
-                                                        props.onTracksHoldChange?.(
-                                                            holding
-                                                                ? currentPath()
-                                                                : null,
-                                                        )
-                                                    }
-                                                    onUpdate={(next) =>
-                                                        props.onUpdateNode(
-                                                            currentPath(),
-                                                            next,
-                                                        )
-                                                    }
-                                                />
-                                            </Match>
-                                            <Match
-                                                when={
-                                                    info().node.kind ===
-                                                    "content"
-                                                }
-                                            >
-                                                <ContentInspector
-                                                    node={info().node}
-                                                    idError={selectedIdError()}
-                                                    containerTracks={selectedContainerTracks()}
-                                                    onUpdate={(next) =>
-                                                        props.onUpdateNode(
-                                                            currentPath(),
-                                                            next,
-                                                        )
-                                                    }
-                                                />
-                                            </Match>
-                                            <Match
-                                                when={
-                                                    info().node.kind === "array"
-                                                }
-                                            >
-                                                <ArrayInspector
-                                                    node={info().node}
-                                                    idError={selectedIdError()}
-                                                    containerTracks={selectedContainerTracks()}
-                                                    onTracksChange={() =>
-                                                        props.onTracksChange?.(
-                                                            currentPath(),
-                                                        )
-                                                    }
-                                                    onTracksHoldChange={(
-                                                        holding,
-                                                    ) =>
-                                                        props.onTracksHoldChange?.(
-                                                            holding
-                                                                ? currentPath()
-                                                                : null,
-                                                        )
-                                                    }
-                                                    onUpdate={(next) =>
-                                                        props.onUpdateNode(
-                                                            currentPath(),
-                                                            next,
-                                                        )
-                                                    }
-                                                />
-                                            </Match>
-                                        </Switch>
+                                            }
+                                        >
+                                            {(registration) =>
+                                                registration().render(ctx)
+                                            }
+                                        </Show>
+                                        <For each={matchedSections()}>
+                                            {(section) => section.render(ctx)}
+                                        </For>
                                     </>
                                 );
                             }}

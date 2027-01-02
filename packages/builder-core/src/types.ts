@@ -22,7 +22,9 @@ export type BuilderFieldType =
     | "boolean"
     | "date-time"
     | "choice"
-    | "multi-choice";
+    | "multi-choice"
+    | "asset"
+    | "multi-asset";
 
 export type BuilderAddKind =
     | BuilderFieldType

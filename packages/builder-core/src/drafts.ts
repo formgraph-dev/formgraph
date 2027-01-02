@@ -48,6 +48,15 @@ function writeLocalizedField(
     }
 }
 
+export function hasComplexVisibleCondition(node: Node): boolean {
+    const raw = node as unknown as Record<string, unknown>;
+    const conditions = raw["conditions"];
+    if (!isPlainObject(conditions) || conditions["visible"] === undefined) {
+        return false;
+    }
+    return parseSimpleVisibleWhen(raw) === null;
+}
+
 function parseSimpleVisibleWhen(
     raw: Record<string, unknown>,
 ): { path: string; value: string; operand: unknown } | null {
@@ -684,6 +693,21 @@ export function fieldDraftToNode(
         delete raw["granularity"];
     }
 
+    if (draft.fieldType === "asset" || draft.fieldType === "multi-asset") {
+        if (typeof raw["storeId"] !== "string" || !raw["storeId"].trim()) {
+            raw["storeId"] = "default";
+        }
+        if (draft.fieldType !== "multi-asset") {
+            delete raw["maxFiles"];
+        }
+    } else {
+        delete raw["storeId"];
+        delete raw["accept"];
+        delete raw["maxBytes"];
+        delete raw["maxFiles"];
+        delete raw["concurrency"];
+    }
+
     if (draft.fieldType === "choice" || draft.fieldType === "multi-choice") {
         const existingOpts = isPlainObject(raw["options"])
             ? raw["options"]
@@ -1042,6 +1066,8 @@ const BUILTIN_BUILDER_FIELD_TYPES = new Set<string>([
     "date-time",
     "choice",
     "multi-choice",
+    "asset",
+    "multi-asset",
 ]);
 
 export function nodeToDraft(node: Node): BuilderNodeDraft | null {

@@ -2,7 +2,9 @@ import { css, cva } from "$css";
 import {
     buildOutlineTree,
     countBuilderNodes,
+    createDefaultCatalog,
     isDescendantOrSelfPath,
+    type BuilderNodeTemplate,
     type OutlineTreeNode,
 } from "@formgraph/builder-core";
 import type { Node } from "@formgraph/schema";
@@ -18,27 +20,16 @@ import {
     ArrowDownToLine,
     ArrowUp,
     ArrowUpFromLine,
-    Calendar,
-    CheckSquare,
     ChevronsDownUp,
     ChevronsUpDown,
     CircleAlert,
     Copy,
     CornerUpLeft,
     EllipsisVertical,
-    Folder,
     GripVertical,
-    Hash,
-    type IconNode,
     Info,
-    Layers,
-    List,
-    MessageSquare,
     Plus,
-    Repeat,
-    ToggleLeft,
     Trash2,
-    Type,
 } from "lucide";
 import {
     createEffect,
@@ -49,8 +40,13 @@ import {
     type Element as SolidElement,
 } from "solid-js";
 
-import { isWizardStepNode, type BuilderAddKind } from "../builderModel";
 import type { NodeNoticeSummary } from "../notices";
+import {
+    groupCatalogTemplates,
+    resolveNodeIcon,
+    resolveTemplateIcon,
+    type PaletteTemplateGroup,
+} from "../templatePresentation";
 import { ActionTooltip } from "./ActionTooltip";
 import { arraysShallowEqual } from "./InspectorSection";
 import {
@@ -58,64 +54,6 @@ import {
     pathsEqual,
     type PreviewDragState,
 } from "./PreviewLinkContext";
-
-interface PaletteItemDef {
-    readonly kind: BuilderAddKind;
-    readonly label: string;
-    readonly hint: string;
-    readonly icon: IconNode;
-}
-
-const FIELD_PALETTE: readonly PaletteItemDef[] = [
-    { kind: "text", label: "Text", hint: "Single or multi-line", icon: Type },
-    { kind: "number", label: "Number", hint: "Numeric input", icon: Hash },
-    {
-        kind: "boolean",
-        label: "Boolean",
-        hint: "Switch or checkbox",
-        icon: ToggleLeft,
-    },
-    {
-        kind: "date-time",
-        label: "Date / Time",
-        hint: "Date or timestamp",
-        icon: Calendar,
-    },
-    { kind: "choice", label: "Choice", hint: "Single select", icon: List },
-    {
-        kind: "multi-choice",
-        label: "Multi-choice",
-        hint: "Checkboxes",
-        icon: CheckSquare,
-    },
-];
-
-const STRUCTURE_PALETTE: readonly PaletteItemDef[] = [
-    {
-        kind: "group",
-        label: "Section",
-        hint: "Group fields together",
-        icon: Folder,
-    },
-    {
-        kind: "step",
-        label: "Wizard Step",
-        hint: "Multi-step group",
-        icon: Layers,
-    },
-    {
-        kind: "array",
-        label: "Repeatable Array",
-        hint: "Dynamic list of items",
-        icon: Repeat,
-    },
-    {
-        kind: "content",
-        label: "Callout",
-        hint: "Static banner or note",
-        icon: MessageSquare,
-    },
-];
 
 const railStyles = cva({
     base: {
@@ -273,6 +211,9 @@ const outlineRowStyles = cva({
         "& [data-outline-actions]": {
             opacity: 0,
             transition: "opacity 120ms ease",
+            "@media (pointer: coarse)": {
+                opacity: 1,
+            },
         },
         "&:hover [data-outline-actions], &:focus-within [data-outline-actions], &[data-selected='true'] [data-outline-actions], &[data-has-notice='true'] [data-outline-actions]":
             {
@@ -518,58 +459,36 @@ const outlineNoticeIconStyles = cva({
     },
 });
 
-function nodeIcon(node: Node): IconNode {
-    if (node.kind === "group") {
-        return isWizardStepNode(node) ? Layers : Folder;
-    }
-    if (node.kind === "array") return Repeat;
-    if (node.kind === "content") return MessageSquare;
-    const ft = (node as { readonly fieldType?: string }).fieldType;
-    if (ft === "number") return Hash;
-    if (ft === "boolean") return ToggleLeft;
-    if (ft === "date-time") return Calendar;
-    if (ft === "choice") return List;
-    if (ft === "multi-choice") return CheckSquare;
-    return Type;
-}
-
 function isContainerNode(node: Node): boolean {
     return node.kind === "group" || node.kind === "array";
 }
 
 type OutlineDropZone = "before" | "after" | "into" | null;
 
-function makeAddSubmenuItems(prefix: "above" | "below" | "inside") {
-    return [
-        {
-            kind: "group" as const,
-            id: `add-${prefix}-fields`,
-            label: "Fields",
-            items: FIELD_PALETTE.map((item) => ({
-                value: `add:${prefix}:${item.kind}`,
-                label: item.label,
-                leadingIcon: (
-                    <span class={menuIconAddStyles}>
-                        <LucideIcon icon={item.icon} size={14} />
-                    </span>
-                ),
-            })),
-        },
-        {
-            kind: "group" as const,
-            id: `add-${prefix}-structure`,
-            label: "Structure",
-            items: STRUCTURE_PALETTE.map((item) => ({
-                value: `add:${prefix}:${item.kind}`,
-                label: item.label,
-                leadingIcon: (
-                    <span class={menuIconDuplicateStyles}>
-                        <LucideIcon icon={item.icon} size={14} />
-                    </span>
-                ),
-            })),
-        },
-    ];
+function makeAddSubmenuItems(
+    prefix: "above" | "below" | "inside",
+    groups: readonly PaletteTemplateGroup[],
+) {
+    return groups.map((group) => ({
+        kind: "group" as const,
+        id: `add-${prefix}-${group.id}`,
+        label: group.label,
+        items: group.templates.map((tpl) => ({
+            value: `add:${prefix}:${tpl.kind}`,
+            label: tpl.label,
+            leadingIcon: (
+                <span
+                    class={
+                        group.id === "field"
+                            ? menuIconAddStyles
+                            : menuIconDuplicateStyles
+                    }
+                >
+                    <LucideIcon icon={resolveTemplateIcon(tpl)} size={14} />
+                </span>
+            ),
+        })),
+    }));
 }
 
 function OutlineTruncatedLabel(props: { readonly text: string }): SolidElement {
@@ -628,12 +547,13 @@ function OutlineRowMenuOpen(props: {
     readonly canUnparent: boolean;
     readonly canMoveUp: boolean;
     readonly canMoveDown: boolean;
+    readonly templateGroups: readonly PaletteTemplateGroup[];
     readonly onMoveUp: () => void;
     readonly onMoveDown: () => void;
     readonly onUnparent: () => void;
-    readonly onAddAbove: (kind: BuilderAddKind) => void;
-    readonly onAddBelow: (kind: BuilderAddKind) => void;
-    readonly onAddInside: (kind: BuilderAddKind) => void;
+    readonly onAddAbove: (kind: string) => void;
+    readonly onAddBelow: (kind: string) => void;
+    readonly onAddInside: (kind: string) => void;
     readonly onDuplicate: () => void;
     readonly onDelete: () => void;
 }): SolidElement {
@@ -646,7 +566,7 @@ function OutlineRowMenuOpen(props: {
                     <LucideIcon icon={ArrowUpFromLine} size={14} />
                 </span>
             ),
-            items: makeAddSubmenuItems("above"),
+            items: makeAddSubmenuItems("above", props.templateGroups),
         },
         {
             value: "sub:below",
@@ -656,7 +576,7 @@ function OutlineRowMenuOpen(props: {
                     <LucideIcon icon={ArrowDownToLine} size={14} />
                 </span>
             ),
-            items: makeAddSubmenuItems("below"),
+            items: makeAddSubmenuItems("below", props.templateGroups),
         },
         ...(props.isContainer
             ? [
@@ -668,7 +588,10 @@ function OutlineRowMenuOpen(props: {
                               <LucideIcon icon={Plus} size={14} />
                           </span>
                       ),
-                      items: makeAddSubmenuItems("inside"),
+                      items: makeAddSubmenuItems(
+                          "inside",
+                          props.templateGroups,
+                      ),
                   },
               ]
             : []),
@@ -757,11 +680,11 @@ function OutlineRowMenuOpen(props: {
             onSelect={(details) => {
                 const val = details.value;
                 if (val.startsWith("add:above:")) {
-                    props.onAddAbove(val.slice(10) as BuilderAddKind);
+                    props.onAddAbove(val.slice(10));
                 } else if (val.startsWith("add:below:")) {
-                    props.onAddBelow(val.slice(10) as BuilderAddKind);
+                    props.onAddBelow(val.slice(10));
                 } else if (val.startsWith("add:inside:")) {
-                    props.onAddInside(val.slice(11) as BuilderAddKind);
+                    props.onAddInside(val.slice(11));
                 } else if (val === "move-up") {
                     props.onMoveUp();
                 } else if (val === "move-down") {
@@ -784,12 +707,13 @@ function OutlineRowMenu(props: {
     readonly canUnparent: boolean;
     readonly canMoveUp: boolean;
     readonly canMoveDown: boolean;
+    readonly templateGroups: readonly PaletteTemplateGroup[];
     readonly onMoveUp: () => void;
     readonly onMoveDown: () => void;
     readonly onUnparent: () => void;
-    readonly onAddAbove: (kind: BuilderAddKind) => void;
-    readonly onAddBelow: (kind: BuilderAddKind) => void;
-    readonly onAddInside: (kind: BuilderAddKind) => void;
+    readonly onAddAbove: (kind: string) => void;
+    readonly onAddBelow: (kind: string) => void;
+    readonly onAddInside: (kind: string) => void;
     readonly onDuplicate: () => void;
     readonly onDelete: () => void;
 }): SolidElement {
@@ -820,6 +744,7 @@ function OutlineBranch(props: {
     readonly items: readonly OutlineTreeNode[];
     readonly parentIndexPath: readonly number[];
     readonly activePath: readonly string[] | null;
+    readonly templateGroups: readonly PaletteTemplateGroup[];
     readonly collapsedKeys: () => ReadonlySet<string>;
     readonly onToggleCollapse: (key: string) => void;
     readonly onExpandKey: (key: string) => void;
@@ -842,7 +767,7 @@ function OutlineBranch(props: {
     ) => void;
     readonly onAddKindInto: (
         parentPath: readonly string[],
-        kind: BuilderAddKind,
+        kind: string,
     ) => void;
     readonly onSelectNode: (path: readonly string[]) => void;
     readonly onDuplicateNode: (path: readonly string[]) => void;
@@ -925,9 +850,7 @@ function OutlineBranch(props: {
                     const active = props.dragging();
                     if (active) return active;
                     const raw = dt?.getData(PALETTE_DRAG_MIME);
-                    return raw
-                        ? { kind: "palette", addKind: raw as BuilderAddKind }
-                        : null;
+                    return raw ? { kind: "palette", addKind: raw } : null;
                 };
 
                 const rowClass = () =>
@@ -1027,7 +950,10 @@ function OutlineBranch(props: {
                             />
                         </Show>
                         <Tree.Leading>
-                            <LucideIcon icon={nodeIcon(node())} size={14} />
+                            <LucideIcon
+                                icon={resolveNodeIcon(node())}
+                                size={14}
+                            />
                         </Tree.Leading>
                         <Tree.Content class={outlineTreeContentStyles}>
                             <Tree.Text>
@@ -1115,6 +1041,7 @@ function OutlineBranch(props: {
                                         entry().siblingIndex <
                                         entry().siblings.length - 1
                                     }
+                                    templateGroups={props.templateGroups}
                                     onMoveUp={() => {
                                         const prev =
                                             entry().siblings[
@@ -1254,6 +1181,7 @@ function OutlineBranch(props: {
                                     items={childItems()!}
                                     parentIndexPath={indexPath()}
                                     activePath={props.activePath}
+                                    templateGroups={props.templateGroups}
                                     collapsedKeys={props.collapsedKeys}
                                     onToggleCollapse={props.onToggleCollapse}
                                     onExpandKey={props.onExpandKey}
@@ -1285,13 +1213,14 @@ export interface BuilderPaletteProps {
     readonly hideTabs?: boolean;
     readonly tab?: PaletteTabId;
     readonly onChangeTab?: (tab: PaletteTabId) => void;
+    readonly templates?: readonly BuilderNodeTemplate[];
     readonly nodes: readonly Node[];
     readonly activePath: readonly string[] | null;
     readonly dragging: () => PreviewDragState | null;
-    readonly onAddKind: (kind: BuilderAddKind) => void;
+    readonly onAddKind: (kind: string) => void;
     readonly onAddKindInto: (
         parentPath: readonly string[],
-        kind: BuilderAddKind,
+        kind: string,
     ) => void;
     readonly onDragStateChange: (next: PreviewDragState | null) => void;
     readonly onDropOnNode: (
@@ -1313,7 +1242,7 @@ export interface BuilderPaletteProps {
     readonly onDuplicateNode: (path: readonly string[]) => void;
     readonly onDeleteNode: (path: readonly string[]) => void;
     readonly onTouchDragStart?: (
-        item: { readonly kind: BuilderAddKind; readonly label: string },
+        item: { readonly kind: string; readonly label: string },
         clientX: number,
         clientY: number,
     ) => void;
@@ -1338,6 +1267,11 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
         new Set(),
     );
     const [rootDropOver, setRootDropOver] = createSignal(false);
+    const templateGroups = createMemo(() =>
+        groupCatalogTemplates(
+            props.templates ?? createDefaultCatalog().templates,
+        ),
+    );
     const nodeCount = createMemo(() => countBuilderNodes(props.nodes));
     const outlineTree = createMemo(() => buildOutlineTree(props.nodes));
     const allContainerKeys = createMemo(() => {
@@ -1415,7 +1349,7 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
             let lastX = 0;
             let lastY = 0;
             let pending: {
-                kind: BuilderAddKind;
+                kind: string;
                 label: string;
                 startX: number;
                 startY: number;
@@ -1480,7 +1414,7 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
             };
 
             const beginDrag = (
-                kind: BuilderAddKind,
+                kind: string,
                 label: string,
                 clientX: number,
                 clientY: number,
@@ -1519,9 +1453,7 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
                     "[data-palette-tile]",
                 ) as HTMLElement | null;
                 if (!tile) return;
-                const kind = tile.getAttribute(
-                    "data-palette-kind",
-                ) as BuilderAddKind | null;
+                const kind = tile.getAttribute("data-palette-kind");
                 const label = tile.getAttribute("data-palette-label");
                 if (!kind || !label) return;
                 const touch = e.touches[0]!;
@@ -1628,7 +1560,7 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
         },
     );
 
-    const renderTile = (item: PaletteItemDef) => (
+    const renderTile = (item: BuilderNodeTemplate) => (
         <button
             type="button"
             class={paletteTileStyles}
@@ -1662,13 +1594,15 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
             onDragEnd={() => props.onDragStateChange(null)}
         >
             <span class={tileIconBoxStyles}>
-                <LucideIcon icon={item.icon} size={15} />
+                <LucideIcon icon={resolveTemplateIcon(item)} size={15} />
             </span>
             <span class={tileTextStyles}>
                 <Text as="span" textStyle="labelMedium">
                     {item.label}
                 </Text>
-                <span class={tileHintStyles}>{item.hint}</span>
+                <Show when={item.description}>
+                    {(desc) => <span class={tileHintStyles}>{desc()}</span>}
+                </Show>
             </span>
             <span
                 class={tileGripStyles}
@@ -1728,31 +1662,28 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
                             : "Drag onto the canvas into any position, or click to add."}
                     </Text>
 
-                    <div class={groupBlockStyles}>
-                        <Text
-                            as="span"
-                            textStyle="labelSmall"
-                            class={groupTitleStyles}
-                        >
-                            Fields
-                        </Text>
-                        <div class={paletteGridStyles({ surface: surface() })}>
-                            <For each={FIELD_PALETTE}>{renderTile}</For>
-                        </div>
-                    </div>
-
-                    <div class={groupBlockStyles}>
-                        <Text
-                            as="span"
-                            textStyle="labelSmall"
-                            class={groupTitleStyles}
-                        >
-                            Layout &amp; Structure
-                        </Text>
-                        <div class={paletteGridStyles({ surface: surface() })}>
-                            <For each={STRUCTURE_PALETTE}>{renderTile}</For>
-                        </div>
-                    </div>
+                    <For each={templateGroups()}>
+                        {(group) => (
+                            <div class={groupBlockStyles}>
+                                <Text
+                                    as="span"
+                                    textStyle="labelSmall"
+                                    class={groupTitleStyles}
+                                >
+                                    {group.label}
+                                </Text>
+                                <div
+                                    class={paletteGridStyles({
+                                        surface: surface(),
+                                    })}
+                                >
+                                    <For each={group.templates}>
+                                        {renderTile}
+                                    </For>
+                                </div>
+                            </div>
+                        )}
+                    </For>
                 </div>
             </Show>
 
@@ -1873,6 +1804,7 @@ export function BuilderPalette(props: BuilderPaletteProps): SolidElement {
                                         items={outlineTree().items}
                                         parentIndexPath={[]}
                                         activePath={props.activePath}
+                                        templateGroups={templateGroups()}
                                         collapsedKeys={collapsedKeys}
                                         onToggleCollapse={toggleCollapse}
                                         nodeNotices={props.nodeNotices}

@@ -9,3 +9,4 @@
 | [Bindings](./bindings.md)                     | Framework vs. platform binding layering and re-export-with-wrapper conventions                         |
 | [Plugins](./plugins.md)                       | First-party unprivileged plugins (`@formgraph/plugins`), versioned `pluginOptions`, and inference      |
 | [Core Runtime & Contracts](./core-runtime.md) | Core platform constraints, contract enums, diagnostics, layered `FormStore`, and `Readable<T>` interop |
+| [Visual Builder](./builder.md)                | Headless `@formgraph/builder-core`, `InspectorRegistry`, `BuilderPlugin`, and touch/mobile adaptation  |

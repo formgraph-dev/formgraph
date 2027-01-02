@@ -1677,9 +1677,13 @@ export function LayoutSection(props: {
 export function VisibilitySection(props: {
     readonly path: string;
     readonly value: string;
+    readonly hasComplexCondition?: boolean;
     readonly onChange: (path: string, value: string) => void;
 }): SolidElement {
     const summary = createMemo(() => {
+        if (props.hasComplexCondition && !props.path.trim()) {
+            return "Complex expr";
+        }
         const p = props.path.trim();
         if (!p) return undefined;
         return props.value.trim() ? `${p} == ${props.value.trim()}` : p;
@@ -1693,6 +1697,12 @@ export function VisibilitySection(props: {
             onReset={() => props.onChange("", "")}
             resetLabel="Clear condition"
         >
+            <Show when={props.hasComplexCondition && !props.path.trim()}>
+                <Text as="p" textStyle="bodySmall" class={mutedLabelStyles}>
+                    Complex visibility expression is active and preserved on
+                    edits. Entering a simple rule below replaces it.
+                </Text>
+            </Show>
             <div class={gridTwoStyles}>
                 <TextField
                     variant="outlined"
