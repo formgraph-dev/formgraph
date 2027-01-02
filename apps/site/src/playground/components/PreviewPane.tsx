@@ -155,6 +155,7 @@ function PreviewInner(props: {
     readonly engine: PlaygroundEngine;
     readonly targetId: string;
     readonly mode: BuilderMode;
+    readonly compact?: boolean;
     readonly onClearSelection?: () => void;
 }): SolidElement {
     const isValid = useFormState("valid");
@@ -372,7 +373,11 @@ function PreviewInner(props: {
                         <CanvasDropZone
                             parentPath={[]}
                             empty={isEmptyStructure()}
-                            label="Drag components from the palette here"
+                            label={
+                                props.compact
+                                    ? "Tap to add a block or drag components here"
+                                    : "Drag components from the palette here"
+                            }
                             nodes={visibleRootNodes()}
                             tracks={props.engine.schema.schema.layout?.tracks}
                             columns={props.engine.schema.schema.layout?.columns}
@@ -578,6 +583,7 @@ export interface PreviewPaneProps {
         toId: string,
     ) => void;
     readonly onResizeNode?: (nodePath: readonly string[], span: number) => void;
+    readonly onRequestAdd?: (parentPath: readonly string[]) => void;
     readonly trackGuidePath?: () => readonly string[] | null;
     readonly nodeNotices?: ReadonlyMap<string, NodeNoticeSummary>;
 }
@@ -605,6 +611,7 @@ export function PreviewPane(props: PreviewPaneProps): SolidElement {
             onDropOnContainer={props.onDropOnContainer}
             onReorderNode={props.onReorderNode}
             onResizeNode={props.onResizeNode}
+            onRequestAdd={props.onRequestAdd}
             trackGuidePath={props.trackGuidePath}
         >
             <Show
@@ -626,6 +633,7 @@ export function PreviewPane(props: PreviewPaneProps): SolidElement {
                             engine={engine()}
                             targetId={props.targetId}
                             mode={props.mode ?? "live"}
+                            compact={props.compact}
                             onClearSelection={props.onExitEdit}
                         />
                     </FormProvider>

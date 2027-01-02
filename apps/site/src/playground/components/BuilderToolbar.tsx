@@ -88,6 +88,7 @@ const compactSectionStyles = css({
 const breakpointFullWidthStyles = css({
     width: "100%",
     "& > *": {
+        display: "flex",
         flex: "1 1 0",
         minWidth: "0",
     },
@@ -210,7 +211,7 @@ export function ViewportBreakpointControl(
             }}
         >
             {VIEWPORT_BREAKPOINTS.map((bp, idx) => (
-                <ActionTooltip text={bp.label}>
+                <ActionTooltip text={bp.label} fullWidth={props.fullWidth}>
                     <ButtonGroup.Button
                         value={bp.id}
                         position={connectedPosition(

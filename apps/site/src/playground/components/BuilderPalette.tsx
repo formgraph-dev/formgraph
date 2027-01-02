@@ -541,24 +541,34 @@ type OutlineDropZone = "before" | "after" | "into" | null;
 
 function makeAddSubmenuItems(prefix: "above" | "below" | "inside") {
     return [
-        ...FIELD_PALETTE.map((item) => ({
-            value: `add:${prefix}:${item.kind}`,
-            label: item.label,
-            leadingIcon: (
-                <span class={menuIconAddStyles}>
-                    <LucideIcon icon={item.icon} size={14} />
-                </span>
-            ),
-        })),
-        ...STRUCTURE_PALETTE.map((item) => ({
-            value: `add:${prefix}:${item.kind}`,
-            label: item.label,
-            leadingIcon: (
-                <span class={menuIconDuplicateStyles}>
-                    <LucideIcon icon={item.icon} size={14} />
-                </span>
-            ),
-        })),
+        {
+            kind: "group" as const,
+            id: `add-${prefix}-fields`,
+            label: "Fields",
+            items: FIELD_PALETTE.map((item) => ({
+                value: `add:${prefix}:${item.kind}`,
+                label: item.label,
+                leadingIcon: (
+                    <span class={menuIconAddStyles}>
+                        <LucideIcon icon={item.icon} size={14} />
+                    </span>
+                ),
+            })),
+        },
+        {
+            kind: "group" as const,
+            id: `add-${prefix}-structure`,
+            label: "Structure",
+            items: STRUCTURE_PALETTE.map((item) => ({
+                value: `add:${prefix}:${item.kind}`,
+                label: item.label,
+                leadingIcon: (
+                    <span class={menuIconDuplicateStyles}>
+                        <LucideIcon icon={item.icon} size={14} />
+                    </span>
+                ),
+            })),
+        },
     ];
 }
 

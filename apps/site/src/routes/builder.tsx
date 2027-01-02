@@ -1353,6 +1353,18 @@ function FormBuilderPage(): SolidElement {
                                     onDropOnContainer={handleDropOnContainer}
                                     onReorderNode={handleReorderNode}
                                     onResizeNode={handleResizeNode}
+                                    onRequestAdd={
+                                        isMobile()
+                                            ? (parentPath) => {
+                                                  session().store.select(
+                                                      parentPath.length > 0
+                                                          ? parentPath
+                                                          : null,
+                                                  );
+                                                  setMobileSheet("add");
+                                              }
+                                            : undefined
+                                    }
                                     trackGuidePath={activeTrackGuidePath}
                                     nodeNotices={nodeNoticeMap()}
                                     onOpenNotices={() =>
