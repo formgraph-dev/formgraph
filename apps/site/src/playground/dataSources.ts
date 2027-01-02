@@ -7,6 +7,7 @@ import {
     type SubmitTargetResult,
     type ValidationSource,
 } from "@formgraph/engine";
+import type { AssetStore } from "@formgraph/engine/plugins/assets";
 import { debug } from "@formgraph/engine/plugins/debug";
 import { icu } from "@formgraph/engine/plugins/icu";
 import { createJsonLogicEvaluator } from "@formgraph/expr-jsonlogic";
@@ -368,7 +369,27 @@ export function buildPlaygroundRegistry(
         selectedResolvers,
         validationSources,
         submitTargets,
+        assetStores: {
+            default: createPlaygroundAssetStore(),
+        },
     });
+}
+
+export function createPlaygroundAssetStore(): AssetStore {
+    return {
+        async upload(file, opts) {
+            opts.onProgress(1);
+            return {
+                ref: `playground://${encodeURIComponent(file.name)}`,
+                name: file.name,
+                size: file.size,
+                type: file.type,
+            };
+        },
+        remove() {
+            // No-op in playground in-memory store.
+        },
+    };
 }
 
 export type PlaygroundRegistry = ReturnType<typeof buildPlaygroundRegistry>;

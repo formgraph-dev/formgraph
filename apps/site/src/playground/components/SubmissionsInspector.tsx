@@ -22,6 +22,7 @@ import type {
     MockSubmitConfig,
     SubmissionRecord,
 } from "../dataSources";
+import { ActionTooltip } from "./ActionTooltip";
 import { ConfirmDialog } from "./ConfirmDialog";
 import {
     arraysShallowEqual,
@@ -263,14 +264,16 @@ export function SubmissionsInspector(
                         }}
                     >
                         {BEHAVIOR_ITEMS.map((item, idx) => (
-                            <ButtonGroup.Button
-                                value={item.value}
-                                position={connectedPosition(
-                                    idx,
-                                    BEHAVIOR_ITEMS.length,
-                                )}
-                                label={item.label}
-                            />
+                            <ActionTooltip text={item.label} fullWidth>
+                                <ButtonGroup.Button
+                                    value={item.value}
+                                    position={connectedPosition(
+                                        idx,
+                                        BEHAVIOR_ITEMS.length,
+                                    )}
+                                    label={item.label}
+                                />
+                            </ActionTooltip>
                         ))}
                     </ButtonGroup.Root>
                 </div>

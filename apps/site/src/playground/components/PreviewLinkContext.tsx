@@ -46,6 +46,7 @@ import {
     ContainerTracksProvider,
     useContainerTracks,
 } from "./formLayoutContext";
+import { useIsCoarsePointer } from "./MobileBuilderChrome";
 
 export { ContainerTracksProvider, useContainerTracks };
 
@@ -2121,6 +2122,9 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                     }
                 >
                     {(ctx) => {
+                        const isCoarsePointer = useIsCoarsePointer();
+                        const controlSize = () =>
+                            isCoarsePointer() ? "small" : "xsmall";
                         const moveCaps = createMemo(
                             () =>
                                 ctx().getNodeMoveCapabilities?.(
@@ -2138,7 +2142,12 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                                         data-preview-controls=""
                                         onClick={(e) => e.stopPropagation()}
                                     >
-                                        <Show when={isEditMode()}>
+                                        <Show
+                                            when={
+                                                isEditMode() &&
+                                                !isCoarsePointer()
+                                            }
+                                        >
                                             {(_edit) => (
                                                 <span
                                                     class={dragGripStyles}
@@ -2166,7 +2175,7 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                                         >
                                             <IconButton
                                                 type="button"
-                                                size="xsmall"
+                                                size={controlSize()}
                                                 variant={
                                                     isActive()
                                                         ? "filled"
@@ -2218,7 +2227,7 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                                                     >
                                                         <IconButton
                                                             type="button"
-                                                            size="xsmall"
+                                                            size={controlSize()}
                                                             variant="standard"
                                                             disabled={
                                                                 !moveCaps()
@@ -2252,7 +2261,7 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                                                     >
                                                         <IconButton
                                                             type="button"
-                                                            size="xsmall"
+                                                            size={controlSize()}
                                                             variant="standard"
                                                             disabled={
                                                                 !moveCaps()
@@ -2289,7 +2298,7 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                                                 <ActionTooltip text="Duplicate">
                                                     <IconButton
                                                         type="button"
-                                                        size="xsmall"
+                                                        size={controlSize()}
                                                         variant="standard"
                                                         aria-label={`Duplicate ${props.nodeId}`}
                                                         icon={
@@ -2318,7 +2327,7 @@ export function PreviewNodeShell(props: PreviewNodeShellProps): SolidElement {
                                                 <ActionTooltip text="Delete">
                                                     <IconButton
                                                         type="button"
-                                                        size="xsmall"
+                                                        size={controlSize()}
                                                         variant="standard"
                                                         color="error"
                                                         aria-label={`Delete ${props.nodeId}`}

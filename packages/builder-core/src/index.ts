@@ -11,7 +11,9 @@ export {
 export {
     type BuilderCatalog,
     type BuilderNodeTemplate,
+    type BuilderTemplateCanInsertContext,
     type BuilderTemplateCreateContext,
+    canInsertTemplate,
     createBuiltInNode,
     createDefaultCatalog,
     createNewFieldDraft,
@@ -26,6 +28,7 @@ export {
     extractLayoutDraft,
     fieldDraftToNode,
     groupDraftToNode,
+    hasComplexVisibleCondition,
     nodeToArrayDraft,
     nodeToContentDraft,
     nodeToDraft,

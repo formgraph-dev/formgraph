@@ -6,7 +6,13 @@ import type {
     Node,
 } from "@formgraph/schema";
 
-import { type BuilderCatalog, createNewNode, duplicateNode } from "./catalog";
+import {
+    type BuilderCatalog,
+    canInsertTemplate,
+    createDefaultCatalog,
+    createNewNode,
+    duplicateNode,
+} from "./catalog";
 import { computeContainerDropGeometry } from "./geometry";
 import type {
     BuilderSchemaState,
@@ -388,6 +394,17 @@ export function insertNode(
     const list = findChildArrayAtPath(nodes, parentPath);
     if (!list) return null;
 
+    const effectiveCatalog = options?.catalog ?? createDefaultCatalog();
+    const template = effectiveCatalog.get(kind);
+    if (!template) return null;
+    const parentNode =
+        parentPath.length > 0
+            ? (findNodeAtPath(schema.nodes, parentPath)?.node ?? null)
+            : null;
+    if (!canInsertTemplate(template, { schema, parentPath, parentNode })) {
+        return null;
+    }
+
     const scopeNodes = findDataScopeNodes(nodes, parentPath);
     const scopeKeys = new Set<string>();
     collectDirectScopeDataKeys(scopeNodes, scopeKeys);
@@ -396,7 +413,7 @@ export function insertNode(
     );
 
     const created = createNewNode(kind, existingIds, {
-        ...(options?.catalog !== undefined ? { catalog: options.catalog } : {}),
+        catalog: effectiveCatalog,
         parentPath,
     });
     if (!created) return null;

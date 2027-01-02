@@ -179,7 +179,9 @@ export function isEditableFieldNode(node: Node): boolean {
         node.fieldType === "boolean" ||
         node.fieldType === "date-time" ||
         node.fieldType === "choice" ||
-        node.fieldType === "multi-choice"
+        node.fieldType === "multi-choice" ||
+        node.fieldType === "asset" ||
+        node.fieldType === "multi-asset"
     );
 }
 

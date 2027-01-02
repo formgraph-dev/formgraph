@@ -1,4 +1,4 @@
-import type { Node } from "@formgraph/schema";
+import type { FormSchema, Node } from "@formgraph/schema";
 
 import { fieldDraftToNode } from "./drafts";
 import type {
@@ -14,17 +14,38 @@ export interface BuilderTemplateCreateContext {
     readonly parentPath: NodePath;
 }
 
-export interface BuilderNodeTemplate<TKind extends string = string> {
+export interface BuilderTemplateCanInsertContext {
+    readonly schema: FormSchema;
+    readonly parentPath: NodePath;
+    readonly parentNode: Node | null;
+}
+
+export interface BuilderNodeTemplate<
+    TKind extends string = string,
+    TMeta = unknown,
+> {
     readonly kind: TKind;
     readonly label: string;
+    readonly description?: string;
     readonly category?: string;
+    readonly meta?: TMeta;
+    readonly canInsert?: (ctx: BuilderTemplateCanInsertContext) => boolean;
     readonly create: (ctx: BuilderTemplateCreateContext) => Node;
 }
 
-export interface BuilderCatalog {
-    readonly templates: readonly BuilderNodeTemplate[];
-    get(kind: string): BuilderNodeTemplate | undefined;
-    withTemplates(templates: readonly BuilderNodeTemplate[]): BuilderCatalog;
+export interface BuilderCatalog<TMeta = unknown> {
+    readonly templates: readonly BuilderNodeTemplate<string, TMeta>[];
+    get(kind: string): BuilderNodeTemplate<string, TMeta> | undefined;
+    withTemplates(
+        templates: readonly BuilderNodeTemplate<string, TMeta>[],
+    ): BuilderCatalog<TMeta>;
+}
+
+export function canInsertTemplate(
+    template: BuilderNodeTemplate<string, any>,
+    ctx: BuilderTemplateCanInsertContext,
+): boolean {
+    return template.canInsert ? template.canInsert(ctx) : true;
 }
 
 export function createNewFieldDraft(
@@ -103,63 +124,88 @@ export function createBuiltInNode(
 const DEFAULT_TEMPLATES: readonly BuilderNodeTemplate<BuilderAddKind>[] = [
     {
         kind: "text",
-        label: "Text field",
+        label: "Text",
+        description: "Single or multi-line",
         category: "field",
         create: ({ existingIds }) => createBuiltInNode("text", existingIds),
     },
     {
         kind: "number",
         label: "Number",
+        description: "Numeric input",
         category: "field",
         create: ({ existingIds }) => createBuiltInNode("number", existingIds),
     },
     {
         kind: "boolean",
-        label: "Checkbox",
+        label: "Boolean",
+        description: "Switch or checkbox",
         category: "field",
         create: ({ existingIds }) => createBuiltInNode("boolean", existingIds),
     },
     {
         kind: "date-time",
-        label: "Date",
+        label: "Date / Time",
+        description: "Date or timestamp",
         category: "field",
         create: ({ existingIds }) =>
             createBuiltInNode("date-time", existingIds),
     },
     {
         kind: "choice",
-        label: "Select",
+        label: "Choice",
+        description: "Single select",
         category: "field",
         create: ({ existingIds }) => createBuiltInNode("choice", existingIds),
     },
     {
         kind: "multi-choice",
-        label: "Multi-select",
+        label: "Multi-choice",
+        description: "Checkboxes",
         category: "field",
         create: ({ existingIds }) =>
             createBuiltInNode("multi-choice", existingIds),
     },
     {
+        kind: "asset",
+        label: "File Upload",
+        description: "Single asset",
+        category: "field",
+        create: ({ existingIds }) => createBuiltInNode("asset", existingIds),
+    },
+    {
+        kind: "multi-asset",
+        label: "Multi-File",
+        description: "Multiple assets",
+        category: "field",
+        create: ({ existingIds }) =>
+            createBuiltInNode("multi-asset", existingIds),
+    },
+    {
         kind: "group",
-        label: "Group",
+        label: "Section",
+        description: "Group fields together",
         category: "container",
         create: ({ existingIds }) => createBuiltInNode("group", existingIds),
     },
     {
         kind: "step",
-        label: "Step",
+        label: "Wizard Step",
+        description: "Multi-step group",
         category: "container",
         create: ({ existingIds }) => createBuiltInNode("step", existingIds),
     },
     {
         kind: "array",
-        label: "Array",
+        label: "Repeatable Array",
+        description: "Dynamic list of items",
         category: "container",
         create: ({ existingIds }) => createBuiltInNode("array", existingIds),
     },
     {
         kind: "content",
-        label: "Content",
+        label: "Callout",
+        description: "Static banner or note",
         category: "content",
         create: ({ existingIds }) => createBuiltInNode("content", existingIds),
     },

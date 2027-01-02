@@ -51,6 +51,20 @@ const sectionRootStyles = cva({
         borderStyle: "solid",
         borderColor: "outlineVariant",
         backgroundColor: "surfaceContainerLowest",
+        "--components-autocomplete-labelBackground":
+            "token(colors.surfaceContainerLowest)",
+        "--components-dockedDatePicker-labelBackground":
+            "token(colors.surfaceContainerLowest)",
+        "--components-numberField-labelBackground":
+            "token(colors.surfaceContainerLowest)",
+        "--components-select-labelBackground":
+            "token(colors.surfaceContainerLowest)",
+        "--components-tagsInput-labelBackground":
+            "token(colors.surfaceContainerLowest)",
+        "--components-textArea-labelBackground":
+            "token(colors.surfaceContainerLowest)",
+        "--components-textField-labelBackground":
+            "token(colors.surfaceContainerLowest)",
         transition:
             "border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease",
         "@media (prefers-reduced-motion: reduce)": {
@@ -310,10 +324,22 @@ const mutedLabelStyles = css({
 
 export const buttonGroupFullStyles = css({
     width: "100%",
-    "& > button": {
+    "& > *": {
+        flex: "1 1 0",
+        minWidth: "0",
+    },
+    "& button": {
+        width: "100%",
         flex: "1 1 0",
         minWidth: "0",
         paddingInline: "0.35rem",
+        overflow: "hidden",
+    },
+    "& button > span": {
+        minWidth: "0",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap",
     },
 });
 
@@ -321,7 +347,7 @@ export const buttonGroupFullStyles = css({
 // maxHeight/overflowY scrolling when @pureform/binding-web drops fitViewport.
 export const selectMenuContentStyles = css({
     maxWidth: "none",
-    maxHeight: "min(20rem, 55dvh)",
+    maxHeight: { base: "min(14rem, 35dvh)", sm: "min(20rem, 55dvh)" },
     overflowY: "auto",
 });
 
@@ -1677,9 +1703,13 @@ export function LayoutSection(props: {
 export function VisibilitySection(props: {
     readonly path: string;
     readonly value: string;
+    readonly hasComplexCondition?: boolean;
     readonly onChange: (path: string, value: string) => void;
 }): SolidElement {
     const summary = createMemo(() => {
+        if (props.hasComplexCondition && !props.path.trim()) {
+            return "Complex expr";
+        }
         const p = props.path.trim();
         if (!p) return undefined;
         return props.value.trim() ? `${p} == ${props.value.trim()}` : p;
@@ -1693,6 +1723,12 @@ export function VisibilitySection(props: {
             onReset={() => props.onChange("", "")}
             resetLabel="Clear condition"
         >
+            <Show when={props.hasComplexCondition && !props.path.trim()}>
+                <Text as="p" textStyle="bodySmall" class={mutedLabelStyles}>
+                    Complex visibility expression is active and preserved on
+                    edits. Entering a simple rule below replaces it.
+                </Text>
+            </Show>
             <div class={gridTwoStyles}>
                 <TextField
                     variant="outlined"

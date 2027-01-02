@@ -48,15 +48,18 @@ import {
 import { referenceRenderers } from "@formgraph/solid-web";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Button } from "@pureform/solid-web/button";
+import { ButtonGroup } from "@pureform/solid-web/button-group";
 import { Card } from "@pureform/solid-web/card";
 import { Checkbox } from "@pureform/solid-web/checkbox";
 import { Dialog } from "@pureform/solid-web/dialog";
 import { DockedDatePicker } from "@pureform/solid-web/docked-date-picker";
 import { IconButton } from "@pureform/solid-web/icon-button";
 import { NumberField } from "@pureform/solid-web/number-field";
+import { RadioGroup } from "@pureform/solid-web/radio-group";
 import { Select } from "@pureform/solid-web/select";
 import { Separator } from "@pureform/solid-web/separator";
 import { SideSheet } from "@pureform/solid-web/side-sheet";
+import { Slider } from "@pureform/solid-web/slider";
 import { Switch } from "@pureform/solid-web/switch";
 import { Text } from "@pureform/solid-web/text";
 import { TextArea } from "@pureform/solid-web/text-area";
@@ -541,12 +544,16 @@ function PureformTextRenderer(
             (props.node as { readonly multiline?: boolean }).multiline === true,
     );
 
+    const isPassword = createMemo(() => {
+        const ft = props.node.fieldType as string;
+        return ft === "password" || variant() === "password";
+    });
+
     const inputType = createMemo(() => {
         const ft = props.node.fieldType as string;
         if (ft === "email" || variant() === "email") return "email";
         if (ft === "url" || variant() === "url") return "url";
         if (ft === "phone" || variant() === "phone") return "tel";
-        if (ft === "password" || variant() === "password") return "password";
         return "text";
     });
 
@@ -563,8 +570,7 @@ function PureformTextRenderer(
             style={nodeLayoutStyle(props.node)}
             newRow={nodeNeedsRowBreak(props.node)}
         >
-            <Show
-                when={isMultiline()}
+            <SolidSwitch
                 fallback={
                     <TextField
                         variant="outlined"
@@ -591,32 +597,62 @@ function PureformTextRenderer(
                     />
                 }
             >
-                {(_shown) => (
-                    <TextArea
-                        variant="outlined"
-                        id={ids().input}
-                        rows={3}
-                        label={state().label}
-                        placeholder={state().placeholder}
-                        value={state().value ?? ""}
-                        disabled={isDisabled()}
-                        readOnly={state().readOnly}
-                        required={state().required}
-                        error={err()}
-                        supportingText={supporting()}
-                        onValueChange={(d) => {
-                            setValue(d.value === "" ? null : d.value);
-                        }}
-                        slotProps={{
-                            input: {
-                                ref: registerElement,
-                                onFocus,
-                                onBlur,
-                            },
-                        }}
-                    />
-                )}
-            </Show>
+                <Match when={isMultiline()}>
+                    {(_shown) => (
+                        <TextArea
+                            variant="outlined"
+                            autoGrow
+                            id={ids().input}
+                            rows={3}
+                            label={state().label}
+                            placeholder={state().placeholder}
+                            value={state().value ?? ""}
+                            disabled={isDisabled()}
+                            readOnly={state().readOnly}
+                            required={state().required}
+                            error={err()}
+                            supportingText={supporting()}
+                            onValueChange={(d) => {
+                                setValue(d.value === "" ? null : d.value);
+                            }}
+                            slotProps={{
+                                input: {
+                                    ref: registerElement,
+                                    onFocus,
+                                    onBlur,
+                                },
+                            }}
+                        />
+                    )}
+                </Match>
+                <Match when={isPassword()}>
+                    {(_shown) => (
+                        <TextField
+                            variant="outlined"
+                            secure
+                            id={ids().input}
+                            label={state().label}
+                            placeholder={state().placeholder}
+                            value={state().value ?? ""}
+                            disabled={isDisabled()}
+                            readOnly={state().readOnly}
+                            required={state().required}
+                            error={err()}
+                            supportingText={supporting()}
+                            onValueChange={(d) => {
+                                setValue(d.value === "" ? null : d.value);
+                            }}
+                            slotProps={{
+                                input: {
+                                    ref: registerElement,
+                                    onFocus,
+                                    onBlur,
+                                },
+                            }}
+                        />
+                    )}
+                </Match>
+            </SolidSwitch>
         </NodeShell>
     );
 }
@@ -643,6 +679,11 @@ function PureformNumberRenderer(
                 readonly precision?: number;
             },
     );
+    const variant = createMemo(
+        () =>
+            (props.node.ui as { readonly variant?: string } | undefined)
+                ?.variant,
+    );
     const formatOptions = createMemo<Intl.NumberFormatOptions | undefined>(
         () => {
             const p = numNode().precision;
@@ -651,6 +692,13 @@ function PureformNumberRenderer(
                 : undefined;
         },
     );
+    const sliderMin = createMemo(() => numNode().min ?? 0);
+    const sliderMax = createMemo(() => numNode().max ?? 100);
+    const sliderStep = createMemo(() => numNode().step ?? 1);
+    const sliderValue = createMemo(() => {
+        const v = state().value;
+        return typeof v === "number" && Number.isFinite(v) ? v : sliderMin();
+    });
 
     return (
         <NodeShell
@@ -659,42 +707,97 @@ function PureformNumberRenderer(
             style={nodeLayoutStyle(props.node)}
             newRow={nodeNeedsRowBreak(props.node)}
         >
-            <NumberField
-                variant="outlined"
-                label={state().label}
-                placeholder={state().placeholder}
-                min={numNode().min}
-                max={numNode().max}
-                step={numNode().step}
-                allowOverflow
-                formatOptions={formatOptions()}
-                value={
-                    state().value === null || state().value === undefined
-                        ? ""
-                        : String(state().value)
+            <Show
+                when={variant() === "slider"}
+                fallback={
+                    <NumberField
+                        variant="outlined"
+                        label={state().label}
+                        placeholder={state().placeholder}
+                        min={numNode().min}
+                        max={numNode().max}
+                        step={numNode().step}
+                        allowOverflow
+                        formatOptions={formatOptions()}
+                        value={
+                            state().value === null ||
+                            state().value === undefined
+                                ? ""
+                                : String(state().value)
+                        }
+                        disabled={state().disabled || submitting()}
+                        readOnly={state().readOnly}
+                        required={state().required}
+                        invalid={Boolean(err())}
+                        error={err()}
+                        supportingText={supporting()}
+                        onValueChange={(d) => {
+                            if (
+                                d.value === "" ||
+                                Number.isNaN(d.valueAsNumber)
+                            ) {
+                                setValue(null);
+                            } else if (Number.isFinite(d.valueAsNumber)) {
+                                setValue(d.valueAsNumber);
+                            }
+                        }}
+                        slotProps={{
+                            input: {
+                                id: ids().input,
+                                ref: registerElement,
+                                onFocus,
+                                onBlur,
+                            },
+                        }}
+                    />
                 }
-                disabled={state().disabled || submitting()}
-                readOnly={state().readOnly}
-                required={state().required}
-                invalid={Boolean(err())}
-                error={err()}
-                supportingText={supporting()}
-                onValueChange={(d) => {
-                    if (d.value === "" || Number.isNaN(d.valueAsNumber)) {
-                        setValue(null);
-                    } else if (Number.isFinite(d.valueAsNumber)) {
-                        setValue(d.valueAsNumber);
-                    }
-                }}
-                slotProps={{
-                    input: {
-                        id: ids().input,
-                        ref: registerElement,
-                        onFocus,
-                        onBlur,
-                    },
-                }}
-            />
+            >
+                <div class={fieldWrapStyles}>
+                    <div class={toggleRowStyles}>
+                        <Text as="span" textStyle="labelMedium">
+                            {state().label ?? props.node.id}
+                            {state().required ? " *" : ""}
+                        </Text>
+                        <Text as="span" textStyle="labelMedium">
+                            {sliderValue()}
+                        </Text>
+                    </div>
+                    <Slider
+                        aria-label={state().label ?? props.node.id}
+                        min={sliderMin()}
+                        max={sliderMax()}
+                        step={sliderStep()}
+                        value={sliderValue()}
+                        disabled={state().disabled || submitting()}
+                        readOnly={state().readOnly}
+                        onValueChange={(d) => {
+                            if (state().readOnly || state().disabled) return;
+                            const next = Array.isArray(d.value)
+                                ? d.value[0]
+                                : d.value;
+                            if (
+                                typeof next === "number" &&
+                                Number.isFinite(next)
+                            ) {
+                                setValue(next);
+                            }
+                        }}
+                    />
+                    <Show when={err() ?? supporting()}>
+                        {(msg) => (
+                            <Text
+                                as="p"
+                                textStyle="bodySmall"
+                                class={
+                                    err() ? errorTextStyles : supportingStyles
+                                }
+                            >
+                                {msg()}
+                            </Text>
+                        )}
+                    </Show>
+                </div>
+            </Show>
         </NodeShell>
     );
 }
@@ -830,15 +933,19 @@ function PureformDateRenderer(
     const isStepActive = useContext(StepActiveContext);
 
     const inputType = createMemo(() => resolveDateInputType(props.node));
+    const useCalendar = createMemo(
+        () =>
+            inputType() === "date" &&
+            (props.node.ui as { readonly variant?: string } | undefined)
+                ?.variant !== "input",
+    );
     const [mountDatePicker, setMountDatePicker] = createSignal(
-        untrack(
-            () => inputType() === "date" && !isEditMode() && isStepActive(),
-        ),
+        untrack(() => useCalendar() && !isEditMode() && isStepActive()),
     );
 
     createEffect(
         () => ({
-            isDate: inputType() === "date",
+            isDate: useCalendar(),
             edit: isEditMode(),
             active: isStepActive(),
         }),
@@ -1007,10 +1114,25 @@ function PureformChoiceRenderer(
         return token === CLEAR_OPTION_TOKEN ? null : token;
     });
 
+    const variant = createMemo(
+        () =>
+            (props.node.ui as { readonly variant?: string } | undefined)
+                ?.variant,
+    );
     const supporting = createMemo(() => {
         if (isLoading()) return "Loading options…";
         return state().description;
     });
+
+    const selectByToken = (token: string | null | undefined) => {
+        if (state().readOnly || isDisabled()) return;
+        if (!token || token === CLEAR_OPTION_TOKEN) {
+            setValue(null);
+            return;
+        }
+        const decoded = decodeSelectOptionToken(token, options());
+        setValue(decoded.matched ? decoded.value : null);
+    };
 
     return (
         <NodeShell
@@ -1019,40 +1141,114 @@ function PureformChoiceRenderer(
             style={nodeLayoutStyle(props.node)}
             newRow={nodeNeedsRowBreak(props.node)}
         >
-            <Select
-                variant="outlined"
-                ids={{ input: ids().input }}
-                label={
-                    state().label
-                        ? `${state().label}${state().required ? " *" : ""}`
-                        : undefined
+            <Show
+                when={variant() === "radio" || variant() === "buttons"}
+                fallback={
+                    <Select
+                        variant="outlined"
+                        ids={{ input: ids().input }}
+                        label={
+                            state().label
+                                ? `${state().label}${state().required ? " *" : ""}`
+                                : undefined
+                        }
+                        aria-label={state().label ?? props.node.id}
+                        value={currentToken()}
+                        disabled={isDisabled()}
+                        readOnly={state().readOnly}
+                        invalid={Boolean(err())}
+                        error={err()}
+                        required={state().required}
+                        supportingText={supporting()}
+                        items={selectItems()}
+                        onValueChange={(d) => selectByToken(d.value)}
+                        slotProps={{
+                            input: {
+                                ref: registerElement,
+                                onFocus,
+                                onBlur,
+                            },
+                        }}
+                    />
                 }
-                aria-label={state().label ?? props.node.id}
-                value={currentToken()}
-                disabled={isDisabled()}
-                readOnly={state().readOnly}
-                invalid={Boolean(err())}
-                error={err()}
-                required={state().required}
-                supportingText={supporting()}
-                items={selectItems()}
-                onValueChange={(d) => {
-                    if (state().readOnly || isDisabled()) return;
-                    if (!d.value || d.value === CLEAR_OPTION_TOKEN) {
-                        setValue(null);
-                        return;
-                    }
-                    const decoded = decodeSelectOptionToken(d.value, options());
-                    setValue(decoded.matched ? decoded.value : null);
-                }}
-                slotProps={{
-                    input: {
-                        ref: registerElement,
-                        onFocus,
-                        onBlur,
-                    },
-                }}
-            />
+            >
+                <div class={fieldWrapStyles}>
+                    <Show when={state().label}>
+                        {(lbl) => (
+                            <Text as="span" textStyle="labelMedium">
+                                {lbl()}
+                                {state().required ? " *" : ""}
+                            </Text>
+                        )}
+                    </Show>
+                    <Show
+                        when={variant() === "radio"}
+                        fallback={
+                            <ButtonGroup.Root
+                                connected
+                                selectable="single"
+                                size="small"
+                                variant="outlined"
+                                color="secondary"
+                                aria-label={state().label ?? props.node.id}
+                                value={
+                                    currentToken()
+                                        ? [currentToken() as string]
+                                        : []
+                                }
+                                onValueChange={(d) =>
+                                    selectByToken(d.value[0] ?? null)
+                                }
+                            >
+                                <For each={selectItems()}>
+                                    {(item, idx) => (
+                                        <ButtonGroup.Button
+                                            value={item.value}
+                                            label={item.label}
+                                            disabled={
+                                                isDisabled() || item.disabled
+                                            }
+                                            position={
+                                                selectItems().length === 1
+                                                    ? undefined
+                                                    : idx() === 0
+                                                      ? "first"
+                                                      : idx() ===
+                                                          selectItems().length -
+                                                              1
+                                                        ? "last"
+                                                        : "middle"
+                                            }
+                                        />
+                                    )}
+                                </For>
+                            </ButtonGroup.Root>
+                        }
+                    >
+                        <RadioGroup
+                            aria-label={state().label ?? props.node.id}
+                            value={currentToken() ?? ""}
+                            disabled={isDisabled()}
+                            readOnly={state().readOnly}
+                            items={selectItems()}
+                            onValueChange={(d) => selectByToken(d.value)}
+                        />
+                    </Show>
+                    <Show when={err() ?? supporting()}>
+                        {(msg) => (
+                            <Text
+                                as="p"
+                                textStyle="bodySmall"
+                                class={
+                                    err() ? errorTextStyles : supportingStyles
+                                }
+                            >
+                                {msg()}
+                            </Text>
+                        )}
+                    </Show>
+                </div>
+            </Show>
         </NodeShell>
     );
 }

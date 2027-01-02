@@ -8,6 +8,7 @@ import { Text } from "@pureform/solid-web/text";
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide";
 import {
     createMemo,
+    createSignal,
     For,
     Match,
     onCleanup,
@@ -119,6 +120,17 @@ export interface EditableDataGridProps<Row> {
     readonly density?: "compact" | "comfortable";
     readonly showRowNumbers?: boolean;
     readonly footerContent?: SolidElement;
+    /**
+     * When true, edits that fail column `validate` rules stay in a local draft
+     * and show inline validation errors without committing to the parent until
+     * all rows are valid (the parent keeps the last valid rows).
+     */
+    readonly commitValidOnly?: boolean;
+    /**
+     * Optional identity key (e.g. node or provider ID) so switching targets
+     * discards any unsaved invalid draft even when committed rows match.
+     */
+    readonly draftKey?: string;
 }
 
 const frameStyles = css({
@@ -545,13 +557,115 @@ export function EditableDataGrid<Row>(
     );
     const density = () => props.density ?? "compact";
     const minRows = () => props.minRows ?? 0;
+
+    const committedSignature = createMemo(() =>
+        props.commitValidOnly
+            ? `${props.draftKey ?? ""}\0${JSON.stringify(props.rows)}`
+            : "",
+    );
+    const [draftState, setDraftState] = createSignal<{
+        readonly signature: string;
+        readonly rows: readonly Row[];
+    } | null>(null);
+
+    const activeRows = createMemo(() => {
+        if (!props.commitValidOnly) return props.rows;
+        const d = draftState();
+        return d && d.signature === committedSignature() ? d.rows : props.rows;
+    });
+
+    const hasPendingDraft = createMemo(() => {
+        if (!props.commitValidOnly) return false;
+        const d = draftState();
+        return d !== null && d.signature === committedSignature();
+    });
+
+    const commitOrHoldRows = (
+        nextRows: readonly Row[],
+        directCommit?: () => void,
+    ) => {
+        if (!props.commitValidOnly) {
+            if (directCommit) directCommit();
+            else props.onReplaceRows?.(nextRows);
+            return;
+        }
+        const nextValidation = validateGridRows(nextRows, visibleColumns());
+        if (nextValidation.errorCount === 0) {
+            setDraftState(null);
+            if (props.onReplaceRows) {
+                props.onReplaceRows(nextRows);
+            } else if (directCommit) {
+                directCommit();
+            }
+            return;
+        }
+        setDraftState({
+            signature: committedSignature(),
+            rows: nextRows,
+        });
+    };
+
+    const handleUpdateRow = (rowIndex: number, patch: Partial<Row>) => {
+        if (!props.commitValidOnly) {
+            props.onUpdateRow?.(rowIndex, patch);
+            return;
+        }
+        const nextRows = activeRows().map((row, idx) =>
+            idx === rowIndex ? { ...row, ...patch } : row,
+        );
+        commitOrHoldRows(nextRows, () => props.onUpdateRow?.(rowIndex, patch));
+    };
+
+    const handleAddRow = () => {
+        if (props.commitValidOnly && props.createEmptyRow) {
+            const current = activeRows();
+            const nextRows = [...current, props.createEmptyRow(current.length)];
+            commitOrHoldRows(nextRows, () => props.onAddRow?.());
+            return;
+        }
+        props.onAddRow?.();
+    };
+
+    const handleRemoveRow = (rowIndex: number) => {
+        if (props.commitValidOnly) {
+            const nextRows = activeRows().filter((_, idx) => idx !== rowIndex);
+            commitOrHoldRows(nextRows, () => props.onRemoveRow?.(rowIndex));
+            return;
+        }
+        props.onRemoveRow?.(rowIndex);
+    };
+
+    const handleMoveRow = (from: number, to: number) => {
+        if (props.commitValidOnly) {
+            const current = [...activeRows()];
+            if (
+                from < 0 ||
+                to < 0 ||
+                from >= current.length ||
+                to >= current.length ||
+                from === to
+            ) {
+                return;
+            }
+            const [moved] = current.splice(from, 1);
+            if (moved === undefined) return;
+            current.splice(to, 0, moved);
+            commitOrHoldRows(current, () => props.onMoveRow?.(from, to));
+            return;
+        }
+        props.onMoveRow?.(from, to);
+    };
+
     const hasActions = () =>
         Boolean(props.onEditRow) ||
         Boolean(props.onMoveRow) ||
         Boolean(props.onRemoveRow);
     const canAdd = () => {
         if (props.disabled || !props.onAddRow) return false;
-        if (props.maxRows !== undefined && props.rows.length >= props.maxRows) {
+        if (
+            props.maxRows !== undefined &&
+            activeRows().length >= props.maxRows
+        ) {
             return false;
         }
         return true;
@@ -559,10 +673,10 @@ export function EditableDataGrid<Row>(
     const canRemove = () =>
         !props.disabled &&
         Boolean(props.onRemoveRow) &&
-        props.rows.length > minRows();
+        activeRows().length > minRows();
 
     const validation = createMemo(() =>
-        validateGridRows(props.rows, visibleColumns()),
+        validateGridRows(activeRows(), visibleColumns()),
     );
 
     const firstErrorMessage = createMemo(() => {
@@ -577,7 +691,7 @@ export function EditableDataGrid<Row>(
     const cellRefs = new Map<string, HTMLElement>();
 
     const focusCell = (rowIndex: number, colIndex: number) => {
-        const row = props.rows[rowIndex];
+        const row = activeRows()[rowIndex];
         const col = visibleColumns()[colIndex];
         if (row === undefined || !col) return;
         const rowKey = props.getRowKey
@@ -604,14 +718,14 @@ export function EditableDataGrid<Row>(
         const next = computeNextGridCell(
             rowIndex,
             colIndex,
-            props.rows.length,
+            activeRows().length,
             cols.length,
             direction,
             canAdd(),
         );
         if (!next) return;
         if (next.shouldAddRow && props.onAddRow) {
-            props.onAddRow();
+            handleAddRow();
             queueMicrotask(() => focusCell(next.row, next.col));
             return;
         }
@@ -662,7 +776,7 @@ export function EditableDataGrid<Row>(
 
         if (props.onReplaceRows) {
             const result = applyDelimitedGridPaste(
-                props.rows,
+                activeRows(),
                 cols as readonly DelimitedPasteColumn<Row>[],
                 matrix,
                 startRowIndex,
@@ -677,12 +791,12 @@ export function EditableDataGrid<Row>(
                 },
             );
             if (result.changed) {
-                props.onReplaceRows(result.rows);
+                commitOrHoldRows(result.rows);
             }
             return;
         }
 
-        const currentRow = props.rows[startRowIndex];
+        const currentRow = activeRows()[startRowIndex];
         const firstCells = matrix[0];
         if (currentRow === undefined || !firstCells) return;
         const singleRowRes = applyDelimitedGridPaste(
@@ -693,7 +807,7 @@ export function EditableDataGrid<Row>(
             startColIndex,
         );
         if (singleRowRes.changed && singleRowRes.rows[0] !== undefined) {
-            props.onUpdateRow?.(startRowIndex, singleRowRes.rows[0]);
+            handleUpdateRow(startRowIndex, singleRowRes.rows[0]);
         }
     };
 
@@ -799,7 +913,7 @@ export function EditableDataGrid<Row>(
                                                 onInput={(e) => {
                                                     if (isCellDisabled())
                                                         return;
-                                                    props.onUpdateRow?.(
+                                                    handleUpdateRow(
                                                         indexAccessor(),
                                                         textCol().setValue(
                                                             rowAccessor(),
@@ -875,7 +989,7 @@ export function EditableDataGrid<Row>(
                                                     const raw =
                                                         e.currentTarget.value.trim();
                                                     if (raw === "") {
-                                                        props.onUpdateRow?.(
+                                                        handleUpdateRow(
                                                             indexAccessor(),
                                                             numCol().setValue(
                                                                 rowAccessor(),
@@ -888,7 +1002,7 @@ export function EditableDataGrid<Row>(
                                                     if (
                                                         Number.isFinite(parsed)
                                                     ) {
-                                                        props.onUpdateRow?.(
+                                                        handleUpdateRow(
                                                             indexAccessor(),
                                                             numCol().setValue(
                                                                 rowAccessor(),
@@ -940,7 +1054,7 @@ export function EditableDataGrid<Row>(
                                                 onChange={(e) => {
                                                     if (isCellDisabled())
                                                         return;
-                                                    props.onUpdateRow?.(
+                                                    handleUpdateRow(
                                                         indexAccessor(),
                                                         selCol().setValue(
                                                             rowAccessor(),
@@ -992,7 +1106,7 @@ export function EditableDataGrid<Row>(
                                                     onCheckedChange={(d) => {
                                                         if (isCellDisabled())
                                                             return;
-                                                        props.onUpdateRow?.(
+                                                        handleUpdateRow(
                                                             indexAccessor(),
                                                             checkCol().setValue(
                                                                 rowAccessor(),
@@ -1042,7 +1156,7 @@ export function EditableDataGrid<Row>(
                                             row: rowAccessor,
                                             index: indexAccessor,
                                             update: (patch) =>
-                                                props.onUpdateRow?.(
+                                                handleUpdateRow(
                                                     indexAccessor(),
                                                     patch,
                                                 ),
@@ -1096,7 +1210,7 @@ export function EditableDataGrid<Row>(
                             )}
                         </Show>
                         <Show when={props.onMoveRow}>
-                            {(moveRow) => (
+                            {(_moveRow) => (
                                 <>
                                     <ActionTooltip text="Move up">
                                         <IconButton
@@ -1115,7 +1229,7 @@ export function EditableDataGrid<Row>(
                                                 />
                                             }
                                             onClick={() =>
-                                                moveRow()(
+                                                handleMoveRow(
                                                     indexAccessor(),
                                                     indexAccessor() - 1,
                                                 )
@@ -1130,7 +1244,7 @@ export function EditableDataGrid<Row>(
                                             disabled={
                                                 props.disabled ||
                                                 indexAccessor() >=
-                                                    props.rows.length - 1
+                                                    activeRows().length - 1
                                             }
                                             aria-label={`Move row ${indexAccessor() + 1} down`}
                                             icon={
@@ -1140,7 +1254,7 @@ export function EditableDataGrid<Row>(
                                                 />
                                             }
                                             onClick={() =>
-                                                moveRow()(
+                                                handleMoveRow(
                                                     indexAccessor(),
                                                     indexAccessor() + 1,
                                                 )
@@ -1151,7 +1265,7 @@ export function EditableDataGrid<Row>(
                             )}
                         </Show>
                         <Show when={props.onRemoveRow}>
-                            {(removeRow) => (
+                            {(_removeRow) => (
                                 <ActionTooltip
                                     text={
                                         !canRemove() &&
@@ -1174,7 +1288,7 @@ export function EditableDataGrid<Row>(
                                             />
                                         }
                                         onClick={() =>
-                                            removeRow()(indexAccessor())
+                                            handleRemoveRow(indexAccessor())
                                         }
                                     />
                                 </ActionTooltip>
@@ -1252,7 +1366,7 @@ export function EditableDataGrid<Row>(
 
                     <Table.Body>
                         <Show
-                            when={props.rows.length > 0}
+                            when={activeRows().length > 0}
                             fallback={
                                 <tr>
                                     <td
@@ -1271,7 +1385,7 @@ export function EditableDataGrid<Row>(
                             <Show
                                 when={props.getRowKey}
                                 fallback={
-                                    <For each={props.rows} keyed={false}>
+                                    <For each={activeRows()} keyed={false}>
                                         {(row, idx) =>
                                             renderRowContent(
                                                 row,
@@ -1284,7 +1398,7 @@ export function EditableDataGrid<Row>(
                             >
                                 {(getKey) => (
                                     <For
-                                        each={props.rows}
+                                        each={activeRows()}
                                         keyed={(row) => getKey()(row)}
                                     >
                                         {(row, idx) =>
@@ -1304,7 +1418,9 @@ export function EditableDataGrid<Row>(
                 {(err) => (
                     <div class={errorBannerStyles} role="alert">
                         <Text as="span" textStyle="bodySmall">
-                            {err()}
+                            {hasPendingDraft()
+                                ? `${err()} Last valid values remain active until fixed.`
+                                : err()}
                         </Text>
                     </div>
                 )}
@@ -1315,7 +1431,7 @@ export function EditableDataGrid<Row>(
             >
                 <div class={footerBarStyles({ density: density() })}>
                     <Show when={props.onAddRow}>
-                        {(addRow) => (
+                        {(_addRow) => (
                             <Button
                                 type="button"
                                 variant="tonal"
@@ -1336,7 +1452,7 @@ export function EditableDataGrid<Row>(
                                     />
                                 }
                                 disabled={!canAdd()}
-                                onClick={() => addRow()()}
+                                onClick={handleAddRow}
                             />
                         )}
                     </Show>

@@ -11,6 +11,7 @@ import type {
 import {
     type BuilderCatalog,
     type BuilderNodeTemplate,
+    canInsertTemplate,
     createDefaultCatalog,
 } from "./catalog";
 import {
@@ -747,14 +748,34 @@ export function createBuilderStore<
             };
             const guard = runBeforeHooks(event);
             if (!guard.ok) return guard;
-            if (!catalog.get(kind)) {
+            const template = catalog.get(kind);
+            if (!template) {
                 return {
                     ok: false,
                     reason: "unknown-template",
                     message: `Unknown node template "${kind}".`,
                 };
             }
-            const res = insertNode(schemaSlice.get(), parentPath, kind, {
+            const currentSchema = schemaSlice.get();
+            const parentNode =
+                parentPath.length > 0
+                    ? (findNodeAtPath(currentSchema.nodes, parentPath)?.node ??
+                      null)
+                    : null;
+            if (
+                !canInsertTemplate(template, {
+                    schema: currentSchema,
+                    parentPath,
+                    parentNode,
+                })
+            ) {
+                return {
+                    ok: false,
+                    reason: "blocked-by-guard",
+                    message: `Template "${kind}" cannot be inserted at this location.`,
+                };
+            }
+            const res = insertNode(currentSchema, parentPath, kind, {
                 ...(insertOptions?.index !== undefined
                     ? { index: insertOptions.index }
                     : {}),
@@ -959,8 +980,37 @@ export function createBuilderStore<
             };
             const guard = runBeforeHooks(event);
             if (!guard.ok) return guard;
+            const currentSchema = schemaSlice.get();
+            if (payload.kind === "palette") {
+                const template = catalog.get(payload.addKind);
+                if (!template) {
+                    return {
+                        ok: false,
+                        reason: "unknown-template",
+                        message: `Unknown node template "${payload.addKind}".`,
+                    };
+                }
+                const parentNode =
+                    targetParentPath.length > 0
+                        ? (findNodeAtPath(currentSchema.nodes, targetParentPath)
+                              ?.node ?? null)
+                        : null;
+                if (
+                    !canInsertTemplate(template, {
+                        schema: currentSchema,
+                        parentPath: targetParentPath,
+                        parentNode,
+                    })
+                ) {
+                    return {
+                        ok: false,
+                        reason: "blocked-by-guard",
+                        message: `Template "${payload.addKind}" cannot be inserted at this location.`,
+                    };
+                }
+            }
             const res = applyDropOnNode(
-                schemaSlice.get(),
+                currentSchema,
                 targetParentPath,
                 targetNodeId,
                 edge,
@@ -987,8 +1037,37 @@ export function createBuilderStore<
             };
             const guard = runBeforeHooks(event);
             if (!guard.ok) return guard;
+            const currentSchema = schemaSlice.get();
+            if (payload.kind === "palette") {
+                const template = catalog.get(payload.addKind);
+                if (!template) {
+                    return {
+                        ok: false,
+                        reason: "unknown-template",
+                        message: `Unknown node template "${payload.addKind}".`,
+                    };
+                }
+                const parentNode =
+                    targetParentPath.length > 0
+                        ? (findNodeAtPath(currentSchema.nodes, targetParentPath)
+                              ?.node ?? null)
+                        : null;
+                if (
+                    !canInsertTemplate(template, {
+                        schema: currentSchema,
+                        parentPath: targetParentPath,
+                        parentNode,
+                    })
+                ) {
+                    return {
+                        ok: false,
+                        reason: "blocked-by-guard",
+                        message: `Template "${payload.addKind}" cannot be inserted at this location.`,
+                    };
+                }
+            }
             const res = applyDropOnContainer(
-                schemaSlice.get(),
+                currentSchema,
                 targetParentPath,
                 payload,
                 {

@@ -17,7 +17,6 @@ import {
     builderDraftToNode,
     contentDraftToNode,
     getArrayDisplayVariant,
-    getArrayDraftRowsMode,
     groupDraftToNode,
     isProviderBackedChoice,
     nodeToArrayDraft,
@@ -25,9 +24,7 @@ import {
     nodeToContentDraft,
     nodeToGroupDraft,
     withArrayDisplayVariant,
-    withArrayDraftRowsMode,
     type ArrayDisplayVariant,
-    type ArrayDraftRowsMode,
     type BuilderArrayDraft,
     type BuilderContentDraft,
     type BuilderFieldDraft,
@@ -45,7 +42,6 @@ import {
     InspectorSection,
     LayoutSection,
     selectMenuContentStyles,
-    VisibilitySection,
 } from "./InspectorSection";
 
 const inspectorWrapStyles = css({
@@ -133,11 +129,30 @@ const FIELD_TYPE_ITEMS: readonly {
     { value: "date-time", label: "Date / Time" },
     { value: "choice", label: "Choice" },
     { value: "multi-choice", label: "Multi-choice" },
+    { value: "asset", label: "File Upload" },
+    { value: "multi-asset", label: "Multi-File" },
 ];
 
 const TEXT_VARIANTS = [
-    { value: "", label: "Single-line" },
+    { value: "", label: "Input" },
     { value: "textarea", label: "Textarea" },
+    { value: "password", label: "Password" },
+] as const;
+
+const NUMBER_VARIANTS = [
+    { value: "", label: "Input" },
+    { value: "slider", label: "Slider" },
+] as const;
+
+const DATE_TIME_VARIANTS = [
+    { value: "", label: "Calendar" },
+    { value: "input", label: "Input" },
+] as const;
+
+const CHOICE_VARIANTS = [
+    { value: "", label: "Select" },
+    { value: "radio", label: "Radio" },
+    { value: "buttons", label: "Buttons" },
 ] as const;
 
 const BOOLEAN_VARIANTS = [
@@ -161,6 +176,10 @@ const STATIC_OPTION_COLUMNS: readonly DataGridColumn<BuilderOption>[] = [
         placeholder: "Option label",
         getValue: (row) => row.label,
         setValue: (_row, label) => ({ label }),
+        validate: (row) =>
+            row.label.trim().length === 0
+                ? "Option label is required."
+                : undefined,
     },
     {
         id: "value",
@@ -393,7 +412,32 @@ export function FieldInspector(props: {
     );
 
     const textVariantValue = createMemo(
-        () => [draft()?.variant === "textarea" ? "textarea" : "single"],
+        () => {
+            const v = draft()?.variant;
+            return [v === "textarea" || v === "password" ? v : "single"];
+        },
+        { equals: arraysShallowEqual },
+    );
+
+    const numberVariantValue = createMemo(
+        () => [draft()?.variant === "slider" ? "slider" : "input"],
+        { equals: arraysShallowEqual },
+    );
+
+    const dateTimeVariantValue = createMemo(
+        () => [draft()?.variant === "input" ? "input" : "calendar"],
+        { equals: arraysShallowEqual },
+    );
+
+    const choiceVariantValue = createMemo(
+        () => {
+            const v = draft()?.variant;
+            return [
+                v === "radio" || v === "buttons" || v === "combobox"
+                    ? v
+                    : "select",
+            ];
+        },
         { equals: arraysShallowEqual },
     );
 
@@ -535,8 +579,9 @@ export function FieldInspector(props: {
                                         if (!next) return;
                                         commit({
                                             variant:
-                                                next === "textarea"
-                                                    ? "textarea"
+                                                next === "textarea" ||
+                                                next === "password"
+                                                    ? next
                                                     : "",
                                         });
                                     }}
@@ -642,6 +687,123 @@ export function FieldInspector(props: {
                                         />
                                     ))}
                                 </ButtonGroup.Root>
+                                <ButtonGroup.Root
+                                    connected
+                                    selectable="single"
+                                    size="xsmall"
+                                    variant="outlined"
+                                    color="secondary"
+                                    aria-label="Date and time display variant"
+                                    class={buttonGroupFullStyles}
+                                    value={dateTimeVariantValue()}
+                                    onValueChange={(ev) => {
+                                        const next = ev.value[0];
+                                        if (!next) return;
+                                        commit({
+                                            variant:
+                                                next === "input" ? "input" : "",
+                                        });
+                                    }}
+                                >
+                                    {DATE_TIME_VARIANTS.map((v, idx) => (
+                                        <ButtonGroup.Button
+                                            value={v.value || "calendar"}
+                                            position={connectedPosition(
+                                                idx,
+                                                DATE_TIME_VARIANTS.length,
+                                            )}
+                                            label={v.label}
+                                        />
+                                    ))}
+                                </ButtonGroup.Root>
+                            </div>
+                        )}
+                    </Show>
+
+                    <Show when={d().fieldType === "number"}>
+                        {(_shown) => (
+                            <div class={fieldGroupStyles}>
+                                <Text
+                                    as="span"
+                                    textStyle="labelSmall"
+                                    class={mutedLabelStyles}
+                                >
+                                    Display
+                                </Text>
+                                <ButtonGroup.Root
+                                    connected
+                                    selectable="single"
+                                    size="xsmall"
+                                    variant="outlined"
+                                    color="secondary"
+                                    aria-label="Number display variant"
+                                    class={buttonGroupFullStyles}
+                                    value={numberVariantValue()}
+                                    onValueChange={(ev) => {
+                                        const next = ev.value[0];
+                                        if (!next) return;
+                                        commit({
+                                            variant:
+                                                next === "slider"
+                                                    ? "slider"
+                                                    : "",
+                                        });
+                                    }}
+                                >
+                                    {NUMBER_VARIANTS.map((v, idx) => (
+                                        <ButtonGroup.Button
+                                            value={v.value || "input"}
+                                            position={connectedPosition(
+                                                idx,
+                                                NUMBER_VARIANTS.length,
+                                            )}
+                                            label={v.label}
+                                        />
+                                    ))}
+                                </ButtonGroup.Root>
+                            </div>
+                        )}
+                    </Show>
+
+                    <Show when={d().fieldType === "choice"}>
+                        {(_shown) => (
+                            <div class={fieldGroupStyles}>
+                                <Text
+                                    as="span"
+                                    textStyle="labelSmall"
+                                    class={mutedLabelStyles}
+                                >
+                                    Display
+                                </Text>
+                                <ButtonGroup.Root
+                                    connected
+                                    selectable="single"
+                                    size="xsmall"
+                                    variant="outlined"
+                                    color="secondary"
+                                    aria-label="Choice display variant"
+                                    class={buttonGroupFullStyles}
+                                    value={choiceVariantValue()}
+                                    onValueChange={(ev) => {
+                                        const next = ev.value[0];
+                                        if (!next) return;
+                                        commit({
+                                            variant:
+                                                next === "select" ? "" : next,
+                                        });
+                                    }}
+                                >
+                                    {CHOICE_VARIANTS.map((v, idx) => (
+                                        <ButtonGroup.Button
+                                            value={v.value || "select"}
+                                            position={connectedPosition(
+                                                idx,
+                                                CHOICE_VARIANTS.length,
+                                            )}
+                                            label={v.label}
+                                        />
+                                    ))}
+                                </ButtonGroup.Root>
                             </div>
                         )}
                     </Show>
@@ -680,6 +842,8 @@ export function FieldInspector(props: {
                                             ariaLabel="Static choice options"
                                             columns={STATIC_OPTION_COLUMNS}
                                             rows={d().options}
+                                            commitValidOnly
+                                            draftKey={props.node.id}
                                             minRows={1}
                                             addLabel="Add option"
                                             removeDisabledReason="At least one option required"
@@ -816,17 +980,6 @@ export function FieldInspector(props: {
                         containerTracks={props.containerTracks}
                         onChange={(layout) => commit({ layout })}
                     />
-
-                    <VisibilitySection
-                        path={d().visibleWhenPath}
-                        value={d().visibleWhenValue}
-                        onChange={(path, value) =>
-                            commit({
-                                visibleWhenPath: path,
-                                visibleWhenValue: value,
-                            })
-                        }
-                    />
                 </div>
             )}
         </Show>
@@ -848,10 +1001,7 @@ export function GroupInspector(props: {
         () => {
             const current = draft();
             if (!current) return [];
-            return [
-                ...(current.step ? ["step"] : []),
-                ...(current.dataScope ? ["dataScope"] : []),
-            ];
+            return current.dataScope ? ["dataScope"] : [];
         },
         { equals: arraysShallowEqual },
     );
@@ -899,19 +1049,13 @@ export function GroupInspector(props: {
                             onValueChange={(ev) => {
                                 const set = new Set(ev.value);
                                 commit({
-                                    step: set.has("step"),
                                     dataScope: set.has("dataScope"),
                                 });
                             }}
                         >
                             <ButtonGroup.Button
-                                value="step"
-                                position="first"
-                                label="Wizard step"
-                            />
-                            <ButtonGroup.Button
                                 value="dataScope"
-                                position="last"
+                                position="single"
                                 label="Nested data scope"
                             />
                         </ButtonGroup.Root>
@@ -928,16 +1072,6 @@ export function GroupInspector(props: {
                         onTracksHoldChange={props.onTracksHoldChange}
                         columns={d().columns}
                         onChangeColumns={(columns) => commit({ columns })}
-                    />
-                    <VisibilitySection
-                        path={d().visibleWhenPath}
-                        value={d().visibleWhenValue}
-                        onChange={(path, value) =>
-                            commit({
-                                visibleWhenPath: path,
-                                visibleWhenValue: value,
-                            })
-                        }
                     />
                     <Show when={props.childrenEditor}>
                         {(editor) => (
@@ -1035,6 +1169,7 @@ export function ContentInspector(props: {
                     </div>
                     <TextArea
                         variant="outlined"
+                        autoGrow
                         rows={2}
                         label="Message"
                         value={d().description}
@@ -1046,16 +1181,6 @@ export function ContentInspector(props: {
                         layout={d().layout}
                         containerTracks={props.containerTracks}
                         onChange={(layout) => commit({ layout })}
-                    />
-                    <VisibilitySection
-                        path={d().visibleWhenPath}
-                        value={d().visibleWhenValue}
-                        onChange={(path, value) =>
-                            commit({
-                                visibleWhenPath: path,
-                                visibleWhenValue: value,
-                            })
-                        }
                     />
                 </div>
             )}
@@ -1077,10 +1202,6 @@ export function ArrayInspector(props: {
     const displayVariantValue = createMemo(() => [displayVariant()], {
         equals: arraysShallowEqual,
     });
-    const draftRowsMode = createMemo(() => getArrayDraftRowsMode(props.node));
-    const draftRowsModeValue = createMemo(() => [draftRowsMode()], {
-        equals: arraysShallowEqual,
-    });
 
     const commit = (patch: Partial<BuilderArrayDraft>) => {
         const current = draft();
@@ -1089,15 +1210,7 @@ export function ArrayInspector(props: {
     };
 
     const setDisplayVariant = (next: ArrayDisplayVariant) => {
-        let updated = withArrayDisplayVariant(props.node, next);
-        if (next === "cards" && getArrayDraftRowsMode(updated) !== "inline") {
-            updated = withArrayDraftRowsMode(updated, "inline");
-        }
-        props.onUpdate(updated);
-    };
-
-    const setDraftRowsMode = (next: ArrayDraftRowsMode) => {
-        props.onUpdate(withArrayDraftRowsMode(props.node, next));
+        props.onUpdate(withArrayDisplayVariant(props.node, next));
     };
 
     const boundsSummary = createMemo(() => {
@@ -1166,54 +1279,6 @@ export function ArrayInspector(props: {
                             ))}
                         </ButtonGroup.Root>
                     </div>
-                    <Show when={displayVariant() === "table"}>
-                        <div class={fieldGroupStyles}>
-                            <Text
-                                as="span"
-                                textStyle="labelSmall"
-                                class={mutedLabelStyles}
-                            >
-                                Row editor
-                            </Text>
-                            <ButtonGroup.Root
-                                connected
-                                selectable="single"
-                                size="xsmall"
-                                variant="outlined"
-                                color="secondary"
-                                aria-label="Draft row editor surface"
-                                class={buttonGroupFullStyles}
-                                value={draftRowsModeValue()}
-                                onValueChange={(ev) => {
-                                    const next = ev.value[0];
-                                    if (
-                                        next === "inline" ||
-                                        next === "dialog" ||
-                                        next === "sidesheet"
-                                    ) {
-                                        setDraftRowsMode(next);
-                                    }
-                                }}
-                            >
-                                {(
-                                    [
-                                        { value: "inline", label: "Inline" },
-                                        { value: "dialog", label: "Dialog" },
-                                        {
-                                            value: "sidesheet",
-                                            label: "Side sheet",
-                                        },
-                                    ] as const
-                                ).map((v, idx) => (
-                                    <ButtonGroup.Button
-                                        value={v.value}
-                                        position={connectedPosition(idx, 3)}
-                                        label={v.label}
-                                    />
-                                ))}
-                            </ButtonGroup.Root>
-                        </div>
-                    </Show>
                     <InspectorSection
                         title="Item limits"
                         icon={SlidersHorizontal}
@@ -1259,16 +1324,6 @@ export function ArrayInspector(props: {
                             d().itemIsGroup
                                 ? (itemColumns) => commit({ itemColumns })
                                 : undefined
-                        }
-                    />
-                    <VisibilitySection
-                        path={d().visibleWhenPath}
-                        value={d().visibleWhenValue}
-                        onChange={(path, value) =>
-                            commit({
-                                visibleWhenPath: path,
-                                visibleWhenValue: value,
-                            })
                         }
                     />
                     <Show when={props.itemChildrenEditor}>

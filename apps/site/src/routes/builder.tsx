@@ -6,7 +6,6 @@ import {
     findNodeAtPath,
     getNodeMoveCapabilities as getBuilderNodeMoveCapabilities,
     isWizardStepNode,
-    type BuilderAddKind,
     type BuilderStore,
     type ContainerDropOptions,
     type FormMetadataPatch,
@@ -18,6 +17,7 @@ import {
     createRegistry,
     type FormEngine,
     type HistoryApi,
+    type Registry,
 } from "@formgraph/engine";
 import { draftRows } from "@formgraph/plugins/draft-rows";
 import { wizard, type WizardController } from "@formgraph/plugins/wizard";
@@ -85,6 +85,7 @@ import { ShareDialog } from "../playground/components/ShareDialog";
 import { SubmissionsInspector } from "../playground/components/SubmissionsInspector";
 import {
     buildPlaygroundRegistry,
+    createPlaygroundAssetStore,
     DEFAULT_PROVIDERS,
     DEFAULT_SUBMIT_CONFIG,
     DEFAULT_VALIDATION_SOURCES,
@@ -271,7 +272,10 @@ function getNodeDisplayLabel(node: Node): string {
     return node.id;
 }
 
-const editModeRegistry = createRegistry({ plugins: [wizard, draftRows] });
+const baseBuilderRegistry = createRegistry({
+    plugins: [wizard, draftRows],
+    assetStores: { default: createPlaygroundAssetStore() },
+});
 
 type BuilderEngine = FormEngine & {
     readonly history: HistoryApi;
@@ -344,9 +348,13 @@ interface BuilderSession {
     readonly textBridge: SchemaTextBridge;
 }
 
-function createBuilderSession(schema: FormSchema): BuilderSession {
+function createBuilderSession(
+    schema: FormSchema,
+    registry: Registry<any> = baseBuilderRegistry,
+): BuilderSession {
     const store = createBuilderStore({
         initialSchema: schema,
+        registry,
         historyLimit: MAX_SCHEMA_HISTORY,
         historyCoalesceMs: 500,
     });
@@ -685,7 +693,7 @@ function FormBuilderPage(): SolidElement {
             const next = (currentMode === "edit"
                 ? createSolidWebFormEngine({
                       schema: nextSchema,
-                      registry: editModeRegistry,
+                      registry: registry(),
                       onMissingPlugin: "warning",
                   })
                 : createSolidWebFormEngine({
@@ -757,7 +765,7 @@ function FormBuilderPage(): SolidElement {
     const handleSelectPreset = (id: string) => {
         const preset = getPresetById(id);
         const prev = untrack(session);
-        const next = createBuilderSession(preset.schema);
+        const next = createBuilderSession(preset.schema, untrack(registry));
         immediateCanvasUpdate = true;
         setPresetId(preset.id);
         setSession(next);
@@ -783,7 +791,10 @@ function FormBuilderPage(): SolidElement {
                     setSubmitConfig(restored.submitConfig);
                     setSubmissions([]);
                     const prev = untrack(session);
-                    const next = createBuilderSession(restored.schema);
+                    const next = createBuilderSession(
+                        restored.schema,
+                        untrack(registry),
+                    );
                     immediateCanvasUpdate = true;
                     prevValidSchema = restored.schema;
                     setSession(next);
@@ -834,7 +845,7 @@ function FormBuilderPage(): SolidElement {
         session().store.select(null);
     };
 
-    const handleAddKind = (kind: BuilderAddKind) => {
+    const handleAddKind = (kind: string) => {
         if (textParseError()) return;
         let parentPath: readonly string[] = [];
         const current = activeNodePath();
@@ -1013,7 +1024,7 @@ function FormBuilderPage(): SolidElement {
     };
 
     const handleTouchDragStart = (
-        item: { readonly kind: BuilderAddKind; readonly label: string },
+        item: { readonly kind: string; readonly label: string },
         clientX: number,
         clientY: number,
     ) => {
@@ -1063,7 +1074,7 @@ function FormBuilderPage(): SolidElement {
         if (current && target) {
             const payload: PreviewDragState = {
                 kind: "palette",
-                addKind: current.addKind as BuilderAddKind,
+                addKind: current.addKind,
             };
             setMobileSheet(null);
             if (target.kind === "node") {
@@ -1145,10 +1156,13 @@ function FormBuilderPage(): SolidElement {
         session().store.updateFormMetadata(patch);
     };
 
-    const handleUpdateNode = (path: readonly string[], nextNode: Node) => {
-        if (textParseError()) return;
+    const handleUpdateNode = (
+        path: readonly string[],
+        nextNode: Node,
+    ): boolean => {
+        if (textParseError()) return false;
         immediateCanvasUpdate = false;
-        session().store.updateNode(path, nextNode);
+        return session().store.updateNode(path, nextNode).ok;
     };
 
     const handleDuplicateNode = (path: readonly string[]) => {
@@ -1201,10 +1215,7 @@ function FormBuilderPage(): SolidElement {
         setResetViewSeq((s) => s + 1);
     };
 
-    const handleAddKindInto = (
-        parentPath: readonly string[],
-        kind: BuilderAddKind,
-    ) => {
+    const handleAddKindInto = (parentPath: readonly string[], kind: string) => {
         if (textParseError()) return;
         immediateCanvasUpdate = true;
         const res = session().store.insertNode(parentPath, kind);
@@ -1447,6 +1458,11 @@ function FormBuilderPage(): SolidElement {
                                                           onChangeTab={
                                                               setPaletteTab
                                                           }
+                                                          templates={
+                                                              session().store
+                                                                  .catalog
+                                                                  .templates
+                                                          }
                                                           nodes={
                                                               parsedBuilderState()
                                                                   ?.nodes ?? []
@@ -1569,6 +1585,7 @@ function FormBuilderPage(): SolidElement {
                                                               setInspectorTab
                                                           }
                                                           presetId={presetId()}
+                                                          schema={storeSchema()}
                                                           schemaText={schemaText()}
                                                           parsedState={parsedBuilderState()}
                                                           validation={validation()}
@@ -1773,6 +1790,10 @@ function FormBuilderPage(): SolidElement {
                                                     surface="sheet"
                                                     hideTabs
                                                     tab="components"
+                                                    templates={
+                                                        session().store.catalog
+                                                            .templates
+                                                    }
                                                     nodes={
                                                         parsedBuilderState()
                                                             ?.nodes ?? []
@@ -1829,6 +1850,10 @@ function FormBuilderPage(): SolidElement {
                                                     surface="sheet"
                                                     hideTabs
                                                     tab="outline"
+                                                    templates={
+                                                        session().store.catalog
+                                                            .templates
+                                                    }
                                                     nodes={
                                                         parsedBuilderState()
                                                             ?.nodes ?? []
@@ -1881,6 +1906,7 @@ function FormBuilderPage(): SolidElement {
                                                         setInspectorTab
                                                     }
                                                     presetId={presetId()}
+                                                    schema={storeSchema()}
                                                     schemaText={schemaText()}
                                                     parsedState={parsedBuilderState()}
                                                     validation={validation()}
