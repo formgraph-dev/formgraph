@@ -215,6 +215,7 @@ export function FallbackInspector(props: FallbackInspectorProps): SolidElement {
             >
                 <TextArea
                     variant="outlined"
+                    autoGrow
                     label="Raw node JSON"
                     rows={10}
                     class={{ input: monoTextareaStyles }}

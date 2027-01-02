@@ -8,6 +8,7 @@ import type {
 } from "@formgraph/schema";
 import { LucideIcon } from "@pureform/icons-lucide/solid";
 import { Button } from "@pureform/solid-web/button";
+import { Card } from "@pureform/solid-web/card";
 import { IconButton } from "@pureform/solid-web/icon-button";
 import { NumberField } from "@pureform/solid-web/number-field";
 import { Select } from "@pureform/solid-web/select";
@@ -55,16 +56,11 @@ const stackStyles = css({
     gap: "0.55rem",
 });
 
-const cardStyles = css({
+const cardBodyStyles = css({
     display: "flex",
     flexDirection: "column",
     gap: "0.45rem",
-    padding: "0.55rem",
-    borderRadius: "sm",
-    borderWidth: "1px",
-    borderStyle: "solid",
-    borderColor: "outlineVariant",
-    backgroundColor: "surfaceContainerLowest",
+    padding: "0.65rem",
 });
 
 const cardHeaderStyles = css({
@@ -137,8 +133,11 @@ function JsonDraftField(props: {
     );
 
     return (
-        <TextField
+        <TextArea
             variant="outlined"
+            autoGrow
+            rows={1}
+            class={{ input: monoTextareaStyles }}
             label={props.label}
             value={draft()}
             invalid={Boolean(err())}
@@ -226,6 +225,7 @@ function DefaultValueSectionBody(props: {
             <div class={stackStyles}>
                 <TextArea
                     variant="outlined"
+                    autoGrow
                     label="JSON literal or expression"
                     rows={3}
                     class={{ input: monoTextareaStyles }}
@@ -334,170 +334,193 @@ function ValidationsSectionBody(props: {
             <div class={stackStyles}>
                 <For each={syncRules()} keyed={false}>
                     {(rule, index) => (
-                        <div class={cardStyles}>
-                            <div class={cardHeaderStyles}>
-                                <Text as="span" textStyle="labelMedium">
-                                    Sync rule #{index + 1}
-                                </Text>
-                                <IconButton
-                                    type="button"
-                                    size="small"
-                                    variant="standard"
-                                    aria-label="Remove validation rule"
-                                    icon={
-                                        <LucideIcon icon={Trash2} size={14} />
+                        <Card variant="outlined">
+                            <div class={cardBodyStyles}>
+                                <div class={cardHeaderStyles}>
+                                    <Text as="span" textStyle="labelMedium">
+                                        Sync rule #{index + 1}
+                                    </Text>
+                                    <IconButton
+                                        type="button"
+                                        size="small"
+                                        variant="standard"
+                                        color="error"
+                                        aria-label="Remove validation rule"
+                                        icon={
+                                            <LucideIcon
+                                                icon={Trash2}
+                                                size={14}
+                                            />
+                                        }
+                                        onClick={() => removeSync(index)}
+                                    />
+                                </div>
+                                <Select
+                                    variant="outlined"
+                                    label="Rule type"
+                                    items={COMMON_VALIDATION_TYPES.map((t) => ({
+                                        value: t,
+                                        label: t,
+                                    }))}
+                                    value={
+                                        COMMON_VALIDATION_TYPES.includes(
+                                            rule()
+                                                .type as (typeof COMMON_VALIDATION_TYPES)[number],
+                                        )
+                                            ? rule().type
+                                            : null
                                     }
-                                    onClick={() => removeSync(index)}
+                                    menuProps={{
+                                        class: {
+                                            root: selectMenuContentStyles,
+                                        },
+                                    }}
+                                    onValueChange={(d) => {
+                                        if (d.value) {
+                                            updateSync(index, {
+                                                type: d.value,
+                                            });
+                                        }
+                                    }}
+                                />
+                                <JsonDraftField
+                                    label='Rule parameter (JSON, e.g. 3 or "^[a-z]+$")'
+                                    savedValue={
+                                        rule().value === undefined
+                                            ? ""
+                                            : JSON.stringify(rule().value)
+                                    }
+                                    onCommit={(text) => {
+                                        const raw = text.trim();
+                                        if (!raw) {
+                                            updateSync(index, {
+                                                value: undefined,
+                                            });
+                                            return;
+                                        }
+                                        try {
+                                            updateSync(index, {
+                                                value: JSON.parse(raw),
+                                            });
+                                        } catch {
+                                            updateSync(index, { value: text });
+                                        }
+                                    }}
+                                />
+                                <TextField
+                                    variant="outlined"
+                                    label="Message"
+                                    value={rule().message ?? ""}
+                                    onValueChange={(d) =>
+                                        updateSync(index, { message: d.value })
+                                    }
+                                />
+                                <Select
+                                    variant="outlined"
+                                    label="Severity"
+                                    items={SEVERITY_ITEMS}
+                                    value={rule().severity ?? "error"}
+                                    menuProps={{
+                                        class: {
+                                            root: selectMenuContentStyles,
+                                        },
+                                    }}
+                                    onValueChange={(d) => {
+                                        if (d.value) {
+                                            updateSync(index, {
+                                                severity:
+                                                    d.value as CoreSeverity,
+                                            });
+                                        }
+                                    }}
+                                />
+                                <Select
+                                    variant="outlined"
+                                    label="Trigger"
+                                    items={TRIGGER_ITEMS}
+                                    value={rule().trigger ?? null}
+                                    menuProps={{
+                                        class: {
+                                            root: selectMenuContentStyles,
+                                        },
+                                    }}
+                                    onValueChange={(d) => {
+                                        updateSync(index, {
+                                            trigger:
+                                                (d.value as ValidationTrigger | null) ??
+                                                undefined,
+                                        });
+                                    }}
                                 />
                             </div>
-                            <Select
-                                variant="outlined"
-                                label="Rule type"
-                                items={COMMON_VALIDATION_TYPES.map((t) => ({
-                                    value: t,
-                                    label: t,
-                                }))}
-                                value={
-                                    COMMON_VALIDATION_TYPES.includes(
-                                        rule()
-                                            .type as (typeof COMMON_VALIDATION_TYPES)[number],
-                                    )
-                                        ? rule().type
-                                        : null
-                                }
-                                menuProps={{
-                                    class: { root: selectMenuContentStyles },
-                                }}
-                                onValueChange={(d) => {
-                                    if (d.value) {
-                                        updateSync(index, { type: d.value });
-                                    }
-                                }}
-                            />
-                            <JsonDraftField
-                                label='Rule parameter (JSON, e.g. 3 or "^[a-z]+$")'
-                                savedValue={
-                                    rule().value === undefined
-                                        ? ""
-                                        : JSON.stringify(rule().value)
-                                }
-                                onCommit={(text) => {
-                                    const raw = text.trim();
-                                    if (!raw) {
-                                        updateSync(index, {
-                                            value: undefined,
-                                        });
-                                        return;
-                                    }
-                                    try {
-                                        updateSync(index, {
-                                            value: JSON.parse(raw),
-                                        });
-                                    } catch {
-                                        updateSync(index, { value: text });
-                                    }
-                                }}
-                            />
-                            <TextField
-                                variant="outlined"
-                                label="Message"
-                                value={rule().message ?? ""}
-                                onValueChange={(d) =>
-                                    updateSync(index, { message: d.value })
-                                }
-                            />
-                            <Select
-                                variant="outlined"
-                                label="Severity"
-                                items={SEVERITY_ITEMS}
-                                value={rule().severity ?? "error"}
-                                menuProps={{
-                                    class: { root: selectMenuContentStyles },
-                                }}
-                                onValueChange={(d) => {
-                                    if (d.value) {
-                                        updateSync(index, {
-                                            severity: d.value as CoreSeverity,
-                                        });
-                                    }
-                                }}
-                            />
-                            <Select
-                                variant="outlined"
-                                label="Trigger"
-                                items={TRIGGER_ITEMS}
-                                value={rule().trigger ?? null}
-                                menuProps={{
-                                    class: { root: selectMenuContentStyles },
-                                }}
-                                onValueChange={(d) => {
-                                    updateSync(index, {
-                                        trigger:
-                                            (d.value as ValidationTrigger | null) ??
-                                            undefined,
-                                    });
-                                }}
-                            />
-                        </div>
+                        </Card>
                     )}
                 </For>
 
                 <For each={asyncRules()} keyed={false}>
                     {(rule, index) => (
-                        <div class={cardStyles}>
-                            <div class={cardHeaderStyles}>
-                                <Text as="span" textStyle="labelMedium">
-                                    Async rule #{index + 1}
-                                </Text>
-                                <IconButton
-                                    type="button"
-                                    size="small"
-                                    variant="standard"
-                                    aria-label="Remove async validation"
-                                    icon={
-                                        <LucideIcon icon={Trash2} size={14} />
+                        <Card variant="outlined">
+                            <div class={cardBodyStyles}>
+                                <div class={cardHeaderStyles}>
+                                    <Text as="span" textStyle="labelMedium">
+                                        Async rule #{index + 1}
+                                    </Text>
+                                    <IconButton
+                                        type="button"
+                                        size="small"
+                                        variant="standard"
+                                        color="error"
+                                        aria-label="Remove async validation"
+                                        icon={
+                                            <LucideIcon
+                                                icon={Trash2}
+                                                size={14}
+                                            />
+                                        }
+                                        onClick={() => removeAsync(index)}
+                                    />
+                                </div>
+                                <TextField
+                                    variant="outlined"
+                                    label="Validator sourceId"
+                                    value={rule().sourceId}
+                                    onValueChange={(d) =>
+                                        updateAsync(index, {
+                                            sourceId: d.value,
+                                        })
                                     }
-                                    onClick={() => removeAsync(index)}
+                                />
+                                <NumberField
+                                    variant="outlined"
+                                    label="Debounce (ms)"
+                                    min={0}
+                                    value={
+                                        rule().debounceMs !== undefined
+                                            ? String(rule().debounceMs)
+                                            : ""
+                                    }
+                                    onValueChange={(d) =>
+                                        updateAsync(index, {
+                                            debounceMs: Number.isFinite(
+                                                d.valueAsNumber,
+                                            )
+                                                ? d.valueAsNumber
+                                                : undefined,
+                                        })
+                                    }
+                                />
+                                <TextField
+                                    variant="outlined"
+                                    label="Pending message"
+                                    value={rule().pendingMessage ?? ""}
+                                    onValueChange={(d) =>
+                                        updateAsync(index, {
+                                            pendingMessage: d.value,
+                                        })
+                                    }
                                 />
                             </div>
-                            <TextField
-                                variant="outlined"
-                                label="Validator sourceId"
-                                value={rule().sourceId}
-                                onValueChange={(d) =>
-                                    updateAsync(index, { sourceId: d.value })
-                                }
-                            />
-                            <NumberField
-                                variant="outlined"
-                                label="Debounce (ms)"
-                                min={0}
-                                value={
-                                    rule().debounceMs !== undefined
-                                        ? String(rule().debounceMs)
-                                        : ""
-                                }
-                                onValueChange={(d) =>
-                                    updateAsync(index, {
-                                        debounceMs: Number.isFinite(
-                                            d.valueAsNumber,
-                                        )
-                                            ? d.valueAsNumber
-                                            : undefined,
-                                    })
-                                }
-                            />
-                            <TextField
-                                variant="outlined"
-                                label="Pending message"
-                                value={rule().pendingMessage ?? ""}
-                                onValueChange={(d) =>
-                                    updateAsync(index, {
-                                        pendingMessage: d.value,
-                                    })
-                                }
-                            />
-                        </div>
+                        </Card>
                     )}
                 </For>
 
@@ -595,6 +618,7 @@ function ComputedSectionBody(props: {
             <div class={stackStyles}>
                 <TextArea
                     variant="outlined"
+                    autoGrow
                     label="Computed expression (JSON-Logic)"
                     rows={5}
                     class={{ input: monoTextareaStyles }}
@@ -697,48 +721,89 @@ function EffectsSectionBody(props: {
 
                 <For each={effects()} keyed={false}>
                     {(effect, index) => (
-                        <div class={cardStyles}>
-                            <div class={cardHeaderStyles}>
-                                <Text as="span" textStyle="labelMedium">
-                                    Effect #{index + 1}
-                                </Text>
-                                <IconButton
-                                    type="button"
-                                    size="small"
-                                    variant="standard"
-                                    aria-label="Remove effect"
-                                    icon={
-                                        <LucideIcon icon={Trash2} size={14} />
-                                    }
-                                    onClick={() => removeEffect(index)}
-                                />
-                            </div>
-                            <Select
-                                variant="outlined"
-                                label="Event"
-                                items={EFFECT_EVENT_ITEMS}
-                                value={effect().on ?? "change"}
-                                menuProps={{
-                                    class: { root: selectMenuContentStyles },
-                                }}
-                                onValueChange={(d) => {
-                                    if (d.value) {
-                                        updateEffect(index, {
-                                            on: d.value as EffectEvent,
-                                        });
-                                    }
-                                }}
-                            />
-                            <Show when={fieldPathItems().length > 0}>
+                        <Card variant="outlined">
+                            <div class={cardBodyStyles}>
+                                <div class={cardHeaderStyles}>
+                                    <Text as="span" textStyle="labelMedium">
+                                        Effect #{index + 1}
+                                    </Text>
+                                    <IconButton
+                                        type="button"
+                                        size="small"
+                                        variant="standard"
+                                        color="error"
+                                        aria-label="Remove effect"
+                                        icon={
+                                            <LucideIcon
+                                                icon={Trash2}
+                                                size={14}
+                                            />
+                                        }
+                                        onClick={() => removeEffect(index)}
+                                    />
+                                </div>
                                 <Select
                                     variant="outlined"
-                                    label="Target field"
-                                    items={fieldPathItems()}
+                                    label="Event"
+                                    items={EFFECT_EVENT_ITEMS}
+                                    value={effect().on ?? "change"}
+                                    menuProps={{
+                                        class: {
+                                            root: selectMenuContentStyles,
+                                        },
+                                    }}
+                                    onValueChange={(d) => {
+                                        if (d.value) {
+                                            updateEffect(index, {
+                                                on: d.value as EffectEvent,
+                                            });
+                                        }
+                                    }}
+                                />
+                                <Show when={fieldPathItems().length > 0}>
+                                    <Select
+                                        variant="outlined"
+                                        label="Target field"
+                                        items={fieldPathItems()}
+                                        value={
+                                            props.ctx
+                                                .fieldPaths()
+                                                .includes(effect().target)
+                                                ? effect().target
+                                                : null
+                                        }
+                                        menuProps={{
+                                            class: {
+                                                root: selectMenuContentStyles,
+                                            },
+                                        }}
+                                        onValueChange={(d) => {
+                                            if (d.value) {
+                                                updateEffect(index, {
+                                                    target: d.value,
+                                                });
+                                            }
+                                        }}
+                                    />
+                                </Show>
+                                <TextField
+                                    variant="outlined"
+                                    label="Target path"
+                                    value={effect().target}
+                                    onValueChange={(d) =>
+                                        updateEffect(index, { target: d.value })
+                                    }
+                                />
+                                <Select
+                                    variant="outlined"
+                                    label="Action"
+                                    items={EFFECT_ACTION_ITEMS}
                                     value={
-                                        props.ctx
-                                            .fieldPaths()
-                                            .includes(effect().target)
-                                            ? effect().target
+                                        EFFECT_ACTION_ITEMS.some(
+                                            (item) =>
+                                                item.value === effect().action,
+                                        )
+                                            ? effect().action
                                             : null
                                     }
                                     menuProps={{
@@ -749,56 +814,25 @@ function EffectsSectionBody(props: {
                                     onValueChange={(d) => {
                                         if (d.value) {
                                             updateEffect(index, {
-                                                target: d.value,
+                                                action: d.value as CoreEffectAction,
                                             });
                                         }
                                     }}
                                 />
-                            </Show>
-                            <TextField
-                                variant="outlined"
-                                label="Target path"
-                                value={effect().target}
-                                onValueChange={(d) =>
-                                    updateEffect(index, { target: d.value })
-                                }
-                            />
-                            <Select
-                                variant="outlined"
-                                label="Action"
-                                items={EFFECT_ACTION_ITEMS}
-                                value={
-                                    EFFECT_ACTION_ITEMS.some(
-                                        (item) =>
-                                            item.value === effect().action,
-                                    )
-                                        ? effect().action
-                                        : null
-                                }
-                                menuProps={{
-                                    class: { root: selectMenuContentStyles },
-                                }}
-                                onValueChange={(d) => {
-                                    if (d.value) {
-                                        updateEffect(index, {
-                                            action: d.value as CoreEffectAction,
-                                        });
-                                    }
-                                }}
-                            />
-                            <Show when={effect().action === "set"}>
-                                <JsonDraftField
-                                    label="Value (JSON or expression)"
-                                    savedValue={effect().valueJson ?? ""}
-                                    strictJson
-                                    onCommit={(raw) =>
-                                        updateEffect(index, {
-                                            valueJson: raw,
-                                        })
-                                    }
-                                />
-                            </Show>
-                        </div>
+                                <Show when={effect().action === "set"}>
+                                    <JsonDraftField
+                                        label="Value (JSON or expression)"
+                                        savedValue={effect().valueJson ?? ""}
+                                        strictJson
+                                        onCommit={(raw) =>
+                                            updateEffect(index, {
+                                                valueJson: raw,
+                                            })
+                                        }
+                                    />
+                                </Show>
+                            </div>
+                        </Card>
                     )}
                 </For>
 

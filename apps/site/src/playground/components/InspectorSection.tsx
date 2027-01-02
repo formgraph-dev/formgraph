@@ -51,6 +51,20 @@ const sectionRootStyles = cva({
         borderStyle: "solid",
         borderColor: "outlineVariant",
         backgroundColor: "surfaceContainerLowest",
+        "--components-autocomplete-labelBackground":
+            "token(colors.surfaceContainerLowest)",
+        "--components-dockedDatePicker-labelBackground":
+            "token(colors.surfaceContainerLowest)",
+        "--components-numberField-labelBackground":
+            "token(colors.surfaceContainerLowest)",
+        "--components-select-labelBackground":
+            "token(colors.surfaceContainerLowest)",
+        "--components-tagsInput-labelBackground":
+            "token(colors.surfaceContainerLowest)",
+        "--components-textArea-labelBackground":
+            "token(colors.surfaceContainerLowest)",
+        "--components-textField-labelBackground":
+            "token(colors.surfaceContainerLowest)",
         transition:
             "border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease",
         "@media (prefers-reduced-motion: reduce)": {
@@ -310,10 +324,22 @@ const mutedLabelStyles = css({
 
 export const buttonGroupFullStyles = css({
     width: "100%",
-    "& > button": {
+    "& > *": {
+        flex: "1 1 0",
+        minWidth: "0",
+    },
+    "& button": {
+        width: "100%",
         flex: "1 1 0",
         minWidth: "0",
         paddingInline: "0.35rem",
+        overflow: "hidden",
+    },
+    "& button > span": {
+        minWidth: "0",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap",
     },
 });
 
@@ -321,7 +347,7 @@ export const buttonGroupFullStyles = css({
 // maxHeight/overflowY scrolling when @pureform/binding-web drops fitViewport.
 export const selectMenuContentStyles = css({
     maxWidth: "none",
-    maxHeight: "min(20rem, 55dvh)",
+    maxHeight: { base: "min(14rem, 35dvh)", sm: "min(20rem, 55dvh)" },
     overflowY: "auto",
 });
 

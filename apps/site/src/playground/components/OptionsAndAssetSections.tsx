@@ -311,6 +311,7 @@ function OptionsSourceSectionBody(props: {
                     />
                     <TextArea
                         variant="outlined"
+                        autoGrow
                         label="Key -> options map (JSON)"
                         rows={5}
                         class={{ input: monoTextareaStyles }}

@@ -502,6 +502,7 @@ function ConditionEditorBody(props: {
                 <Show when={mode() === "expression"}>
                     <TextArea
                         variant="outlined"
+                        autoGrow
                         label="JSON-Logic expression"
                         rows={6}
                         class={{ input: monoTextareaStyles }}

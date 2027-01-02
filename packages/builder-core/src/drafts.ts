@@ -817,12 +817,24 @@ export function fieldDraftToNode(
 
                     mergedItems = draft.options.map((opt, idx) => {
                         const label = opt.label || opt.value.trim() || "Option";
+                        const trimmedValue = opt.value.trim();
                         const matchIdx = matchedIndices[idx] ?? null;
                         if (matchIdx !== null) {
-                            return { ...existingItems[matchIdx], label };
+                            const existingItem = existingItems[matchIdx];
+                            const existingValue = existingItem?.["value"];
+                            const nextValue =
+                                trimmedValue ===
+                                stringifyOptionValue(existingValue)
+                                    ? existingValue
+                                    : trimmedValue || "option";
+                            return {
+                                ...existingItem,
+                                value: nextValue,
+                                label,
+                            };
                         }
                         return {
-                            value: opt.value.trim() || "option",
+                            value: trimmedValue || "option",
                             label,
                         };
                     });

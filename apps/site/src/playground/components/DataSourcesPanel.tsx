@@ -369,6 +369,11 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                                                 setValue: (_row, label) => ({
                                                     label,
                                                 }),
+                                                validate: (row) =>
+                                                    row.label.trim().length ===
+                                                    0
+                                                        ? "Option label is required."
+                                                        : undefined,
                                             },
                                             {
                                                 id: "value",
@@ -527,6 +532,8 @@ export function DataSourcesPanel(props: DataSourcesPanelProps): SolidElement {
                                                 ariaLabel={`${provider().id} options`}
                                                 columns={optionColumns()}
                                                 rows={provider().options}
+                                                commitValidOnly
+                                                draftKey={provider().id}
                                                 addLabel="Add option"
                                                 emptyText="No options yet. Click “Add option” to add one."
                                                 onUpdateRow={updateOption}

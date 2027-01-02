@@ -525,8 +525,8 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             {
                 ...richDraft,
                 options: [
-                    { value: "ones", label: "Ones" },
-                    { value: "two", label: "Two" },
+                    { value: "1", label: "Ones" },
+                    { value: "2", label: "Two" },
                 ],
             },
             richNode,
@@ -540,7 +540,27 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             ],
         });
 
-        // Renaming a label to a slug that collides with another option's value preserves both items.
+        // Editing a static option's value commits the new value while preserving metadata.
+        const revaluedOption = builderDraftToNode(
+            {
+                ...richDraft,
+                options: [
+                    { value: "tier-1", label: "One" },
+                    { value: "2", label: "Two" },
+                ],
+            },
+            richNode,
+        ) as unknown as Record<string, unknown>;
+        expect(revaluedOption["options"]).toEqual({
+            source: "static",
+            filter: { lang: "json-logic", expr: true },
+            items: [
+                { value: "tier-1", label: "One", disabled: true, group: "G1" },
+                { value: 2, label: "Two", meta: { badge: "new" } },
+            ],
+        });
+
+        // Renaming a label preserves untouched items even when another option shares the slug.
         const collidingNode = {
             kind: "field",
             id: "tierCollision",
@@ -558,8 +578,8 @@ describe("Playground presets, validation, data sources, builder, and debugger", 
             {
                 ...collidingDraft,
                 options: [
-                    { value: "ones", label: "Ones" },
-                    { value: "two", label: "Two" },
+                    { value: "1", label: "Ones" },
+                    { value: "ones", label: "Two" },
                 ],
             },
             collidingNode,

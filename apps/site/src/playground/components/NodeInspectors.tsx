@@ -176,6 +176,10 @@ const STATIC_OPTION_COLUMNS: readonly DataGridColumn<BuilderOption>[] = [
         placeholder: "Option label",
         getValue: (row) => row.label,
         setValue: (_row, label) => ({ label }),
+        validate: (row) =>
+            row.label.trim().length === 0
+                ? "Option label is required."
+                : undefined,
     },
     {
         id: "value",
@@ -838,6 +842,8 @@ export function FieldInspector(props: {
                                             ariaLabel="Static choice options"
                                             columns={STATIC_OPTION_COLUMNS}
                                             rows={d().options}
+                                            commitValidOnly
+                                            draftKey={props.node.id}
                                             minRows={1}
                                             addLabel="Add option"
                                             removeDisabledReason="At least one option required"
@@ -1163,6 +1169,7 @@ export function ContentInspector(props: {
                     </div>
                     <TextArea
                         variant="outlined"
+                        autoGrow
                         rows={2}
                         label="Message"
                         value={d().description}

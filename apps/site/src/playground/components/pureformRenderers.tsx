@@ -544,12 +544,16 @@ function PureformTextRenderer(
             (props.node as { readonly multiline?: boolean }).multiline === true,
     );
 
+    const isPassword = createMemo(() => {
+        const ft = props.node.fieldType as string;
+        return ft === "password" || variant() === "password";
+    });
+
     const inputType = createMemo(() => {
         const ft = props.node.fieldType as string;
         if (ft === "email" || variant() === "email") return "email";
         if (ft === "url" || variant() === "url") return "url";
         if (ft === "phone" || variant() === "phone") return "tel";
-        if (ft === "password" || variant() === "password") return "password";
         return "text";
     });
 
@@ -566,8 +570,7 @@ function PureformTextRenderer(
             style={nodeLayoutStyle(props.node)}
             newRow={nodeNeedsRowBreak(props.node)}
         >
-            <Show
-                when={isMultiline()}
+            <SolidSwitch
                 fallback={
                     <TextField
                         variant="outlined"
@@ -594,32 +597,62 @@ function PureformTextRenderer(
                     />
                 }
             >
-                {(_shown) => (
-                    <TextArea
-                        variant="outlined"
-                        id={ids().input}
-                        rows={3}
-                        label={state().label}
-                        placeholder={state().placeholder}
-                        value={state().value ?? ""}
-                        disabled={isDisabled()}
-                        readOnly={state().readOnly}
-                        required={state().required}
-                        error={err()}
-                        supportingText={supporting()}
-                        onValueChange={(d) => {
-                            setValue(d.value === "" ? null : d.value);
-                        }}
-                        slotProps={{
-                            input: {
-                                ref: registerElement,
-                                onFocus,
-                                onBlur,
-                            },
-                        }}
-                    />
-                )}
-            </Show>
+                <Match when={isMultiline()}>
+                    {(_shown) => (
+                        <TextArea
+                            variant="outlined"
+                            autoGrow
+                            id={ids().input}
+                            rows={3}
+                            label={state().label}
+                            placeholder={state().placeholder}
+                            value={state().value ?? ""}
+                            disabled={isDisabled()}
+                            readOnly={state().readOnly}
+                            required={state().required}
+                            error={err()}
+                            supportingText={supporting()}
+                            onValueChange={(d) => {
+                                setValue(d.value === "" ? null : d.value);
+                            }}
+                            slotProps={{
+                                input: {
+                                    ref: registerElement,
+                                    onFocus,
+                                    onBlur,
+                                },
+                            }}
+                        />
+                    )}
+                </Match>
+                <Match when={isPassword()}>
+                    {(_shown) => (
+                        <TextField
+                            variant="outlined"
+                            secure
+                            id={ids().input}
+                            label={state().label}
+                            placeholder={state().placeholder}
+                            value={state().value ?? ""}
+                            disabled={isDisabled()}
+                            readOnly={state().readOnly}
+                            required={state().required}
+                            error={err()}
+                            supportingText={supporting()}
+                            onValueChange={(d) => {
+                                setValue(d.value === "" ? null : d.value);
+                            }}
+                            slotProps={{
+                                input: {
+                                    ref: registerElement,
+                                    onFocus,
+                                    onBlur,
+                                },
+                            }}
+                        />
+                    )}
+                </Match>
+            </SolidSwitch>
         </NodeShell>
     );
 }

@@ -613,6 +613,7 @@ export function FormSettingsSections(
                     />
                     <TextArea
                         variant="outlined"
+                        autoGrow
                         label="Inline locale bundles (JSON)"
                         rows={4}
                         class={{ input: monoTextareaStyles }}
